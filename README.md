@@ -118,6 +118,16 @@ Every time you change `Code.gs` after this:
 
 A saved file that was not deployed is not what the phone is talking to.
 
+GitHub can do that deploy for you. After a change under `apps-script/` is merged to `main`, the **Deploy Apps Script** workflow uploads `Code.gs` and switches the existing web app to that version. The `/exec` address stays the same. You can also open **Actions → Deploy Apps Script → Run workflow**. Script properties are not changed.
+
+That workflow needs three GitHub secrets (the repo’s **Settings → Secrets and variables → Actions**):
+
+- `CLASPRC_JSON` — the clasp login file from the script owner’s computer
+- `CLASP_SCRIPT_ID` — the Apps Script project id
+- `CLASP_DEPLOYMENT_ID` — the existing web app deployment id
+
+Until those three secrets exist, the workflow stops and names the ones that are missing.
+
 ### 6. Create the first admin (no default password)
 
 1. Open the site (or a local preview) after step 7, or wait until the `/exec` URL is in `js/config.js`.
