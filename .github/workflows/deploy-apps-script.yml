@@ -1,0 +1,70 @@
+# When apps-script/ changes on main, upload Code.gs and point the existing
+# web app at that version. The /exec address does not change.
+# clasp push does not touch Script Properties (passwords, Backblaze keys, APP_URL).
+
+name: Deploy Apps Script
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - 'apps-script/**'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Only publish the script that is on main
+        if: github.ref != 'refs/heads/main'
+        run: |
+          echo "::error::This workflow only publishes the script that is already on main. When you click Run workflow, choose the main branch."
+          exit 1
+
+      - name: Checkout
+        if: github.ref == 'refs/heads/main'
+        uses: actions/checkout@v4
+        with:
+          ref: main
+
+      - name: Check the three deploy secrets
+        if: github.ref == 'refs/heads/main'
+        env:
+          CLASPRC_JSON: ${{ secrets.CLASPRC_JSON }}
+          CLASP_SCRIPT_ID: ${{ secrets.CLASP_SCRIPT_ID }}
+          CLASP_DEPLOYMENT_ID: ${{ secrets.CLASP_DEPLOYMENT_ID }}
+        run: |
+          missing=""
+          if [ -z "$CLASPRC_JSON" ]; then missing="$missing CLASPRC_JSON"; fi
+          if [ -z "$CLASP_SCRIPT_ID" ]; then missing="$missing CLASP_SCRIPT_ID"; fi
+          if [ -z "$CLASP_DEPLOYMENT_ID" ]; then missing="$missing CLASP_DEPLOYMENT_ID"; fi
+          if [ -n "$missing" ]; then
+            echo "::error::This deploy needs GitHub Actions secrets that are not set yet:$missing"
+            echo "Add them under Settings → Secrets and variables → Actions."
+            echo "CLASPRC_JSON is the clasp login file from the script owner's computer."
+            echo "CLASP_SCRIPT_ID is the Apps Script project id."
+            echo "CLASP_DEPLOYMENT_ID is the existing web app deployment, so the /exec address stays the same."
+            exit 1
+          fi
+
+      - name: Write clasp login and project files
+        if: github.ref == 'refs/heads/main'
+        env:
+          CLASPRC_JSON: ${{ secrets.CLASPRC_JSON }}
+          CLASP_SCRIPT_ID: ${{ secrets.CLASP_SCRIPT_ID }}
+        run: |
+          umask 077
+          printf '%s\n' "$CLASPRC_JSON" > "$HOME/.clasprc.json"
+          node -e 'const fs=require("fs"); fs.writeFileSync(".clasp.json", JSON.stringify({scriptId:process.env.CLASP_SCRIPT_ID, rootDir:"apps-script"}, null, 2) + "\n");'
+
+      - name: Upload Code.gs
+        if: github.ref == 'refs/heads/main'
+        run: npx --yes @google/clasp@2.4.2 push --force
+
+      - name: Point the existing web app at this version
+        if: github.ref == 'refs/heads/main'
+        run: npx --yes @google/clasp@2.4.2 deploy --deploymentId "${{ secrets.CLASP_DEPLOYMENT_ID }}" --description "GitHub Actions deploy ${{ github.sha }}"
