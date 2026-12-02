@@ -19,10 +19,20 @@ jobs:
   deploy:
     runs-on: ubuntu-latest
     steps:
+      - name: Only publish the script that is on main
+        if: github.ref != 'refs/heads/main'
+        run: |
+          echo "::error::This workflow only publishes the script that is already on main. When you click Run workflow, choose the main branch."
+          exit 1
+
       - name: Checkout
+        if: github.ref == 'refs/heads/main'
         uses: actions/checkout@v4
+        with:
+          ref: main
 
       - name: Check the three deploy secrets
+        if: github.ref == 'refs/heads/main'
         env:
           CLASPRC_JSON: ${{ secrets.CLASPRC_JSON }}
           CLASP_SCRIPT_ID: ${{ secrets.CLASP_SCRIPT_ID }}
@@ -42,6 +52,7 @@ jobs:
           fi
 
       - name: Write clasp login and project files
+        if: github.ref == 'refs/heads/main'
         env:
           CLASPRC_JSON: ${{ secrets.CLASPRC_JSON }}
           CLASP_SCRIPT_ID: ${{ secrets.CLASP_SCRIPT_ID }}
@@ -51,7 +62,9 @@ jobs:
           node -e 'const fs=require("fs"); fs.writeFileSync(".clasp.json", JSON.stringify({scriptId:process.env.CLASP_SCRIPT_ID, rootDir:"apps-script"}, null, 2) + "\n");'
 
       - name: Upload Code.gs
+        if: github.ref == 'refs/heads/main'
         run: npx --yes @google/clasp@2.4.2 push --force
 
       - name: Point the existing web app at this version
+        if: github.ref == 'refs/heads/main'
         run: npx --yes @google/clasp@2.4.2 deploy --deploymentId "${{ secrets.CLASP_DEPLOYMENT_ID }}" --description "GitHub Actions deploy ${{ github.sha }}"

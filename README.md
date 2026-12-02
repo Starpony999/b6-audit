@@ -126,7 +126,7 @@ That workflow needs three GitHub secrets (the repo’s **Settings → Secrets an
 - `CLASP_SCRIPT_ID` — the Apps Script project id
 - `CLASP_DEPLOYMENT_ID` — the existing web app deployment id
 
-Until those three secrets exist, the workflow stops and names the ones that are missing.
+Until those three secrets exist, the workflow stops and names the ones that are missing. **Run workflow** only works from the `main` branch. A run started from any other branch stops before it uses the login or changes the live script.
 
 ### 6. Create the first admin (no default password)
 
