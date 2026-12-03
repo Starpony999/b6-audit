@@ -4,6 +4,7 @@ import {
   clearDraft,
   draftForUser,
   hashForRoute,
+  canUseCerts,
   isAdminScreen,
   loadDraft,
   routeFromHash,
@@ -24,6 +25,11 @@ const screens = [
   [{ name: "builder-detail", templateId: "tpl-9" }, "#/builder/tpl-9"],
   [{ name: "users" }, "#/users"],
   [{ name: "pastdue" }, "#/past-due"],
+  [{ name: "certs" }, "#/certifications"],
+  [{ name: "certs", certScreen: "start" }, "#/certifications/start"],
+  [{ name: "certs", sessionId: "sess-1", certScreen: "run" }, "#/certifications/session/sess-1"],
+  [{ name: "certs", sessionId: "sess-1", certScreen: "results" }, "#/certifications/session/sess-1/results"],
+  [{ name: "cert-builder" }, "#/builder/certifications"],
 ];
 
 test("every screen has a stable hash and parses back", () => {
@@ -35,6 +41,8 @@ test("every screen has a stable hash and parses back", () => {
     if (route.auditId) assert.equal(parsed.auditId, route.auditId);
     if (route.section != null) assert.equal(parsed.section, route.section);
     if (route.templateId) assert.equal(parsed.templateId, route.templateId);
+    if (route.sessionId) assert.equal(parsed.sessionId, route.sessionId);
+    if (route.certScreen) assert.equal(parsed.certScreen, route.certScreen === "run" ? "run" : route.certScreen);
   });
   assert.equal(routeFromHash("").name, "home");
   assert.equal(routeFromHash("#/nope").name, "home");
@@ -46,6 +54,12 @@ test("admin addresses are marked so the page can refuse them", () => {
   assert.equal(isAdminScreen("builder"), true);
   assert.equal(isAdminScreen("builder-detail"), true);
   assert.equal(isAdminScreen("pastdue"), true);
+  assert.equal(isAdminScreen("cert-builder"), true);
+  assert.equal(isAdminScreen("certs"), false);
+  assert.equal(canUseCerts("manager"), true);
+  assert.equal(canUseCerts("gm"), true);
+  assert.equal(canUseCerts("admin"), true);
+  assert.equal(canUseCerts("employee"), false);
   assert.equal(isAdminScreen("home"), false);
   assert.equal(isAdminScreen("links"), false);
   assert.equal(isAdminScreen("audit"), false);

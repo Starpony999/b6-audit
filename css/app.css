@@ -298,6 +298,32 @@ button.status-option { display: block; width: 100%; margin: 4px 0; }
 .status-in_progress { background: #2f3f86; color: #f0e5d1; }
 .status-complete { background: #1b5e20; color: #f0e5d1; }
 .status-cant_do { background: #8f1020; color: #f0e5d1; }
+.cert-score {
+  font-size: 4rem;
+  font-weight: 700;
+  line-height: 1;
+  margin: 8px 0;
+  color: var(--maroon);
+  font-family: var(--font-display);
+}
+.cert-answer {
+  background: var(--cream);
+  border-radius: 8px;
+  padding: 10px 12px;
+}
+.cert-text, .cert-card textarea, .card textarea {
+  width: 100%;
+  min-height: 90px;
+  margin-top: 8px;
+  padding: 8px;
+  font: inherit;
+  font-size: 16px;
+  box-sizing: border-box;
+  border: 1px solid #b7a48a;
+  border-radius: 6px;
+  background: #fff;
+}
+button.cert-picked { outline: 3px solid #8a5a12; }
 .store-picks label { display: inline-flex; align-items: center; gap: 4px; margin-right: 12px; }
 .store-picks input { width: auto; margin: 0; }
 :focus-visible { outline: 3px solid #8a5a12; outline-offset: 2px; }

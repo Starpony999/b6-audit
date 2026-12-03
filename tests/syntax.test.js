@@ -39,7 +39,8 @@ test('the manifest is an anonymous web app and the config uses the deployed URL'
   const manifest = JSON.parse(fs.readFileSync(path.join(root, 'apps-script', 'appsscript.json'), 'utf8'));
   assert.equal(manifest.webapp.executeAs, 'USER_DEPLOYING');
   assert.equal(manifest.webapp.access, 'ANYONE_ANONYMOUS');
-  assert.equal(manifest.oauthScopes.includes('https://www.googleapis.com/auth/drive'), false);
+  assert.equal(manifest.oauthScopes.includes('https://www.googleapis.com/auth/documents'), true);
+  assert.equal(manifest.oauthScopes.includes('https://www.googleapis.com/auth/drive'), true);
   const config = fs.readFileSync(path.join(root, 'js', 'config.js'), 'utf8');
   assert.match(config, new RegExp('export const SCRIPT_URL = "' + DEPLOYED_WEB_APP.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '";'));
 });

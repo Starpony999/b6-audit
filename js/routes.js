@@ -6,7 +6,12 @@
 export const DRAFT_KEY = "b6audit.draft";
 export const NEXT_KEY = "b6audit.next";
 
-const ADMIN_SCREENS = { users: true, builder: true, "builder-detail": true, pastdue: true };
+const ADMIN_SCREENS = { users: true, builder: true, "builder-detail": true, pastdue: true, "cert-builder": true };
+
+export function canUseCerts(role) {
+  const name = String(role || "").toLowerCase();
+  return name === "admin" || name === "gm" || name === "manager";
+}
 
 export function isAdminScreen(name) {
   return !!ADMIN_SCREENS[name];
@@ -34,8 +39,20 @@ export function routeFromHash(hash) {
     };
   }
   if (head === "my-todos") return { name: "mytodos" };
+  if (head === "builder" && String(parts[1] || "").toLowerCase() === "certifications") return { name: "cert-builder" };
   if (head === "builder" && parts[1]) return { name: "builder-detail", templateId: parts[1] };
   if (head === "builder") return { name: "builder" };
+  if (head === "certifications") {
+    if (!parts[1]) return { name: "certs", certScreen: "list" };
+    if (parts[1] === "start") return { name: "certs", certScreen: "start" };
+    if (parts[1] === "session" && parts[2]) {
+      return {
+        name: "certs",
+        certScreen: String(parts[3] || "").toLowerCase() === "results" ? "results" : "run",
+        sessionId: parts[2],
+      };
+    }
+  }
   if (head === "users") return { name: "users" };
   if (head === "past-due") return { name: "pastdue" };
   return { name: "home" };
@@ -59,6 +76,15 @@ export function hashForRoute(route) {
   if (name === "mytodos") return "#/my-todos";
   if (name === "builder-detail") return "#/builder/" + encodeURIComponent(route.templateId || "missing");
   if (name === "builder") return "#/builder";
+  if (name === "cert-builder") return "#/builder/certifications";
+  if (name === "certs") {
+    if (route.certScreen === "start") return "#/certifications/start";
+    if (route.sessionId && route.certScreen === "results") {
+      return "#/certifications/session/" + encodeURIComponent(route.sessionId) + "/results";
+    }
+    if (route.sessionId) return "#/certifications/session/" + encodeURIComponent(route.sessionId);
+    return "#/certifications";
+  }
   if (name === "users") return "#/users";
   if (name === "pastdue") return "#/past-due";
   return "#/home";

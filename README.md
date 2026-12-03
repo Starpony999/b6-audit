@@ -18,8 +18,11 @@ https://audit.b6management.com/
 | `css/app.css` | The website. Colors, cards, and the two-column home screen. |
 | `js/config.js` | The website. The Apps Script `/exec` address is already in this file. |
 | `js/api.js` | The website. Sends each action to the script. Do not put secrets here. |
-| `js/app.js` | The website. Login, audits, to-dos, users, past due. |
+| `js/app.js` | The website. Login, audits, to-dos, users, past due, certifications. |
 | `js/builder.js` | The website. Template builder (admins). |
+| `js/certs.js` | The website. Certification list, questions, results, and the admin editor. |
+| `js/cert-score.js` | The website. Pass, retake, and override scoring. |
+| `js/cert-import.js` | The website. Reads a Word, CSV, or text file into questions before anything is saved. |
 | `js/audit-ui.js` | The website. Section order, due dates, and hiding point values during an audit. |
 | `js/media.js` | The website. Compresses photos and uploads them straight to Backblaze. |
 | `manifest.webmanifest` | The website. Lets a phone offer "Add to Home Screen." |
@@ -45,7 +48,7 @@ Do these in order. Skip a step only if it is already done.
 
 The script has to be **bound to that spreadsheet** (Extensions → Apps Script from the sheet). A standalone script will not see the tabs.
 
-The tabs stay named: **Users, Templates, Questions, Audits, Answers, Todos**. A **Sessions** tab is created the first time someone signs in. A **PausedAudits** tab and a **PausedAnswers** tab are created the first time someone pauses an audit or opens a list of paused audits. You do not type those by hand. Each saved answer is its own row, so a long audit is not squeezed into one spreadsheet cell.
+The tabs stay named: **Users, Templates, Questions, Audits, Answers, Todos**. A **Sessions** tab is created the first time someone signs in. A **PausedAudits** tab and a **PausedAnswers** tab are created the first time someone pauses an audit or opens a list of paused audits. The first time a manager opens Certifications, the script adds **CertTemplates**, **CertQuestions**, **CertSessions**, and **CertAnswers** if they are missing. An existing **Certifications** tab is left alone. You do not type those by hand. Each saved answer is its own row, so a long audit is not squeezed into one spreadsheet cell.
 
 Do not insert a new column in front of column A on any tab. Column A is the id. New columns go at the end. The "Add missing columns" button does that and does not rewrite existing cells.
 
@@ -99,6 +102,7 @@ Save.
 | `B2_BUCKET` | Bucket name, lowercase, no spaces, no dots. Example: `b6-audit-media` |
 | `B2_ENDPOINT` | Example: `s3.us-west-004.backblazeb2.com` (use the region Chad created) |
 | `B2_REGION` | Example: `us-west-004` (the same region as the endpoint) |
+| `CERT_EXPORT_FOLDER_ID` | Optional. Leave this blank. Exported certification documents go to [the certifications folder](https://drive.google.com/drive/folders/1EuV1XUXXlrhv2o7MzumQXARJOXrVGz37). Set this only to send them to a different Drive folder. |
 
 The app runs without the five `B2_` properties. Photo and video buttons then say **Media storage is not configured.** Audits and to-dos still work.
 
@@ -127,6 +131,8 @@ That workflow needs three GitHub secrets (the repo’s **Settings → Secrets an
 - `CLASP_DEPLOYMENT_ID` — the existing web app deployment id
 
 Until those three secrets exist, the workflow stops and names the ones that are missing. **Run workflow** only works from the `main` branch. A run started from any other branch stops before it uses the login or changes the live script.
+
+The certification export uses Google Docs and Drive. The web app runs as `noreply.b6ranch@gmail.com`, and that account creates each document in [the certifications folder](https://drive.google.com/drive/folders/1EuV1XUXXlrhv2o7MzumQXARJOXrVGz37). Share that folder with `noreply.b6ranch@gmail.com` as an Editor. If that account cannot open the folder, Export says so and does not leave the document somewhere else. The first time that version of the script runs, Google asks the script owner to allow Docs and Drive. Open the Apps Script project, run any function or use **Export to Google Doc** once, and click Allow. After that, exports work for everyone.
 
 ### 6. Create the first admin (no default password)
 
