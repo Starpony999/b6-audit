@@ -19,6 +19,7 @@
       <nav id="siteNav" class="site-nav" aria-label="Main">
         <a href="#/links" data-nav="links">Links</a>
         <a href="#/audits" data-nav="templates">Audit</a>
+        <a href="#/certifications" data-nav="certs" data-manager-nav hidden>Certifications</a>
         <a href="#/users" data-nav="users" data-admin-nav hidden>Users</a>
         <a href="#/my-todos" data-nav="mytodos">To-Dos</a>
         <a href="#/builder" data-nav="builder" data-admin-nav hidden>Builder</a>
@@ -95,6 +96,11 @@
           <p class="muted">Walk the store and score a checklist.</p>
           <a class="button" href="#/audits" data-nav="templates">Open audits</a>
         </div>
+        <div class="card" id="homeCertsCard" data-manager-nav hidden>
+          <strong>Certifications</strong>
+          <p class="muted">Certify an employee. Managers and above.</p>
+          <a class="button" href="#/certifications" data-nav="certs">Open certifications</a>
+        </div>
         <div class="card">
           <strong>My to-dos</strong>
           <p class="muted">Open tasks assigned to you.</p>
@@ -163,6 +169,14 @@
       <div id="myTodosList">Loading…</div>
     </section>
 
+    <section id="view-certs" class="view">
+      <div id="certsBox"></div>
+    </section>
+
+    <section id="view-cert-builder" class="view">
+      <div id="certBuilderBox"></div>
+    </section>
+
     <section id="view-pastdue" class="view">
       <p><a class="button" href="#/home" data-nav="home">← Home</a></p>
       <h1>Past due</h1>
@@ -175,6 +189,10 @@
 
     <section id="view-builder" class="view">
       <p><a class="button" href="#/home" data-nav="home">← Home</a></p>
+      <p class="nav-row">
+        <a class="button" href="#/builder" data-nav="builder">Audits</a>
+        <a class="button secondary" href="#/builder/certifications" data-nav="cert-builder">Certifications</a>
+      </p>
       <h1>Template builder</h1>
       <p class="muted">Admins only. Edit checklists, store targeting, answer choices, and to-do rules.</p>
       <p id="builderAuth" class="muted">Checking access…</p>

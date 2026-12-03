@@ -199,6 +199,17 @@ function dispatch_(body) {
     if (action === 'resetUserPassword') return resetPassword_(body, requireAdmin_(user));
     if (action === 'setUserActive') return setActive_(body, requireAdmin_(user));
 
+    if (action === 'listCertHome') return listCertHome_(requireCertManager_(user));
+    if (action === 'startCertSession') return startCertSession_(body, requireCertManager_(user));
+    if (action === 'getCertSession') return getCertSession_(body, requireCertManager_(user));
+    if (action === 'submitCertAttempt') return submitCertAttempt_(body, requireCertManager_(user));
+    if (action === 'overrideCertPass') return overrideCertPass_(body, requireCertManager_(user));
+    if (action === 'exportCertDoc') return exportCertDoc_(body, requireCertManager_(user));
+    if (action === 'importLegacyCertifications') return importLegacyCertifications_(requireAdmin_(user));
+    if (action === 'listCertBuilder') return listCertBuilder_(requireAdmin_(user));
+    if (action === 'saveCertTemplate') return saveCertTemplate_(body, requireAdmin_(user));
+    if (action === 'saveCertQuestions') return saveCertQuestions_(body, requireAdmin_(user));
+
     throw fail_('Unknown action.', 'unknown-action');
   } catch (err) {
     return publicError_(err);
@@ -701,6 +712,16 @@ function normalizeRole_(role) {
 
 function isAdmin_(user) {
   return String(user && user.role || '').toLowerCase().trim() === 'admin';
+}
+
+function isCertManager_(user) {
+  var role = String(user && user.role || '').toLowerCase().trim();
+  return role === 'admin' || role === 'gm' || role === 'manager';
+}
+
+function requireCertManager_(user) {
+  if (!isCertManager_(user)) throw fail_('Only a manager, gm, or admin can open certifications.', 'forbidden');
+  return user;
 }
 
 function listUsers() {
@@ -2898,4 +2919,582 @@ function signRead_(body, user) {
     files.push({ objectKey: parsed.key, url: signed.url, expiresIn: MEDIA_GET_SECONDS });
   });
   return { ok: true, files: files };
+}
+
+// --- certifications ---
+
+var CERT_TEMPLATE_HEADERS = ['cert_id', 'name', 'active', 'created_at', 'updated_at'];
+var CERT_QUESTION_HEADERS = ['question_id', 'cert_id', 'sort_order', 'question', 'answer', 'needs_text'];
+var CERT_SESSION_HEADERS = [
+  'session_id', 'cert_id', 'cert_name', 'employee_first', 'employee_last', 'store', 'status',
+  'passed_override', 'score_pct', 'correct_count', 'total_count', 'initial_certifier_name',
+  'initial_certifier_email', 'initial_date', 'latest_certifier_name', 'latest_certifier_email',
+  'latest_date', 'attempt_count', 'doc_url', 'doc_id'
+];
+var CERT_ANSWER_HEADERS = [
+  'answer_id', 'session_id', 'attempt_number', 'question_id', 'question_text', 'answer_key',
+  'needs_text', 'is_correct', 'text_response', 'certifier_name', 'certifier_email', 'answered_at'
+];
+var LEGACY_CERT_NAMES = [
+  'Pizza Buffet', 'Chicken Buffet', 'Salad Buffet', 'OTD/Phones', 'Counter',
+  'Chicken', 'Pizza', 'Dish', 'Guest Attendant', 'FunZone Closing'
+];
+
+function ensureCertSheet_(name, headers) {
+  var ss = SpreadsheetApp.getActiveSpreadsheet();
+  var sheet = ss.getSheetByName(name);
+  if (!sheet) {
+    sheet = ss.insertSheet(name);
+    sheet.appendRow(headers);
+  }
+  headers.forEach(function (header) { ensureColumn_(sheet, header); });
+  return sheet;
+}
+
+function ensureCertSheets_() {
+  ensureCertSheet_('CertTemplates', CERT_TEMPLATE_HEADERS);
+  ensureCertSheet_('CertQuestions', CERT_QUESTION_HEADERS);
+  ensureCertSheet_('CertSessions', CERT_SESSION_HEADERS);
+  ensureCertSheet_('CertAnswers', CERT_ANSWER_HEADERS);
+}
+
+function certBool_(value) {
+  return isTruthyActive_(value) ? 'true' : 'false';
+}
+
+function certToday_() {
+  return calendarTodayParts_().key;
+}
+
+function readLegacyCertNames_() {
+  var sheet = SpreadsheetApp.getActiveSpreadsheet().getSheetByName('Certifications');
+  if (!sheet) return [];
+  var data = sheet.getDataRange().getValues();
+  if (!data || !data.length) return [];
+  var headers = trimHeaders_(data[0]).map(function (h) { return String(h || '').toLowerCase(); });
+  var nameCol = -1;
+  ['name', 'certification', 'certification name', 'cert', 'title'].forEach(function (want) {
+    if (nameCol >= 0) return;
+    var idx = headers.indexOf(want);
+    if (idx >= 0) nameCol = idx;
+  });
+  if (nameCol < 0) return [];
+  var start = 1;
+  var names = [];
+  for (var r = start; r < data.length; r++) {
+    var cell = String(data[r][nameCol] == null ? '' : data[r][nameCol]).trim();
+    if (!cell) continue;
+    if (String(cell).toLowerCase() === 'name' || String(cell).toLowerCase() === 'certification') continue;
+    if (names.indexOf(cell) === -1) names.push(cell);
+  }
+  return names;
+}
+
+function certTemplates_() {
+  ensureCertSheets_();
+  return rowsToObjects_(getSheet_('CertTemplates'));
+}
+
+function certQuestions_(certId) {
+  return rowsToObjects_(getSheet_('CertQuestions')).filter(function (row) {
+    return String(row.cert_id) === String(certId);
+  }).sort(function (a, b) {
+    var order = (Number(a.sort_order) || 0) - (Number(b.sort_order) || 0);
+    if (order) return order;
+    return String(a.question_id).localeCompare(String(b.question_id));
+  });
+}
+
+function publicCertQuestion_(row) {
+  return {
+    questionId: String(row.question_id || ''),
+    certId: String(row.cert_id || ''),
+    sortOrder: Number(row.sort_order) || 0,
+    question: String(row.question || ''),
+    answer: String(row.answer || ''),
+    needsText: isTruthyActive_(row.needs_text)
+  };
+}
+
+function findCertTemplate_(certId) {
+  var id = String(certId || '').trim();
+  var found = null;
+  certTemplates_().forEach(function (row) {
+    if (String(row.cert_id) === id) found = row;
+  });
+  if (!found) throw fail_('That certification was not found.', 'not-found');
+  return found;
+}
+
+function findCertSession_(sessionId) {
+  var id = String(sessionId || '').trim();
+  if (!id) throw fail_('Certification id is required.', 'bad-request');
+  var found = null;
+  rowsToObjects_(getSheet_('CertSessions')).forEach(function (row) {
+    if (String(row.session_id) === id) found = row;
+  });
+  if (!found) throw fail_('That certification record was not found.', 'not-found');
+  return found;
+}
+
+function certAnswersFor_(sessionId) {
+  return rowsToObjects_(getSheet_('CertAnswers')).filter(function (row) {
+    return String(row.session_id) === String(sessionId);
+  });
+}
+
+function certAttempts_(sessionId) {
+  var grouped = {};
+  certAnswersFor_(sessionId).forEach(function (row) {
+    var n = Number(row.attempt_number) || 1;
+    if (!grouped[n]) grouped[n] = [];
+    grouped[n].push({
+      questionId: String(row.question_id || ''),
+      isCorrect: isTruthyActive_(row.is_correct),
+      textResponse: String(row.text_response || ''),
+      questionText: String(row.question_text || ''),
+      certifierName: String(row.certifier_name || ''),
+      certifierEmail: String(row.certifier_email || ''),
+      answeredAt: String(row.answered_at || '')
+    });
+  });
+  return Object.keys(grouped).map(function (key) {
+    return { attemptNumber: Number(key), answers: grouped[key] };
+  }).sort(function (a, b) { return a.attemptNumber - b.attemptNumber; });
+}
+
+function scoreCert_(questions, attempts) {
+  var latest = {};
+  (attempts || []).forEach(function (attempt) {
+    var number = Number(attempt.attemptNumber) || 0;
+    (attempt.answers || []).forEach(function (answer) {
+      var id = String(answer.questionId || '');
+      if (!id) return;
+      var prev = latest[id];
+      if (!prev || number >= prev.attempt) latest[id] = { attempt: number, correct: !!answer.isCorrect };
+    });
+  });
+  var missed = [];
+  var correct = 0;
+  questions.forEach(function (question) {
+    var id = String(question.questionId || question.question_id || '');
+    if (latest[id] && latest[id].correct) correct++;
+    else missed.push(question);
+  });
+  var total = questions.length;
+  var scorePct = 0;
+  if (total > 0) scorePct = correct === total ? 100 : Math.min(99, Math.round((correct * 100) / total));
+  return {
+    correctCount: correct,
+    totalCount: total,
+    scorePct: scorePct,
+    missed: missed,
+    status: scorePct === 100 ? 'passed' : 'needs_retake'
+  };
+}
+
+function writeCertSessionFields_(sessionId, fields) {
+  var sheet = getSheet_('CertSessions');
+  var info = sheetIndex_(sheet);
+  for (var i = 1; i < info.data.length; i++) {
+    if (String(info.data[i][info.map.session_id]) !== String(sessionId)) continue;
+    Object.keys(fields).forEach(function (name) {
+      if (info.map[name] == null) {
+        ensureColumn_(info.sheet, name);
+        info = sheetIndex_(info.sheet);
+      }
+      writeCell_(info, i, name, fields[name]);
+    });
+    return;
+  }
+  throw fail_('That certification record was not found.', 'not-found');
+}
+
+function publicCertSession_(row, score) {
+  return {
+    sessionId: String(row.session_id || ''),
+    certId: String(row.cert_id || ''),
+    certName: String(row.cert_name || ''),
+    employeeFirst: String(row.employee_first || ''),
+    employeeLast: String(row.employee_last || ''),
+    store: String(row.store || ''),
+    status: String(row.status || 'needs_retake'),
+    passedOverride: isTruthyActive_(row.passed_override),
+    scorePct: score ? score.scorePct : (Number(row.score_pct) || 0),
+    correctCount: score ? score.correctCount : (Number(row.correct_count) || 0),
+    totalCount: score ? score.totalCount : (Number(row.total_count) || 0),
+    initialCertifierName: String(row.initial_certifier_name || ''),
+    initialCertifierEmail: String(row.initial_certifier_email || ''),
+    initialDate: String(row.initial_date || ''),
+    latestCertifierName: String(row.latest_certifier_name || ''),
+    latestCertifierEmail: String(row.latest_certifier_email || ''),
+    latestDate: String(row.latest_date || ''),
+    attemptCount: Number(row.attempt_count) || 0,
+    docUrl: String(row.doc_url || ''),
+    docId: String(row.doc_id || '')
+  };
+}
+
+function createCertTemplateRow_(name) {
+  var now = now_().toISOString();
+  var certId = Utilities.getUuid();
+  appendRowByHeaders_(getSheet_('CertTemplates'), {
+    cert_id: certId,
+    name: name,
+    active: 'true',
+    created_at: now,
+    updated_at: now
+  });
+  return certId;
+}
+
+function importLegacyCertNames_(names) {
+  ensureCertSheets_();
+  var existing = {};
+  certTemplates_().forEach(function (row) {
+    existing[String(row.name || '').trim().toLowerCase()] = true;
+  });
+  var added = [];
+  (names || []).forEach(function (name) {
+    var clean = String(name || '').trim();
+    if (!clean || existing[clean.toLowerCase()]) return;
+    existing[clean.toLowerCase()] = true;
+    createCertTemplateRow_(clean);
+    added.push(clean);
+  });
+  return added;
+}
+
+function seedCertTemplatesIfEmpty_() {
+  ensureCertSheets_();
+  if (certTemplates_().length) return [];
+  var names = readLegacyCertNames_();
+  if (!names.length) names = LEGACY_CERT_NAMES.slice();
+  return importLegacyCertNames_(names);
+}
+
+function listCertHome_(user) {
+  var seeded = seedCertTemplatesIfEmpty_();
+  var templates = certTemplates_().filter(function (row) {
+    return isTruthyActive_(row.active);
+  }).map(function (row) {
+    return { certId: String(row.cert_id), name: String(row.name || ''), active: true };
+  });
+  var sessions = rowsToObjects_(getSheet_('CertSessions')).map(function (row) {
+    return publicCertSession_(row, null);
+  });
+  sessions.sort(function (a, b) {
+    if (a.latestDate === b.latestDate) return (a.employeeLast + a.employeeFirst).localeCompare(b.employeeLast + b.employeeFirst);
+    return a.latestDate < b.latestDate ? 1 : -1;
+  });
+  return {
+    ok: true,
+    today: certToday_(),
+    timezone: getScriptTimeZone_(),
+    certifierName: String(user.name || ''),
+    certifierEmail: String(user.email || ''),
+    stores: PHYSICAL_STORE_CODES.map(function (code) {
+      return { code: code, label: PHYSICAL_STORE_LABELS[code] || code };
+    }),
+    templates: templates,
+    sessions: sessions,
+    seeded: seeded,
+    canManage: isAdmin_(user)
+  };
+}
+
+function startCertSession_(body, user) {
+  seedCertTemplatesIfEmpty_();
+  var first = String(body.employeeFirst || '').trim();
+  var last = String(body.employeeLast || '').trim();
+  if (!first || !last) throw fail_('Enter the employee first and last name.', 'bad-request');
+  if (first.length > 80 || last.length > 80) throw fail_('That name is too long.', 'bad-request');
+  var store = assertPhysicalStore_(body.store);
+  var template = findCertTemplate_(body.certId);
+  if (!isTruthyActive_(template.active)) throw fail_('That certification is not active.', 'bad-request');
+  var today = certToday_();
+  var sessionId = Utilities.getUuid();
+  appendRowByHeaders_(getSheet_('CertSessions'), {
+    session_id: sessionId,
+    cert_id: template.cert_id,
+    cert_name: String(template.name || ''),
+    employee_first: first,
+    employee_last: last,
+    store: store,
+    status: 'needs_retake',
+    passed_override: 'false',
+    score_pct: 0,
+    correct_count: 0,
+    total_count: certQuestions_(template.cert_id).length,
+    initial_certifier_name: String(user.name || ''),
+    initial_certifier_email: String(user.email || ''),
+    initial_date: today,
+    latest_certifier_name: String(user.name || ''),
+    latest_certifier_email: String(user.email || ''),
+    latest_date: today,
+    attempt_count: 0,
+    doc_url: '',
+    doc_id: ''
+  });
+  return getCertSession_({ sessionId: sessionId }, user);
+}
+
+function getCertSession_(body, user) {
+  ensureCertSheets_();
+  var session = findCertSession_(body.sessionId);
+  var questions = certQuestions_(session.cert_id).map(publicCertQuestion_);
+  var attempts = certAttempts_(session.session_id);
+  var score = scoreCert_(questions, attempts);
+  var asked = attempts.length ? score.missed : questions;
+  if (String(session.status) === 'passed' && !body.forceRetake) asked = [];
+  return {
+    ok: true,
+    today: certToday_(),
+    session: publicCertSession_(session, score),
+    questions: questions,
+    attemptQuestions: asked,
+    attempts: attempts.map(function (attempt) {
+      return {
+        attemptNumber: attempt.attemptNumber,
+        certifierName: attempt.answers[0] ? attempt.answers[0].certifierName : '',
+        certifierEmail: attempt.answers[0] ? attempt.answers[0].certifierEmail : '',
+        date: attempt.answers[0] ? attempt.answers[0].answeredAt : ''
+      };
+    }),
+    missed: score.missed
+  };
+}
+
+function submitCertAttempt_(body, user) {
+  var session = findCertSession_(body.sessionId);
+  if (String(session.status) === 'passed' && !isTruthyActive_(session.passed_override) && Number(session.score_pct) === 100) {
+    throw fail_('This certification is already passed.', 'locked');
+  }
+  var questions = certQuestions_(session.cert_id).map(publicCertQuestion_);
+  var attempts = certAttempts_(session.session_id);
+  var expected = attempts.length ? scoreCert_(questions, attempts).missed : questions;
+  if (!expected.length) throw fail_('There are no questions left to answer.', 'bad-request');
+  var incoming = {};
+  (body.answers || []).forEach(function (answer) {
+    if (answer && answer.questionId) incoming[String(answer.questionId)] = answer;
+  });
+  expected.forEach(function (question) {
+    if (!incoming[question.questionId]) throw fail_('Answer every question before finishing.', 'bad-request');
+  });
+  var nextAttempt = attempts.length ? (attempts[attempts.length - 1].attemptNumber + 1) : 1;
+  var today = certToday_();
+  var sheet = getSheet_('CertAnswers');
+  expected.forEach(function (question) {
+    var answer = incoming[question.questionId];
+    var correct = answer.isCorrect === true || String(answer.isCorrect).toLowerCase() === 'true' || String(answer.isCorrect) === '1';
+    appendRowByHeaders_(sheet, {
+      answer_id: Utilities.getUuid(),
+      session_id: session.session_id,
+      attempt_number: nextAttempt,
+      question_id: question.questionId,
+      question_text: question.question,
+      answer_key: question.answer,
+      needs_text: certBool_(question.needsText),
+      is_correct: certBool_(correct),
+      text_response: String(answer.textResponse || ''),
+      certifier_name: String(user.name || ''),
+      certifier_email: String(user.email || ''),
+      answered_at: today
+    });
+  });
+  var score = scoreCert_(questions, certAttempts_(session.session_id));
+  writeCertSessionFields_(session.session_id, {
+    status: score.status,
+    passed_override: 'false',
+    score_pct: score.scorePct,
+    correct_count: score.correctCount,
+    total_count: score.totalCount,
+    latest_certifier_name: String(user.name || ''),
+    latest_certifier_email: String(user.email || ''),
+    latest_date: today,
+    attempt_count: nextAttempt
+  });
+  return getCertSession_({ sessionId: session.session_id }, user);
+}
+
+function overrideCertPass_(body, user) {
+  var session = findCertSession_(body.sessionId);
+  var questions = certQuestions_(session.cert_id).map(publicCertQuestion_);
+  var score = scoreCert_(questions, certAttempts_(session.session_id));
+  writeCertSessionFields_(session.session_id, {
+    status: 'passed',
+    passed_override: 'true',
+    score_pct: score.scorePct,
+    correct_count: score.correctCount,
+    total_count: score.totalCount,
+    latest_certifier_name: String(user.name || ''),
+    latest_certifier_email: String(user.email || ''),
+    latest_date: certToday_()
+  });
+  return getCertSession_({ sessionId: session.session_id }, user);
+}
+
+function certStatusLabel_(session) {
+  if (String(session.status) === 'passed' && isTruthyActive_(session.passed_override)) return 'Passed with Override';
+  if (String(session.status) === 'passed') return 'Passed';
+  return 'Needs Retake';
+}
+
+function exportCertDoc_(body, user) {
+  var loaded = getCertSession_({ sessionId: body.sessionId, forceRetake: true }, user);
+  var session = loaded.session;
+  var title = String(session.employeeFirst || '').trim() + ' ' + String(session.employeeLast || '').trim() + ' ' +
+    String(session.certName || 'Certification') + ' Certification';
+  title = title.replace(/\s+/g, ' ').trim();
+  var doc = DocumentApp.create(title);
+  var docBody = doc.getBody();
+  docBody.setText(title);
+  docBody.appendParagraph('Employee: ' + session.employeeFirst + ' ' + session.employeeLast);
+  docBody.appendParagraph('Store: ' + session.store);
+  docBody.appendParagraph('Certification: ' + session.certName);
+  docBody.appendParagraph('Status: ' + certStatusLabel_(session));
+  docBody.appendParagraph('Final score: ' + session.scorePct + '% (' + session.correctCount + ' of ' + session.totalCount + ' correct)');
+  docBody.appendParagraph('Attempt history');
+  if (!loaded.attempts.length) docBody.appendParagraph('No attempts yet.');
+  loaded.attempts.forEach(function (attempt) {
+    docBody.appendParagraph('Attempt ' + attempt.attemptNumber + ': ' + (attempt.certifierName || attempt.certifierEmail || 'Certifier') + ' on ' + (attempt.date || ''));
+  });
+  var table = [['Question', 'Result', 'Written response', 'Passed on attempt']];
+  var answers = certAnswersFor_(session.sessionId);
+  var byQuestion = {};
+  answers.forEach(function (row) {
+    var id = String(row.question_id || '');
+    if (!byQuestion[id]) byQuestion[id] = [];
+    byQuestion[id].push(row);
+  });
+  loaded.questions.forEach(function (question) {
+    var rows = (byQuestion[question.questionId] || []).slice().sort(function (a, b) {
+      return (Number(a.attempt_number) || 0) - (Number(b.attempt_number) || 0);
+    });
+    var passedOn = '';
+    var written = '';
+    var result = 'Incorrect';
+    rows.forEach(function (row) {
+      if (String(row.text_response || '').trim()) written = String(row.text_response);
+      if (isTruthyActive_(row.is_correct)) {
+        result = 'Correct';
+        passedOn = String(row.attempt_number || '');
+      } else {
+        result = 'Incorrect';
+        passedOn = '';
+      }
+    });
+    table.push([question.question, result, written, passedOn]);
+  });
+  docBody.appendParagraph('Questions');
+  docBody.appendTable(table);
+  var note = '';
+  var folderId = String(PropertiesService.getScriptProperties().getProperty('CERT_EXPORT_FOLDER_ID') || '').trim();
+  if (folderId) {
+    try {
+      var folder = DriveApp.getFolderById(folderId);
+      DriveApp.getFileById(doc.getId()).moveTo(folder);
+    } catch (err) {
+      note = 'The document was created, but it could not be moved into the Drive folder. Check CERT_EXPORT_FOLDER_ID.';
+    }
+  } else {
+    note = 'CERT_EXPORT_FOLDER_ID is not set yet, so the document was saved in the script owner\'s Drive.';
+  }
+  var url = doc.getUrl();
+  writeCertSessionFields_(session.sessionId, { doc_url: url, doc_id: doc.getId() });
+  return { ok: true, docUrl: url, docId: doc.getId(), note: note, title: title };
+}
+
+function importLegacyCertifications_(admin) {
+  var fromSheet = readLegacyCertNames_();
+  var names = fromSheet.length ? fromSheet : LEGACY_CERT_NAMES.slice();
+  var added = importLegacyCertNames_(names);
+  return {
+    ok: true,
+    added: added,
+    message: added.length
+      ? ('Added ' + added.length + ' certification' + (added.length === 1 ? '' : 's') + '. The old Certifications tab was left as it is.')
+      : 'Those certification names are already in the list. The old Certifications tab was left as it is.'
+  };
+}
+
+function listCertBuilder_(admin) {
+  ensureCertSheets_();
+  var templates = certTemplates_().map(function (row) {
+    return {
+      certId: String(row.cert_id),
+      name: String(row.name || ''),
+      active: isTruthyActive_(row.active),
+      questions: certQuestions_(row.cert_id).map(publicCertQuestion_)
+    };
+  });
+  return { ok: true, templates: templates };
+}
+
+function saveCertTemplate_(body, admin) {
+  ensureCertSheets_();
+  var name = String(body.name || '').trim();
+  if (!name) throw fail_('Certification name is required.', 'bad-request');
+  var active = body.active === false || String(body.active).toLowerCase() === 'false' ? 'false' : 'true';
+  var certId = String(body.certId || '').trim();
+  if (!certId) {
+    certId = createCertTemplateRow_(name);
+    if (active === 'false') {
+      writeCertTemplateActive_(certId, 'false');
+    }
+  } else {
+    findCertTemplate_(certId);
+    var sheet = getSheet_('CertTemplates');
+    var info = sheetIndex_(sheet);
+    for (var i = 1; i < info.data.length; i++) {
+      if (String(info.data[i][info.map.cert_id]) !== certId) continue;
+      writeCell_(info, i, 'name', name);
+      writeCell_(info, i, 'active', active);
+      writeCell_(info, i, 'updated_at', now_().toISOString());
+    }
+  }
+  return { ok: true, certId: certId };
+}
+
+function writeCertTemplateActive_(certId, active) {
+  var info = sheetIndex_(getSheet_('CertTemplates'));
+  for (var i = 1; i < info.data.length; i++) {
+    if (String(info.data[i][info.map.cert_id]) !== String(certId)) continue;
+    writeCell_(info, i, 'active', active);
+  }
+}
+
+function saveCertQuestions_(body, admin) {
+  var template = findCertTemplate_(body.certId);
+  var questions = (body.questions || []).filter(function (question) {
+    return question && String(question.question || '').trim();
+  });
+  if (!questions.length) throw fail_('Add at least one question.', 'bad-request');
+  var sheet = getSheet_('CertQuestions');
+  var data = sheet.getDataRange().getValues();
+  var headers = trimHeaders_(data[0] || []);
+  var certCol = headers.indexOf('cert_id');
+  if (certCol >= 0) {
+    for (var i = data.length - 1; i >= 1; i--) {
+      if (String(data[i][certCol]) === String(template.cert_id)) sheet.deleteRow(i + 1);
+    }
+  }
+  questions.forEach(function (question, index) {
+    var text = String(question.question || '').trim();
+    if (!text) return;
+    appendRowByHeaders_(getSheet_('CertQuestions'), {
+      question_id: String(question.questionId || '').trim() || Utilities.getUuid(),
+      cert_id: template.cert_id,
+      sort_order: index + 1,
+      question: text,
+      answer: String(question.answer || ''),
+      needs_text: certBool_(question.needsText)
+    });
+  });
+  var info = sheetIndex_(getSheet_('CertTemplates'));
+  for (var r = 1; r < info.data.length; r++) {
+    if (String(info.data[r][info.map.cert_id]) !== String(template.cert_id)) continue;
+    writeCell_(info, r, 'updated_at', now_().toISOString());
+  }
+  return listCertBuilder_(admin);
 }

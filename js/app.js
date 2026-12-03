@@ -8,6 +8,7 @@ import {
   stepSection,
 } from "./audit-ui.js";
 import { bindBuilderControls, loadBuilderHome, openBuilderTemplate, registerBuilder } from "./builder.js";
+import { canUseCerts, renderCertBuilder, renderCerts } from "./certs.js";
 import { AUTOSAVE_INTERVAL_MS, buildPausePayload, createAutosaveController, shouldSaveAudit } from "./autosave.js";
 import {
   DEFAULT_PAST_DUE_FILTERS,
@@ -33,7 +34,7 @@ import {
   saveDraft,
 } from "./routes.js";
 
-const VIEWS = ["login", "password", "home", "links", "templates", "users", "audit", "todos", "mytodos", "pastdue", "builder", "builder-detail"];
+const VIEWS = ["login", "password", "home", "links", "templates", "users", "audit", "todos", "mytodos", "pastdue", "builder", "builder-detail", "certs", "cert-builder"];
 
 const state = {
   user: null,
@@ -216,6 +217,15 @@ function applyRoute(route) {
   if (route.name === "pastdue") loadPastDue();
   if (route.name === "builder") loadBuilderHome();
   if (route.name === "builder-detail") openBuilderTemplate(route.templateId);
+  if (route.name === "certs") renderCerts(route, state.user);
+  if (route.name === "cert-builder") {
+    if (!state.user || state.user.role !== "admin") {
+      const root = document.getElementById("certBuilderBox");
+      if (root) root.innerHTML = "<h1>Manage certifications</h1><p class=\"muted\">Only an admin can edit certification templates.</p>";
+      return;
+    }
+    renderCertBuilder();
+  }
 }
 
 function adoptDraft(draft) {
@@ -444,6 +454,8 @@ function paintHome() {
   document.getElementById("homeBuilderCard").hidden = !admin;
   document.getElementById("homePastDueCard").hidden = !admin;
   document.querySelectorAll("[data-admin-nav]").forEach((el) => { el.hidden = !admin; });
+  const managerUp = canUseCerts(state.user);
+  document.querySelectorAll("[data-manager-nav]").forEach((el) => { el.hidden = !managerUp; });
   const who = document.getElementById("whoami");
   const logout = document.getElementById("logoutBtn");
   if (state.user) {

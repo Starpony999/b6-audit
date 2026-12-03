@@ -22,6 +22,7 @@ export function createHarness() {
   const props = {};
   const cache = new Map();
   const emails = [];
+  const docs = [];
   let lockHeld = false;
   let uuidN = 0;
 
@@ -175,6 +176,44 @@ export function createHarness() {
         return out;
       },
     },
+    DocumentApp: {
+      create(title) {
+        const id = 'doc-' + docs.length;
+        const paragraphs = [];
+        const tables = [];
+        const doc = {
+          getId: () => id,
+          getUrl: () => 'https://docs.google.com/document/d/' + id + '/edit',
+          getBody() {
+            return {
+              setText(text) { paragraphs[0] = String(text); },
+              appendParagraph(text) { paragraphs.push(String(text)); },
+              appendTable(rows) { tables.push(rows); },
+            };
+          },
+          _title: title,
+          _paragraphs: paragraphs,
+          _tables: tables,
+          _folder: '',
+        };
+        docs.push(doc);
+        return doc;
+      },
+    },
+    DriveApp: {
+      getFolderById(id) {
+        if (!id || id === 'missing-folder') throw new Error('folder not found');
+        return { _id: id };
+      },
+      getFileById(id) {
+        return {
+          moveTo(folder) {
+            const doc = docs.find((item) => item.getId() === id);
+            if (doc) doc._folder = folder._id;
+          },
+        };
+      },
+    },
     ScriptApp: {
       getProjectTriggers: () => [],
       deleteTrigger() {},
@@ -234,6 +273,7 @@ export function createHarness() {
     seed('Answers', ['answerId', 'auditId', 'questionId', 'answer', 'pointsEarned', 'note', 'mediaUrls']);
     seed('Todos', ['todoId', 'auditId', 'questionId', 'title', 'details', 'assignedTo', 'assignedBy', 'store', 'dueDate', 'status', 'mediaUrls', 'createdAt', 'completedAt', 'lastDueDateChange']);
     emails.length = 0;
+    docs.length = 0;
     cache.clear();
     lockHeld = false;
     context.B6_TEST_NOW = '2026-04-01T15:00:00.000Z';
@@ -243,7 +283,7 @@ export function createHarness() {
   props.BOOTSTRAP_SECRET = 'setup-phrase-for-tests-only';
   props.APP_URL = 'https://audit.b6management.com/';
 
-  return { context, sheets, props, emails, cache, seed, call, resetSheets };
+  return { context, sheets, props, emails, docs, cache, seed, call, resetSheets };
 }
 
 export function objectsFrom(sheet) {
