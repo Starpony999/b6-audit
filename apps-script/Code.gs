@@ -2929,7 +2929,7 @@ var CERT_SESSION_HEADERS = [
   'session_id', 'cert_id', 'cert_name', 'employee_first', 'employee_last', 'store', 'status',
   'passed_override', 'score_pct', 'correct_count', 'total_count', 'initial_certifier_name',
   'initial_certifier_email', 'initial_date', 'latest_certifier_name', 'latest_certifier_email',
-  'latest_date', 'attempt_count', 'doc_url', 'doc_id'
+  'latest_date', 'attempt_count', 'doc_url', 'doc_id', 'questions_json'
 ];
 var CERT_ANSWER_HEADERS = [
   'answer_id', 'session_id', 'attempt_number', 'question_id', 'question_text', 'answer_key',
@@ -3025,6 +3025,42 @@ function findCertTemplate_(certId) {
   });
   if (!found) throw fail_('That certification was not found.', 'not-found');
   return found;
+}
+
+function snapshotCertQuestions_(certId) {
+  var questions = certQuestions_(certId).map(publicCertQuestion_).map(function (question) {
+    return {
+      questionId: question.questionId,
+      question: question.question,
+      answer: question.answer,
+      needsText: !!question.needsText
+    };
+  });
+  var json = JSON.stringify(questions);
+  if (json.length > 45000) {
+    throw fail_('That certification has too many questions to save on one record. Shorten the questions and try again.', 'too-large');
+  }
+  return { questions: questions, json: json };
+}
+
+function questionsForSession_(session) {
+  var raw = String(session.questions_json || '').trim();
+  if (raw) {
+    try {
+      var parsed = JSON.parse(raw);
+      if (parsed && parsed.length) {
+        return parsed.map(function (question) {
+          return {
+            questionId: String(question.questionId || ''),
+            question: String(question.question || ''),
+            answer: String(question.answer || ''),
+            needsText: isTruthyActive_(question.needsText)
+          };
+        }).filter(function (question) { return question.questionId; });
+      }
+    } catch (err) {}
+  }
+  return certQuestions_(session.cert_id).map(publicCertQuestion_);
 }
 
 function findCertSession_(sessionId) {
@@ -3179,7 +3215,12 @@ function listCertHome_(user) {
   var templates = certTemplates_().filter(function (row) {
     return isTruthyActive_(row.active);
   }).map(function (row) {
-    return { certId: String(row.cert_id), name: String(row.name || ''), active: true };
+    return {
+      certId: String(row.cert_id),
+      name: String(row.name || ''),
+      active: true,
+      questionCount: certQuestions_(row.cert_id).length
+    };
   });
   var sessions = rowsToObjects_(getSheet_('CertSessions')).map(function (row) {
     return publicCertSession_(row, null);
@@ -3213,6 +3254,10 @@ function startCertSession_(body, user) {
   var store = assertPhysicalStore_(body.store);
   var template = findCertTemplate_(body.certId);
   if (!isTruthyActive_(template.active)) throw fail_('That certification is not active.', 'bad-request');
+  var snap = snapshotCertQuestions_(template.cert_id);
+  if (!snap.questions.length) {
+    throw fail_('That certification has no questions yet. An admin needs to add them before anyone can start it.', 'bad-request');
+  }
   var today = certToday_();
   var sessionId = Utilities.getUuid();
   appendRowByHeaders_(getSheet_('CertSessions'), {
@@ -3226,7 +3271,8 @@ function startCertSession_(body, user) {
     passed_override: 'false',
     score_pct: 0,
     correct_count: 0,
-    total_count: certQuestions_(template.cert_id).length,
+    total_count: snap.questions.length,
+    questions_json: snap.json,
     initial_certifier_name: String(user.name || ''),
     initial_certifier_email: String(user.email || ''),
     initial_date: today,
@@ -3243,7 +3289,7 @@ function startCertSession_(body, user) {
 function getCertSession_(body, user) {
   ensureCertSheets_();
   var session = findCertSession_(body.sessionId);
-  var questions = certQuestions_(session.cert_id).map(publicCertQuestion_);
+  var questions = questionsForSession_(session);
   var attempts = certAttempts_(session.session_id);
   var score = scoreCert_(questions, attempts);
   var asked = attempts.length ? score.missed : questions;
@@ -3271,7 +3317,7 @@ function submitCertAttempt_(body, user) {
   if (String(session.status) === 'passed' && !isTruthyActive_(session.passed_override) && Number(session.score_pct) === 100) {
     throw fail_('This certification is already passed.', 'locked');
   }
-  var questions = certQuestions_(session.cert_id).map(publicCertQuestion_);
+  var questions = questionsForSession_(session);
   var attempts = certAttempts_(session.session_id);
   var expected = attempts.length ? scoreCert_(questions, attempts).missed : questions;
   if (!expected.length) throw fail_('There are no questions left to answer.', 'bad-request');
@@ -3320,7 +3366,7 @@ function submitCertAttempt_(body, user) {
 
 function overrideCertPass_(body, user) {
   var session = findCertSession_(body.sessionId);
-  var questions = certQuestions_(session.cert_id).map(publicCertQuestion_);
+  var questions = questionsForSession_(session);
   var score = scoreCert_(questions, certAttempts_(session.session_id));
   writeCertSessionFields_(session.session_id, {
     status: 'passed',
@@ -3348,9 +3394,10 @@ function exportCertDoc_(body, user) {
     String(session.certName || 'Certification') + ' Certification';
   title = title.replace(/\s+/g, ' ').trim();
   var folderId = certExportFolderId_();
-  var folder = certExportFolder_(folderId);
-  var doc = DocumentApp.create(title);
+  var opened = openOrCreateCertDoc_(session, title, folderId);
+  var doc = opened.doc;
   var docBody = doc.getBody();
+  docBody.clear();
   docBody.setText(title);
   docBody.appendParagraph('Employee: ' + session.employeeFirst + ' ' + session.employeeLast);
   docBody.appendParagraph('Store: ' + session.store);
@@ -3391,15 +3438,29 @@ function exportCertDoc_(body, user) {
   });
   docBody.appendParagraph('Questions');
   docBody.appendTable(table);
-  try {
-    DriveApp.getFileById(doc.getId()).moveTo(folder);
-  } catch (err) {
-    try { DriveApp.getFileById(doc.getId()).setTrashed(true); } catch (ignore) {}
-    throw certExportAccessError_(folderId);
-  }
   var url = doc.getUrl();
   writeCertSessionFields_(session.sessionId, { doc_url: url, doc_id: doc.getId() });
-  return { ok: true, docUrl: url, docId: doc.getId(), note: '', title: title, folderId: folderId };
+  return { ok: true, docUrl: url, docId: doc.getId(), note: '', title: title, folderId: folderId, reused: opened.reused };
+}
+
+function openOrCreateCertDoc_(session, title, folderId) {
+  var existingId = String(session.docId || '').trim();
+  if (existingId) {
+    try {
+      var existing = DocumentApp.openById(existingId);
+      if (existing.setName) existing.setName(title);
+      return { doc: existing, reused: true };
+    } catch (err) {}
+  }
+  var folder = certExportFolder_(folderId);
+  var created = DocumentApp.create(title);
+  try {
+    DriveApp.getFileById(created.getId()).moveTo(folder);
+  } catch (err) {
+    try { DriveApp.getFileById(created.getId()).setTrashed(true); } catch (ignore) {}
+    throw certExportAccessError_(folderId);
+  }
+  return { doc: created, reused: false };
 }
 
 function certExportFolderId_() {

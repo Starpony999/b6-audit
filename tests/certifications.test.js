@@ -229,20 +229,64 @@ test('managers can run a certification and a non-manager cannot, while only an a
 
   const doc = h.call({ action: 'exportCertDoc', token: brian.token, sessionId: started.session.sessionId });
   assert.equal(doc.ok, true, doc.message);
+  assert.equal(doc.reused, false);
   assert.match(doc.title, /Kenzie Gowen Chicken Buffet Certification/);
   assert.match(doc.docUrl, /docs\.google\.com/);
   assert.equal(doc.folderId, '1EuV1XUXXlrhv2o7MzumQXARJOXrVGz37');
   assert.equal(h.docs[h.docs.length - 1]._folder, '1EuV1XUXXlrhv2o7MzumQXARJOXrVGz37');
   h.props.CERT_EXPORT_FOLDER_ID = 'folder-1';
-  const moved = h.call({ action: 'exportCertDoc', token: admin.token, sessionId: started.session.sessionId });
+  const updated = h.call({ action: 'exportCertDoc', token: admin.token, sessionId: started.session.sessionId });
+  assert.equal(updated.ok, true, updated.message);
+  assert.equal(updated.reused, true);
+  assert.equal(updated.docId, doc.docId);
+  assert.equal(h.docs.length, 1);
+  assert.equal(h.docs[0]._folder, '1EuV1XUXXlrhv2o7MzumQXARJOXrVGz37');
+  assert.equal(objectsFrom(h.sheets.CertSessions).find((row) => row.session_id === started.session.sessionId).doc_url, updated.docUrl);
+
+  const moved = h.call({ action: 'exportCertDoc', token: brian.token, sessionId: low.session.sessionId });
   assert.equal(moved.ok, true, moved.message);
+  assert.equal(moved.reused, false);
   assert.equal(moved.folderId, 'folder-1');
   assert.equal(h.docs[h.docs.length - 1]._folder, 'folder-1');
-  assert.equal(objectsFrom(h.sheets.CertSessions).find((row) => row.session_id === started.session.sessionId).doc_url, moved.docUrl);
+
+  const changed = h.call({
+    action: 'saveCertQuestions',
+    token: admin.token,
+    certId: cert.certId,
+    questions: [{ question: 'Brand new?', answer: 'no' }],
+  });
+  assert.equal(changed.ok, true, changed.message);
+  const frozen = h.call({ action: 'getCertSession', token: brian.token, sessionId: started.session.sessionId });
+  assert.equal(frozen.questions.length, 2);
+  assert.equal(frozen.questions[0].question, 'Stretch?');
+  assert.equal(frozen.session.scorePct, 100);
+  assert.equal(frozen.session.totalCount, 2);
+
+  const blank = h.call({ action: 'saveCertTemplate', token: admin.token, name: 'Empty Cert', active: true });
+  const refused = h.call({
+    action: 'startCertSession',
+    token: brian.token,
+    employeeFirst: 'Pat',
+    employeeLast: 'Lee',
+    store: 'WPR',
+    certId: blank.certId,
+  });
+  assert.equal(refused.ok, false);
+  assert.match(refused.message, /no questions/);
+  const listed = h.call({ action: 'listCertHome', token: brian.token });
+  assert.equal(listed.templates.find((item) => item.certId === blank.certId).questionCount, 0);
 
   const before = h.docs.length;
   h.props.CERT_EXPORT_FOLDER_ID = 'missing-folder';
-  const denied = h.call({ action: 'exportCertDoc', token: brian.token, sessionId: started.session.sessionId });
+  const fresh = h.call({
+    action: 'startCertSession',
+    token: brian.token,
+    employeeFirst: 'Pat',
+    employeeLast: 'Noe',
+    store: 'WZ',
+    certId: cert.certId,
+  });
+  const denied = h.call({ action: 'exportCertDoc', token: brian.token, sessionId: fresh.session.sessionId });
   assert.equal(denied.ok, false);
   assert.match(denied.message, /noreply\.b6ranch@gmail\.com/);
   assert.match(denied.message, /Editor/);
@@ -250,11 +294,12 @@ test('managers can run a certification and a non-manager cannot, while only an a
   assert.equal(h.docs.length, before);
 
   h.props.CERT_EXPORT_FOLDER_ID = 'no-edit';
-  const noEdit = h.call({ action: 'exportCertDoc', token: brian.token, sessionId: started.session.sessionId });
+  const noEdit = h.call({ action: 'exportCertDoc', token: brian.token, sessionId: fresh.session.sessionId });
   assert.equal(noEdit.ok, false);
   assert.match(noEdit.message, /noreply\.b6ranch@gmail\.com cannot save/);
   assert.equal(h.docs[h.docs.length - 1]._trashed, true);
-  assert.equal(objectsFrom(h.sheets.CertSessions).find((row) => row.session_id === started.session.sessionId).doc_url, moved.docUrl);
+  assert.equal(objectsFrom(h.sheets.CertSessions).find((row) => row.session_id === fresh.session.sessionId).doc_url, '');
+  assert.equal(objectsFrom(h.sheets.CertSessions).find((row) => row.session_id === started.session.sessionId).doc_id, doc.docId);
 });
 
 test('an empty certification list is filled with the ten known names and a data log is not treated as names', () => {

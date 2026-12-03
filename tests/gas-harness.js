@@ -186,17 +186,27 @@ export function createHarness() {
           getUrl: () => 'https://docs.google.com/document/d/' + id + '/edit',
           getBody() {
             return {
+              clear() {
+                paragraphs.splice(0, paragraphs.length);
+                tables.splice(0, tables.length);
+              },
               setText(text) { paragraphs[0] = String(text); },
               appendParagraph(text) { paragraphs.push(String(text)); },
               appendTable(rows) { tables.push(rows); },
             };
           },
+          setName(next) { doc._title = String(next); },
           _title: title,
           _paragraphs: paragraphs,
           _tables: tables,
           _folder: '',
         };
         docs.push(doc);
+        return doc;
+      },
+      openById(id) {
+        const doc = docs.find((item) => item.getId() === id && !item._trashed);
+        if (!doc) throw new Error('document not found');
         return doc;
       },
     },

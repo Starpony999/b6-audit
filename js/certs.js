@@ -172,7 +172,16 @@ async function renderStart(root) {
     const stores = (data.stores || []).map((store) =>
       '<option value="' + escapeHtml(store.code) + '">' + escapeHtml(store.code + " — " + store.label) + "</option>"
     ).join("");
-    const certs = (data.templates || []).map((cert) =>
+    const ready = (data.templates || []).filter((cert) => Number(cert.questionCount) > 0);
+    if (!ready.length) {
+      const empty = document.createElement("div");
+      empty.className = "card";
+      empty.innerHTML = "<h1>Start certification</h1>" +
+        "<p>None of the certifications have questions yet. An admin needs to add questions before a manager can start one.</p>";
+      root.append(back, empty);
+      return;
+    }
+    const certs = ready.map((cert) =>
       '<option value="' + escapeHtml(cert.certId) + '">' + escapeHtml(cert.name) + "</option>"
     ).join("");
     card.innerHTML =
