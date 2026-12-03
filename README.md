@@ -102,7 +102,7 @@ Save.
 | `B2_BUCKET` | Bucket name, lowercase, no spaces, no dots. Example: `b6-audit-media` |
 | `B2_ENDPOINT` | Example: `s3.us-west-004.backblazeb2.com` (use the region Chad created) |
 | `B2_REGION` | Example: `us-west-004` (the same region as the endpoint) |
-| `CERT_EXPORT_FOLDER_ID` | Optional. The Drive folder where exported certification documents should go. Leave this blank and the document is still created, in the script owner's Drive. |
+| `CERT_EXPORT_FOLDER_ID` | Optional. Leave this blank. Exported certification documents go to [the certifications folder](https://drive.google.com/drive/folders/1EuV1XUXXlrhv2o7MzumQXARJOXrVGz37). Set this only to send them to a different Drive folder. |
 
 The app runs without the five `B2_` properties. Photo and video buttons then say **Media storage is not configured.** Audits and to-dos still work.
 
@@ -132,7 +132,7 @@ That workflow needs three GitHub secrets (the repo’s **Settings → Secrets an
 
 Until those three secrets exist, the workflow stops and names the ones that are missing. **Run workflow** only works from the `main` branch. A run started from any other branch stops before it uses the login or changes the live script.
 
-The certification export uses Google Docs and Drive. The first time that version of the script runs, Google asks the script owner to allow those two. Open the Apps Script project, run any function or use **Export to Google Doc** once, and click Allow. After that, exports work for everyone.
+The certification export uses Google Docs and Drive. The web app runs as `noreply.b6ranch@gmail.com`, and that account creates each document in [the certifications folder](https://drive.google.com/drive/folders/1EuV1XUXXlrhv2o7MzumQXARJOXrVGz37). Share that folder with `noreply.b6ranch@gmail.com` as an Editor. If that account cannot open the folder, Export says so and does not leave the document somewhere else. The first time that version of the script runs, Google asks the script owner to allow Docs and Drive. Open the Apps Script project, run any function or use **Export to Google Doc** once, and click Allow. After that, exports work for everyone.
 
 ### 6. Create the first admin (no default password)
 

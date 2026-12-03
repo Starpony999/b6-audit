@@ -2939,6 +2939,7 @@ var LEGACY_CERT_NAMES = [
   'Pizza Buffet', 'Chicken Buffet', 'Salad Buffet', 'OTD/Phones', 'Counter',
   'Chicken', 'Pizza', 'Dish', 'Guest Attendant', 'FunZone Closing'
 ];
+var DEFAULT_CERT_EXPORT_FOLDER_ID = '1EuV1XUXXlrhv2o7MzumQXARJOXrVGz37';
 
 function ensureCertSheet_(name, headers) {
   var ss = SpreadsheetApp.getActiveSpreadsheet();
@@ -3346,6 +3347,8 @@ function exportCertDoc_(body, user) {
   var title = String(session.employeeFirst || '').trim() + ' ' + String(session.employeeLast || '').trim() + ' ' +
     String(session.certName || 'Certification') + ' Certification';
   title = title.replace(/\s+/g, ' ').trim();
+  var folderId = certExportFolderId_();
+  var folder = certExportFolder_(folderId);
   var doc = DocumentApp.create(title);
   var docBody = doc.getBody();
   docBody.setText(title);
@@ -3388,21 +3391,36 @@ function exportCertDoc_(body, user) {
   });
   docBody.appendParagraph('Questions');
   docBody.appendTable(table);
-  var note = '';
-  var folderId = String(PropertiesService.getScriptProperties().getProperty('CERT_EXPORT_FOLDER_ID') || '').trim();
-  if (folderId) {
-    try {
-      var folder = DriveApp.getFolderById(folderId);
-      DriveApp.getFileById(doc.getId()).moveTo(folder);
-    } catch (err) {
-      note = 'The document was created, but it could not be moved into the Drive folder. Check CERT_EXPORT_FOLDER_ID.';
-    }
-  } else {
-    note = 'CERT_EXPORT_FOLDER_ID is not set yet, so the document was saved in the script owner\'s Drive.';
+  try {
+    DriveApp.getFileById(doc.getId()).moveTo(folder);
+  } catch (err) {
+    try { DriveApp.getFileById(doc.getId()).setTrashed(true); } catch (ignore) {}
+    throw certExportAccessError_(folderId);
   }
   var url = doc.getUrl();
   writeCertSessionFields_(session.sessionId, { doc_url: url, doc_id: doc.getId() });
-  return { ok: true, docUrl: url, docId: doc.getId(), note: note, title: title };
+  return { ok: true, docUrl: url, docId: doc.getId(), note: '', title: title, folderId: folderId };
+}
+
+function certExportFolderId_() {
+  var custom = String(PropertiesService.getScriptProperties().getProperty('CERT_EXPORT_FOLDER_ID') || '').trim();
+  return custom || DEFAULT_CERT_EXPORT_FOLDER_ID;
+}
+
+function certExportAccessError_(folderId) {
+  return fail_(
+    'noreply.b6ranch@gmail.com cannot save into the certification Drive folder. Share https://drive.google.com/drive/folders/' +
+      folderId + ' with noreply.b6ranch@gmail.com as an Editor, then try Export again.',
+    'forbidden'
+  );
+}
+
+function certExportFolder_(folderId) {
+  try {
+    return DriveApp.getFolderById(folderId);
+  } catch (err) {
+    throw certExportAccessError_(folderId);
+  }
 }
 
 function importLegacyCertifications_(admin) {

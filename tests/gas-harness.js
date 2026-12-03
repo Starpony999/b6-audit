@@ -208,8 +208,13 @@ export function createHarness() {
       getFileById(id) {
         return {
           moveTo(folder) {
+            if (folder._id === 'no-edit') throw new Error('cannot add files');
             const doc = docs.find((item) => item.getId() === id);
             if (doc) doc._folder = folder._id;
+          },
+          setTrashed(trashed) {
+            const doc = docs.find((item) => item.getId() === id);
+            if (doc) doc._trashed = !!trashed;
           },
         };
       },

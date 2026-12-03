@@ -231,11 +231,29 @@ test('managers can run a certification and a non-manager cannot, while only an a
   assert.equal(doc.ok, true, doc.message);
   assert.match(doc.title, /Kenzie Gowen Chicken Buffet Certification/);
   assert.match(doc.docUrl, /docs\.google\.com/);
-  assert.match(doc.note, /CERT_EXPORT_FOLDER_ID/);
+  assert.equal(doc.folderId, '1EuV1XUXXlrhv2o7MzumQXARJOXrVGz37');
+  assert.equal(h.docs[h.docs.length - 1]._folder, '1EuV1XUXXlrhv2o7MzumQXARJOXrVGz37');
   h.props.CERT_EXPORT_FOLDER_ID = 'folder-1';
   const moved = h.call({ action: 'exportCertDoc', token: admin.token, sessionId: started.session.sessionId });
   assert.equal(moved.ok, true, moved.message);
+  assert.equal(moved.folderId, 'folder-1');
   assert.equal(h.docs[h.docs.length - 1]._folder, 'folder-1');
+  assert.equal(objectsFrom(h.sheets.CertSessions).find((row) => row.session_id === started.session.sessionId).doc_url, moved.docUrl);
+
+  const before = h.docs.length;
+  h.props.CERT_EXPORT_FOLDER_ID = 'missing-folder';
+  const denied = h.call({ action: 'exportCertDoc', token: brian.token, sessionId: started.session.sessionId });
+  assert.equal(denied.ok, false);
+  assert.match(denied.message, /noreply\.b6ranch@gmail\.com/);
+  assert.match(denied.message, /Editor/);
+  assert.match(denied.message, /missing-folder/);
+  assert.equal(h.docs.length, before);
+
+  h.props.CERT_EXPORT_FOLDER_ID = 'no-edit';
+  const noEdit = h.call({ action: 'exportCertDoc', token: brian.token, sessionId: started.session.sessionId });
+  assert.equal(noEdit.ok, false);
+  assert.match(noEdit.message, /noreply\.b6ranch@gmail\.com cannot save/);
+  assert.equal(h.docs[h.docs.length - 1]._trashed, true);
   assert.equal(objectsFrom(h.sheets.CertSessions).find((row) => row.session_id === started.session.sessionId).doc_url, moved.docUrl);
 });
 
