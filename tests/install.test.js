@@ -96,9 +96,6 @@ function near(actual, expected, slop) {
   });
 }
 
-const BURGUNDY = [0x45, 0x1c, 0x1d];
-const CREAM = [0xf0, 0xe5, 0xd1];
-
 test("the install manifest names B6 Audits and uses the cream and burgundy colors", () => {
   const manifest = JSON.parse(read("manifest.webmanifest"));
   assert.equal(manifest.name, "B6 Audits");
@@ -109,20 +106,36 @@ test("the install manifest names B6 Audits and uses the cream and burgundy color
   assert.equal(manifest.background_color.toLowerCase(), "#f0e5d1");
   assert.equal(manifest.theme_color.toLowerCase(), "#451c1d");
   const icons = manifest.icons;
-  assert.equal(icons.length, 2);
-  assert.equal(icons[0].src, "assets/icon-192.png");
-  assert.equal(icons[0].sizes, "192x192");
-  assert.equal(icons[0].type, "image/png");
-  assert.equal(icons[0].purpose, "any");
-  assert.equal(icons[1].src, "assets/icon-512.png");
-  assert.equal(icons[1].sizes, "512x512");
-  assert.equal(icons[1].type, "image/png");
-  assert.match(icons[1].purpose, /\bany\b/);
-  assert.match(icons[1].purpose, /\bmaskable\b/);
+  assert.equal(icons.length, 4);
+  const expected = {
+    "assets/icon-192.png": { sizes: "192x192", purpose: "any" },
+    "assets/icon-512.png": { sizes: "512x512", purpose: "any" },
+    "assets/icon-maskable-192.png": { sizes: "192x192", purpose: "maskable" },
+    "assets/icon-maskable-512.png": { sizes: "512x512", purpose: "maskable" },
+  };
+  icons.forEach(function (icon) {
+    const want = expected[icon.src];
+    assert.ok(want, icon.src);
+    assert.equal(icon.sizes, want.sizes);
+    assert.equal(icon.type, "image/png");
+    assert.equal(icon.purpose, want.purpose);
+    delete expected[icon.src];
+  });
+  assert.equal(Object.keys(expected).length, 0);
 });
 
-test("the app icons are crisp PNG files in the B6 colors", () => {
+// Edge color of the branding-iron image. The header theme stays #451C1D.
+const IRON = [70, 27, 31];
+
+function looksLikeMedallion(pixel) {
+  const lum = pixel[0] + pixel[1] + pixel[2];
+  assert.ok(lum > 200, "expected the silver medallion, got " + pixel.join(","));
+}
+
+test("the app icons are the B6 branding iron at the right sizes", () => {
   const files = {
+    "favicon-16x16.png": 16,
+    "favicon-32x32.png": 32,
     "assets/icon-192.png": 192,
     "assets/icon-512.png": 512,
     "assets/apple-touch-icon.png": 180,
@@ -131,16 +144,54 @@ test("the app icons are crisp PNG files in the B6 colors", () => {
     const image = pngImage(rel);
     assert.equal(image.width, size);
     assert.equal(image.height, size);
-    near(image.pixel(0, 0), BURGUNDY, 2);
-    near(image.pixel(size - 1, size - 1), BURGUNDY, 2);
-    near(image.pixel(Math.round(size / 2), Math.round(size * 0.30)), CREAM, 8);
+    near(image.pixel(0, 0), IRON, 2);
+    near(image.pixel(size - 1, size - 1), IRON, 2);
+    looksLikeMedallion(image.pixel(Math.round(size / 2), Math.round(size / 2)));
   });
+
+  ["assets/icon-maskable-192.png", "assets/icon-maskable-512.png"].forEach(function (rel) {
+    const image = pngImage(rel);
+    const size = rel.includes("512") ? 512 : 192;
+    assert.equal(image.width, size);
+    assert.equal(image.height, size);
+    near(image.pixel(0, 0), IRON, 2);
+    near(image.pixel(size - 1, 0), IRON, 2);
+    near(image.pixel(0, size - 1), IRON, 2);
+    near(image.pixel(size - 1, size - 1), IRON, 2);
+    const inset = Math.round(size * 0.04);
+    const mid = Math.round(size / 2);
+    near(image.pixel(mid, inset), IRON, 2);
+    near(image.pixel(inset, mid), IRON, 2);
+    near(image.pixel(size - 1 - inset, mid), IRON, 2);
+    near(image.pixel(mid, size - 1 - inset), IRON, 2);
+    looksLikeMedallion(image.pixel(mid, mid));
+    looksLikeMedallion(image.pixel(mid, Math.round(size * 0.20)));
+  });
+});
+
+test("favicon.ico contains the 16 and 32 branding icons", () => {
+  const buf = fs.readFileSync(path.join(root, "favicon.ico"));
+  assert.equal(buf.readUInt16LE(0), 0);
+  assert.equal(buf.readUInt16LE(2), 1);
+  const count = buf.readUInt16LE(4);
+  const widths = [];
+  for (let i = 0; i < count; i += 1) {
+    widths.push(buf[6 + i * 16] || 256);
+  }
+  assert.ok(widths.includes(16));
+  assert.ok(widths.includes(32));
 });
 
 test("the page links the manifest, icons, and Apple install tags", () => {
   const html = read("index.html");
   assert.match(html, /<link rel="manifest" href="manifest\.webmanifest">/);
+  assert.match(html, /<link rel="icon" href="favicon\.ico" sizes="any">/);
+  assert.match(html, /<link rel="icon" href="favicon-32x32\.png" type="image\/png" sizes="32x32">/);
+  assert.match(html, /<link rel="icon" href="favicon-16x16\.png" type="image\/png" sizes="16x16">/);
   assert.match(html, /<link rel="apple-touch-icon" href="assets\/apple-touch-icon\.png">/);
+  assert.match(html, /<img src="assets\/b6-logo\.png" alt="B6 Management Group">/);
+  assert.equal(html.includes("favicon.svg"), false);
+  assert.equal(html.includes("assets/icon-192.png"), false);
   assert.match(html, /<meta name="apple-mobile-web-app-capable" content="yes">/);
   assert.match(html, /<meta name="apple-mobile-web-app-title" content="B6 Audits">/);
   assert.match(html, /<meta name="theme-color" content="#451C1D">/);
