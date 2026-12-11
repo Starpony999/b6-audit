@@ -210,6 +210,12 @@ function dispatch_(body) {
     if (action === 'saveCertTemplate') return saveCertTemplate_(body, requireAdmin_(user));
     if (action === 'saveCertQuestions') return saveCertQuestions_(body, requireAdmin_(user));
 
+    if (action === 'listSchedules') return listSchedules_(requireScheduleEditor_(user));
+    if (action === 'saveSchedule') return saveSchedule_(body, requireScheduleEditor_(user));
+    if (action === 'setScheduleActive') return setScheduleActive_(body, requireScheduleEditor_(user));
+    if (action === 'deleteSchedule') return deleteSchedule_(body, requireScheduleEditor_(user));
+    if (action === 'generateSchedules') return generateSchedules_(body, requireScheduleEditor_(user));
+
     throw fail_('Unknown action.', 'unknown-action');
   } catch (err) {
     return publicError_(err);
@@ -2085,7 +2091,10 @@ function listMyTodos_(user) {
       dueState: dueState,
       status: canonicalTodoStatus_(t.status) || 'todo',
       mediaUrls: String(t.mediaUrls || ''),
-      auditId: String(t.auditId || '')
+      auditId: String(t.auditId || ''),
+      kind: String(t.kind || ''),
+      templateId: String(t.templateId || ''),
+      scheduleId: String(t.scheduleId || '')
     };
   });
 }
@@ -2295,6 +2304,12 @@ function sendTodoReminders() {
 
 function sendTodoRemindersUnlocked_() {
   discardExpiredPausedAudits_();
+  var generated = { created: 0, skipped: 0 };
+  try {
+    generated = generateDueSchedules_(null);
+  } catch (err) {
+    generated = { created: 0, skipped: 0, error: err && err.message ? err.message : String(err) };
+  }
   ensureNamedColumns_('Todos', TODO_MARKER_COLUMNS);
   var todos = rowsToObjects_(getSheet_('Todos'));
   var today = calendarTodayParts_();
@@ -2356,7 +2371,7 @@ function sendTodoRemindersUnlocked_() {
       failures.push({ email: email, error: err && err.message ? err.message : String(err) });
     }
   });
-  return { sentTo: sentTo, items: items, failures: failures, today: today.key, timezone: today.tz };
+  return { sentTo: sentTo, items: items, failures: failures, today: today.key, timezone: today.tz, schedules: generated };
 }
 
 function installTodoReminderTrigger() {
@@ -2423,6 +2438,9 @@ function pastDue_(admin) {
       closed: isClosedTodoStatus_(status),
       assignedTo: emailRaw,
       email: emailRaw,
+      kind: String(t.kind || ''),
+      templateId: String(t.templateId || ''),
+      scheduleId: String(t.scheduleId || ''),
       displayName: known && known.name ? known.name : (emailRaw || 'Unassigned'),
       inactiveUser: !!(known && !known.active),
       unassigned: !emailRaw
@@ -3576,4 +3594,482 @@ function saveCertQuestions_(body, admin) {
     writeCell_(info, r, 'updated_at', now_().toISOString());
   }
   return listCertBuilder_(admin);
+}
+
+// --- repeating tasks and scheduled audits ---
+
+var SCHEDULE_HEADERS = [
+  'schedule_id', 'kind', 'title', 'details', 'template_id', 'stores', 'assignee_email',
+  'frequency', 'weekday', 'month_day', 'due_in_days', 'active', 'start_date',
+  'next_run_date', 'last_generated_date', 'created_by', 'created_at', 'updated_at'
+];
+
+function requireScheduleEditor_(user) {
+  if (!isCertManager_(user)) throw fail_('Only a manager, gm, or admin can manage schedules.', 'forbidden');
+  return user;
+}
+
+function ensureSchedulesSheet_() {
+  var ss = SpreadsheetApp.getActiveSpreadsheet();
+  var sheet = ss.getSheetByName('Schedules');
+  if (!sheet) {
+    sheet = ss.insertSheet('Schedules');
+    sheet.appendRow(SCHEDULE_HEADERS);
+  }
+  SCHEDULE_HEADERS.forEach(function (header) { ensureColumn_(sheet, header); });
+  return sheet;
+}
+
+function scheduleStores_(raw) {
+  var parts = String(raw || '').split(/[,|;]+/).map(function (p) { return String(p || '').trim().toUpperCase(); }).filter(Boolean);
+  var uniq = [];
+  parts.forEach(function (code) {
+    if (uniq.indexOf(code) === -1) uniq.push(assertPhysicalStore_(code));
+  });
+  if (!uniq.length) throw fail_('Pick at least one store.', 'bad-request');
+  return uniq;
+}
+
+function assertEditorCoversStores_(user, stores) {
+  if (isAdmin_(user)) return stores;
+  stores.forEach(function (code) { assertUserCoversStore_(user, code); });
+  return stores;
+}
+
+function editorCanSeeSchedule_(row, user) {
+  if (isAdmin_(user)) return true;
+  var stores = String(row.stores || '').split(',').filter(Boolean);
+  if (!stores.length) return false;
+  for (var i = 0; i < stores.length; i++) {
+    if (!userCoversPhysicalStore_(user.store, stores[i])) return false;
+  }
+  return true;
+}
+
+function findSchedule_(scheduleId) {
+  var id = String(scheduleId || '').trim();
+  if (!id) throw fail_('Schedule id is required.', 'bad-request');
+  ensureSchedulesSheet_();
+  var found = null;
+  rowsToObjects_(getSheet_('Schedules')).forEach(function (row) {
+    if (String(row.schedule_id) === id) found = row;
+  });
+  if (!found) throw fail_('That schedule was not found.', 'not-found');
+  return found;
+}
+
+function requireScheduleAccess_(row, user) {
+  if (!editorCanSeeSchedule_(row, user)) throw fail_('That schedule is outside your stores.', 'forbidden');
+  return row;
+}
+
+function daysInMonth_(year, month) {
+  return new Date(Date.UTC(year, month, 0)).getUTCDate();
+}
+
+function calendarKey_(year, month, day) {
+  var mm = (month < 10 ? '0' : '') + month;
+  var dd = (day < 10 ? '0' : '') + day;
+  return { y: year, m: month, d: day, key: year + '-' + mm + '-' + dd, tz: getScriptTimeZone_() };
+}
+
+function monthlyParts_(year, month, monthDay) {
+  var last = daysInMonth_(year, month);
+  var day = String(monthDay) === 'last' ? last : Number(monthDay);
+  if (!day || day < 1) day = 1;
+  if (day > last) day = last;
+  return calendarKey_(year, month, day);
+}
+
+function nextMonthlyOnOrAfter_(fromParts, monthDay) {
+  var candidate = monthlyParts_(fromParts.y, fromParts.m, monthDay);
+  if (candidate.key < fromParts.key) {
+    var year = fromParts.m === 12 ? fromParts.y + 1 : fromParts.y;
+    var month = fromParts.m === 12 ? 1 : fromParts.m + 1;
+    candidate = monthlyParts_(year, month, monthDay);
+  }
+  return candidate;
+}
+
+function advanceMonthly_(runParts, monthDay) {
+  var year = runParts.m === 12 ? runParts.y + 1 : runParts.y;
+  var month = runParts.m === 12 ? 1 : runParts.m + 1;
+  return monthlyParts_(year, month, monthDay);
+}
+
+function nextWeeklyOnOrAfter_(fromParts, weekday) {
+  var current = new Date(Date.UTC(fromParts.y, fromParts.m - 1, fromParts.d));
+  var delta = (Number(weekday) - current.getUTCDay() + 7) % 7;
+  return addCalendarDaysKey_(fromParts, delta);
+}
+
+function nextRunOnOrAfter_(spec, fromParts) {
+  var frequency = String(spec.frequency || '');
+  if (frequency === 'daily' || frequency === 'once') return fromParts;
+  if (frequency === 'weekly') return nextWeeklyOnOrAfter_(fromParts, spec.weekday);
+  if (frequency === 'monthly') return nextMonthlyOnOrAfter_(fromParts, spec.monthDay);
+  throw fail_('Pick daily, weekly, monthly, or one-time.', 'bad-request');
+}
+
+function advanceRun_(spec, runParts) {
+  if (String(spec.frequency) === 'daily') return addCalendarDaysKey_(runParts, 1);
+  if (String(spec.frequency) === 'weekly') return addCalendarDaysKey_(runParts, 7);
+  if (String(spec.frequency) === 'monthly') return advanceMonthly_(runParts, spec.monthDay);
+  return null;
+}
+
+function normalizeScheduleSpec_(body) {
+  var kind = String(body.kind || 'task').toLowerCase();
+  if (kind !== 'task' && kind !== 'audit') throw fail_('Pick a task or a scheduled audit.', 'bad-request');
+  var frequency = String(body.frequency || '').toLowerCase();
+  if (frequency === 'one-time' || frequency === 'onetime') frequency = 'once';
+  if (['once', 'daily', 'weekly', 'monthly'].indexOf(frequency) === -1) {
+    throw fail_('Pick one-time, daily, weekly, or monthly.', 'bad-request');
+  }
+  var weekday = '';
+  if (frequency === 'weekly') {
+    weekday = String(body.weekday == null ? '' : body.weekday);
+    if (!/^[0-6]$/.test(weekday)) throw fail_('Pick a day of the week.', 'bad-request');
+  }
+  var monthDay = '';
+  if (frequency === 'monthly') {
+    monthDay = String(body.monthDay || body.month_day || '').toLowerCase();
+    if (monthDay !== 'last' && !/^([1-9]|1[0-9]|2[0-8])$/.test(monthDay)) {
+      throw fail_('Pick a day from 1 to 28, or the last day of the month.', 'bad-request');
+    }
+  }
+  var dueIn = Number(body.dueInDays);
+  if (!isFinite(dueIn) || dueIn < 0 || dueIn > 90) dueIn = 0;
+  dueIn = Math.floor(dueIn);
+  var title = String(body.title || '').trim();
+  var templateId = String(body.templateId || '').trim();
+  if (kind === 'task' && !title) throw fail_('Task title is required.', 'bad-request');
+  if (kind === 'audit' && !templateId) throw fail_('Pick a checklist.', 'bad-request');
+  var stores = assertEditorCoversStores_({ role: 'admin', store: 'ALL' }, scheduleStores_(Array.isArray(body.stores) ? body.stores.join(',') : body.stores));
+  return {
+    kind: kind,
+    title: title,
+    details: String(body.details || '').trim(),
+    templateId: templateId,
+    stores: stores,
+    assigneeEmail: String(body.assigneeEmail || '').trim(),
+    frequency: frequency,
+    weekday: weekday,
+    monthDay: monthDay,
+    dueInDays: dueIn,
+    active: !(body.active === false || String(body.active).toLowerCase() === 'false'),
+    startDate: String(body.startDate || '').trim()
+  };
+}
+
+function ordinalDay_(n) {
+  var v = Number(n);
+  var teen = v % 100;
+  if (teen >= 11 && teen <= 13) return v + 'th';
+  var last = v % 10;
+  if (last === 1) return v + 'st';
+  if (last === 2) return v + 'nd';
+  if (last === 3) return v + 'rd';
+  return v + 'th';
+}
+
+function scheduleSummary_(row) {
+  var frequency = String(row.frequency || '');
+  var when = 'One-time';
+  if (frequency === 'daily') when = 'Every day';
+  else if (frequency === 'weekly') {
+    var names = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+    when = 'Weekly on ' + (names[Number(row.weekday)] || 'a chosen day');
+  } else if (frequency === 'monthly') {
+    when = String(row.month_day) === 'last' ? 'Monthly on the last day' : ('Monthly on the ' + ordinalDay_(row.month_day));
+  }
+  if (!isTruthyActive_(row.active)) when = 'Paused · ' + when;
+  var next = parseDueCalendarDay_(row.next_run_date);
+  return when + ' · ' + String(row.stores || '') + (next ? (' · Next: ' + formatDueLabel_(next)) : '');
+}
+
+function publicSchedule_(row) {
+  return {
+    scheduleId: String(row.schedule_id || ''),
+    kind: String(row.kind || 'task'),
+    title: String(row.title || ''),
+    details: String(row.details || ''),
+    templateId: String(row.template_id || ''),
+    stores: String(row.stores || '').split(',').filter(Boolean),
+    assigneeEmail: String(row.assignee_email || ''),
+    frequency: String(row.frequency || 'once'),
+    weekday: String(row.weekday || ''),
+    monthDay: String(row.month_day || ''),
+    dueInDays: Number(row.due_in_days) || 0,
+    active: isTruthyActive_(row.active),
+    startDate: String(row.start_date || ''),
+    nextRunDate: String(row.next_run_date || ''),
+    lastGeneratedDate: String(row.last_generated_date || ''),
+    summary: scheduleSummary_(row)
+  };
+}
+
+function writeScheduleFields_(scheduleId, fields) {
+  var info = sheetIndex_(getSheet_('Schedules'));
+  for (var i = 1; i < info.data.length; i++) {
+    if (String(info.data[i][info.map.schedule_id]) !== String(scheduleId)) continue;
+    Object.keys(fields).forEach(function (name) {
+      if (info.map[name] == null) {
+        ensureColumn_(info.sheet, name);
+        info = sheetIndex_(info.sheet);
+      }
+      writeCell_(info, i, name, fields[name]);
+    });
+    return;
+  }
+  throw fail_('That schedule was not found.', 'not-found');
+}
+
+function listSchedules_(user) {
+  ensureSchedulesSheet_();
+  var rows = rowsToObjects_(getSheet_('Schedules')).filter(function (row) {
+    return editorCanSeeSchedule_(row, user);
+  }).map(publicSchedule_);
+  rows.sort(function (a, b) {
+    if (a.nextRunDate === b.nextRunDate) return a.title.localeCompare(b.title);
+    return a.nextRunDate < b.nextRunDate ? -1 : 1;
+  });
+  var storeCodes = isAdmin_(user) ? PHYSICAL_STORE_CODES.slice() : listMyStores_(user).map(function (s) { return s.code; });
+  var templates = [];
+  var seen = {};
+  listTemplates().forEach(function (template) {
+    storeCodes.forEach(function (code) {
+      if (seen[template.templateId]) return;
+      if (templateAppliesToStore_(template, code)) {
+        seen[template.templateId] = true;
+        templates.push({ templateId: String(template.templateId), name: String(template.name || ''), appliesTo: String(template.appliesTo || 'ALL') });
+      }
+    });
+  });
+  var people = [];
+  var peopleSeen = {};
+  storeCodes.forEach(function (code) {
+    listEligibleAssigneesForStore_(code).forEach(function (person) {
+      var key = normalizeEmailKey_(person.email);
+      if (peopleSeen[key]) return;
+      peopleSeen[key] = true;
+      people.push({ email: person.email, name: person.name || person.email });
+    });
+  });
+  return {
+    ok: true,
+    schedules: rows,
+    stores: storeCodes.map(function (code) { return { code: code, label: PHYSICAL_STORE_LABELS[code] || code }; }),
+    templates: templates,
+    assignees: people
+  };
+}
+
+function saveSchedule_(body, user) {
+  var spec = normalizeScheduleSpec_(body);
+  assertEditorCoversStores_(user, spec.stores);
+  if (spec.kind === 'audit') {
+    var template = findTemplateById_(spec.templateId);
+    spec.stores.forEach(function (code) {
+      if (!templateAppliesToStore_(template, code)) {
+        throw fail_('That checklist does not apply to ' + code + '.', 'bad-store');
+      }
+    });
+    if (!spec.title) spec.title = String(template.name || 'Scheduled audit');
+  }
+  var assignee = '';
+  if (spec.assigneeEmail) {
+    spec.stores.forEach(function (code) {
+      assignee = assertAssigneeEligibleForStore_(spec.assigneeEmail, code);
+    });
+  }
+  var start = parseDueCalendarDay_(spec.startDate) || calendarTodayParts_();
+  var next = nextRunOnOrAfter_(spec, start);
+  var nowIso = now_().toISOString();
+  var scheduleId = String(body.scheduleId || '').trim();
+  if (!scheduleId) {
+    scheduleId = Utilities.getUuid();
+    appendRowByHeaders_(ensureSchedulesSheet_(), {
+      schedule_id: scheduleId,
+      kind: spec.kind,
+      title: spec.title,
+      details: spec.details,
+      template_id: spec.templateId,
+      stores: spec.stores.join(','),
+      assignee_email: assignee,
+      frequency: spec.frequency,
+      weekday: spec.weekday,
+      month_day: spec.monthDay,
+      due_in_days: spec.dueInDays,
+      active: spec.active ? 'true' : 'false',
+      start_date: start.key,
+      next_run_date: next.key,
+      last_generated_date: '',
+      created_by: user.email,
+      created_at: nowIso,
+      updated_at: nowIso
+    });
+  } else {
+    var existing = requireScheduleAccess_(findSchedule_(scheduleId), user);
+    var last = parseDueCalendarDay_(existing.last_generated_date);
+    if (last && next.key <= last.key) next = advanceRun_(spec, last) || next;
+    writeScheduleFields_(scheduleId, {
+      kind: spec.kind,
+      title: spec.title,
+      details: spec.details,
+      template_id: spec.templateId,
+      stores: spec.stores.join(','),
+      assignee_email: assignee,
+      frequency: spec.frequency,
+      weekday: spec.weekday,
+      month_day: spec.monthDay,
+      due_in_days: spec.dueInDays,
+      active: spec.active ? 'true' : 'false',
+      start_date: start.key,
+      next_run_date: spec.frequency === 'once' && last ? existing.next_run_date : next.key,
+      updated_at: nowIso
+    });
+  }
+  return listSchedules_(user);
+}
+
+function setScheduleActive_(body, user) {
+  var row = requireScheduleAccess_(findSchedule_(body.scheduleId), user);
+  var active = !(body.active === false || String(body.active).toLowerCase() === 'false');
+  writeScheduleFields_(row.schedule_id, { active: active ? 'true' : 'false', updated_at: now_().toISOString() });
+  return listSchedules_(user);
+}
+
+function deleteSchedule_(body, user) {
+  var row = requireScheduleAccess_(findSchedule_(body.scheduleId), user);
+  var sheet = getSheet_('Schedules');
+  var data = sheet.getDataRange().getValues();
+  var headers = trimHeaders_(data[0] || []);
+  var col = headers.indexOf('schedule_id');
+  for (var i = data.length - 1; i >= 1; i--) {
+    if (String(data[i][col]) === String(row.schedule_id)) sheet.deleteRow(i + 1);
+  }
+  return listSchedules_(user);
+}
+
+function occurrenceKey_(scheduleId, runKey, store) {
+  return String(scheduleId) + '|' + runKey + '|' + store;
+}
+
+function scheduleOccurrenceExists_(key) {
+  var sheet = SpreadsheetApp.getActiveSpreadsheet().getSheetByName('Todos');
+  if (!sheet) return false;
+  var data = sheet.getDataRange().getValues();
+  if (!data || !data.length) return false;
+  var col = trimHeaders_(data[0]).indexOf('occurrenceKey');
+  if (col < 0) return false;
+  for (var i = 1; i < data.length; i++) {
+    if (String(data[i][col]) === key) return true;
+  }
+  return false;
+}
+
+function createScheduledTodo_(schedule, store, runParts, assignee) {
+  var key = occurrenceKey_(schedule.schedule_id, runParts.key, store);
+  if (scheduleOccurrenceExists_(key)) return null;
+  var due = addCalendarDaysKey_(runParts, Number(schedule.due_in_days) || 0);
+  var todoId = Utilities.getUuid();
+  var kind = String(schedule.kind || 'task');
+  appendRowByHeaders_(getSheet_('Todos'), {
+    todoId: todoId,
+    auditId: '',
+    questionId: '',
+    title: String(schedule.title || 'Scheduled task'),
+    details: String(schedule.details || ''),
+    assignedTo: assignee,
+    assignedBy: String(schedule.created_by || ''),
+    store: store,
+    dueDate: due.key,
+    status: 'todo',
+    mediaUrls: '',
+    createdAt: now_().toISOString(),
+    completedAt: '',
+    lastDueDateChange: '',
+    scheduleId: String(schedule.schedule_id),
+    kind: kind,
+    templateId: String(schedule.template_id || ''),
+    occurrenceKey: key
+  });
+  return {
+    todoId: todoId,
+    title: String(schedule.title || 'Scheduled task'),
+    details: String(schedule.details || ''),
+    assignedTo: assignee,
+    store: store,
+    dueDate: due.key,
+    mediaUrls: ''
+  };
+}
+
+function generateDueSchedules_(user, onlyId) {
+  ensureSchedulesSheet_();
+  var today = calendarTodayParts_();
+  var created = [];
+  var skipped = 0;
+  var wanted = String(onlyId || '').trim();
+  var matched = false;
+  var rows = rowsToObjects_(getSheet_('Schedules'));
+  rows.forEach(function (row) {
+    if (wanted && String(row.schedule_id) !== wanted) return;
+    matched = true;
+    if (user && !editorCanSeeSchedule_(row, user)) {
+      if (wanted) throw fail_('That schedule is outside your stores.', 'forbidden');
+      return;
+    }
+    if (!isTruthyActive_(row.active)) return;
+    var spec = {
+      frequency: String(row.frequency || ''),
+      weekday: row.weekday,
+      monthDay: String(row.month_day || '')
+    };
+    var next = parseDueCalendarDay_(row.next_run_date);
+    var guard = 0;
+    while (next && daysFromToCalendar_(today, next) <= 0 && guard < 36) {
+      guard++;
+      var stores = String(row.stores || '').split(',').filter(Boolean);
+      var made = [];
+      stores.forEach(function (store) {
+        var assignee = '';
+        if (String(row.assignee_email || '').trim()) {
+          try { assignee = assertAssigneeEligibleForStore_(row.assignee_email, store); } catch (err) { assignee = ''; }
+        }
+        var item = createScheduledTodo_(row, store, next, assignee);
+        if (item) made.push(item);
+        else skipped++;
+      });
+      if (made.length) {
+        var byStore = {};
+        made.forEach(function (item) {
+          if (!byStore[item.store]) byStore[item.store] = [];
+          byStore[item.store].push(item);
+        });
+        Object.keys(byStore).forEach(function (store) {
+          notifyAssignmentDigests_(byStore[store], store);
+        });
+        created = created.concat(made);
+      }
+      var fields = { last_generated_date: next.key, updated_at: now_().toISOString() };
+      if (spec.frequency === 'once') {
+        fields.active = 'false';
+        writeScheduleFields_(row.schedule_id, fields);
+        break;
+      }
+      next = advanceRun_(spec, next);
+      fields.next_run_date = next ? next.key : '';
+      writeScheduleFields_(row.schedule_id, fields);
+      row.last_generated_date = fields.last_generated_date;
+      row.next_run_date = fields.next_run_date;
+    }
+  });
+  if (wanted && !matched) throw fail_('That schedule was not found.', 'not-found');
+  return { ok: true, created: created.length, skipped: skipped, today: today.key };
+}
+
+function generateSchedules_(body, user) {
+  return generateDueSchedules_(user, body && body.scheduleId);
 }

@@ -27,6 +27,7 @@ import {
 import { isAppNavClick, renderUsefulLinks } from "./links.js";
 import { mediaPickerSpecs, uploadAuditFile } from "./media.js";
 import { renderHome } from "./home.js";
+import { renderSchedules } from "./schedules.js";
 import { applyBrandTheme, themeForAccount } from "./theme.js";
 import {
   NEXT_KEY,
@@ -37,7 +38,7 @@ import {
   saveDraft,
 } from "./routes.js";
 
-const VIEWS = ["login", "password", "home", "links", "templates", "users", "audit", "todos", "mytodos", "pastdue", "builder", "builder-detail", "certs", "cert-builder"];
+const VIEWS = ["login", "password", "home", "links", "templates", "users", "audit", "todos", "mytodos", "pastdue", "schedules", "builder", "builder-detail", "certs", "cert-builder"];
 
 const state = {
   user: null,
@@ -218,6 +219,7 @@ function applyRoute(route) {
   if (route.name === "users") loadUsers();
   if (route.name === "mytodos") loadMyTodos();
   if (route.name === "pastdue") loadPastDue();
+  if (route.name === "schedules") renderSchedules(state.user);
   if (route.name === "builder") loadBuilderHome();
   if (route.name === "builder-detail") openBuilderTemplate(route.templateId);
   if (route.name === "certs") renderCerts(route, state.user);
@@ -463,6 +465,7 @@ function showHome() {
     isAdmin: admin,
     canCerts: canUseCerts(state.user),
     resume: resumePaused,
+    startAudit: startScheduledAudit,
   });
 }
 
@@ -570,6 +573,32 @@ async function loadTemplates() {
   }
 }
 
+async function openStartedAudit(payload) {
+  state.audit = payload;
+  state.answers = {};
+  state.media = {};
+  state.sectionIndex = 0;
+  state.submitting = false;
+  state.todosLocked = false;
+  state.lastResult = null;
+  state.sections = groupQuestionsBySection(payload.questions || []);
+  (payload.questions || []).forEach((q) => {
+    state.answers[q.questionId] = { answer: "", note: "" };
+  });
+  autosave.resume();
+  rememberDraft();
+  go({ name: "audit", auditId: payload.auditId, section: 0 });
+}
+
+async function startScheduledAudit(templateId, store) {
+  try {
+    const payload = await api("beginAudit", { templateId, store });
+    openStartedAudit(payload);
+  } catch (err) {
+    window.alert(err.message);
+  }
+}
+
 async function startAudit(templateId) {
   const store = document.getElementById("auditStore").value.trim();
   if (!store) {
@@ -581,20 +610,7 @@ async function startAudit(templateId) {
   box.textContent = "Starting audit…";
   try {
     const payload = await api("beginAudit", { templateId, store });
-    state.audit = payload;
-    state.answers = {};
-    state.media = {};
-    state.sectionIndex = 0;
-    state.submitting = false;
-    state.todosLocked = false;
-    state.lastResult = null;
-    state.sections = groupQuestionsBySection(payload.questions || []);
-    (payload.questions || []).forEach((q) => {
-      state.answers[q.questionId] = { answer: "", note: "" };
-    });
-    autosave.resume();
-    rememberDraft();
-    go({ name: "audit", auditId: payload.auditId, section: 0 });
+    openStartedAudit(payload);
   } catch (err) {
     box.textContent = err.message || previous;
   }
@@ -1195,6 +1211,13 @@ async function loadMyTodos() {
       dueBtn.textContent = "Update due date";
       dueBtn.addEventListener("click", () => saveDueDate(todo.todoId));
       card.append(dueBtn, document.createTextNode(" "));
+      if (todo.kind === "audit" && todo.templateId) {
+        const start = document.createElement("button");
+        start.type = "button";
+        start.textContent = "Start audit";
+        start.addEventListener("click", () => startScheduledAudit(todo.templateId, todo.store));
+        card.append(start, document.createTextNode(" "));
+      }
       card.appendChild(statusMenu(todo, () => loadMyTodos()));
       String(todo.mediaUrls || "").split("|").filter(Boolean).forEach((key) => {
         const open = document.createElement("button");
@@ -1405,6 +1428,13 @@ function renderPastDuePage() {
         details.className = "muted";
         details.textContent = item.details;
         row.appendChild(details);
+      }
+      if (item.kind === "audit" && item.templateId) {
+        const start = document.createElement("button");
+        start.type = "button";
+        start.textContent = "Start audit";
+        start.addEventListener("click", () => startScheduledAudit(item.templateId, item.store));
+        row.appendChild(start);
       }
       row.appendChild(statusMenu(item, loadPastDue));
       card.appendChild(row);

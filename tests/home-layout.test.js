@@ -54,6 +54,7 @@ test("the home model uses real counts, urgency, and store brands", () => {
       { todoId: "t1", title: "Restroom Check", store: "WPR", dueDate: "2026-12-08", dueState: "past" },
       { todoId: "t2", title: "Buffet Temp Log", store: "CPR", dueDate: "2026-12-10", dueState: "today" },
       { todoId: "t3", title: "Fun Zone", store: "WPR", dueDate: "2026-12-12", dueState: "upcoming" },
+      { todoId: "t4", title: "Opening", store: "WPR", dueDate: "2026-12-10", dueState: "today", kind: "audit", templateId: "tpl-open" },
     ],
     paused: [{ auditId: "a1", templateName: "Opening Checklist", store: "WPR", storeLabel: "Pizza Ranch Wentzville", updatedAt: "2026-12-10T15:00:00.000Z" }],
     certs: [
@@ -63,7 +64,10 @@ test("the home model uses real counts, urgency, and store brands", () => {
   });
   assert.equal(model.greeting, "Good morning");
   assert.equal(model.firstName, "Abbey");
-  assert.equal(model.counts.dueToday, 1);
+  assert.equal(model.counts.dueToday, 2);
+  assert.equal(model.scheduledAudits.length, 1);
+  assert.equal(model.scheduledAudits[0].templateId, "tpl-open");
+  assert.equal(model.feed.find((item) => item.title === "Opening").action, "audit");
   assert.equal(model.counts.pastDue, 1);
   assert.equal(model.counts.doneThisWeek, 1);
   assert.equal(model.feed[0].kind, "past");

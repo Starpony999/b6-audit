@@ -25,6 +25,7 @@ const screens = [
   [{ name: "builder-detail", templateId: "tpl-9" }, "#/builder/tpl-9"],
   [{ name: "users" }, "#/users"],
   [{ name: "pastdue" }, "#/past-due"],
+  [{ name: "schedules" }, "#/schedules"],
   [{ name: "certs" }, "#/certifications"],
   [{ name: "certs", certScreen: "start" }, "#/certifications/start"],
   [{ name: "certs", sessionId: "sess-1", certScreen: "run" }, "#/certifications/session/sess-1"],
@@ -56,6 +57,7 @@ test("admin addresses are marked so the page can refuse them", () => {
   assert.equal(isAdminScreen("pastdue"), true);
   assert.equal(isAdminScreen("cert-builder"), true);
   assert.equal(isAdminScreen("certs"), false);
+  assert.equal(isAdminScreen("schedules"), false);
   assert.equal(canUseCerts("manager"), true);
   assert.equal(canUseCerts("gm"), true);
   assert.equal(canUseCerts("admin"), true);
