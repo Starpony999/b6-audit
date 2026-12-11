@@ -1,4 +1,5 @@
 import { escapeHtml } from "./audit-ui.js";
+import { createHomeInstallButton } from "./install.js";
 import {
   HOME_LAYOUTS,
   buildHomeModel,
@@ -67,6 +68,8 @@ function head(model, ctx, redraw) {
   fun.target = "_blank";
   fun.rel = "noopener";
   tools.append(fun, layoutPicker(ctx, redraw));
+  const install = createHomeInstallButton(document);
+  if (install) tools.appendChild(install);
   box.append(text, tools);
   return box;
 }

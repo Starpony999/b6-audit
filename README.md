@@ -4,6 +4,8 @@ This is the phone page for store audits and to-dos at Pizza Ranch (Wentzville an
 
 The page itself is a normal website. GitHub Pages hosts it. The Google Sheet is still the database. A small Apps Script web app is only the door between the page and the sheet. People sign in with an email and a password that an admin creates. They do not sign in with Google. That is what removes the "Sorry, unable to open the file" message that showed up when someone was signed into more than one Google account.
 
+Phones can also keep the page on the home screen so it opens like an app. See **Add to Home Screen** below.
+
 Nothing in this repository is a password or a Backblaze key. Those stay in Apps Script → Project Settings → Script properties, or in the sheet as a scrambled password. The web app address in `js/config.js` is the front door, not a secret.
 
 The website files live in the **root of this repo** (the same folder as this README), not in a `docs` folder. The address is:
@@ -19,14 +21,19 @@ https://audit.b6management.com/
 | `js/config.js` | The website. The Apps Script `/exec` address is already in this file. |
 | `js/api.js` | The website. Sends each action to the script. Do not put secrets here. |
 | `js/app.js` | The website. Login, audits, to-dos, users, past due, certifications. |
+| `js/install.js` | The website. The Add to Home Screen button and the short instructions. |
 | `js/builder.js` | The website. Template builder (admins). |
 | `js/certs.js` | The website. Certification list, questions, results, and the admin editor. |
 | `js/cert-score.js` | The website. Pass, retake, and override scoring. |
 | `js/cert-import.js` | The website. Reads a Word, CSV, or text file into questions before anything is saved. |
 | `js/audit-ui.js` | The website. Section order, due dates, and hiding point values during an audit. |
 | `js/media.js` | The website. Compresses photos and uploads them straight to Backblaze. |
-| `manifest.webmanifest` | The website. Lets a phone offer "Add to Home Screen." |
+| `manifest.webmanifest` | The website. The name, colors, and icon for Add to Home Screen. |
+| `sw.js` | The website. Lets a phone install the page. It does not save old pages or audit data. |
 | `favicon.svg` | The website. The little B6 icon. |
+| `assets/icon-192.png` | The website. Home screen icon. |
+| `assets/icon-512.png` | The website. Larger home screen icon. |
+| `assets/apple-touch-icon.png` | The website. iPhone and iPad home screen icon. |
 | `assets/b6-logo.png` | The website. Logo in the header. Do not recolor it. |
 | `assets/header-edge.svg` | The website. The torn bottom edge of the header. |
 | `.nojekyll` | The website. Tells GitHub Pages not to ignore files. Leave it empty. |
@@ -39,6 +46,14 @@ https://audit.b6management.com/
 | `README.md` | This file. |
 
 You do not compile or bundle anything. The phone loads the HTML, CSS, and JavaScript files as they are.
+
+## Add to Home Screen
+
+On the sign-in page, on Home, and in the phone menu, there is an **Add to Home Screen** button. It hides itself once the page is already opened from the home screen.
+
+On an Android phone, that button can ask Chrome to install the app in one tap. On an iPhone, it shows the three taps in Safari: Share, Add to Home Screen, Add. If the link was opened from Messages, WhatsApp, or Mail, the note says to tap the Safari icon first.
+
+The icon on the home screen says B6 Audits. `sw.js` is only there so the phone offers the install. It does not keep a copy of the page, so the next publish shows up the next time someone opens it.
 
 ## One-time setup
 

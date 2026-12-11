@@ -33,6 +33,7 @@ import { openChecklistPoster } from "./checklist-qr.js";
 import { buildAuditReport, renderAuditReportHtml } from "./audit-report.js";
 import { printAuditReport } from "./audit-report-print.js";
 import { openChecklistLink } from "./start-audit.js";
+import { startInstallOffer } from "./install.js";
 import { applyBrandTheme, themeForAccount } from "./theme.js";
 import {
   NEXT_KEY,
@@ -1765,6 +1766,7 @@ function openCurrentRoute() {
 }
 
 async function init() {
+  startInstallOffer(window);
   renderUsefulLinks(document.getElementById("linkList"));
   document.body.addEventListener("click", (event) => {
     const nav = event.target.closest("[data-nav]");
