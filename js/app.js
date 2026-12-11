@@ -24,6 +24,7 @@ import {
   savePastDueFilters,
   statusLabel,
 } from "./past-due-filters.js";
+import { isAppNavClick, renderUsefulLinks } from "./links.js";
 import { mediaPickerSpecs, uploadAuditFile } from "./media.js";
 import { applyBrandTheme, themeForAccount } from "./theme.js";
 import {
@@ -1647,9 +1648,10 @@ function openCurrentRoute() {
 }
 
 async function init() {
+  renderUsefulLinks(document.getElementById("linkList"));
   document.body.addEventListener("click", (event) => {
     const nav = event.target.closest("[data-nav]");
-    if (nav) {
+    if (nav && isAppNavClick(nav)) {
       event.preventDefault();
       closeSiteNav();
       showView(nav.dataset.nav);
