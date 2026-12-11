@@ -30,6 +30,8 @@ import { renderHome } from "./home.js";
 import { renderSchedules } from "./schedules.js";
 import { renderIssues, renderReport } from "./issues.js";
 import { openChecklistPoster } from "./checklist-qr.js";
+import { buildAuditReport, renderAuditReportHtml } from "./audit-report.js";
+import { printAuditReport } from "./audit-report-print.js";
 import { openChecklistLink } from "./start-audit.js";
 import { applyBrandTheme, themeForAccount } from "./theme.js";
 import {
@@ -729,6 +731,12 @@ function renderAuditSection() {
   pause.textContent = "Pause";
   pause.addEventListener("click", pauseCurrentAudit);
   nav.appendChild(pause);
+  const pdf = document.createElement("button");
+  pdf.type = "button";
+  pdf.className = "secondary";
+  pdf.textContent = "Download PDF";
+  pdf.addEventListener("click", () => downloadAuditPdf());
+  nav.appendChild(pdf);
   if (state.sectionIndex > 0) {
     const back = document.createElement("button");
     back.type = "button";
@@ -899,6 +907,43 @@ function fileInput(spec) {
   return { input, label };
 }
 
+async function downloadAuditPdf() {
+  if (!state.audit) return;
+  const auditView = document.getElementById("view-audit");
+  if (auditView && auditView.classList.contains("active")) captureSection();
+  const result = state.lastResult && state.lastResult.auditId === state.audit.auditId ? state.lastResult : null;
+  const keys = [];
+  Object.keys(state.media || {}).forEach((id) => {
+    (state.media[id] || []).forEach((file) => {
+      if (file && file.objectKey && !file.previewUrl) keys.push(file.objectKey);
+    });
+  });
+  ((result && result.reportLines) || []).forEach((line) => {
+    String(line.mediaUrls || "").split("|").filter(Boolean).forEach((key) => keys.push(key));
+  });
+  const photoUrls = {};
+  const unique = keys.filter((key, index) => key && keys.indexOf(key) === index);
+  if (unique.length) {
+    try {
+      const signed = await api("signMediaRead", { keys: unique });
+      (signed.files || []).forEach((file) => { photoUrls[file.objectKey] = file.url; });
+    } catch (err) {
+      // The report still prints. Missing photos say they are unavailable.
+    }
+  }
+  const report = buildAuditReport({
+    audit: state.audit,
+    auditorName: (state.user && state.user.name) || "",
+    answers: state.answers,
+    media: state.media,
+    photoUrls,
+    result,
+    todosCreated: !!state.todosLocked,
+    now: new Date(),
+  });
+  await printAuditReport(report, renderAuditReportHtml(report));
+}
+
 async function saveAndFinish() {
   if (state.submitting) return;
   if (state.sectionIndex !== state.sections.length - 1 && state.sections.length) {
@@ -963,7 +1008,8 @@ async function showTodoReview(result) {
   const box = document.getElementById("todosBox");
   let html =
     "<h2>Review to-dos</h2>" +
-    '<p class="muted">Store: ' + escapeHtml(result.store || "") + " · Score: " + escapeHtml(result.score) + " / " + escapeHtml(result.maxScore) + "</p>";
+    '<p class="muted">Store: ' + escapeHtml(result.store || "") + " · Score: " + escapeHtml(result.score) + " / " + escapeHtml(result.maxScore) + "</p>" +
+    '<p><button type="button" id="downloadPdf">Download PDF</button></p>';
   if (!state.todosLocked) {
     html += '<p><button type="button" id="backToAudit">← Fix answers</button></p>' +
       '<p class="muted">You can go back and correct answers or notes for this same audit. After you create to-dos, answer editing locks so the tasks stay in sync.</p>';
@@ -976,6 +1022,8 @@ async function showTodoReview(result) {
     box.innerHTML = html;
     const back = document.getElementById("backToAudit");
     if (back) back.addEventListener("click", backToAudit);
+    const pdf = document.getElementById("downloadPdf");
+    if (pdf) pdf.addEventListener("click", () => downloadAuditPdf());
     document.getElementById("doneHome").addEventListener("click", () => showView("home"));
     return;
   }
@@ -985,6 +1033,8 @@ async function showTodoReview(result) {
   box.innerHTML = html;
   const back = document.getElementById("backToAudit");
   if (back) back.addEventListener("click", backToAudit);
+  const pdf = document.getElementById("downloadPdf");
+  if (pdf) pdf.addEventListener("click", () => downloadAuditPdf());
   const create = document.getElementById("createTodosBtn");
   if (create) create.addEventListener("click", createReviewedTodos);
   try {
