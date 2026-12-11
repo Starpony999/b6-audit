@@ -30,9 +30,13 @@ https://audit.b6management.com/
 | `js/media.js` | The website. Compresses photos and uploads them straight to Backblaze. |
 | `manifest.webmanifest` | The website. The name, colors, and icon for Add to Home Screen. |
 | `sw.js` | The website. Lets a phone install the page. It does not save old pages or audit data. |
-| `favicon.svg` | The website. The little B6 icon. |
+| `favicon.ico` | The website. Browser tab icon. |
+| `favicon-32x32.png` | The website. Browser tab icon. |
+| `favicon-16x16.png` | The website. Browser tab icon. |
 | `assets/icon-192.png` | The website. Home screen icon. |
 | `assets/icon-512.png` | The website. Larger home screen icon. |
+| `assets/icon-maskable-192.png` | The website. Android home screen icon, with extra maroon so the round crop keeps the medallion. |
+| `assets/icon-maskable-512.png` | The website. Larger Android home screen icon, with the same extra maroon. |
 | `assets/apple-touch-icon.png` | The website. iPhone and iPad home screen icon. |
 | `assets/b6-logo.png` | The website. Logo in the header. Do not recolor it. |
 | `assets/header-edge.svg` | The website. The torn bottom edge of the header. |
@@ -53,7 +57,7 @@ On the sign-in page, on Home, and in the phone menu, there is an **Add to Home S
 
 On an Android phone, that button can ask Chrome to install the app in one tap. On an iPhone, it shows the three taps in Safari: Share, Add to Home Screen, Add. If the link was opened from Messages, WhatsApp, or Mail, the note says to tap the Safari icon first.
 
-The icon on the home screen says B6 Audits. `sw.js` is only there so the phone offers the install. It does not keep a copy of the page, so the next publish shows up the next time someone opens it.
+The name on the home screen is B6 Audits. The picture is the B6 branding iron. Android gets a copy with a little extra maroon around the iron so the round icon does not cut off the medallion. `sw.js` is only there so the phone offers the install. It does not keep a copy of the page or the icons, so the next publish shows up the next time someone opens it.
 
 ## One-time setup
 
