@@ -178,6 +178,13 @@ function todayView(model, ctx) {
   return page;
 }
 
+function reportButton() {
+  const link = el("a", "button home-report", "Report a problem");
+  link.href = "#/report";
+  link.dataset.nav = "report";
+  return link;
+}
+
 function actionCard(href, nav, title, detail, className) {
   const card = el("a", "home-action " + (className || ""));
   card.href = href;
@@ -358,6 +365,7 @@ export function paintHome(root, model, ctx) {
   const picker = storeSelect(model, redraw);
   if (picker && ctx.layout !== "scorecard") top.appendChild(picker);
   page.appendChild(top);
+  page.appendChild(reportButton());
   if (ctx.layout === "launcher") page.appendChild(launcherView(model, ctx));
   else if (ctx.layout === "feed") {
     const feed = feedView(model, ctx);

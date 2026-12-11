@@ -26,6 +26,10 @@ const screens = [
   [{ name: "users" }, "#/users"],
   [{ name: "pastdue" }, "#/past-due"],
   [{ name: "schedules" }, "#/schedules"],
+  [{ name: "issues" }, "#/issues"],
+  [{ name: "issues", issueId: "iss-1" }, "#/issues/iss-1"],
+  [{ name: "report" }, "#/report"],
+  [{ name: "report", store: "wpr", equipmentId: "eq-1" }, "#/report?store=WPR&equipment=eq-1"],
   [{ name: "certs" }, "#/certifications"],
   [{ name: "certs", certScreen: "start" }, "#/certifications/start"],
   [{ name: "certs", sessionId: "sess-1", certScreen: "run" }, "#/certifications/session/sess-1"],
@@ -42,6 +46,8 @@ test("every screen has a stable hash and parses back", () => {
     if (route.auditId) assert.equal(parsed.auditId, route.auditId);
     if (route.section != null) assert.equal(parsed.section, route.section);
     if (route.templateId) assert.equal(parsed.templateId, route.templateId);
+    if (route.issueId) assert.equal(parsed.issueId, route.issueId);
+    if (route.equipmentId) assert.equal(parsed.equipmentId, route.equipmentId);
     if (route.sessionId) assert.equal(parsed.sessionId, route.sessionId);
     if (route.certScreen) assert.equal(parsed.certScreen, route.certScreen === "run" ? "run" : route.certScreen);
   });
@@ -58,6 +64,8 @@ test("admin addresses are marked so the page can refuse them", () => {
   assert.equal(isAdminScreen("cert-builder"), true);
   assert.equal(isAdminScreen("certs"), false);
   assert.equal(isAdminScreen("schedules"), false);
+  assert.equal(isAdminScreen("issues"), false);
+  assert.equal(isAdminScreen("report"), false);
   assert.equal(canUseCerts("manager"), true);
   assert.equal(canUseCerts("gm"), true);
   assert.equal(canUseCerts("admin"), true);

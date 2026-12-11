@@ -28,6 +28,7 @@ import { isAppNavClick, renderUsefulLinks } from "./links.js";
 import { mediaPickerSpecs, uploadAuditFile } from "./media.js";
 import { renderHome } from "./home.js";
 import { renderSchedules } from "./schedules.js";
+import { renderIssues, renderReport } from "./issues.js";
 import { applyBrandTheme, themeForAccount } from "./theme.js";
 import {
   NEXT_KEY,
@@ -38,7 +39,7 @@ import {
   saveDraft,
 } from "./routes.js";
 
-const VIEWS = ["login", "password", "home", "links", "templates", "users", "audit", "todos", "mytodos", "pastdue", "schedules", "builder", "builder-detail", "certs", "cert-builder"];
+const VIEWS = ["login", "password", "home", "links", "templates", "users", "audit", "todos", "mytodos", "pastdue", "schedules", "issues", "report", "builder", "builder-detail", "certs", "cert-builder"];
 
 const state = {
   user: null,
@@ -220,6 +221,8 @@ function applyRoute(route) {
   if (route.name === "mytodos") loadMyTodos();
   if (route.name === "pastdue") loadPastDue();
   if (route.name === "schedules") renderSchedules(state.user);
+  if (route.name === "issues") renderIssues(route, state.user);
+  if (route.name === "report") renderReport(route, state.user);
   if (route.name === "builder") loadBuilderHome();
   if (route.name === "builder-detail") openBuilderTemplate(route.templateId);
   if (route.name === "certs") renderCerts(route, state.user);

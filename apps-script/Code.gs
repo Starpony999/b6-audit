@@ -216,6 +216,15 @@ function dispatch_(body) {
     if (action === 'deleteSchedule') return deleteSchedule_(body, requireScheduleEditor_(user));
     if (action === 'generateSchedules') return generateSchedules_(body, requireScheduleEditor_(user));
 
+    if (action === 'listIssues') return listIssues_(body, user);
+    if (action === 'createIssue') return createIssue_(body, user);
+    if (action === 'updateIssue') return updateIssue_(body, user);
+    if (action === 'issueToTodo') return issueToTodo_(body, requireIssueManager_(user));
+    if (action === 'listEquipment') return listEquipment_(body, user);
+    if (action === 'saveEquipment') return saveEquipment_(body, requireIssueManager_(user));
+    if (action === 'getEquipment') return getEquipment_(body, user);
+    if (action === 'signIssuePhoto') return signIssuePhoto_(body, user);
+
     throw fail_('Unknown action.', 'unknown-action');
   } catch (err) {
     return publicError_(err);
@@ -2918,15 +2927,21 @@ function signRead_(body, user) {
   var seenAudit = {};
   keys.forEach(function (key) {
     var parsed = parseAuditObjectKey_(key);
-    if (!parsed) throw fail_('That file key is not valid.', 'bad-media');
-    if (!seenAudit[parsed.auditId]) {
-      requireMediaRead_(parsed.auditId, user);
-      seenAudit[parsed.auditId] = true;
+    var issueKey = parsed ? null : parseIssueObjectKey_(key);
+    if (!parsed && !issueKey) throw fail_('That file key is not valid.', 'bad-media');
+    if (parsed) {
+      if (!seenAudit[parsed.auditId]) {
+        requireMediaRead_(parsed.auditId, user);
+        seenAudit[parsed.auditId] = true;
+      }
+    } else {
+      assertUserCoversStore_(user, issueKey.store);
     }
+    var objectKey = parsed ? parsed.key : issueKey.key;
     var signed = buildPresignedUrl_({
       method: 'GET',
       host: host,
-      canonicalUri: canonicalUriForKey_(parsed.key),
+      canonicalUri: canonicalUriForKey_(objectKey),
       region: cfg.region,
       accessKeyId: cfg.keyId,
       secretAccessKey: cfg.appKey,
@@ -2934,7 +2949,7 @@ function signRead_(body, user) {
       amzDate: dates.amzDate,
       dateStamp: dates.dateStamp
     });
-    files.push({ objectKey: parsed.key, url: signed.url, expiresIn: MEDIA_GET_SECONDS });
+    files.push({ objectKey: objectKey, url: signed.url, expiresIn: MEDIA_GET_SECONDS });
   });
   return { ok: true, files: files };
 }
@@ -4072,4 +4087,450 @@ function generateDueSchedules_(user, onlyId) {
 
 function generateSchedules_(body, user) {
   return generateDueSchedules_(user, body && body.scheduleId);
+}
+
+// --- reported problems and equipment ---
+
+var ISSUE_HEADERS = [
+  'id', 'created_at', 'reported_by', 'reported_by_name', 'store', 'title', 'description',
+  'category', 'urgency', 'equipment_id', 'equipment_name', 'photo_url', 'status',
+  'resolved_at', 'resolved_by', 'linked_todo_id', 'resolution_notes'
+];
+var EQUIPMENT_HEADERS = ['id', 'store', 'name', 'location', 'notes', 'active', 'created_at'];
+var ISSUE_CATEGORIES = ['Equipment', 'Maintenance', 'Safety', 'Cleanliness', 'Other'];
+var ISSUE_URGENCIES = ['Low', 'Medium', 'High'];
+var ISSUE_STATUSES = ['open', 'in_progress', 'resolved'];
+
+function requireIssueManager_(user) {
+  if (!isCertManager_(user)) throw fail_('Only a manager, gm, or admin can do that.', 'forbidden');
+  return user;
+}
+
+function ensureIssuesSheet_() {
+  var ss = SpreadsheetApp.getActiveSpreadsheet();
+  var sheet = ss.getSheetByName('Issues');
+  if (!sheet) {
+    sheet = ss.insertSheet('Issues');
+    sheet.appendRow(ISSUE_HEADERS);
+  }
+  ISSUE_HEADERS.forEach(function (header) { ensureColumn_(sheet, header); });
+  return sheet;
+}
+
+function ensureEquipmentSheet_() {
+  var ss = SpreadsheetApp.getActiveSpreadsheet();
+  var sheet = ss.getSheetByName('Equipment');
+  if (!sheet) {
+    sheet = ss.insertSheet('Equipment');
+    sheet.appendRow(EQUIPMENT_HEADERS);
+  }
+  EQUIPMENT_HEADERS.forEach(function (header) { ensureColumn_(sheet, header); });
+  return sheet;
+}
+
+function issueStoreCodes_(user) {
+  if (isAdmin_(user)) return PHYSICAL_STORE_CODES.slice();
+  return listMyStores_(user).map(function (store) { return store.code; });
+}
+
+function userCanSeeStore_(user, store) {
+  if (isAdmin_(user)) return true;
+  return userCoversPhysicalStore_(user.store, store);
+}
+
+function canonicalIssueCategory_(raw) {
+  var text = String(raw || '').trim().toLowerCase();
+  for (var i = 0; i < ISSUE_CATEGORIES.length; i++) {
+    if (ISSUE_CATEGORIES[i].toLowerCase() === text) return ISSUE_CATEGORIES[i];
+  }
+  throw fail_('Pick a category: Equipment, Maintenance, Safety, Cleanliness, or Other.', 'bad-request');
+}
+
+function canonicalIssueUrgency_(raw) {
+  var text = String(raw || '').trim().toLowerCase();
+  for (var i = 0; i < ISSUE_URGENCIES.length; i++) {
+    if (ISSUE_URGENCIES[i].toLowerCase() === text) return ISSUE_URGENCIES[i];
+  }
+  throw fail_('Pick an urgency: Low, Medium, or High.', 'bad-request');
+}
+
+function canonicalIssueStatus_(raw) {
+  var text = String(raw || '').trim().toLowerCase().replace(/[\s-]+/g, '_');
+  if (text === 'inprogress') text = 'in_progress';
+  if (ISSUE_STATUSES.indexOf(text) === -1) throw fail_('Pick Open, In progress, or Resolved.', 'bad-request');
+  return text;
+}
+
+function clipText_(value, max, label) {
+  var text = String(value || '').trim();
+  if (text.length > max) throw fail_(label + ' is too long.', 'bad-request');
+  return text;
+}
+
+function findSheetRow_(sheetName, idHeader, id) {
+  var wanted = String(id || '').trim();
+  if (!wanted) throw fail_('That id is required.', 'bad-request');
+  var rows = rowsToObjects_(getSheet_(sheetName));
+  for (var i = 0; i < rows.length; i++) {
+    if (String(rows[i][idHeader]) === wanted) return rows[i];
+  }
+  return null;
+}
+
+function writeSheetFields_(sheetName, idHeader, id, fields) {
+  var info = sheetIndex_(getSheet_(sheetName));
+  for (var i = 1; i < info.data.length; i++) {
+    if (String(info.data[i][info.map[idHeader]]) !== String(id)) continue;
+    Object.keys(fields).forEach(function (name) {
+      if (info.map[name] == null) {
+        ensureColumn_(info.sheet, name);
+        info = sheetIndex_(info.sheet);
+      }
+      writeCell_(info, i, name, fields[name]);
+    });
+    return;
+  }
+  throw fail_('That record was not found.', 'not-found');
+}
+
+function parseIssueObjectKey_(key) {
+  var s = String(key || '');
+  if (!s || s.indexOf('..') !== -1 || s.charAt(0) === '/') return null;
+  var match = /^issues\/(WPR|CPR|WZ|SPZ)\/[A-Za-z0-9_-]{8,80}\/[A-Za-z0-9._-]{1,80}$/.exec(s);
+  if (!match) return null;
+  return { store: match[1], key: s };
+}
+
+function signIssuePhoto_(body, user) {
+  var store = assertPhysicalStore_(body.store);
+  assertUserCoversStore_(user, store);
+  var cfg = getB2Config_(user);
+  var mime = assertAllowedMediaMime_(body.mimeType, body.byteLength);
+  if (mime.indexOf('image/') !== 0) throw fail_('Please choose a photo.', 'bad-media');
+  var uploadKey = String(body.clientUploadId || '').trim();
+  if (!/^[A-Za-z0-9_-]{8,80}$/.test(uploadKey)) throw fail_('Upload id is required.', 'bad-request');
+  var objectKey = 'issues/' + store + '/' + uploadKey + '/' + sanitizeMediaFileName_(body.fileName);
+  if (!parseIssueObjectKey_(objectKey)) throw fail_('Could not name that photo safely.', 'bad-media');
+  var dates = amzDates_(now_());
+  var host = cfg.bucket + '.' + cfg.endpoint;
+  var signed = buildPresignedUrl_({
+    method: 'PUT',
+    host: host,
+    canonicalUri: canonicalUriForKey_(objectKey),
+    region: cfg.region,
+    accessKeyId: cfg.keyId,
+    secretAccessKey: cfg.appKey,
+    expiresSeconds: MEDIA_PUT_SECONDS,
+    amzDate: dates.amzDate,
+    dateStamp: dates.dateStamp,
+    contentType: mime
+  });
+  return {
+    ok: true,
+    objectKey: objectKey,
+    uploadUrl: signed.url,
+    method: 'PUT',
+    headers: { 'Content-Type': mime },
+    expiresIn: MEDIA_PUT_SECONDS
+  };
+}
+
+function linkedTodoSummary_(todoId) {
+  var id = String(todoId || '').trim();
+  if (!id) return null;
+  var rows = rowsToObjects_(getSheet_('Todos'));
+  for (var i = 0; i < rows.length; i++) {
+    if (String(rows[i].todoId) !== id) continue;
+    return {
+      todoId: id,
+      title: String(rows[i].title || ''),
+      assignedTo: String(rows[i].assignedTo || ''),
+      dueDate: String(rows[i].dueDate || ''),
+      status: canonicalTodoStatus_(rows[i].status) || 'todo'
+    };
+  }
+  return { todoId: id, title: '', assignedTo: '', dueDate: '', status: '' };
+}
+
+function publicIssue_(row) {
+  return {
+    issueId: String(row.id || ''),
+    createdAt: String(row.created_at || ''),
+    reportedBy: String(row.reported_by || ''),
+    reportedByName: String(row.reported_by_name || row.reported_by || ''),
+    store: String(row.store || ''),
+    title: String(row.title || ''),
+    description: String(row.description || ''),
+    category: String(row.category || ''),
+    urgency: String(row.urgency || ''),
+    equipmentId: String(row.equipment_id || ''),
+    equipmentName: String(row.equipment_name || ''),
+    photoUrl: String(row.photo_url || ''),
+    status: String(row.status || 'open'),
+    resolvedAt: String(row.resolved_at || ''),
+    resolvedBy: String(row.resolved_by || ''),
+    linkedTodoId: String(row.linked_todo_id || ''),
+    linkedTodo: linkedTodoSummary_(row.linked_todo_id),
+    resolutionNotes: String(row.resolution_notes || '')
+  };
+}
+
+function publicEquipment_(row) {
+  return {
+    equipmentId: String(row.id || ''),
+    store: String(row.store || ''),
+    name: String(row.name || ''),
+    location: String(row.location || ''),
+    notes: String(row.notes || ''),
+    active: isTruthyActive_(row.active),
+    createdAt: String(row.created_at || '')
+  };
+}
+
+function issueAssignees_(storeCodes) {
+  var people = [];
+  storeCodes.forEach(function (code) {
+    listEligibleAssigneesForStore_(code).forEach(function (person) {
+      var key = normalizeEmailKey_(person.email);
+      var found = null;
+      people.forEach(function (item) {
+        if (normalizeEmailKey_(item.email) === key) found = item;
+      });
+      if (!found) {
+        people.push({ email: person.email, name: person.name || person.email, stores: [code] });
+      } else if (found.stores.indexOf(code) === -1) {
+        found.stores.push(code);
+      }
+    });
+  });
+  people.sort(function (a, b) { return a.name.localeCompare(b.name); });
+  return people;
+}
+
+function listIssues_(body, user) {
+  ensureIssuesSheet_();
+  ensureEquipmentSheet_();
+  var allowed = issueStoreCodes_(user);
+  var storeFilter = String(body.store || '').trim().toUpperCase();
+  if (storeFilter && storeFilter !== 'ALL') {
+    storeFilter = assertPhysicalStore_(storeFilter);
+    if (!userCanSeeStore_(user, storeFilter)) throw fail_('That store is outside your account.', 'forbidden');
+  } else {
+    storeFilter = '';
+  }
+  var statusFilter = String(body.status || '').trim();
+  if (statusFilter && statusFilter.toLowerCase() !== 'all') statusFilter = canonicalIssueStatus_(statusFilter);
+  else statusFilter = '';
+  var equipmentFilter = String(body.equipmentId || '').trim();
+  var issues = rowsToObjects_(getSheet_('Issues')).filter(function (row) {
+    if (allowed.indexOf(String(row.store || '')) === -1) return false;
+    if (storeFilter && String(row.store) !== storeFilter) return false;
+    if (statusFilter && String(row.status) !== statusFilter) return false;
+    if (equipmentFilter && String(row.equipment_id) !== equipmentFilter) return false;
+    return true;
+  }).map(publicIssue_);
+  issues.sort(function (a, b) {
+    if (a.createdAt === b.createdAt) return a.title.localeCompare(b.title);
+    return a.createdAt < b.createdAt ? 1 : -1;
+  });
+  var equipment = rowsToObjects_(getSheet_('Equipment')).filter(function (row) {
+    return allowed.indexOf(String(row.store || '')) !== -1;
+  }).map(publicEquipment_);
+  equipment.sort(function (a, b) {
+    if (a.store === b.store) return a.name.localeCompare(b.name);
+    return a.store < b.store ? -1 : 1;
+  });
+  return {
+    ok: true,
+    issues: issues,
+    equipment: equipment,
+    stores: allowed.map(function (code) { return { code: code, label: PHYSICAL_STORE_LABELS[code] || code }; }),
+    assignees: issueAssignees_(allowed),
+    canManage: isCertManager_(user)
+  };
+}
+
+function findEquipmentRow_(equipmentId) {
+  ensureEquipmentSheet_();
+  var row = findSheetRow_('Equipment', 'id', equipmentId);
+  if (!row) throw fail_('That equipment was not found.', 'not-found');
+  return row;
+}
+
+function createIssue_(body, user) {
+  var store = assertPhysicalStore_(body.store);
+  assertUserCoversStore_(user, store);
+  var title = clipText_(body.title, 140, 'Title');
+  if (!title) throw fail_('A title is required.', 'bad-request');
+  var description = clipText_(body.description, 4000, 'Description');
+  var category = canonicalIssueCategory_(body.category);
+  var urgency = canonicalIssueUrgency_(body.urgency);
+  var equipmentId = String(body.equipmentId || '').trim();
+  var equipmentName = '';
+  if (equipmentId) {
+    var equipment = findEquipmentRow_(equipmentId);
+    if (String(equipment.store) !== store) throw fail_('That equipment is not at this store.', 'bad-store');
+    if (!isTruthyActive_(equipment.active)) throw fail_('That equipment is no longer active.', 'bad-request');
+    equipmentName = String(equipment.name || '');
+  }
+  var photo = String(body.photoUrl || '').trim();
+  if (photo) {
+    var parsed = parseIssueObjectKey_(photo);
+    if (!parsed || parsed.store !== store) throw fail_('That photo does not belong to this store.', 'bad-media');
+  }
+  var issueId = Utilities.getUuid();
+  appendRowByHeaders_(ensureIssuesSheet_(), {
+    id: issueId,
+    created_at: now_().toISOString(),
+    reported_by: user.email,
+    reported_by_name: String(user.name || user.email),
+    store: store,
+    title: title,
+    description: description,
+    category: category,
+    urgency: urgency,
+    equipment_id: equipmentId,
+    equipment_name: equipmentName,
+    photo_url: photo,
+    status: 'open',
+    resolved_at: '',
+    resolved_by: '',
+    linked_todo_id: '',
+    resolution_notes: ''
+  });
+  return listIssues_({ store: store }, user);
+}
+
+function findIssueRow_(issueId) {
+  ensureIssuesSheet_();
+  var row = findSheetRow_('Issues', 'id', issueId);
+  if (!row) throw fail_('That issue was not found.', 'not-found');
+  return row;
+}
+
+function requireIssueVisible_(row, user) {
+  if (!userCanSeeStore_(user, row.store)) throw fail_('That issue is outside your stores.', 'forbidden');
+  return row;
+}
+
+function updateIssue_(body, user) {
+  var row = requireIssueVisible_(findIssueRow_(body.issueId), user);
+  var manager = isCertManager_(user);
+  var reporter = normalizeEmailKey_(row.reported_by) === normalizeEmailKey_(user.email);
+  if (!manager && !(reporter && String(row.status) === 'open')) {
+    throw fail_('You cannot change that issue.', 'forbidden');
+  }
+  var status = canonicalIssueStatus_(body.status || row.status);
+  var notes = clipText_(body.resolutionNotes != null ? body.resolutionNotes : row.resolution_notes, 2000, 'Notes');
+  var fields = { status: status, resolution_notes: notes };
+  if (status === 'resolved') {
+    if (String(row.status) !== 'resolved') {
+      fields.resolved_at = now_().toISOString();
+      fields.resolved_by = user.email;
+    }
+  } else {
+    fields.resolved_at = '';
+    fields.resolved_by = '';
+  }
+  writeSheetFields_('Issues', 'id', row.id, fields);
+  return listIssues_({}, user);
+}
+
+function issueToTodo_(body, user) {
+  var row = requireIssueVisible_(findIssueRow_(body.issueId), user);
+  if (String(row.linked_todo_id || '').trim()) {
+    return { ok: true, alreadyLinked: true, issue: publicIssue_(row), issues: listIssues_({}, user).issues };
+  }
+  var assignee = '';
+  if (String(body.assigneeEmail || '').trim()) {
+    assignee = assertAssigneeEligibleForStore_(body.assigneeEmail, row.store);
+  }
+  var dueKey = resolveTodoDueKey_(body.dueDate);
+  if (String(body.dueDate || '').trim() && !parseDueCalendarDay_(body.dueDate)) {
+    throw fail_('That due date was not understood.', 'bad-request');
+  }
+  var todoId = Utilities.getUuid();
+  var details = String(row.description || '');
+  if (row.equipment_name) details = (details ? details + '\n' : '') + 'Equipment: ' + row.equipment_name;
+  appendRowByHeaders_(getSheet_('Todos'), {
+    todoId: todoId,
+    auditId: '',
+    questionId: '',
+    title: String(row.title || 'Reported problem'),
+    details: details,
+    assignedTo: assignee,
+    assignedBy: user.email,
+    store: row.store,
+    dueDate: dueKey,
+    status: 'todo',
+    mediaUrls: '',
+    createdAt: now_().toISOString(),
+    completedAt: '',
+    lastDueDateChange: '',
+    kind: 'issue',
+    issueId: String(row.id)
+  });
+  var created = [{
+    todoId: todoId,
+    title: String(row.title || 'Reported problem'),
+    details: details,
+    assignedTo: assignee,
+    store: row.store,
+    dueDate: dueKey,
+    mediaUrls: ''
+  }];
+  if (assignee) notifyAssignmentDigests_(created, row.store);
+  writeSheetFields_('Issues', 'id', row.id, { linked_todo_id: todoId });
+  var fresh = findIssueRow_(row.id);
+  return { ok: true, alreadyLinked: false, todoId: todoId, issue: publicIssue_(fresh) };
+}
+
+function listEquipment_(body, user) {
+  return listIssues_(body, user);
+}
+
+function saveEquipment_(body, user) {
+  var name = clipText_(body.name, 120, 'Name');
+  if (!name) throw fail_('Equipment name is required.', 'bad-request');
+  var location = clipText_(body.location, 120, 'Location');
+  var notes = clipText_(body.notes, 2000, 'Notes');
+  var active = !(body.active === false || String(body.active).toLowerCase() === 'false');
+  var equipmentId = String(body.equipmentId || '').trim();
+  if (!equipmentId) {
+    var store = assertPhysicalStore_(body.store);
+    assertUserCoversStore_(user, store);
+    equipmentId = Utilities.getUuid();
+    appendRowByHeaders_(ensureEquipmentSheet_(), {
+      id: equipmentId,
+      store: store,
+      name: name,
+      location: location,
+      notes: notes,
+      active: active ? 'true' : 'false',
+      created_at: now_().toISOString()
+    });
+  } else {
+    var existing = findEquipmentRow_(equipmentId);
+    if (!userCanSeeStore_(user, existing.store)) throw fail_('That equipment is outside your stores.', 'forbidden');
+    writeSheetFields_('Equipment', 'id', equipmentId, {
+      name: name,
+      location: location,
+      notes: notes,
+      active: active ? 'true' : 'false'
+    });
+  }
+  return listIssues_({}, user);
+}
+
+function getEquipment_(body, user) {
+  var row = findEquipmentRow_(body.equipmentId);
+  if (!userCanSeeStore_(user, row.store)) throw fail_('That equipment is outside your stores.', 'forbidden');
+  var issues = rowsToObjects_(ensureIssuesSheet_()).filter(function (issue) {
+    return String(issue.equipment_id) === String(row.id);
+  }).map(publicIssue_);
+  issues.sort(function (a, b) {
+    if (a.createdAt === b.createdAt) return a.title.localeCompare(b.title);
+    return a.createdAt < b.createdAt ? 1 : -1;
+  });
+  return { ok: true, equipment: publicEquipment_(row), issues: issues };
 }
