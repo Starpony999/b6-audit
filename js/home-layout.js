@@ -124,6 +124,8 @@ function todoFromMine(todo) {
     due: String(todo.dueDate || ""),
     dueState: String(todo.dueState || "none"),
     who: "",
+    kind: String(todo.kind || ""),
+    templateId: String(todo.templateId || ""),
   };
 }
 
@@ -140,6 +142,8 @@ function todoFromReport(item) {
     due: String(item.dueDate || ""),
     dueState,
     who: String(item.displayName || ""),
+    kind: String(item.kind || ""),
+    templateId: String(item.templateId || ""),
   };
 }
 
@@ -201,13 +205,14 @@ export function buildHomeModel(input) {
       store: item.store,
     })));
   activity.sort((a, b) => (a.when < b.when ? 1 : a.when > b.when ? -1 : 0));
+  const scheduledAudits = open.filter((item) => item.kind === "audit" && item.templateId && (item.dueState === "today" || item.dueState === "past"));
   const feed = []
-    .concat(pastDue.map((item) => ({ rank: 0, when: item.due, kind: "past", title: item.title, detail: item.store + (item.who ? " · " + item.who : ""), store: item.store, action: "todo" })))
-    .concat(dueToday.map((item) => ({ rank: 1, when: item.due, kind: "today", title: item.title, detail: item.store, store: item.store, action: "todo" })))
+    .concat(pastDue.map((item) => ({ rank: 0, when: item.due, kind: "past", title: item.title, detail: item.store + (item.who ? " · " + item.who : ""), store: item.store, action: item.kind === "audit" ? "audit" : "todo", templateId: item.templateId, id: item.id })))
+    .concat(dueToday.map((item) => ({ rank: 1, when: item.due, kind: "today", title: item.title, detail: item.store, store: item.store, action: item.kind === "audit" ? "audit" : "todo", templateId: item.templateId, id: item.id })))
     .concat(recentCerts.filter((item) => item.status === "needs_retake").map((item) => ({
       rank: 2, when: item.date, kind: "retake", title: item.cert + " needs a retake", detail: item.name + " · " + item.store, store: item.store, action: "cert", id: item.id,
     })))
-    .concat(upcoming.map((item) => ({ rank: 3, when: item.due, kind: "upcoming", title: item.title, detail: item.store, store: item.store, action: "todo" })))
+    .concat(upcoming.map((item) => ({ rank: 3, when: item.due, kind: "upcoming", title: item.title, detail: item.store, store: item.store, action: item.kind === "audit" ? "audit" : "todo", templateId: item.templateId, id: item.id })))
     .concat(passedThisWeek.map((item) => ({
       rank: 4, when: item.date, kind: "done", title: item.name + " passed " + item.cert, detail: item.store + " · " + item.score + "%", store: item.store, action: "cert", id: item.id,
     })));
@@ -253,6 +258,7 @@ export function buildHomeModel(input) {
       certsThisWeek: certsThisWeek.length,
     },
     paused,
+    scheduledAudits,
     pastDue,
     dueToday,
     upcoming,

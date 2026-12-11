@@ -95,10 +95,17 @@ function todoRow(item, model) {
   copy.append(el("strong", "", item.title));
   const bits = [storeName(model, item.store), item.due].filter(Boolean).join(" · ");
   copy.append(el("p", "muted", bits));
-  const link = el("a", "button", "Open");
-  link.href = "#/my-todos";
-  link.dataset.nav = "mytodos";
-  row.append(copy, link);
+  if (item.kind === "audit" && item.templateId && ctx && ctx.startAudit) {
+    const button = el("button", "", "Start");
+    button.type = "button";
+    button.addEventListener("click", () => ctx.startAudit(item.templateId, item.store));
+    row.append(copy, button);
+  } else {
+    const link = el("a", "button", "Open");
+    link.href = "#/my-todos";
+    link.dataset.nav = "mytodos";
+    row.append(copy, link);
+  }
   return row;
 }
 
@@ -141,8 +148,10 @@ function todayView(model, ctx) {
   const main = el("section", "home-panel");
   main.appendChild(section("Today's audits", seeAll("#/audits", "templates", "See all")));
   const audits = filterByStore(model.paused, viewState.filter);
-  if (!audits.length) main.appendChild(empty("No audits in progress."));
+  const scheduled = filterByStore(model.scheduledAudits || [], viewState.filter);
+  if (!audits.length && !scheduled.length) main.appendChild(empty("No audits in progress."));
   audits.forEach((item) => main.appendChild(auditRow(item, ctx)));
+  scheduled.forEach((item) => main.appendChild(todoRow(item, model, ctx)));
   const start = el("a", "button secondary", "Start an audit");
   start.href = "#/audits";
   start.dataset.nav = "templates";
@@ -152,7 +161,7 @@ function todayView(model, ctx) {
   past.appendChild(section("Past due", model.isAdmin ? seeAll("#/past-due", "pastdue", "View all") : seeAll("#/my-todos", "mytodos", "View all")));
   const pastItems = filterByStore(model.pastDue, viewState.filter);
   if (!pastItems.length) past.appendChild(empty("Nothing is past due."));
-  pastItems.slice(0, 6).forEach((item) => past.appendChild(todoRow(item, model)));
+  pastItems.slice(0, 6).forEach((item) => past.appendChild(todoRow(item, model, ctx)));
   const certs = el("section", "home-panel");
   certs.appendChild(section("Recent certifications", ctx.canCerts ? seeAll("#/certifications", "certs", "All") : null));
   if (!ctx.canCerts) certs.appendChild(empty("Certifications are for managers and above."));
@@ -184,6 +193,7 @@ function launcherView(model, ctx) {
   if (ctx.canCerts) grid.appendChild(actionCard("#/certifications", "certs", "Certify Employee", model.recentCerts.length + " on file", ""));
   grid.appendChild(actionCard(model.isAdmin ? "#/past-due" : "#/my-todos", model.isAdmin ? "pastdue" : "mytodos", "Past Due", model.counts.pastDue ? "Oldest needs attention" : "None right now", model.counts.pastDue ? "warn" : ""));
   grid.appendChild(actionCard("#/links", "links", "Links", "Forms and pages", ""));
+  if (ctx.canCerts) grid.appendChild(actionCard("#/schedules", "schedules", "Schedules", "Repeating work", ""));
   if (model.isAdmin) grid.appendChild(actionCard("#/builder", "builder", "Templates", "Admin", "admin"));
   page.appendChild(grid);
   const split = el("div", "home-split");
@@ -191,7 +201,7 @@ function launcherView(model, ctx) {
   next.appendChild(section("Up next today"));
   const upcoming = filterByStore(model.upNext, viewState.filter);
   if (!upcoming.length) next.appendChild(empty("Nothing else is scheduled."));
-  upcoming.forEach((item) => next.appendChild(todoRow(item, model)));
+  upcoming.forEach((item) => next.appendChild(todoRow(item, model, ctx)));
   const activity = el("section", "home-panel");
   activity.appendChild(section("Recent activity"));
   const acts = filterByStore(model.activity, viewState.filter);
@@ -206,7 +216,7 @@ function launcherView(model, ctx) {
   return page;
 }
 
-function feedView(model) {
+function feedView(model, ctx) {
   const page = el("div", "home-feed");
   const chips = el("div", "home-chips");
   [["ALL", "All"]].concat(model.stores.map((store) => [String(store.code).toUpperCase(), store.code])).forEach(([code, label]) => {
@@ -236,6 +246,12 @@ function feedView(model) {
     const copy = el("div", "");
     copy.append(el("strong", "", item.title), el("p", "muted", item.detail));
     row.appendChild(copy);
+    if (item.action === "audit" && item.templateId && ctx.startAudit) {
+      const button = el("button", "", "Start");
+      button.type = "button";
+      button.addEventListener("click", () => ctx.startAudit(item.templateId, item.store));
+      row.appendChild(button);
+    }
     list.appendChild(row);
   });
   page.append(chips, summary, list);
@@ -297,8 +313,14 @@ function scoreView(model) {
       actionCard("#/builder", "builder", "Templates", "Edit checklists", "admin"),
       actionCard("#/users", "users", "Users", "People and passwords", "admin"),
       actionCard("#/past-due", "pastdue", "Past due", "Open tasks", "admin"),
+      actionCard("#/schedules", "schedules", "Schedules", "Repeating work", "admin"),
     );
     shortcuts.appendChild(row);
+    split.appendChild(shortcuts);
+  } else if (model.canCerts) {
+    const shortcuts = el("section", "home-panel");
+    shortcuts.appendChild(section("Schedules"));
+    shortcuts.appendChild(actionCard("#/schedules", "schedules", "Schedules", "Repeating tasks and audits", ""));
     split.appendChild(shortcuts);
   }
   page.appendChild(split);
@@ -338,7 +360,7 @@ export function paintHome(root, model, ctx) {
   page.appendChild(top);
   if (ctx.layout === "launcher") page.appendChild(launcherView(model, ctx));
   else if (ctx.layout === "feed") {
-    const feed = feedView(model);
+    const feed = feedView(model, ctx);
     feed.addEventListener("homefilter", redraw);
     page.appendChild(feed);
   } else if (ctx.layout === "scorecard") page.appendChild(scoreView(model));
@@ -390,6 +412,7 @@ export async function renderHome(root, ctx) {
     storage: ctx.storage,
     layout,
     resume: ctx.resume,
+    startAudit: ctx.startAudit,
     canCerts: ctx.canCerts,
   });
 }

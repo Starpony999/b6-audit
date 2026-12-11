@@ -55,6 +55,7 @@ export function routeFromHash(hash) {
   }
   if (head === "users") return { name: "users" };
   if (head === "past-due") return { name: "pastdue" };
+  if (head === "schedules") return { name: "schedules" };
   return { name: "home" };
 }
 
@@ -87,6 +88,7 @@ export function hashForRoute(route) {
   }
   if (name === "users") return "#/users";
   if (name === "pastdue") return "#/past-due";
+  if (name === "schedules") return "#/schedules";
   return "#/home";
 }
 

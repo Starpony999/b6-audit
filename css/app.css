@@ -251,7 +251,7 @@ label.choice input { width: auto; margin: 0; }
   white-space: nowrap;
   border: 0;
 }
-select, input[type="text"], input[type="email"], input[type="password"], input[type="date"] {
+select, input[type="text"], input[type="email"], input[type="password"], input[type="date"], input[type="number"] {
   width: 100%;
   margin-top: 8px;
   padding: 8px;
@@ -475,6 +475,12 @@ button.cert-picked { outline: 3px solid #8a5a12; }
 .cert-fill { display: block; height: 100%; background: var(--maroon); }
 .cert-fill.done { background: #1b5e20; }
 .week-line.overdue { color: #8f1020; font-weight: 700; }
+.schedule-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+.schedule-actions button, .schedule-actions .button { margin: 0; }
+.schedule-form .store-picks { margin-top: 8px; }
+@media (max-width: 699px) {
+  .schedule-actions button { flex: 1 1 calc(50% - 8px); }
+}
 .home-shortcuts { display: grid; gap: 8px; }
 .home-shortcuts .home-action { min-height: 0; }
 @media (min-width: 800px) {
