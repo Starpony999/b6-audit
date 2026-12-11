@@ -26,6 +26,7 @@ import {
 } from "./past-due-filters.js";
 import { isAppNavClick, renderUsefulLinks } from "./links.js";
 import { mediaPickerSpecs, uploadAuditFile } from "./media.js";
+import { renderHome } from "./home.js";
 import { applyBrandTheme, themeForAccount } from "./theme.js";
 import {
   NEXT_KEY,
@@ -203,7 +204,7 @@ function applyRoute(route) {
     autosave.flush();
   }
   activate(route.name);
-  if (route.name === "home") loadPausedHome();
+  if (route.name === "home") showHome();
   if (route.name === "templates") {
     fillStores();
     const select = document.getElementById("auditStore");
@@ -450,12 +451,28 @@ function restoreReview(route) {
     '<p class="muted">This review is not on this phone anymore. If to-dos were already created, they are under My to-dos.</p>';
 }
 
+function showHome() {
+  const root = document.getElementById("homeRoot");
+  if (!root || !state.user) return;
+  const admin = state.user.role === "admin";
+  renderHome(root, {
+    api,
+    storage: localStorage,
+    user: state.user,
+    stores: state.stores || [],
+    isAdmin: admin,
+    canCerts: canUseCerts(state.user),
+    resume: resumePaused,
+  });
+}
+
 function paintHome() {
   applyBrandTheme(themeForAccount(state.user, state.stores));
   const admin = !!(state.user && state.user.role === "admin");
-  document.getElementById("homeUsersCard").hidden = !admin;
-  document.getElementById("homeBuilderCard").hidden = !admin;
-  document.getElementById("homePastDueCard").hidden = !admin;
+  ["homeUsersCard", "homeBuilderCard", "homePastDueCard"].forEach((id) => {
+    const node = document.getElementById(id);
+    if (node) node.hidden = !admin;
+  });
   document.querySelectorAll("[data-admin-nav]").forEach((el) => { el.hidden = !admin; });
   const managerUp = canUseCerts(state.user);
   document.querySelectorAll("[data-manager-nav]").forEach((el) => { el.hidden = !managerUp; });

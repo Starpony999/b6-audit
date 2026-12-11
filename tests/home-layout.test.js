@@ -1,0 +1,102 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {
+  buildHomeModel,
+  defaultHomeLayout,
+  filterByStore,
+  homeLayoutKey,
+  inWeek,
+  chicagoWeek,
+  readHomeLayout,
+  storeBrand,
+  writeHomeLayout,
+} from "../js/home-layout.js";
+
+function memory() {
+  const data = new Map();
+  return {
+    getItem: (key) => data.get(key) || null,
+    setItem: (key, value) => data.set(key, value),
+  };
+}
+
+const stores = [
+  { code: "WPR", label: "Pizza Ranch Wentzville" },
+  { code: "WZ", label: "Ziggi's Coffee Wentzville" },
+];
+
+test("admins and multi-store people start on the scorecard, one store starts on today", () => {
+  assert.equal(defaultHomeLayout({ role: "admin" }, [{ code: "WPR" }]), "scorecard");
+  assert.equal(defaultHomeLayout({ role: "manager" }, stores), "scorecard");
+  assert.equal(defaultHomeLayout({ role: "manager" }, [{ code: "CPR" }]), "today");
+  assert.equal(defaultHomeLayout({ role: "gm" }, []), "today");
+});
+
+test("a saved layout stays with that person", () => {
+  const storage = memory();
+  const user = { role: "manager", email: "Abbey@example.com" };
+  assert.equal(readHomeLayout(storage, user, [{ code: "WPR" }]), "today");
+  assert.equal(writeHomeLayout(storage, user.email, "feed"), true);
+  assert.equal(readHomeLayout(storage, user, [{ code: "WPR" }]), "feed");
+  storage.setItem(homeLayoutKey(user.email), "nope");
+  assert.equal(readHomeLayout(storage, user, [{ code: "WPR" }]), "today");
+  assert.equal(storage.getItem(homeLayoutKey("other@example.com")), null);
+});
+
+test("the home model uses real counts, urgency, and store brands", () => {
+  const model = buildHomeModel({
+    user: { name: "Abbey Stone", role: "manager", email: "abbey@example.com" },
+    stores,
+    today: "2026-12-10",
+    hour: 9,
+    canCerts: true,
+    todos: [
+      { todoId: "t1", title: "Restroom Check", store: "WPR", dueDate: "2026-12-08", dueState: "past" },
+      { todoId: "t2", title: "Buffet Temp Log", store: "CPR", dueDate: "2026-12-10", dueState: "today" },
+      { todoId: "t3", title: "Fun Zone", store: "WPR", dueDate: "2026-12-12", dueState: "upcoming" },
+    ],
+    paused: [{ auditId: "a1", templateName: "Opening Checklist", store: "WPR", storeLabel: "Pizza Ranch Wentzville", updatedAt: "2026-12-10T15:00:00.000Z" }],
+    certs: [
+      { sessionId: "c1", employeeFirst: "Maya", employeeLast: "Lee", certName: "Chicken Buffet", store: "WPR", status: "passed", scorePct: 100, latestDate: "2026-12-10" },
+      { sessionId: "c2", employeeFirst: "Jordan", employeeLast: "Kay", certName: "Chicken Buffet", store: "WZ", status: "needs_retake", scorePct: 50, latestDate: "2026-12-09" },
+    ],
+  });
+  assert.equal(model.greeting, "Good morning");
+  assert.equal(model.firstName, "Abbey");
+  assert.equal(model.counts.dueToday, 1);
+  assert.equal(model.counts.pastDue, 1);
+  assert.equal(model.counts.doneThisWeek, 1);
+  assert.equal(model.feed[0].kind, "past");
+  assert.equal(model.feed.find((item) => item.kind === "retake").store, "WZ");
+  assert.deepEqual(filterByStore(model.feed, "WPR").map((item) => item.store), model.feed.filter((item) => item.store === "WPR").map((item) => item.store));
+  assert.equal(storeBrand("CPR"), "ranch");
+  assert.equal(storeBrand("SPZ"), "ziggis");
+  assert.equal(model.scorecards[0].lastScore, 100);
+  assert.equal(model.scorecards[1].lastScore, 50);
+  assert.equal(model.certBars[0].name, "Chicken Buffet");
+  assert.equal(model.certBars[0].passed, 1);
+  assert.equal(model.certBars[0].total, 2);
+  assert.equal(model.isAdmin, false);
+  const week = chicagoWeek("2026-12-10");
+  assert.equal(inWeek("2026-12-10", week), true);
+  assert.equal(inWeek("2026-12-01", week), false);
+});
+
+test("an empty home stays quiet and hides certifications from non-managers", () => {
+  const model = buildHomeModel({
+    user: { name: "Sam", role: "manager", email: "sam@example.com" },
+    stores: [{ code: "WPR", label: "Pizza Ranch Wentzville" }],
+    today: "2026-12-11",
+    hour: 18,
+    canCerts: false,
+    todos: [],
+    paused: [],
+    certs: [{ sessionId: "c1", employeeFirst: "A", employeeLast: "B", certName: "Dish", store: "WPR", status: "passed", scorePct: 100, latestDate: "2026-12-11" }],
+  });
+  assert.equal(model.greeting, "Good evening");
+  assert.equal(model.counts.pastDue, 0);
+  assert.equal(model.counts.doneThisWeek, 0);
+  assert.equal(model.recentCerts.length, 0);
+  assert.equal(model.scorecards[0].lastScore, null);
+  assert.equal(model.paused.length, 0);
+});
