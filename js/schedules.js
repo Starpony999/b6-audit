@@ -1,6 +1,7 @@
 import { api } from "./api.js";
 import { escapeHtml } from "./audit-ui.js";
 import { canUseCerts } from "./certs.js";
+import { storeChoiceLabel } from "./roles.js";
 
 const WEEKDAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
 
@@ -109,7 +110,7 @@ function buildForm(data, editing) {
     box.type = "checkbox";
     box.value = store.code;
     box.checked = !!(editing && (editing.stores || []).indexOf(store.code) !== -1);
-    label.append(box, document.createTextNode(" " + store.code + " — " + (store.label || "")));
+    label.append(box, document.createTextNode(" " + storeChoiceLabel(store)));
     stores.appendChild(label);
   });
   const status = document.createElement("p");

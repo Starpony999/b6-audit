@@ -15,7 +15,11 @@
  * The sheet stores salt, passwordHash, and passwordIterations. Never a password.
  * Sessions: random token returned to the phone; only its SHA-256 hash is stored
  * on the Sessions tab, with an expiry. Every call re-reads role, active, and
- * store access from Users. Login lockout is 8 failures, then 15 minutes.
+ * store access from Users. A blank store_roles cell keeps the older role and
+ * store columns. A filled cell such as {"WPR":"gm","CPR":"manager"} is the
+ * level at each store. Admin still opens every store on that person's store
+ * column (the people screen saves an admin as ALL). Login lockout is 8
+ * failures, then 15 minutes.
  *
  * Photos/videos: short-lived S3 SigV4 URLs for a private Backblaze B2 bucket.
  * Keys live in Script Properties only. See README for CORS and key capabilities.
@@ -50,7 +54,8 @@ var USER_AUTH_COLUMNS = [
   'passwordIterations',
   'mustChangePassword',
   'failedLoginCount',
-  'lockedUntil'
+  'lockedUntil',
+  'store_roles'
 ];
 var TODO_MARKER_COLUMNS = [
   'assignmentNotifiedAt',
@@ -192,12 +197,13 @@ function dispatch_(body) {
     if (action === 'saveAllBuilderTemplate') return saveAll_(body, requireAdmin_(user));
     if (action === 'getPastDueReport') return pastDue_(requireAdmin_(user));
     if (action === 'listUsers') {
-      requireAdmin_(user);
-      return { ok: true, users: listUsers().map(toAdminUser_) };
+      var editor = requireUserEditor_(user);
+      return { ok: true, users: listUsers().map(toAdminUser_), editor: editorPayload_(editor) };
     }
-    if (action === 'addUser') return addUserAction_(body, requireAdmin_(user));
-    if (action === 'resetUserPassword') return resetPassword_(body, requireAdmin_(user));
-    if (action === 'setUserActive') return setActive_(body, requireAdmin_(user));
+    if (action === 'addUser') return addUserAction_(body, requireUserEditor_(user));
+    if (action === 'updateUser') return updateUserAction_(body, requireUserEditor_(user));
+    if (action === 'resetUserPassword') return resetPassword_(body, requireUserEditor_(user));
+    if (action === 'setUserActive') return setActive_(body, requireUserEditor_(user));
 
     if (action === 'listCertHome') return listCertHome_(requireCertManager_(user));
     if (action === 'startCertSession') return startCertSession_(body, requireCertManager_(user));
@@ -725,13 +731,158 @@ function normalizeRole_(role) {
   throw fail_('Role must be admin, gm, or manager.', 'bad-role');
 }
 
+function normalizeStoreLevel_(role) {
+  var r = String(role || '').toLowerCase().trim();
+  if (!r || r === 'none') return '';
+  if (r === 'gm' || r === 'manager') return r;
+  throw fail_('Each store can be None, Manager, or GM.', 'bad-role');
+}
+
 function isAdmin_(user) {
   return String(user && user.role || '').toLowerCase().trim() === 'admin';
 }
 
-function isCertManager_(user) {
+function parseStoreRolesJson_(raw) {
+  if (raw == null || String(raw).trim() === '') return null;
+  var parsed;
+  if (typeof raw === 'object' && !Array.isArray(raw)) parsed = raw;
+  else {
+    try { parsed = JSON.parse(String(raw)); } catch (err) {
+      throw fail_('Those store levels could not be read. Try again.', 'bad-role');
+    }
+  }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    throw fail_('Those store levels could not be read. Try again.', 'bad-role');
+  }
+  var clean = {};
+  Object.keys(parsed).forEach(function (key) {
+    var code = normalizePhysicalStore_(key);
+    if (PHYSICAL_STORE_CODES.indexOf(code) === -1) {
+      throw fail_('Unknown store: ' + key + '. Use WPR, CPR, WZ, or SPZ.', 'bad-store');
+    }
+    var level = normalizeStoreLevel_(parsed[key]);
+    if (level) clean[code] = level;
+  });
+  return clean;
+}
+
+function explicitStoreRoleMap_(user) {
+  if (!user) return null;
+  var raw = user.store_roles != null ? user.store_roles : user.storeRoles;
+  if (raw == null || String(raw).trim() === '') return null;
+  try { return parseStoreRolesJson_(raw); } catch (err) { return null; }
+}
+
+function legacyStoreRoleMap_(user) {
+  var map = {};
   var role = String(user && user.role || '').toLowerCase().trim();
-  return role === 'admin' || role === 'gm' || role === 'manager';
+  if (role !== 'gm' && role !== 'manager') return map;
+  PHYSICAL_STORE_CODES.forEach(function (code) {
+    if (userCoversPhysicalStore_(user.store, code)) map[code] = role;
+  });
+  return map;
+}
+
+function editableStoreRoles_(user) {
+  var explicit = explicitStoreRoleMap_(user);
+  if (explicit) return explicit;
+  if (isAdmin_(user)) return {};
+  return legacyStoreRoleMap_(user);
+}
+
+function userCanAccessStore_(user, storeCode) {
+  var code = normalizePhysicalStore_(storeCode);
+  if (PHYSICAL_STORE_CODES.indexOf(code) === -1) return false;
+  if (isAdmin_(user)) {
+    try { return userCoversPhysicalStore_(user.store, code); } catch (err) { return false; }
+  }
+  var explicit = explicitStoreRoleMap_(user);
+  if (explicit) return !!explicit[code];
+  try { return userCoversPhysicalStore_(user.store, code); } catch (err2) { return false; }
+}
+
+function roleAtStore_(user, storeCode) {
+  var code = normalizePhysicalStore_(storeCode);
+  if (!userCanAccessStore_(user, code)) return '';
+  if (isAdmin_(user)) return 'admin';
+  var explicit = explicitStoreRoleMap_(user);
+  var map = explicit || legacyStoreRoleMap_(user);
+  return map[code] || '';
+}
+
+function isCertManager_(user) {
+  if (isAdmin_(user)) return true;
+  var explicit = explicitStoreRoleMap_(user);
+  var map = explicit || legacyStoreRoleMap_(user);
+  for (var i = 0; i < PHYSICAL_STORE_CODES.length; i++) {
+    var role = map[PHYSICAL_STORE_CODES[i]];
+    if (role === 'gm' || role === 'manager') return true;
+  }
+  return false;
+}
+
+function gmStoreCodes_(user) {
+  var explicit = explicitStoreRoleMap_(user);
+  var map = explicit || legacyStoreRoleMap_(user);
+  return PHYSICAL_STORE_CODES.filter(function (code) { return map[code] === 'gm'; });
+}
+
+function actorCanAssignStore_(actor, code) {
+  if (isAdmin_(actor)) return PHYSICAL_STORE_CODES.indexOf(code) !== -1;
+  return gmStoreCodes_(actor).indexOf(code) !== -1;
+}
+
+function storeRolesJson_(map) {
+  var ordered = {};
+  PHYSICAL_STORE_CODES.forEach(function (code) {
+    if (map && map[code]) ordered[code] = map[code];
+  });
+  if (!Object.keys(ordered).length) return '';
+  return JSON.stringify(ordered);
+}
+
+function summaryRoleFromMap_(map) {
+  var anyGm = false;
+  var any = false;
+  PHYSICAL_STORE_CODES.forEach(function (code) {
+    if (!map || !map[code]) return;
+    any = true;
+    if (map[code] === 'gm') anyGm = true;
+  });
+  if (!any) throw fail_('Pick Manager or GM for at least one store.', 'bad-role');
+  return anyGm ? 'gm' : 'manager';
+}
+
+function summaryStoreFromMap_(map) {
+  var codes = PHYSICAL_STORE_CODES.filter(function (code) { return !!(map && map[code]); });
+  if (!codes.length) throw fail_('Pick Manager or GM for at least one store.', 'bad-role');
+  return normalizeAppliesToValue_(codes.join(','));
+}
+
+function copyStoreRoleMap_(map) {
+  var next = {};
+  PHYSICAL_STORE_CODES.forEach(function (code) {
+    if (map && map[code]) next[code] = map[code];
+  });
+  return next;
+}
+
+function mergeStoreRoleEdits_(actor, current, incoming) {
+  var next = copyStoreRoleMap_(current);
+  if (!incoming) return next;
+  PHYSICAL_STORE_CODES.forEach(function (code) {
+    var desired = incoming[code] || '';
+    var had = current && current[code] ? current[code] : '';
+    if (!actorCanAssignStore_(actor, code)) {
+      if (desired && desired !== had) {
+        throw fail_('You can only set Manager or GM for stores where you are the GM.', 'forbidden');
+      }
+      return;
+    }
+    if (desired) next[code] = desired;
+    else delete next[code];
+  });
+  return next;
 }
 
 function requireCertManager_(user) {
@@ -769,6 +920,8 @@ function toPublicUser_(u) {
     email: String(u.email || ''),
     role: String(u.role || ''),
     store: String(u.store || ''),
+    admin: isAdmin_(u),
+    storeRoles: editableStoreRoles_(u),
     active: isTruthyActive_(u.active),
     mustChangePassword: isTruthyActive_(u.mustChangePassword)
   };
@@ -1111,16 +1264,45 @@ function changeOwnPassword_(body, user) {
   return { ok: true, user: toPublicUser_(findUserById_(user.userId)) };
 }
 
-function addUserAction_(body, admin) {
+function readIncomingStoreRoles_(body) {
+  if (!body || body.storeRoles == null) return null;
+  return parseStoreRolesJson_(body.storeRoles);
+}
+
+function wantsPerStoreRoles_(body) {
+  return !!(body && (body.storeRoles != null || body.admin === true || body.admin === false));
+}
+
+function addUserAction_(body, actor) {
   var name = normalizeRequiredText_(body.name, 'Name');
   var email = normalizeEmailKey_(body.email);
   if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) throw fail_('Enter a real email address.', 'bad-email');
   if (findUserByEmail_(email)) throw fail_('That email is already in Users.', 'duplicate');
-  var role = normalizeRole_(body.role || 'manager');
-  var store = normalizeAppliesToValue_(body.store || 'ALL');
   var password = normalizeNewPassword_(body.password);
   var salt = newSaltB64_();
   var userId = Utilities.getUuid();
+  var role;
+  var store;
+  var storeRoles = '';
+  if (wantsPerStoreRoles_(body)) {
+    var wantAdmin = body.admin === true || String(body.role || '').toLowerCase() === 'admin';
+    if (wantAdmin && !isAdmin_(actor)) throw fail_('Only an admin can give someone admin access.', 'forbidden');
+    var incoming = readIncomingStoreRoles_(body) || {};
+    var next = mergeStoreRoleEdits_(actor, {}, incoming);
+    if (wantAdmin) {
+      role = 'admin';
+      store = 'ALL';
+      storeRoles = storeRolesJson_(next);
+    } else {
+      role = summaryRoleFromMap_(next);
+      store = summaryStoreFromMap_(next);
+      storeRoles = storeRolesJson_(next);
+    }
+  } else {
+    if (!isAdmin_(actor)) throw fail_('Only an admin can do that.', 'forbidden');
+    role = normalizeRole_(body.role || 'manager');
+    store = normalizeAppliesToValue_(body.store || 'ALL');
+  }
   appendRowByHeaders_(getSheet_('Users'), {
     userId: userId,
     name: name,
@@ -1128,6 +1310,7 @@ function addUserAction_(body, admin) {
     role: role,
     store: store,
     active: true,
+    store_roles: storeRoles,
     passwordHash: hashPassword_(password, salt, PASSWORD_ITERATIONS),
     salt: salt,
     passwordIterations: PASSWORD_ITERATIONS,
@@ -1138,9 +1321,82 @@ function addUserAction_(body, admin) {
   return { ok: true, user: toAdminUser_(findUserById_(userId)) };
 }
 
+function requireUserEditor_(user) {
+  if (isAdmin_(user) || gmStoreCodes_(user).length) return user;
+  throw fail_('Only an admin, or a GM for their stores, can change people.', 'forbidden');
+}
+
+function editorPayload_(actor) {
+  return {
+    admin: isAdmin_(actor),
+    stores: PHYSICAL_STORE_CODES.map(function (code) {
+      return {
+        code: code,
+        label: PHYSICAL_STORE_LABELS[code] || code,
+        canEdit: actorCanAssignStore_(actor, code)
+      };
+    })
+  };
+}
+
+function assertCanTouchUser_(actor, user, forAccessChange) {
+  if (isAdmin_(actor)) return;
+  if (isAdmin_(user)) throw fail_('Only an admin can change an admin.', 'forbidden');
+  if (!forAccessChange) return;
+  var mines = gmStoreCodes_(actor);
+  for (var i = 0; i < mines.length; i++) {
+    if (userCanAccessStore_(user, mines[i])) return;
+  }
+  throw fail_('You can only reset or turn off someone who already works at a store you manage.', 'forbidden');
+}
+
+function countOtherActiveAdmins_(userId) {
+  return listUsers().filter(function (u) {
+    return isAdmin_(u) && isTruthyActive_(u.active) && String(u.userId) !== String(userId);
+  }).length;
+}
+
+function updateUserAction_(body, actor) {
+  var user = findUserById_(body.userId) || findUserByEmail_(body.email);
+  if (!user) throw fail_('User not found.', 'not-found');
+  assertCanTouchUser_(actor, user, false);
+  var wantAdmin = isAdmin_(user);
+  if (body.admin === true || String(body.role || '').toLowerCase() === 'admin') {
+    if (!isAdmin_(actor)) throw fail_('Only an admin can give someone admin access.', 'forbidden');
+    wantAdmin = true;
+  } else if (body.admin === false) {
+    if (!isAdmin_(actor)) throw fail_('Only an admin can change admin access.', 'forbidden');
+    wantAdmin = false;
+  }
+  if (wantAdmin !== isAdmin_(user) && !wantAdmin && countOtherActiveAdmins_(user.userId) < 1 && isTruthyActive_(user.active)) {
+    throw fail_('Keep at least one active admin.', 'forbidden');
+  }
+  var fields = {};
+  if (body.name != null && String(body.name).trim()) fields.name = normalizeRequiredText_(body.name, 'Name');
+  var touchAccess = body.storeRoles != null || body.admin === true || body.admin === false;
+  if (touchAccess) {
+    var current = editableStoreRoles_(user);
+    var incoming = readIncomingStoreRoles_(body);
+    var next = incoming == null ? copyStoreRoleMap_(current) : mergeStoreRoleEdits_(actor, current, incoming);
+    if (wantAdmin) {
+      fields.role = 'admin';
+      fields.store = 'ALL';
+      fields.store_roles = storeRolesJson_(next);
+    } else {
+      fields.role = summaryRoleFromMap_(next);
+      fields.store = summaryStoreFromMap_(next);
+      fields.store_roles = storeRolesJson_(next);
+    }
+  }
+  if (!Object.keys(fields).length) throw fail_('Nothing to change.', 'bad-request');
+  setUserFields_(user.userId, fields);
+  return { ok: true, user: toAdminUser_(findUserById_(user.userId)) };
+}
+
 function resetPassword_(body, admin) {
   var user = findUserById_(body.userId) || findUserByEmail_(body.email);
   if (!user) throw fail_('User not found.', 'not-found');
+  assertCanTouchUser_(admin, user, true);
   var temp = temporaryPassword_();
   var salt = newSaltB64_();
   setUserFields_(user.userId, {
@@ -1163,6 +1419,7 @@ function resetPassword_(body, admin) {
 function setActive_(body, admin) {
   var user = findUserById_(body.userId);
   if (!user) throw fail_('User not found.', 'not-found');
+  assertCanTouchUser_(admin, user, true);
   var want = !!body.active;
   if (!want && String(user.userId) === String(admin.userId)) {
     throw fail_('You cannot deactivate your own login.', 'forbidden');
@@ -1244,15 +1501,19 @@ function userCoversPhysicalStore_(userStoreScope, physicalStore) {
 
 function listMyStores_(user) {
   return PHYSICAL_STORE_CODES.filter(function (code) {
-    return userCoversPhysicalStore_(user.store, code);
+    return userCanAccessStore_(user, code);
   }).map(function (code) {
-    return { code: code, label: PHYSICAL_STORE_LABELS[code] || code };
+    return {
+      code: code,
+      label: PHYSICAL_STORE_LABELS[code] || code,
+      role: roleAtStore_(user, code)
+    };
   });
 }
 
 function assertUserCoversStore_(user, storeCode) {
   var code = assertPhysicalStore_(storeCode);
-  if (!userCoversPhysicalStore_(user.store, code)) {
+  if (!userCanAccessStore_(user, code)) {
     throw fail_('Your account does not cover store ' + code + '.', 'forbidden');
   }
   return code;
@@ -1666,7 +1927,7 @@ function requirePauseAccess_(auditId, user) {
   if (!isAdmin_(user) && !isStarter) {
     throw fail_('Only the person who started this audit, or an admin, can do that.', 'forbidden');
   }
-  if (!isAdmin_(user) && !userCoversPhysicalStore_(user.store, meta.store)) {
+  if (!isAdmin_(user) && !userCanAccessStore_(user, meta.store)) {
     throw fail_('Your account no longer covers store ' + meta.store + '.', 'forbidden');
   }
   if (auditHasPersistedTodos_(meta.auditId)) {
@@ -1868,8 +2129,12 @@ function requireAuditActor_(auditId, user) {
   var meta = getAuditMetaById_(auditId);
   var me = normalizeEmailKey_(user.email);
   var auditor = normalizeEmailKey_(meta.auditorEmail);
-  if (isAdmin_(user) || (auditor && auditor === me)) return meta;
-  throw fail_('You cannot change this audit.', 'forbidden');
+  if (isAdmin_(user)) return meta;
+  if (!(auditor && auditor === me)) throw fail_('You cannot change this audit.', 'forbidden');
+  if (!userCanAccessStore_(user, meta.store)) {
+    throw fail_('Your account no longer covers store ' + meta.store + '.', 'forbidden');
+  }
+  return meta;
 }
 
 function questionOnTemplate_(templateId, questionId) {
@@ -2039,12 +2304,12 @@ function listEligibleAssigneesForStore_(physicalStore) {
   var storeCode = assertPhysicalStore_(physicalStore);
   return listUsers().filter(function (u) {
     if (!isTruthyActive_(u.active)) return false;
-    return userCoversPhysicalStore_(u.store, storeCode);
+    return userCanAccessStore_(u, storeCode);
   }).map(function (u) {
     return {
       email: String(u.email || ''),
       name: String(u.name || ''),
-      role: String(u.role || ''),
+      role: roleAtStore_(u, storeCode) || String(u.role || ''),
       store: String(u.store || '')
     };
   });
@@ -2066,7 +2331,7 @@ function assertAssigneeEligibleForStore_(email, physicalStore) {
 function listAssignees_(body, user) {
   var meta = getAuditMetaById_(body.auditId);
   var me = normalizeEmailKey_(user.email);
-  var allowed = isAdmin_(user) || normalizeEmailKey_(meta.auditorEmail) === me || userCoversPhysicalStore_(user.store, meta.store);
+  var allowed = isAdmin_(user) || normalizeEmailKey_(meta.auditorEmail) === me || userCanAccessStore_(user, meta.store);
   if (!allowed) throw fail_('You cannot view assignees for this audit.', 'forbidden');
   return { ok: true, store: meta.store, users: listEligibleAssigneesForStore_(meta.store) };
 }
@@ -2076,7 +2341,7 @@ function userCanTouchTodo_(todo, user) {
   var assignee = normalizeEmailKey_(todo.assignedTo);
   var me = normalizeEmailKey_(user.email);
   if (assignee && assignee === me) return true;
-  if (!assignee && todo.store && userCoversPhysicalStore_(user.store, todo.store)) return true;
+  if (!assignee && todo.store && userCanAccessStore_(user, todo.store)) return true;
   return false;
 }
 
@@ -2944,7 +3209,7 @@ function requireMediaRead_(auditId, user) {
   var meta = getAuditMetaById_(auditId);
   if (isAdmin_(user)) return meta;
   if (normalizeEmailKey_(meta.auditorEmail) === normalizeEmailKey_(user.email)) return meta;
-  if (userCoversPhysicalStore_(user.store, meta.store)) return meta;
+  if (userCanAccessStore_(user, meta.store)) return meta;
   var me = normalizeEmailKey_(user.email);
   var todos = rowsToObjects_(getSheet_('Todos'));
   for (var i = 0; i < todos.length; i++) {
@@ -3292,8 +3557,13 @@ function listCertHome_(user) {
       questionCount: certQuestions_(row.cert_id).length
     };
   });
+  var myStores = listMyStores_(user);
+  var allowedStore = {};
+  myStores.forEach(function (store) { allowedStore[store.code] = true; });
   var sessions = rowsToObjects_(getSheet_('CertSessions')).map(function (row) {
     return publicCertSession_(row, null);
+  }).filter(function (session) {
+    return !!allowedStore[String(session.store || '').toUpperCase()];
   });
   sessions.sort(function (a, b) {
     if (a.latestDate === b.latestDate) return (a.employeeLast + a.employeeFirst).localeCompare(b.employeeLast + b.employeeFirst);
@@ -3305,9 +3575,7 @@ function listCertHome_(user) {
     timezone: getScriptTimeZone_(),
     certifierName: String(user.name || ''),
     certifierEmail: String(user.email || ''),
-    stores: PHYSICAL_STORE_CODES.map(function (code) {
-      return { code: code, label: PHYSICAL_STORE_LABELS[code] || code };
-    }),
+    stores: myStores,
     templates: templates,
     sessions: sessions,
     seeded: seeded,
@@ -3321,7 +3589,7 @@ function startCertSession_(body, user) {
   var last = String(body.employeeLast || '').trim();
   if (!first || !last) throw fail_('Enter the employee first and last name.', 'bad-request');
   if (first.length > 80 || last.length > 80) throw fail_('That name is too long.', 'bad-request');
-  var store = assertPhysicalStore_(body.store);
+  var store = assertUserCoversStore_(user, body.store);
   var template = findCertTemplate_(body.certId);
   if (!isTruthyActive_(template.active)) throw fail_('That certification is not active.', 'bad-request');
   var snap = snapshotCertQuestions_(template.cert_id);
@@ -3359,6 +3627,7 @@ function startCertSession_(body, user) {
 function getCertSession_(body, user) {
   ensureCertSheets_();
   var session = findCertSession_(body.sessionId);
+  assertUserCoversStore_(user, session.store);
   var questions = questionsForSession_(session);
   var attempts = certAttempts_(session.session_id);
   var score = scoreCert_(questions, attempts);
@@ -3384,6 +3653,7 @@ function getCertSession_(body, user) {
 
 function submitCertAttempt_(body, user) {
   var session = findCertSession_(body.sessionId);
+  assertUserCoversStore_(user, session.store);
   if (String(session.status) === 'passed' && !isTruthyActive_(session.passed_override) && Number(session.score_pct) === 100) {
     throw fail_('This certification is already passed.', 'locked');
   }
@@ -3436,6 +3706,7 @@ function submitCertAttempt_(body, user) {
 
 function overrideCertPass_(body, user) {
   var session = findCertSession_(body.sessionId);
+  assertUserCoversStore_(user, session.store);
   var questions = questionsForSession_(session);
   var score = scoreCert_(questions, certAttempts_(session.session_id));
   writeCertSessionFields_(session.session_id, {
@@ -3693,7 +3964,7 @@ function editorCanSeeSchedule_(row, user) {
   var stores = String(row.stores || '').split(',').filter(Boolean);
   if (!stores.length) return false;
   for (var i = 0; i < stores.length; i++) {
-    if (!userCoversPhysicalStore_(user.store, stores[i])) return false;
+    if (!userCanAccessStore_(user, stores[i])) return false;
   }
   return true;
 }
@@ -4172,7 +4443,7 @@ function issueStoreCodes_(user) {
 
 function userCanSeeStore_(user, store) {
   if (isAdmin_(user)) return true;
-  return userCoversPhysicalStore_(user.store, store);
+  return userCanAccessStore_(user, store);
 }
 
 function canonicalIssueCategory_(raw) {
