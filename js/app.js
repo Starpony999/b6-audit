@@ -25,6 +25,7 @@ import {
   statusLabel,
 } from "./past-due-filters.js";
 import { mediaPickerSpecs, uploadAuditFile } from "./media.js";
+import { applyBrandTheme, themeForAccount } from "./theme.js";
 import {
   NEXT_KEY,
   clearDraft,
@@ -449,6 +450,7 @@ function restoreReview(route) {
 }
 
 function paintHome() {
+  applyBrandTheme(themeForAccount(state.user, state.stores));
   const admin = !!(state.user && state.user.role === "admin");
   document.getElementById("homeUsersCard").hidden = !admin;
   document.getElementById("homeBuilderCard").hidden = !admin;

@@ -1,11 +1,12 @@
 [hidden] { display: none !important; }
 
 :root {
+  /* B6 fallback. Signed-in themes override these from js/theme.js. */
   --cream: #F0E5D1;
   --maroon: #451C1D;
-  --ink: #2b2118;
-  --card: #fffdf8;
-  --line: #e4d5bc;
+  --ink: #2B2118;
+  --card: #FFFDF8;
+  --line: #E4D5BC;
   --font-body: Arial, Helvetica, sans-serif;
   /* Nav and headings use --font-display. To switch them to Rosewood later,
      add the Adobe Fonts stylesheet, then change this one line to the family
@@ -113,7 +114,17 @@ button.nav-toggle {
   display: block;
   height: 32px;
   margin-top: -1px;
-  background: url("../assets/header-edge.svg") center bottom / 100% 100% no-repeat;
+  background-color: var(--maroon);
+  -webkit-mask-image: url("../assets/header-edge.svg");
+  mask-image: url("../assets/header-edge.svg");
+  -webkit-mask-mode: alpha;
+  mask-mode: alpha;
+  -webkit-mask-repeat: no-repeat;
+  mask-repeat: no-repeat;
+  -webkit-mask-position: center bottom;
+  mask-position: center bottom;
+  -webkit-mask-size: 100% 100%;
+  mask-size: 100% 100%;
 }
 .card {
   border: 1px solid var(--line);

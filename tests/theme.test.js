@@ -1,0 +1,53 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import { THEME_COLORS, applyBrandTheme, themeForAccount } from "../js/theme.js";
+
+function channel(hex, index) {
+  const value = parseInt(hex.slice(1 + index * 2, 3 + index * 2), 16) / 255;
+  return value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4;
+}
+
+function contrast(a, b) {
+  const lum = (hex) => 0.2126 * channel(hex, 0) + 0.7152 * channel(hex, 1) + 0.0722 * channel(hex, 2);
+  const hi = Math.max(lum(a), lum(b));
+  const lo = Math.min(lum(a), lum(b));
+  return (hi + 0.05) / (lo + 0.05);
+}
+
+test("a person sees one brand theme, and everyone else stays on B6", () => {
+  assert.equal(themeForAccount(null, []), "b6");
+  assert.equal(themeForAccount({ role: "manager" }, []), "b6");
+  assert.equal(themeForAccount({ role: "admin" }, [{ code: "WPR" }]), "b6");
+  assert.equal(themeForAccount({ role: "gm" }, [{ code: "WPR" }, { code: "CPR" }]), "pizza-ranch");
+  assert.equal(themeForAccount({ role: "manager" }, [{ code: "cpr" }]), "pizza-ranch");
+  assert.equal(themeForAccount({ role: "manager" }, [{ code: "WZ" }, { code: "SPZ" }]), "ziggis");
+  assert.equal(themeForAccount({ role: "gm" }, ["spz"]), "ziggis");
+  assert.equal(themeForAccount({ role: "manager" }, [{ code: "WPR" }, { code: "WZ" }]), "b6");
+  assert.equal(themeForAccount({ role: "gm" }, [{ code: "WPR" }, { code: "CPR" }, { code: "WZ" }, { code: "SPZ" }]), "b6");
+});
+
+test("each theme keeps button, nav, and heading text at WCAG AA", () => {
+  Object.entries(THEME_COLORS).forEach(([name, theme]) => {
+    assert.ok(contrast(theme.cream, theme.maroon) >= 4.5, name + " text on the header");
+    assert.ok(contrast(theme.maroon, theme.cream) >= 4.5, name + " headings on the page");
+    assert.ok(contrast(theme.ink, theme.cream) >= 4.5, name + " body text");
+    assert.ok(contrast(theme.ink, theme.card) >= 4.5, name + " text on a card");
+  });
+});
+
+test("the page fallback matches the B6 colors and a theme can be cleared", () => {
+  const css = fs.readFileSync(new URL("../css/app.css", import.meta.url), "utf8");
+  const root = css.match(/:root\s*\{([^}]+)\}/)[1];
+  ["maroon", "cream", "ink", "card", "line"].forEach((name) => {
+    const found = root.match(new RegExp("--" + name + ":\\s*(#[0-9A-Fa-f]{6})"));
+    assert.equal(found[1].toUpperCase(), THEME_COLORS.b6[name].toUpperCase());
+  });
+  const el = { dataset: {}, style: { props: {}, setProperty(key, value) { this.props[key] = value; } } };
+  assert.equal(applyBrandTheme("pizza-ranch", el), "pizza-ranch");
+  assert.equal(el.dataset.theme, "pizza-ranch");
+  assert.equal(el.style.props["--maroon"], THEME_COLORS["pizza-ranch"].maroon);
+  assert.equal(applyBrandTheme("missing", el), "b6");
+  assert.equal(el.dataset.theme, "b6");
+  assert.equal(el.style.props["--maroon"], THEME_COLORS.b6.maroon);
+});
