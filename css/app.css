@@ -9,6 +9,7 @@
   --line: #E4D5BC;
   --on-brand: var(--cream);
   --brand-text: var(--maroon);
+  --accent: #8A5A12;
   --font-body: Arial, Helvetica, sans-serif;
   /* Nav and headings use --font-display. To switch them to Rosewood later,
      add the Adobe Fonts stylesheet, then change this one line to the family
@@ -339,5 +340,17 @@ button.status-option { display: block; width: 100%; margin: 4px 0; }
 button.cert-picked { outline: 3px solid #8a5a12; }
 .store-picks label { display: inline-flex; align-items: center; gap: 4px; margin-right: 12px; }
 .store-picks input { width: auto; margin: 0; }
-:focus-visible { outline: 3px solid #8a5a12; outline-offset: 2px; }
+:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
 .site-header :focus-visible { outline-color: var(--on-brand); }
+[data-theme="pizza-ranch"] .site-nav a:hover,
+[data-theme="pizza-ranch"] button.nav-drop-btn:hover,
+[data-theme="pizza-ranch"] .site-header :focus-visible {
+  text-decoration-color: var(--accent);
+  outline-color: var(--accent);
+}
+[data-theme="pizza-ranch"] button:not(.secondary):not(.login-pill):hover,
+[data-theme="pizza-ranch"] .button:not(.secondary):hover,
+[data-theme="pizza-ranch"] button:not(.secondary):not(.login-pill):focus-visible,
+[data-theme="pizza-ranch"] .button:not(.secondary):focus-visible {
+  box-shadow: inset 0 -4px 0 var(--accent);
+}

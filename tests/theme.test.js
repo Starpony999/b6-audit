@@ -27,12 +27,25 @@ test("a person sees one brand theme, and everyone else stays on B6", () => {
   assert.equal(themeForAccount({ role: "gm" }, [{ code: "WPR" }, { code: "CPR" }, { code: "WZ" }, { code: "SPZ" }]), "b6");
 });
 
-test("Pizza Ranch colors are marked as placeholders and Ziggi's are not", () => {
-  assert.equal(THEME_COLORS["pizza-ranch"].placeholder, true);
-  assert.equal(THEME_COLORS.ziggis.placeholder, undefined);
+test("Pizza Ranch uses the Brand Standard Guide palette", () => {
+  const ranch = THEME_COLORS["pizza-ranch"];
+  assert.equal(ranch.placeholder, undefined);
+  assert.equal(ranch.maroon, "#AD1F2A");
+  assert.equal(ranch.cream, "#F0E4D1");
+  assert.equal(ranch.white, "#FFFFFF");
+  assert.equal(ranch.brown, "#4C2310");
+  assert.equal(ranch.red, "#DD3328");
+  assert.equal(ranch.yellow, "#ECA83A");
+  assert.equal(ranch.tan, "#D6A471");
+  assert.equal(ranch.ink, "#4C2310");
+  assert.equal(ranch.card, "#FFFFFF");
+  assert.equal(ranch.line, "#D6A471");
+  assert.equal(ranch.accent, "#ECA83A");
   const source = fs.readFileSync(new URL("../js/theme.js", import.meta.url), "utf8");
-  assert.match(source, /PLACEHOLDER/);
-  assert.match(source, /Brand Standard Guide/);
+  assert.equal(source.includes("PLACEHOLDER"), false);
+  assert.match(source, /Brand Standard Guide 24-25/);
+  assert.ok(contrast("#ECA83A", "#AD1F2A") >= 3);
+  assert.ok(contrast("#ECA83A", "#F0E4D1") < 3);
 });
 
 test("Ziggi's uses the public brand blue on the B6 cream", () => {

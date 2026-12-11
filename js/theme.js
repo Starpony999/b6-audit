@@ -1,10 +1,10 @@
 // Brand colors live here and nowhere else. css/app.css repeats only the B6
 // fallback so the page is the right color before this file runs.
 //
-// Pizza Ranch PLACEHOLDER colors, from pizzaranch.com/assets/compiled/style.css
-// (December 2026): --brand-maroon #AD1F2A, --brand-cream #F0E4D1,
-// --brand-2nd-brown #4C2310. Replace these when Cassidy sends the hex values
-// from the Pizza Ranch Brand Standard Guide.
+// Pizza Ranch Brand Standard Guide 24-25, digital palette, pages 41-42.
+// Header and nav are maroon, the page is cream, text is maroon or brown,
+// and yellow is only a hover or focus accent on maroon. The guide's body
+// font is Roboto Condensed; this app keeps its current fonts.
 // Ziggi's Coffee brand blue is #368091, the primary color
 // (--e-global-color-primary) in ziggiscoffee.com's homepage stylesheet
 // post-14.css. The page background is the B6 cream. White is only used for
@@ -19,15 +19,20 @@ export const THEME_COLORS = {
     card: "#FFFDF8",
     line: "#E4D5BC",
   },
-  // PLACEHOLDER. Not the Pizza Ranch Brand Standard Guide. Swap these hex
-  // values when Cassidy sends that guide.
   "pizza-ranch": {
-    placeholder: true,
     maroon: "#AD1F2A",
     cream: "#F0E4D1",
+    white: "#FFFFFF",
+    brown: "#4C2310",
+    red: "#DD3328",
+    yellow: "#ECA83A",
+    tan: "#D6A471",
     ink: "#4C2310",
-    card: "#FFFDF8",
-    line: "#E0CDB4",
+    card: "#FFFFFF",
+    line: "#D6A471",
+    onBrand: "#F0E4D1",
+    brandText: "#AD1F2A",
+    accent: "#ECA83A",
   },
   ziggis: {
     maroon: "#368091",
@@ -76,6 +81,7 @@ export function applyBrandTheme(themeId, root) {
     el.style.setProperty("--line", theme.line);
     el.style.setProperty("--on-brand", theme.onBrand || theme.cream);
     el.style.setProperty("--brand-text", theme.brandText || theme.maroon);
+    el.style.setProperty("--accent", theme.accent || "#8A5A12");
   }
   if (!root && typeof document !== "undefined") {
     const meta = document.querySelector('meta[name="theme-color"]');
