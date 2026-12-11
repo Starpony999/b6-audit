@@ -47,6 +47,7 @@ export function routeFromHash(hash) {
   if (head === "links") return { name: "links" };
   if (head === "login") return { name: "login" };
   if (head === "password") return { name: "password" };
+  if (head === "settings") return { name: "settings", section: query.section === "password" ? "password" : "" };
   if (head === "audits") return { name: "templates", store: String(parts[1] || "").toUpperCase() };
   if (head === "audit" && parts[1]) {
     if ((parts[2] || "").toLowerCase() === "review") return { name: "todos", auditId: parts[1] };
@@ -98,6 +99,7 @@ export function hashForRoute(route) {
   if (name === "login") return "#/login";
   if (name === "links") return "#/links";
   if (name === "password") return "#/password";
+  if (name === "settings") return route.section === "password" ? "#/settings?section=password" : "#/settings";
   if (name === "templates") {
     const store = String(route.store || "").toUpperCase();
     return /^[A-Z0-9]+$/.test(store) ? "#/audits/" + store : "#/audits";

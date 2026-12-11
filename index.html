@@ -33,7 +33,30 @@
         </div>
       </nav>
       <span id="whoami" class="visually-hidden"></span>
-      <button type="button" id="logoutBtn" class="login-pill">Login</button>
+      <div class="header-account">
+        <div class="profile-menu" id="profileMenu" hidden>
+          <button type="button" class="profile-avatar account-btn" id="profileBtn" aria-haspopup="true" aria-expanded="false" aria-controls="profileDrop" aria-label="Account menu">
+            <span id="profileInitials" aria-hidden="true">?</span>
+            <img id="profileAvatarImg" alt="" hidden>
+          </button>
+          <div class="profile-drop" id="profileDrop" hidden>
+            <div class="profile-drop-head">
+              <strong id="profileName"></strong>
+              <span id="profileEmail" class="muted"></span>
+            </div>
+            <fieldset class="profile-companies" id="profileCompanies" hidden>
+              <legend>Switch company</legend>
+              <div id="profileCompanyChoices"></div>
+            </fieldset>
+            <button type="button" class="menu-item" id="changePhotoBtn">Change profile picture</button>
+            <a class="menu-item" href="#/settings?section=password" data-nav="settings" data-section="password">Change password</a>
+            <a class="menu-item" href="#/settings" data-nav="settings">Settings</a>
+            <div class="profile-drop-rule" role="separator"></div>
+            <button type="button" class="menu-item profile-logout" id="profileLogoutBtn">Log out</button>
+          </div>
+        </div>
+        <button type="button" id="logoutBtn" class="login-pill">Login</button>
+      </div>
     </div>
     <div class="header-edge" aria-hidden="true"></div>
   </header>
@@ -66,6 +89,12 @@
         <button type="submit">Create admin and sign in</button>
         <p id="bootStatus" class="muted" role="status"></p>
       </form>
+    </section>
+
+    <section id="view-settings" class="view">
+      <p><a class="button" href="#/home" data-nav="home">← Home</a></p>
+      <h1>Settings</h1>
+      <div id="settingsRoot"></div>
     </section>
 
     <section id="view-password" class="view">
@@ -172,7 +201,7 @@
       <p id="builderAuth" class="muted">Checking access…</p>
       <div id="builderSchema" class="card" hidden>
         <strong>Sheet columns</strong>
-        <p class="muted">Adds any missing password columns, Applies to, full-points answer, to-do reminder columns, and the Sessions tab. Does not change existing cell values.</p>
+        <p class="muted">Adds any missing password columns, the profile photo column, Applies to, full-points answer, to-do reminder columns, and the Sessions tab. Does not change existing cell values.</p>
         <button type="button" id="runSchema">Add missing columns</button>
         <p id="builderSchemaStatus" class="muted"></p>
       </div>
@@ -253,6 +282,23 @@
       <div id="builderQuestions">Loading…</div>
     </section>
   </main>
+  <div id="photoModal" class="modal" hidden>
+    <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="photoModalTitle">
+      <h2 id="photoModalTitle">Profile picture</h2>
+      <p class="muted">This picture shows in the circle at the top of the page. A square crop is saved with your account.</p>
+      <div id="photoModalPreview"></div>
+      <p id="photoModalStatus" class="muted" role="status"></p>
+      <p class="nav-row">
+        <button type="button" id="photoChoose">Choose a photo</button>
+        <button type="button" id="photoRemove" class="secondary" hidden>Remove photo</button>
+      </p>
+      <p class="nav-row">
+        <button type="button" id="photoSave" hidden>Save picture</button>
+        <button type="button" id="photoCancel" class="secondary">Cancel</button>
+      </p>
+      <input id="photoFile" type="file" accept="image/*" class="visually-hidden">
+    </div>
+  </div>
   <noscript><p>B6 Management needs JavaScript.</p></noscript>
   <script type="module" src="js/app.js"></script>
 </body>

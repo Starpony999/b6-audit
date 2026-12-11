@@ -88,8 +88,15 @@ button.nav-drop-btn {
   border-radius: 6px;
 }
 .nav-drop-menu a:hover { background: var(--cream); }
-button.login-pill {
+.header-account {
   margin-left: auto;
+  display: flex;
+  align-items: center;
+  position: relative;
+  flex: 0 0 auto;
+}
+button.login-pill {
+  margin-left: 0;
   background: var(--cream);
   color: var(--brand-text);
   font-weight: 700;
@@ -181,7 +188,8 @@ a.link-card:active {
   [data-theme="ziggis"] .brand { flex: 1 1 auto; max-width: 42%; }
   [data-theme="ziggis"] .brand img { height: auto; max-height: 32px; }
   button.nav-toggle { display: inline-flex; align-items: center; justify-content: center; }
-  button.login-pill { margin-left: 0; padding: 8px 16px; }
+  .header-account { margin-left: 0; }
+  button.login-pill { padding: 8px 16px; }
   .site-header-bar { position: relative; padding: 8px 12px 2px; }
   .site-nav {
     display: none;
@@ -564,4 +572,192 @@ button.cert-picked { outline: 3px solid #8a5a12; }
 }
 @media (max-width: 699px) {
   .home-layout-panel { right: auto; left: 0; }
+}
+
+.profile-menu { position: relative; }
+button.profile-avatar {
+  width: 44px;
+  height: 44px;
+  min-height: 44px;
+  padding: 0;
+  border-radius: 50%;
+  border: 2px solid var(--on-brand);
+  background: var(--cream);
+  color: var(--brand-text);
+  display: inline-grid;
+  place-items: center;
+  overflow: hidden;
+  font-weight: 700;
+  font-size: 15px;
+  letter-spacing: 0.03em;
+  line-height: 1;
+  box-shadow: none;
+}
+button.profile-avatar img {
+  width: 44px;
+  height: 44px;
+  object-fit: cover;
+  display: block;
+}
+button.profile-avatar:focus-visible {
+  outline: 2px solid var(--on-brand);
+  outline-offset: 2px;
+}
+.profile-drop {
+  position: absolute;
+  top: calc(100% + 8px);
+  right: 0;
+  z-index: 8;
+  width: min(300px, calc(100vw - 24px));
+  max-height: calc(100vh - 96px);
+  overflow: auto;
+  padding: 8px;
+  background: var(--card);
+  color: var(--ink);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  box-shadow: 0 8px 20px rgba(69, 28, 29, 0.16);
+}
+.profile-drop-head {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 8px 10px 10px;
+}
+.profile-drop-head strong { color: var(--ink); }
+.profile-drop-head .muted { word-break: break-word; }
+.profile-companies {
+  border: 0;
+  margin: 0 0 4px;
+  padding: 0 4px 6px;
+  min-inline-size: 0;
+  border-bottom: 1px solid var(--line);
+}
+.profile-companies legend {
+  font-weight: 700;
+  padding: 4px 6px 2px;
+  color: var(--ink);
+}
+.profile-companies label.choice {
+  display: flex;
+  width: 100%;
+  margin: 0;
+  min-height: 44px;
+  padding: 8px 6px;
+  box-sizing: border-box;
+}
+.profile-drop button.menu-item,
+.profile-drop a.menu-item {
+  display: flex;
+  align-items: center;
+  width: 100%;
+  margin: 0;
+  min-height: 44px;
+  padding: 10px 12px;
+  box-sizing: border-box;
+  text-align: left;
+  text-decoration: none;
+  background: transparent;
+  color: var(--ink);
+  border: 0;
+  border-radius: 8px;
+  box-shadow: none;
+  font-weight: 700;
+}
+.profile-drop button.menu-item:hover,
+.profile-drop button.menu-item:focus-visible,
+.profile-drop a.menu-item:hover,
+.profile-drop a.menu-item:focus-visible {
+  background: var(--cream);
+}
+.profile-drop button.profile-logout { color: var(--brand-text); }
+.profile-drop-rule {
+  height: 1px;
+  margin: 6px 4px;
+  background: var(--line);
+}
+.avatar-preview {
+  width: 72px;
+  height: 72px;
+  border-radius: 50%;
+  display: inline-grid;
+  place-items: center;
+  overflow: hidden;
+  background: var(--maroon);
+  color: var(--on-brand);
+  font-weight: 700;
+  font-size: 22px;
+  margin: 4px 0 8px;
+}
+.avatar-preview img {
+  width: 72px;
+  height: 72px;
+  object-fit: cover;
+  display: block;
+}
+.settings-option {
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+  width: 100%;
+  margin-top: 8px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--card);
+  color: var(--ink);
+  font-weight: 400;
+  box-sizing: border-box;
+}
+.settings-option input { width: auto; margin: 4px 0 0; }
+.settings-option span { display: flex; flex-direction: column; gap: 2px; }
+.settings-option.is-current { outline: 2px solid var(--maroon); }
+button.settings-logout { width: 100%; margin-top: 8px; }
+.modal {
+  position: fixed;
+  inset: 0;
+  z-index: 20;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  padding: 16px;
+  background: rgba(43, 33, 24, 0.45);
+}
+.modal-card {
+  width: min(420px, 100%);
+  max-height: calc(100vh - 32px);
+  overflow: auto;
+  background: var(--card);
+  color: var(--ink);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 16px;
+  box-sizing: border-box;
+}
+@media (min-width: 700px) {
+  .modal { align-items: center; }
+}
+[data-theme="b6"] button.profile-avatar:hover,
+[data-theme="b6"] button.profile-avatar:focus-visible,
+[data-theme="pizza-ranch"] button.profile-avatar:hover,
+[data-theme="pizza-ranch"] button.profile-avatar:focus-visible,
+[data-theme="ziggis"] button.profile-avatar:hover,
+[data-theme="ziggis"] button.profile-avatar:focus-visible {
+  background: var(--cream);
+  color: var(--brand-text);
+  box-shadow: none;
+}
+[data-theme="pizza-ranch"] .profile-drop button.menu-item:not(.secondary):not(.login-pill):hover,
+[data-theme="pizza-ranch"] .profile-drop button.menu-item:not(.secondary):not(.login-pill):focus-visible,
+[data-theme="ziggis"] .profile-drop button.menu-item:not(.secondary):not(.login-pill):hover,
+[data-theme="ziggis"] .profile-drop button.menu-item:not(.secondary):not(.login-pill):focus-visible {
+  background: var(--cream);
+  color: var(--ink);
+  box-shadow: none;
+}
+[data-theme="pizza-ranch"] .profile-drop button.profile-logout:not(.secondary):not(.login-pill):hover,
+[data-theme="ziggis"] .profile-drop button.profile-logout:not(.secondary):not(.login-pill):hover {
+  color: var(--brand-text);
+  background: var(--cream);
+  box-shadow: none;
 }

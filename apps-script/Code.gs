@@ -52,6 +52,8 @@ var USER_AUTH_COLUMNS = [
   'failedLoginCount',
   'lockedUntil'
 ];
+var USER_PROFILE_COLUMNS = ['avatarDataUrl'];
+var AVATAR_MAX_CHARS = 48000;
 var TODO_MARKER_COLUMNS = [
   'assignmentNotifiedAt',
   'reminderDueSoonSentOn',
@@ -165,6 +167,8 @@ function dispatch_(body) {
     if (isTruthyActive_(user.mustChangePassword)) {
       throw fail_('Choose a new password before continuing.', 'must-change-password');
     }
+
+    if (action === 'setProfilePhoto') return setProfilePhoto_(body, user);
 
     if (action === 'listTemplatesForStore') return listTemplatesForStore_(body, user);
     if (action === 'beginAudit') return beginAudit_(body, user);
@@ -762,6 +766,22 @@ function findUserById_(userId) {
   return null;
 }
 
+function normalizeAvatarDataUrl_(raw) {
+  var text = String(raw == null ? '' : raw).replace(/\s+/g, '');
+  if (!text) return '';
+  if (text.length > AVATAR_MAX_CHARS) {
+    throw fail_('That photo is too large. Choose a smaller picture.', 'bad-avatar');
+  }
+  var match = /^data:image\/(jpeg|jpg|png|webp);base64,([A-Za-z0-9+/]+={0,2})$/.exec(text);
+  if (!match) throw fail_('Choose a photo to use as your profile picture.', 'bad-avatar');
+  var kind = match[1] === 'jpg' ? 'jpeg' : match[1];
+  return 'data:image/' + kind + ';base64,' + match[2];
+}
+
+function safePublicAvatar_(raw) {
+  try { return normalizeAvatarDataUrl_(raw); } catch (err) { return ''; }
+}
+
 function toPublicUser_(u) {
   return {
     userId: String(u.userId || ''),
@@ -770,12 +790,14 @@ function toPublicUser_(u) {
     role: String(u.role || ''),
     store: String(u.store || ''),
     active: isTruthyActive_(u.active),
-    mustChangePassword: isTruthyActive_(u.mustChangePassword)
+    mustChangePassword: isTruthyActive_(u.mustChangePassword),
+    avatarDataUrl: safePublicAvatar_(u.avatarDataUrl)
   };
 }
 
 function toAdminUser_(u) {
   var pub = toPublicUser_(u);
+  delete pub.avatarDataUrl;
   pub.hasPassword = !!String(u.passwordHash || '').trim();
   pub.locked = userLockActive_(u);
   return pub;
@@ -1108,6 +1130,12 @@ function changeOwnPassword_(body, user) {
     failedLoginCount: 0,
     lockedUntil: ''
   });
+  return { ok: true, user: toPublicUser_(findUserById_(user.userId)) };
+}
+
+function setProfilePhoto_(body, user) {
+  var photo = normalizeAvatarDataUrl_(body && body.avatarDataUrl);
+  setUserFields_(user.userId, { avatarDataUrl: photo });
   return { ok: true, user: toPublicUser_(findUserById_(user.userId)) };
 }
 
@@ -2556,7 +2584,7 @@ function pastDue_(admin) {
 
 function ensureSchema_(admin) {
   var added = [];
-  added = added.concat(ensureNamedColumns_('Users', USER_AUTH_COLUMNS));
+  added = added.concat(ensureNamedColumns_('Users', USER_AUTH_COLUMNS.concat(USER_PROFILE_COLUMNS)));
   var sessions = ensureSessionsSheet_();
   if (sessions.created) added = added.concat(sessions.added);
   var templates = getSheet_('Templates');
@@ -2577,7 +2605,7 @@ function ensureSchema_(admin) {
     added: added,
     message: added.length
       ? ('Added: ' + added.join(', ') + '. Existing cells were not changed.')
-      : 'Nothing to add. Password columns, Applies to, full-points answer, to-do markers, and Sessions were already there. Existing cells were not changed.'
+      : 'Nothing to add. Password columns, profile photo, Applies to, full-points answer, to-do markers, and Sessions were already there. Existing cells were not changed.'
   };
 }
 

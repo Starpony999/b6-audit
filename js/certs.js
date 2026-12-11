@@ -1,6 +1,7 @@
 import { api } from "./api.js";
 import { escapeHtml } from "./audit-ui.js";
 import { parseCertUpload } from "./cert-import.js";
+import { scopeViewData } from "./profile.js";
 
 export function canUseCerts(user) {
   const role = String(user && user.role || "").toLowerCase();
@@ -30,7 +31,7 @@ export async function renderCerts(route, user) {
     return;
   }
   const screen = route.certScreen || "list";
-  if (screen === "start") return renderStart(root);
+  if (screen === "start") return renderStart(root, user);
   if (screen === "run") return renderRun(root, route.sessionId);
   if (screen === "results") return renderResults(root, route.sessionId);
   return renderList(root, user);
@@ -39,7 +40,7 @@ export async function renderCerts(route, user) {
 async function renderList(root, user) {
   root.innerHTML = "<h1>Certifications</h1><p class=\"muted\">Loading…</p>";
   try {
-    const data = await api("listCertHome");
+    const data = scopeViewData(localStorage, user, await api("listCertHome"));
     const sessions = data.sessions || [];
     root.innerHTML = "";
     const head = document.createElement("div");
@@ -160,10 +161,10 @@ async function exportDoc(sessionId, host) {
   }
 }
 
-async function renderStart(root) {
+async function renderStart(root, user) {
   root.innerHTML = "<h1>Start certification</h1><p class=\"muted\">Loading…</p>";
   try {
-    const data = await api("listCertHome");
+    const data = scopeViewData(localStorage, user, await api("listCertHome"));
     root.innerHTML = "";
     const back = document.createElement("p");
     back.innerHTML = '<a class="button secondary" href="#/certifications" data-nav="certs">← Certifications</a>';

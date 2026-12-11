@@ -34,6 +34,15 @@ import { buildAuditReport, renderAuditReportHtml } from "./audit-report.js";
 import { printAuditReport } from "./audit-report-print.js";
 import { openChecklistLink } from "./start-audit.js";
 import { applyBrandTheme, themeForAccount } from "./theme.js";
+import { bindAccountMenu, closeAccountMenu, paintAccountMenu } from "./account-menu.js";
+import {
+  companyLabel,
+  filterToStores,
+  readCompany,
+  visibleStores,
+  writeCompany,
+} from "./profile.js";
+import { bindPhotoModal, renderSettings } from "./settings.js";
 import {
   NEXT_KEY,
   clearDraft,
@@ -43,7 +52,9 @@ import {
   saveDraft,
 } from "./routes.js";
 
-const VIEWS = ["login", "password", "home", "links", "templates", "users", "audit", "todos", "mytodos", "pastdue", "schedules", "issues", "report", "start", "builder", "builder-detail", "certs", "cert-builder"];
+const VIEWS = ["login", "password", "settings", "home", "links", "templates", "users", "audit", "todos", "mytodos", "pastdue", "schedules", "issues", "report", "start", "builder", "builder-detail", "certs", "cert-builder"];
+
+let photoModal = { open() {}, close() {}, isOpen() { return false; } };
 
 const state = {
   user: null,
@@ -75,8 +86,27 @@ function setStatus(id, message, isError) {
   el.className = isError ? "error" : "muted";
 }
 
+function accountStores() {
+  return state.stores || [];
+}
+
+function currentCompany() {
+  if (!state.user) return "all";
+  return readCompany(localStorage, state.user.email, accountStores());
+}
+
+function viewingStores() {
+  if (!state.user) return [];
+  if (currentCompany() === "all") return accountStores();
+  return visibleStores(localStorage, state.user.email, accountStores());
+}
+
 function showView(name, extra) {
   extra = extra || {};
+  if (name === "settings") {
+    go({ name: "settings", section: extra.section || "" });
+    return;
+  }
   if (name === "builder-detail" && extra.templateId) state.builderTemplateId = extra.templateId;
   const route = {
     name,
@@ -171,6 +201,7 @@ function go(route, opts) {
 }
 
 function activate(name) {
+  closeAccountMenu();
   VIEWS.forEach((view) => {
     const el = document.getElementById("view-" + view);
     if (el) el.classList.toggle("active", view === name);
@@ -211,6 +242,7 @@ function applyRoute(route) {
   }
   activate(route.name);
   if (route.name === "home") showHome();
+  if (route.name === "settings") renderSettingsPage(route);
   if (route.name === "templates") {
     fillStores();
     const select = document.getElementById("auditStore");
@@ -471,11 +503,14 @@ function showHome() {
   const root = document.getElementById("homeRoot");
   if (!root || !state.user) return;
   const admin = state.user.role === "admin";
+  const company = currentCompany();
   renderHome(root, {
     api,
     storage: localStorage,
     user: state.user,
-    stores: state.stores || [],
+    stores: viewingStores(),
+    narrow: company !== "all",
+    scopeLabel: company === "all" ? "" : companyLabel(company),
     isAdmin: admin,
     canCerts: canUseCerts(state.user),
     resume: resumePaused,
@@ -483,8 +518,61 @@ function showHome() {
   });
 }
 
+function renderSettingsPage(route) {
+  const root = document.getElementById("settingsRoot");
+  renderSettings(root, {
+    user: state.user,
+    stores: accountStores(),
+    storage: localStorage,
+    api,
+    section: route && route.section,
+    onCompany: setCompany,
+    onLogout: () => logout(),
+    onPhoto: () => photoModal.open(),
+    onRemovePhoto: removeProfilePhoto,
+    onUser: (user) => {
+      state.user = user;
+      paintAccount();
+    },
+    onAuthError: (err) => {
+      if (err && (err.code === "unauthorized" || err.code === "session-expired")) showView("login");
+    },
+  });
+}
+
+function setCompany(companyId) {
+  if (!state.user) return;
+  writeCompany(localStorage, state.user.email, companyId, accountStores());
+  closeAccountMenu();
+  applyRoute(routeFromHash(location.hash || "#/home"));
+}
+
+async function saveProfilePhoto(dataUrl) {
+  const result = await api("setProfilePhoto", { avatarDataUrl: dataUrl });
+  state.user = result.user;
+  paintAccount();
+  return result.user;
+}
+
+async function removeProfilePhoto() {
+  if (!state.user || !window.confirm("Remove your photo and show your initials instead?")) return;
+  try {
+    await saveProfilePhoto("");
+    if (routeFromHash(location.hash || "").name === "settings") {
+      renderSettingsPage(routeFromHash(location.hash || ""));
+    }
+  } catch (err) {
+    window.alert(err.message || "Could not remove that photo.");
+  }
+}
+
+function paintAccount() {
+  paintAccountMenu(state.user, accountStores(), localStorage);
+}
+
 function paintHome() {
-  applyBrandTheme(themeForAccount(state.user, state.stores));
+  applyBrandTheme(themeForAccount(state.user, viewingStores()));
+  paintAccount();
   const admin = !!(state.user && state.user.role === "admin");
   ["homeUsersCard", "homeBuilderCard", "homePastDueCard"].forEach((id) => {
     const node = document.getElementById(id);
@@ -493,17 +581,6 @@ function paintHome() {
   document.querySelectorAll("[data-admin-nav]").forEach((el) => { el.hidden = !admin; });
   const managerUp = canUseCerts(state.user);
   document.querySelectorAll("[data-manager-nav]").forEach((el) => { el.hidden = !managerUp; });
-  const who = document.getElementById("whoami");
-  const logout = document.getElementById("logoutBtn");
-  if (state.user) {
-    who.textContent = state.user.name + " · " + state.user.role;
-    logout.hidden = false;
-    logout.textContent = "Log out";
-  } else {
-    who.textContent = "";
-    logout.hidden = false;
-    logout.textContent = "Login";
-  }
 }
 
 function acceptSession(data) {
@@ -529,15 +606,16 @@ function acceptSession(data) {
 function fillStores() {
   const select = document.getElementById("auditStore");
   const current = select.value;
+  const stores = viewingStores();
   select.innerHTML = '<option value="">Select a store…</option>';
-  (state.stores || []).forEach((store) => {
+  stores.forEach((store) => {
     const option = document.createElement("option");
     option.value = store.code;
     option.textContent = store.code + " — " + store.label;
     select.appendChild(option);
   });
   if (Array.from(select.options).some((option) => option.value === current)) select.value = current;
-  else if ((state.stores || []).length === 1) select.value = state.stores[0].code;
+  else if (stores.length === 1) select.value = stores[0].code;
 }
 
 async function loadTemplates() {
@@ -546,9 +624,12 @@ async function loadTemplates() {
   if (!store) {
     const pausedBox = document.getElementById("pausedForStore");
     if (pausedBox) pausedBox.innerHTML = "";
-    box.textContent = (state.stores || []).length
+    const stores = viewingStores();
+    box.textContent = stores.length
       ? "Select a store to see checklists…"
-      : "Your account does not cover a store yet. Ask an admin.";
+      : (accountStores().length
+        ? "No stores for this company."
+        : "Your account does not cover a store yet. Ask an admin.");
     return;
   }
   box.textContent = "Loading checklists for " + store + "…";
@@ -585,7 +666,7 @@ async function loadTemplates() {
         qr.type = "button";
         qr.className = "secondary";
         qr.textContent = "QR code";
-        qr.addEventListener("click", () => openChecklistPoster(template, state.stores || []));
+        qr.addEventListener("click", () => openChecklistPoster(template, viewingStores()));
         card.append(document.createTextNode(" "), qr);
       }
       box.appendChild(card);
@@ -1259,9 +1340,13 @@ async function loadMyTodos() {
   box.textContent = "Loading…";
   try {
     const data = await api("listMyTodos");
-    const todos = data.todos || [];
+    const all = data.todos || [];
+    const company = currentCompany();
+    const todos = company === "all" ? all : filterToStores(all, viewingStores());
     if (!todos.length) {
-      box.innerHTML = '<p class="muted">No open to-dos.</p>';
+      box.innerHTML = '<p class="muted">' + (all.length && company !== "all"
+        ? "No open to-dos for this company."
+        : "No open to-dos.") + "</p>";
       return;
     }
     box.innerHTML = "";
@@ -1432,10 +1517,13 @@ async function loadPastDue() {
 function renderPastDuePage() {
   const report = pastDueReport || {};
   const today = report.today || "";
-  const items = filterPastDueItems(pastDueItems(report), pastDueFilters, today);
+  const company = currentCompany();
+  const sourceItems = company === "all" ? pastDueItems(report) : filterToStores(pastDueItems(report), viewingStores());
+  const items = filterPastDueItems(sourceItems, pastDueFilters, today);
   const groups = groupPastDueItems(items);
   renderPastDueFilters(report, items.length);
-  setStatus("pastDueAuth", "As of " + (today || "") + " (" + (report.timezone || "America/Chicago") + "). " +
+  const companyNote = company === "all" ? "" : ("Showing " + companyLabel(company) + ". ");
+  setStatus("pastDueAuth", companyNote + "As of " + (today || "") + " (" + (report.timezone || "America/Chicago") + "). " +
     items.length + " result" + (items.length === 1 ? "" : "s") + ".");
   const box = document.getElementById("pastDueBox");
   if (!groups.length) {
@@ -1771,6 +1859,11 @@ async function init() {
     if (nav && isAppNavClick(nav)) {
       event.preventDefault();
       closeSiteNav();
+      closeAccountMenu();
+      if (nav.dataset.nav === "settings") {
+        go({ name: "settings", section: nav.dataset.section || "" });
+        return;
+      }
       showView(nav.dataset.nav);
       return;
     }
@@ -1779,6 +1872,9 @@ async function init() {
       const adminBtn = document.getElementById("adminMenuBtn");
       if (menu) menu.hidden = true;
       if (adminBtn) adminBtn.setAttribute("aria-expanded", "false");
+    }
+    if (!event.target.closest(".profile-menu") && !event.target.closest("#photoModal")) {
+      closeAccountMenu();
     }
   });
   window.addEventListener("hashchange", () => {
@@ -1800,8 +1896,30 @@ async function init() {
   document.getElementById("loginForm").addEventListener("submit", onLogin);
   document.getElementById("bootstrapForm").addEventListener("submit", onBootstrap);
   document.getElementById("passwordForm").addEventListener("submit", onPassword);
+  photoModal = bindPhotoModal({
+    getUser: () => state.user,
+    savePhoto: saveProfilePhoto,
+    onSaved: () => {
+      const route = routeFromHash(location.hash || "");
+      if (route.name === "settings") renderSettingsPage(route);
+    },
+  });
+  bindAccountMenu({
+    onToggle: (willOpen) => { if (willOpen) closeSiteNav(); },
+    onCompany: setCompany,
+    onLogout: () => logout(),
+    onPhoto: () => photoModal.open(),
+    onEscape: () => {
+      if (photoModal.isOpen()) {
+        photoModal.close();
+        return true;
+      }
+      return false;
+    },
+  });
   document.getElementById("logoutBtn").addEventListener("click", () => {
     closeSiteNav();
+    closeAccountMenu();
     if (!state.user) {
       go({ name: "login" });
       return;
