@@ -476,6 +476,37 @@ button.cert-picked { outline: 3px solid #8a5a12; }
 .cert-fill.done { background: #1b5e20; }
 .week-line.overdue { color: #8f1020; font-weight: 700; }
 .home-report { display: inline-block; margin: 0 0 12px; }
+.audit-report { background: #fff; color: #2B2118; max-width: 8in; margin: 0 auto; }
+.audit-report-head { display: flex; gap: 16px; align-items: center; padding: 16px; }
+.audit-report-head img { max-height: 52px; width: auto; max-width: 180px; }
+.audit-report-head h1, .audit-report-head p { margin: 0 0 4px; color: inherit; }
+.audit-report-head h1 { font-size: 1.4rem; }
+.audit-report-score { margin-left: auto; background: #fff; color: #2B2118; border-radius: 12px; padding: 10px 14px; text-align: center; min-width: 92px; }
+.audit-report-score strong { display: block; font-size: 1.6rem; }
+.audit-report-card { border: 1px solid #E4D5BC; border-radius: 10px; padding: 12px; margin: 12px 0; background: #fff; }
+.audit-report-summary { display: flex; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+.audit-report-attention { border-color: #AD1F2A; background: #F0E4D1; }
+.audit-report-q header { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.audit-report-badge { border-radius: 999px; padding: 2px 8px; font-weight: 700; font-size: 0.85rem; }
+.audit-report-badge.pass { background: #1b5e20; color: #fff; }
+.audit-report-badge.fail { background: #AD1F2A; color: #fff; }
+.audit-report-badge.unanswered, .audit-report-badge.answered { background: #F0E5D1; color: #2B2118; }
+.audit-report-photos { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+.audit-report-photos img, .audit-report-missing { width: 120px; height: 90px; object-fit: cover; border-radius: 6px; }
+.audit-report-missing { display: grid; place-items: center; background: #F0E5D1; font-size: 0.75rem; text-align: center; padding: 6px; }
+.audit-report-foot { margin-top: 16px; font-size: 0.85rem; color: #4a4036; }
+#audit-report-print { display: none; }
+@page { size: letter; margin: 0.5in; }
+@media print {
+  body.audit-report-printing .site-header,
+  body.audit-report-printing #app { display: none !important; }
+  body.audit-report-printing #audit-report-print { display: block !important; }
+  .audit-report, .audit-report * { print-color-adjust: exact; -webkit-print-color-adjust: exact; }
+  .audit-report-q, .audit-report-photos img, .audit-report-missing, .audit-report-card, .audit-report-score {
+    break-inside: avoid; page-break-inside: avoid;
+  }
+  .audit-report h2 { break-after: avoid; page-break-after: avoid; }
+}
 .issue-badges, .schedule-actions, .issue-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
 .issue-actions { margin-top: 10px; }
 .issue-actions button, .issue-actions .button { margin: 0; }

@@ -1938,6 +1938,7 @@ function submitAudit_(body, user) {
   deleteAnswersForAudit_(meta.auditId);
   var questions = getQuestionsForTemplate(meta.templateId);
   var todoCandidates = [];
+  var lineById = {};
   (body.answers || []).forEach(function (a) {
     if (!a || !String(a.answer || '').trim()) return;
     var q = null;
@@ -1959,11 +1960,14 @@ function submitAudit_(body, user) {
       mediaUrls: mediaUrls
     });
     var maxPts = Number(q.points) || 0;
-    if (pointsEarned < maxPts && shouldProposeTodo_(q.todoIfImperfect)) {
+    var failed = pointsEarned < maxPts;
+    var todoTitle = '';
+    if (failed && shouldProposeTodo_(q.todoIfImperfect)) {
+      todoTitle = todoTitleForQuestion_(q);
       todoCandidates.push({
         questionId: String(q.questionId),
         questionText: String(q.text || ''),
-        title: todoTitleForQuestion_(q),
+        title: todoTitle,
         details: String(a.note || ''),
         pointsEarned: pointsEarned,
         maxPoints: maxPts,
@@ -1971,6 +1975,38 @@ function submitAudit_(body, user) {
         mediaCount: parseMediaUrlList_(mediaUrls).length
       });
     }
+    lineById[String(q.questionId)] = {
+      questionId: String(q.questionId),
+      section: String(q.section || ''),
+      text: String(q.text || ''),
+      type: String(q.type || ''),
+      answer: storedAnswer,
+      note: String(a.note || ''),
+      pointsEarned: pointsEarned,
+      maxPoints: maxPts,
+      failed: failed,
+      unanswered: false,
+      todoTitle: todoTitle,
+      mediaUrls: mediaUrls
+    };
+  });
+  var reportLines = questions.map(function (q) {
+    var existing = lineById[String(q.questionId)];
+    if (existing) return existing;
+    return {
+      questionId: String(q.questionId),
+      section: String(q.section || ''),
+      text: String(q.text || ''),
+      type: String(q.type || ''),
+      answer: '',
+      note: '',
+      pointsEarned: 0,
+      maxPoints: Number(q.points) || 0,
+      failed: false,
+      unanswered: true,
+      todoTitle: '',
+      mediaUrls: ''
+    };
   });
   var score = sumAuditScore_(meta.auditId);
   var info = sheetIndex_(getSheet_('Audits'));
@@ -1985,6 +2021,7 @@ function submitAudit_(body, user) {
     store: meta.store,
     auditorEmail: user.email,
     todoCandidates: todoCandidates,
+    reportLines: reportLines,
     todosLocked: false
   };
 }
