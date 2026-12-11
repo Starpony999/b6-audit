@@ -283,7 +283,7 @@ test('managers can run a certification and a non-manager cannot, while only an a
     token: brian.token,
     employeeFirst: 'Pat',
     employeeLast: 'Noe',
-    store: 'WZ',
+    store: 'CPR',
     certId: cert.certId,
   });
   const denied = h.call({ action: 'exportCertDoc', token: brian.token, sessionId: fresh.session.sessionId });

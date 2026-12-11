@@ -201,6 +201,7 @@ function launcherView(model, ctx) {
   grid.appendChild(actionCard(model.isAdmin ? "#/past-due" : "#/my-todos", model.isAdmin ? "pastdue" : "mytodos", "Past Due", model.counts.pastDue ? "Oldest needs attention" : "None right now", model.counts.pastDue ? "warn" : ""));
   grid.appendChild(actionCard("#/links", "links", "Links", "Forms and pages", ""));
   if (ctx.canCerts) grid.appendChild(actionCard("#/schedules", "schedules", "Schedules", "Repeating work", ""));
+  if (model.canManageUsers && !model.isAdmin) grid.appendChild(actionCard("#/users", "users", "People", "Store access", ""));
   if (model.isAdmin) grid.appendChild(actionCard("#/builder", "builder", "Templates", "Admin", "admin"));
   page.appendChild(grid);
   const split = el("div", "home-split");
@@ -324,10 +325,11 @@ function scoreView(model) {
     );
     shortcuts.appendChild(row);
     split.appendChild(shortcuts);
-  } else if (model.canCerts) {
+  } else if (model.canCerts || model.canManageUsers) {
     const shortcuts = el("section", "home-panel");
-    shortcuts.appendChild(section("Schedules"));
-    shortcuts.appendChild(actionCard("#/schedules", "schedules", "Schedules", "Repeating tasks and audits", ""));
+    shortcuts.appendChild(section(model.canManageUsers ? "Shortcuts" : "Schedules"));
+    if (model.canManageUsers) shortcuts.appendChild(actionCard("#/users", "users", "People", "Store access", ""));
+    if (model.canCerts) shortcuts.appendChild(actionCard("#/schedules", "schedules", "Schedules", "Repeating tasks and audits", ""));
     split.appendChild(shortcuts);
   }
   page.appendChild(split);
@@ -414,6 +416,7 @@ export async function renderHome(root, ctx) {
     today: chicagoDateKey(),
     hour: chicagoHour(),
     canCerts: ctx.canCerts,
+    canManageUsers: ctx.canManageUsers,
   });
   paintHome(root, model, {
     user: ctx.user,
