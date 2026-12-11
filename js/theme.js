@@ -5,11 +5,10 @@
 // (December 2026): --brand-maroon #AD1F2A, --brand-cream #F0E4D1,
 // --brand-2nd-brown #4C2310. Replace these when Cassidy sends the hex values
 // from the Pizza Ranch Brand Standard Guide.
-// Ziggi's Coffee, official public colors from the Elementor list on
-// ziggiscoffee.com (post-14.css): deep teal #006568, cream #F9F0D6,
-// dark brown #441D1F.
-// Their lighter teal #368091 is too pale for text on the cream page, so the
-// theme uses the deeper teal from that same file.
+// Ziggi's Coffee brand blue is #368091, the primary color
+// (--e-global-color-primary) in ziggiscoffee.com's homepage stylesheet
+// post-14.css. The page background is the B6 cream. White is only used for
+// text sitting on that blue, because the cream on #368091 is too light to read.
 // The repo has no Pizza Ranch or Ziggi's logo, so every theme keeps assets/b6-logo.png.
 
 export const THEME_COLORS = {
@@ -31,11 +30,13 @@ export const THEME_COLORS = {
     line: "#E0CDB4",
   },
   ziggis: {
-    maroon: "#006568",
-    cream: "#F9F0D6",
-    ink: "#441D1F",
+    maroon: "#368091",
+    cream: "#F0E5D1",
+    ink: "#2B2118",
     card: "#FFFDF8",
-    line: "#E4D4B4",
+    line: "#E4D5BC",
+    onBrand: "#FFFFFF",
+    brandText: "#2B2118",
   },
 };
 
@@ -73,6 +74,8 @@ export function applyBrandTheme(themeId, root) {
     el.style.setProperty("--ink", theme.ink);
     el.style.setProperty("--card", theme.card);
     el.style.setProperty("--line", theme.line);
+    el.style.setProperty("--on-brand", theme.onBrand || theme.cream);
+    el.style.setProperty("--brand-text", theme.brandText || theme.maroon);
   }
   if (!root && typeof document !== "undefined") {
     const meta = document.querySelector('meta[name="theme-color"]');

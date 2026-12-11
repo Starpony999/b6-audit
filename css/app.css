@@ -7,6 +7,8 @@
   --ink: #2B2118;
   --card: #FFFDF8;
   --line: #E4D5BC;
+  --on-brand: var(--cream);
+  --brand-text: var(--maroon);
   --font-body: Arial, Helvetica, sans-serif;
   /* Nav and headings use --font-display. To switch them to Rosewood later,
      add the Adobe Fonts stylesheet, then change this one line to the family
@@ -22,7 +24,7 @@ body {
 }
 h1, h2, h3 {
   font-family: var(--font-display);
-  color: var(--maroon);
+  color: var(--brand-text);
 }
 h1 { font-size: 1.6rem; }
 h2 { font-size: 1.25rem; }
@@ -31,7 +33,7 @@ main {
   margin: 0 auto;
   padding: 20px 20px 48px;
 }
-a { color: var(--maroon); }
+a { color: var(--brand-text); }
 .site-header { background: var(--cream); }
 .site-header-bar {
   display: flex;
@@ -55,7 +57,7 @@ button.nav-drop-btn {
   font-weight: 700;
   font-size: 22px;
   line-height: 1.2;
-  color: var(--cream);
+  color: var(--on-brand);
   text-decoration: none;
   background: transparent;
   border: 0;
@@ -78,7 +80,7 @@ button.nav-drop-btn {
 }
 .nav-drop-menu a {
   display: block;
-  color: var(--maroon);
+  color: var(--brand-text);
   font-size: 18px;
   padding: 8px 10px;
   border-radius: 6px;
@@ -87,7 +89,7 @@ button.nav-drop-btn {
 button.login-pill {
   margin-left: auto;
   background: var(--cream);
-  color: var(--maroon);
+  color: var(--brand-text);
   font-weight: 700;
   border: 0;
   border-radius: 999px;
@@ -101,7 +103,7 @@ button.nav-toggle {
   display: none;
   margin-left: auto;
   background: transparent;
-  color: var(--cream);
+  color: var(--on-brand);
   border: 0;
   font-size: 28px;
   line-height: 1;
@@ -133,7 +135,7 @@ button.nav-toggle {
   margin: 12px 0;
   background: var(--card);
 }
-.card > strong { color: var(--maroon); font-family: var(--font-display); }
+.card > strong { color: var(--brand-text); font-family: var(--font-display); }
 .tool-grid {
   display: grid;
   grid-template-columns: 1fr;
@@ -175,7 +177,7 @@ button.nav-toggle {
     padding: 0 0 4px 12px;
     min-width: 0;
   }
-  .nav-drop-menu a { color: var(--cream); font-size: 18px; }
+  .nav-drop-menu a { color: var(--on-brand); font-size: 18px; }
   .nav-drop-menu a:hover { background: transparent; }
 }
 button, .button {
@@ -185,7 +187,7 @@ button, .button {
   border: 0;
   border-radius: 6px;
   background: var(--maroon);
-  color: var(--cream);
+  color: var(--on-brand);
   cursor: pointer;
   font: inherit;
   font-weight: 700;
@@ -194,7 +196,7 @@ button, .button {
 }
 button.secondary, .button.secondary {
   background: transparent;
-  color: var(--maroon);
+  color: var(--brand-text);
   border: 2px solid var(--maroon);
 }
 button.good { background: #1b5e20; color: #fff; }
@@ -243,7 +245,7 @@ select, input[type="text"], input[type="email"], input[type="password"], input[t
   list-style: none;
   cursor: pointer;
   border: 1px solid var(--maroon);
-  color: var(--maroon);
+  color: var(--brand-text);
   background: var(--card);
   border-radius: 999px;
   padding: 8px 14px;
@@ -268,12 +270,12 @@ select, input[type="text"], input[type="email"], input[type="password"], input[t
   box-shadow: 0 8px 20px rgba(69, 28, 29, 0.16);
 }
 .filter-pop-menu label { display: flex; gap: 8px; align-items: center; margin: 6px 0; }
-.hide-closed { display: inline-flex; align-items: center; gap: 6px; font-weight: 700; color: var(--maroon); }
-.filter-count { margin: 0 0 0 auto; font-weight: 700; color: var(--maroon); }
+.hide-closed { display: inline-flex; align-items: center; gap: 6px; font-weight: 700; color: var(--brand-text); }
+.filter-count { margin: 0 0 0 auto; font-weight: 700; color: var(--brand-text); }
 .filter-chips { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; align-items: center; }
 button.filter-chip {
   background: var(--cream);
-  color: var(--maroon);
+  color: var(--brand-text);
   border: 1px solid var(--maroon);
   border-radius: 999px;
   min-height: 36px;
@@ -314,7 +316,7 @@ button.status-option { display: block; width: 100%; margin: 4px 0; }
   font-weight: 700;
   line-height: 1;
   margin: 8px 0;
-  color: var(--maroon);
+  color: var(--brand-text);
   font-family: var(--font-display);
 }
 .cert-answer {
@@ -338,4 +340,4 @@ button.cert-picked { outline: 3px solid #8a5a12; }
 .store-picks label { display: inline-flex; align-items: center; gap: 4px; margin-right: 12px; }
 .store-picks input { width: auto; margin: 0; }
 :focus-visible { outline: 3px solid #8a5a12; outline-offset: 2px; }
-.site-header :focus-visible { outline-color: var(--cream); }
+.site-header :focus-visible { outline-color: var(--on-brand); }

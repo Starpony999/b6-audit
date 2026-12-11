@@ -35,10 +35,19 @@ test("Pizza Ranch colors are marked as placeholders and Ziggi's are not", () => 
   assert.match(source, /Brand Standard Guide/);
 });
 
+test("Ziggi's uses the public brand blue on the B6 cream", () => {
+  assert.equal(THEME_COLORS.ziggis.maroon, "#368091");
+  assert.equal(THEME_COLORS.ziggis.cream, THEME_COLORS.b6.cream);
+  assert.equal(THEME_COLORS.ziggis.ink, THEME_COLORS.b6.ink);
+  assert.equal(THEME_COLORS.ziggis.onBrand, "#FFFFFF");
+});
+
 test("each theme keeps button, nav, and heading text at WCAG AA", () => {
   Object.entries(THEME_COLORS).forEach(([name, theme]) => {
-    assert.ok(contrast(theme.cream, theme.maroon) >= 4.5, name + " text on the header");
-    assert.ok(contrast(theme.maroon, theme.cream) >= 4.5, name + " headings on the page");
+    const onBrand = theme.onBrand || theme.cream;
+    const brandText = theme.brandText || theme.maroon;
+    assert.ok(contrast(onBrand, theme.maroon) >= 4.5, name + " text on the header");
+    assert.ok(contrast(brandText, theme.cream) >= 4.5, name + " headings on the page");
     assert.ok(contrast(theme.ink, theme.cream) >= 4.5, name + " body text");
     assert.ok(contrast(theme.ink, theme.card) >= 4.5, name + " text on a card");
   });
