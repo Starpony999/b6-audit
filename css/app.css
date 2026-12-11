@@ -1,11 +1,15 @@
 [hidden] { display: none !important; }
 
 :root {
+  /* B6 fallback. Signed-in themes override these from js/theme.js. */
   --cream: #F0E5D1;
   --maroon: #451C1D;
-  --ink: #2b2118;
-  --card: #fffdf8;
-  --line: #e4d5bc;
+  --ink: #2B2118;
+  --card: #FFFDF8;
+  --line: #E4D5BC;
+  --on-brand: var(--cream);
+  --brand-text: var(--maroon);
+  --accent: #8A5A12;
   --font-body: Arial, Helvetica, sans-serif;
   /* Nav and headings use --font-display. To switch them to Rosewood later,
      add the Adobe Fonts stylesheet, then change this one line to the family
@@ -21,7 +25,7 @@ body {
 }
 h1, h2, h3 {
   font-family: var(--font-display);
-  color: var(--maroon);
+  color: var(--brand-text);
 }
 h1 { font-size: 1.6rem; }
 h2 { font-size: 1.25rem; }
@@ -30,7 +34,7 @@ main {
   margin: 0 auto;
   padding: 20px 20px 48px;
 }
-a { color: var(--maroon); }
+a { color: var(--brand-text); }
 .site-header { background: var(--cream); }
 .site-header-bar {
   display: flex;
@@ -39,8 +43,9 @@ a { color: var(--maroon); }
   padding: 10px 24px 4px;
   background: var(--maroon);
 }
-.brand { display: flex; align-items: center; flex: 0 0 auto; line-height: 0; }
-.brand img { height: 68px; width: auto; display: block; }
+.brand { display: flex; align-items: center; flex: 0 0 auto; line-height: 0; min-width: 0; }
+.brand img { height: 68px; width: auto; max-width: 100%; display: block; }
+[data-theme="ziggis"] .brand img { height: auto; max-height: 42px; }
 .site-nav {
   display: flex;
   align-items: center;
@@ -54,7 +59,7 @@ button.nav-drop-btn {
   font-weight: 700;
   font-size: 22px;
   line-height: 1.2;
-  color: var(--cream);
+  color: var(--on-brand);
   text-decoration: none;
   background: transparent;
   border: 0;
@@ -77,7 +82,7 @@ button.nav-drop-btn {
 }
 .nav-drop-menu a {
   display: block;
-  color: var(--maroon);
+  color: var(--brand-text);
   font-size: 18px;
   padding: 8px 10px;
   border-radius: 6px;
@@ -86,7 +91,7 @@ button.nav-drop-btn {
 button.login-pill {
   margin-left: auto;
   background: var(--cream);
-  color: var(--maroon);
+  color: var(--brand-text);
   font-weight: 700;
   border: 0;
   border-radius: 999px;
@@ -100,7 +105,7 @@ button.nav-toggle {
   display: none;
   margin-left: auto;
   background: transparent;
-  color: var(--cream);
+  color: var(--on-brand);
   border: 0;
   font-size: 28px;
   line-height: 1;
@@ -113,7 +118,17 @@ button.nav-toggle {
   display: block;
   height: 32px;
   margin-top: -1px;
-  background: url("../assets/header-edge.svg") center bottom / 100% 100% no-repeat;
+  background-color: var(--maroon);
+  -webkit-mask-image: url("../assets/header-edge.svg");
+  mask-image: url("../assets/header-edge.svg");
+  -webkit-mask-mode: alpha;
+  mask-mode: alpha;
+  -webkit-mask-repeat: no-repeat;
+  mask-repeat: no-repeat;
+  -webkit-mask-position: center bottom;
+  mask-position: center bottom;
+  -webkit-mask-size: 100% 100%;
+  mask-size: 100% 100%;
 }
 .card {
   border: 1px solid var(--line);
@@ -163,6 +178,8 @@ a.link-card:active {
 }
 @media (max-width: 699px) {
   .brand img { height: 48px; }
+  [data-theme="ziggis"] .brand { flex: 1 1 auto; max-width: 42%; }
+  [data-theme="ziggis"] .brand img { height: auto; max-height: 32px; }
   button.nav-toggle { display: inline-flex; align-items: center; justify-content: center; }
   button.login-pill { margin-left: 0; padding: 8px 16px; }
   .site-header-bar { position: relative; padding: 8px 12px 2px; }
@@ -190,7 +207,7 @@ a.link-card:active {
     padding: 0 0 4px 12px;
     min-width: 0;
   }
-  .nav-drop-menu a { color: var(--cream); font-size: 18px; }
+  .nav-drop-menu a { color: var(--on-brand); font-size: 18px; }
   .nav-drop-menu a:hover { background: transparent; }
 }
 button, .button {
@@ -200,7 +217,7 @@ button, .button {
   border: 0;
   border-radius: 6px;
   background: var(--maroon);
-  color: var(--cream);
+  color: var(--on-brand);
   cursor: pointer;
   font: inherit;
   font-weight: 700;
@@ -209,7 +226,7 @@ button, .button {
 }
 button.secondary, .button.secondary {
   background: transparent;
-  color: var(--maroon);
+  color: var(--brand-text);
   border: 2px solid var(--maroon);
 }
 button.good { background: #1b5e20; color: #fff; }
@@ -258,7 +275,7 @@ select, input[type="text"], input[type="email"], input[type="password"], input[t
   list-style: none;
   cursor: pointer;
   border: 1px solid var(--maroon);
-  color: var(--maroon);
+  color: var(--brand-text);
   background: var(--card);
   border-radius: 999px;
   padding: 8px 14px;
@@ -283,12 +300,12 @@ select, input[type="text"], input[type="email"], input[type="password"], input[t
   box-shadow: 0 8px 20px rgba(69, 28, 29, 0.16);
 }
 .filter-pop-menu label { display: flex; gap: 8px; align-items: center; margin: 6px 0; }
-.hide-closed { display: inline-flex; align-items: center; gap: 6px; font-weight: 700; color: var(--maroon); }
-.filter-count { margin: 0 0 0 auto; font-weight: 700; color: var(--maroon); }
+.hide-closed { display: inline-flex; align-items: center; gap: 6px; font-weight: 700; color: var(--brand-text); }
+.filter-count { margin: 0 0 0 auto; font-weight: 700; color: var(--brand-text); }
 .filter-chips { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; align-items: center; }
 button.filter-chip {
   background: var(--cream);
-  color: var(--maroon);
+  color: var(--brand-text);
   border: 1px solid var(--maroon);
   border-radius: 999px;
   min-height: 36px;
@@ -329,7 +346,7 @@ button.status-option { display: block; width: 100%; margin: 4px 0; }
   font-weight: 700;
   line-height: 1;
   margin: 8px 0;
-  color: var(--maroon);
+  color: var(--brand-text);
   font-family: var(--font-display);
 }
 .cert-answer {
@@ -352,5 +369,17 @@ button.status-option { display: block; width: 100%; margin: 4px 0; }
 button.cert-picked { outline: 3px solid #8a5a12; }
 .store-picks label { display: inline-flex; align-items: center; gap: 4px; margin-right: 12px; }
 .store-picks input { width: auto; margin: 0; }
-:focus-visible { outline: 3px solid #8a5a12; outline-offset: 2px; }
-.site-header :focus-visible { outline-color: var(--cream); }
+:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+.site-header :focus-visible { outline-color: var(--on-brand); }
+[data-theme="pizza-ranch"] .site-nav a:hover,
+[data-theme="pizza-ranch"] button.nav-drop-btn:hover,
+[data-theme="pizza-ranch"] .site-header :focus-visible {
+  text-decoration-color: var(--accent);
+  outline-color: var(--accent);
+}
+[data-theme="pizza-ranch"] button:not(.secondary):not(.login-pill):hover,
+[data-theme="pizza-ranch"] .button:not(.secondary):hover,
+[data-theme="pizza-ranch"] button:not(.secondary):not(.login-pill):focus-visible,
+[data-theme="pizza-ranch"] .button:not(.secondary):focus-visible {
+  box-shadow: inset 0 -4px 0 var(--accent);
+}
