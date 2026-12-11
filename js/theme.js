@@ -1,10 +1,13 @@
 // Brand colors live here and nowhere else. css/app.css repeats only the B6
 // fallback so the page is the right color before this file runs.
 //
-// Pizza Ranch, from pizzaranch.com/assets/compiled/style.css (December 2026):
-//   --brand-maroon #AD1F2A, --brand-cream #F0E4D1, --brand-2nd-brown #4C2310
-// Ziggi's Coffee, from the Elementor colors on ziggiscoffee.com (post-14.css):
-//   deep teal #006568, cream #F9F0D6, dark brown #441D1F
+// Pizza Ranch PLACEHOLDER colors, from pizzaranch.com/assets/compiled/style.css
+// (December 2026): --brand-maroon #AD1F2A, --brand-cream #F0E4D1,
+// --brand-2nd-brown #4C2310. Replace these when Cassidy sends the hex values
+// from the Pizza Ranch Brand Standard Guide.
+// Ziggi's Coffee, official public colors from the Elementor list on
+// ziggiscoffee.com (post-14.css): deep teal #006568, cream #F9F0D6,
+// dark brown #441D1F.
 // Their lighter teal #368091 is too pale for text on the cream page, so the
 // theme uses the deeper teal from that same file.
 // The repo has no Pizza Ranch or Ziggi's logo, so every theme keeps assets/b6-logo.png.
@@ -17,7 +20,10 @@ export const THEME_COLORS = {
     card: "#FFFDF8",
     line: "#E4D5BC",
   },
+  // PLACEHOLDER. Not the Pizza Ranch Brand Standard Guide. Swap these hex
+  // values when Cassidy sends that guide.
   "pizza-ranch": {
+    placeholder: true,
     maroon: "#AD1F2A",
     cream: "#F0E4D1",
     ink: "#4C2310",

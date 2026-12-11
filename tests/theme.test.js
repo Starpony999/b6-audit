@@ -27,6 +27,14 @@ test("a person sees one brand theme, and everyone else stays on B6", () => {
   assert.equal(themeForAccount({ role: "gm" }, [{ code: "WPR" }, { code: "CPR" }, { code: "WZ" }, { code: "SPZ" }]), "b6");
 });
 
+test("Pizza Ranch colors are marked as placeholders and Ziggi's are not", () => {
+  assert.equal(THEME_COLORS["pizza-ranch"].placeholder, true);
+  assert.equal(THEME_COLORS.ziggis.placeholder, undefined);
+  const source = fs.readFileSync(new URL("../js/theme.js", import.meta.url), "utf8");
+  assert.match(source, /PLACEHOLDER/);
+  assert.match(source, /Brand Standard Guide/);
+});
+
 test("each theme keeps button, nav, and heading text at WCAG AA", () => {
   Object.entries(THEME_COLORS).forEach(([name, theme]) => {
     assert.ok(contrast(theme.cream, theme.maroon) >= 4.5, name + " text on the header");
