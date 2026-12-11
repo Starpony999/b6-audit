@@ -41,7 +41,7 @@ jobs:
 
   deploy:
     needs: test
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main'
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
@@ -55,6 +55,11 @@ jobs:
         uses: actions/upload-pages-artifact@v3
         with:
           path: .
+          # A re-run of this job keeps the previous attempt's artifact. A new
+          # name per attempt avoids "multiple artifacts named github-pages".
+          name: github-pages-${{ github.run_attempt }}
       - name: Deploy
         id: deployment
         uses: actions/deploy-pages@v4
+        with:
+          artifact_name: github-pages-${{ github.run_attempt }}
