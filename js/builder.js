@@ -1,5 +1,6 @@
 import { api } from "./api.js";
 import { appliesValue, escapeHtml } from "./audit-ui.js";
+import { openChecklistPoster } from "./checklist-qr.js";
 
 let deps = null;
 
@@ -111,7 +112,12 @@ function renderTemplates(templates) {
     button.type = "button";
     button.textContent = "Edit checklist";
     button.addEventListener("click", () => deps.showView("builder-detail", { templateId: template.templateId }));
-    card.appendChild(button);
+    const qr = document.createElement("button");
+    qr.type = "button";
+    qr.className = "secondary";
+    qr.textContent = "QR code";
+    qr.addEventListener("click", () => openChecklistPoster(template, (deps.state && deps.state.stores) || []));
+    card.append(button, document.createTextNode(" "), qr);
     list.appendChild(card);
   });
 }

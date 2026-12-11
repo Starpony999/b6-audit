@@ -83,6 +83,13 @@ export function routeFromHash(hash) {
     };
   }
   if (head === "issues") return { name: "issues", issueId: parts[1] || "" };
+  if (head === "start") {
+    return {
+      name: "start",
+      templateId: String(query.template || ""),
+      store: String(query.store || "").toUpperCase(),
+    };
+  }
   return { name: "home" };
 }
 
@@ -126,6 +133,14 @@ export function hashForRoute(route) {
   }
   if (name === "issues") {
     return route.issueId ? "#/issues/" + encodeURIComponent(route.issueId) : "#/issues";
+  }
+  if (name === "start") {
+    const params = [];
+    const templateId = String(route.templateId || "").trim();
+    if (templateId) params.push("template=" + encodeURIComponent(templateId));
+    const store = String(route.store || "").toUpperCase();
+    if (/^[A-Z0-9]+$/.test(store)) params.push("store=" + encodeURIComponent(store));
+    return "#/start" + (params.length ? "?" + params.join("&") : "");
   }
   return "#/home";
 }
