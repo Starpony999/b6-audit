@@ -475,6 +475,27 @@ button.cert-picked { outline: 3px solid #8a5a12; }
 .cert-fill { display: block; height: 100%; background: var(--maroon); }
 .cert-fill.done { background: #1b5e20; }
 .week-line.overdue { color: #8f1020; font-weight: 700; }
+.home-report { display: inline-block; margin: 0 0 12px; }
+.issue-badges, .schedule-actions, .issue-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.issue-actions { margin-top: 10px; }
+.issue-actions button, .issue-actions .button { margin: 0; }
+.urgency { font-weight: 700; border-radius: 999px; padding: 2px 8px; font-size: 0.85rem; }
+.urgency.high { background: var(--maroon); color: var(--on-brand); }
+.urgency.medium { background: #F0E4D1; color: #4C2310; border: 1px solid #4C2310; }
+.urgency.low { background: transparent; color: var(--brand-text); border: 1px solid var(--maroon); }
+.issue-photo { display: block; max-width: 100%; max-height: 240px; border-radius: 8px; margin-top: 8px; }
+.qr-sheet { background: #fff; color: #111; padding: 16px; }
+.qr-sheet svg { width: min(280px, 80vw); height: auto; background: #fff; }
+.qr-sheet svg rect { fill: #111; }
+.issue-filters { display: flex; flex-wrap: wrap; gap: 12px; }
+.issue-filters label { flex: 1 1 140px; }
+@media (max-width: 699px) {
+  .issue-actions button, .schedule-actions button { flex: 1 1 calc(50% - 8px); }
+}
+@media print {
+  .site-header, .no-print { display: none !important; }
+  .qr-sheet { box-shadow: none; }
+}
 .schedule-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
 .schedule-actions button, .schedule-actions .button { margin: 0; }
 .schedule-form .store-picks { margin-top: 8px; }

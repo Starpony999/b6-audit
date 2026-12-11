@@ -17,9 +17,28 @@ export function isAdminScreen(name) {
   return !!ADMIN_SCREENS[name];
 }
 
+function queryFromHash(raw) {
+  const query = {};
+  const qIndex = raw.indexOf("?");
+  const path = qIndex === -1 ? raw : raw.slice(0, qIndex);
+  if (qIndex !== -1) {
+    raw.slice(qIndex + 1).split("&").forEach((pair) => {
+      if (!pair) return;
+      const eq = pair.indexOf("=");
+      const key = eq === -1 ? pair : pair.slice(0, eq);
+      const value = eq === -1 ? "" : pair.slice(eq + 1);
+      try { query[decodeURIComponent(key)] = decodeURIComponent(value.replace(/\+/g, " ")); }
+      catch (err) { query[key] = value; }
+    });
+  }
+  return { path, query };
+}
+
 export function routeFromHash(hash) {
   const raw = String(hash || "").replace(/^#/, "");
-  const path = raw.replace(/^\//, "").replace(/\/+$/, "");
+  const split = queryFromHash(raw);
+  const path = split.path.replace(/^\//, "").replace(/\/+$/, "");
+  const query = split.query;
   const parts = path.split("/").filter(Boolean).map((part) => {
     try { return decodeURIComponent(part); } catch (err) { return part; }
   });
@@ -56,6 +75,14 @@ export function routeFromHash(hash) {
   if (head === "users") return { name: "users" };
   if (head === "past-due") return { name: "pastdue" };
   if (head === "schedules") return { name: "schedules" };
+  if (head === "report") {
+    return {
+      name: "report",
+      store: String(query.store || "").toUpperCase(),
+      equipmentId: String(query.equipment || ""),
+    };
+  }
+  if (head === "issues") return { name: "issues", issueId: parts[1] || "" };
   return { name: "home" };
 }
 
@@ -89,6 +116,17 @@ export function hashForRoute(route) {
   if (name === "users") return "#/users";
   if (name === "pastdue") return "#/past-due";
   if (name === "schedules") return "#/schedules";
+  if (name === "report") {
+    const params = [];
+    const store = String(route.store || "").toUpperCase();
+    const equipment = String(route.equipmentId || "");
+    if (/^[A-Z0-9]+$/.test(store)) params.push("store=" + encodeURIComponent(store));
+    if (equipment) params.push("equipment=" + encodeURIComponent(equipment));
+    return "#/report" + (params.length ? "?" + params.join("&") : "");
+  }
+  if (name === "issues") {
+    return route.issueId ? "#/issues/" + encodeURIComponent(route.issueId) : "#/issues";
+  }
   return "#/home";
 }
 
