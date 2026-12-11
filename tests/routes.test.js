@@ -30,6 +30,8 @@ const screens = [
   [{ name: "issues", issueId: "iss-1" }, "#/issues/iss-1"],
   [{ name: "report" }, "#/report"],
   [{ name: "report", store: "wpr", equipmentId: "eq-1" }, "#/report?store=WPR&equipment=eq-1"],
+  [{ name: "start", templateId: "tpl-9" }, "#/start?template=tpl-9"],
+  [{ name: "start", templateId: "tpl-9", store: "wpr" }, "#/start?template=tpl-9&store=WPR"],
   [{ name: "certs" }, "#/certifications"],
   [{ name: "certs", certScreen: "start" }, "#/certifications/start"],
   [{ name: "certs", sessionId: "sess-1", certScreen: "run" }, "#/certifications/session/sess-1"],
@@ -66,6 +68,7 @@ test("admin addresses are marked so the page can refuse them", () => {
   assert.equal(isAdminScreen("schedules"), false);
   assert.equal(isAdminScreen("issues"), false);
   assert.equal(isAdminScreen("report"), false);
+  assert.equal(isAdminScreen("start"), false);
   assert.equal(canUseCerts("manager"), true);
   assert.equal(canUseCerts("gm"), true);
   assert.equal(canUseCerts("admin"), true);

@@ -29,6 +29,8 @@ import { mediaPickerSpecs, uploadAuditFile } from "./media.js";
 import { renderHome } from "./home.js";
 import { renderSchedules } from "./schedules.js";
 import { renderIssues, renderReport } from "./issues.js";
+import { openChecklistPoster } from "./checklist-qr.js";
+import { openChecklistLink } from "./start-audit.js";
 import { applyBrandTheme, themeForAccount } from "./theme.js";
 import {
   NEXT_KEY,
@@ -39,7 +41,7 @@ import {
   saveDraft,
 } from "./routes.js";
 
-const VIEWS = ["login", "password", "home", "links", "templates", "users", "audit", "todos", "mytodos", "pastdue", "schedules", "issues", "report", "builder", "builder-detail", "certs", "cert-builder"];
+const VIEWS = ["login", "password", "home", "links", "templates", "users", "audit", "todos", "mytodos", "pastdue", "schedules", "issues", "report", "start", "builder", "builder-detail", "certs", "cert-builder"];
 
 const state = {
   user: null,
@@ -223,6 +225,13 @@ function applyRoute(route) {
   if (route.name === "schedules") renderSchedules(state.user);
   if (route.name === "issues") renderIssues(route, state.user);
   if (route.name === "report") renderReport(route, state.user);
+  if (route.name === "start") openChecklistLink(route, {
+    api,
+    stores: state.stores || [],
+    storage: sessionStorage,
+    start: openStartedAudit,
+    openAudit: (auditId) => go({ name: "audit", auditId, section: 0 }, { replace: true }),
+  });
   if (route.name === "builder") loadBuilderHome();
   if (route.name === "builder-detail") openBuilderTemplate(route.templateId);
   if (route.name === "certs") renderCerts(route, state.user);
@@ -569,6 +578,14 @@ async function loadTemplates() {
       button.textContent = "Select";
       button.addEventListener("click", () => startAudit(template.templateId));
       card.appendChild(button);
+      if (canUseCerts(state.user)) {
+        const qr = document.createElement("button");
+        qr.type = "button";
+        qr.className = "secondary";
+        qr.textContent = "QR code";
+        qr.addEventListener("click", () => openChecklistPoster(template, state.stores || []));
+        card.append(document.createTextNode(" "), qr);
+      }
       box.appendChild(card);
     });
   } catch (err) {
@@ -576,7 +593,7 @@ async function loadTemplates() {
   }
 }
 
-async function openStartedAudit(payload) {
+async function openStartedAudit(payload, opts) {
   state.audit = payload;
   state.answers = {};
   state.media = {};
@@ -590,7 +607,7 @@ async function openStartedAudit(payload) {
   });
   autosave.resume();
   rememberDraft();
-  go({ name: "audit", auditId: payload.auditId, section: 0 });
+  go({ name: "audit", auditId: payload.auditId, section: 0 }, opts && opts.replace ? { replace: true } : undefined);
 }
 
 async function startScheduledAudit(templateId, store) {
