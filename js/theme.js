@@ -9,7 +9,8 @@
 // (--e-global-color-primary) in ziggiscoffee.com's homepage stylesheet
 // post-14.css. The page background is the B6 cream. White is only used for
 // text sitting on that blue, because the cream on #368091 is too light to read.
-// The repo has no Pizza Ranch or Ziggi's logo, so every theme keeps assets/b6-logo.png.
+// Header logos sit next to these colors. Ziggi's uses the light wordmark
+// because the dark-lettered logo disappears on the blue bar.
 
 export const THEME_COLORS = {
   b6: {
@@ -18,6 +19,8 @@ export const THEME_COLORS = {
     ink: "#2B2118",
     card: "#FFFDF8",
     line: "#E4D5BC",
+    logo: "assets/b6-logo.png",
+    logoAlt: "B6 Management Group",
   },
   "pizza-ranch": {
     maroon: "#AD1F2A",
@@ -33,6 +36,8 @@ export const THEME_COLORS = {
     onBrand: "#F0E4D1",
     brandText: "#AD1F2A",
     accent: "#ECA83A",
+    logo: "assets/logo-pizza-ranch.png",
+    logoAlt: "Pizza Ranch",
   },
   ziggis: {
     maroon: "#368091",
@@ -42,6 +47,8 @@ export const THEME_COLORS = {
     line: "#E4D5BC",
     onBrand: "#FFFFFF",
     brandText: "#2B2118",
+    logo: "assets/logo-ziggis-light.png",
+    logoAlt: "Ziggi's Coffee",
   },
 };
 
@@ -86,6 +93,11 @@ export function applyBrandTheme(themeId, root) {
   if (!root && typeof document !== "undefined") {
     const meta = document.querySelector('meta[name="theme-color"]');
     if (meta) meta.setAttribute("content", theme.maroon);
+    const logo = document.querySelector(".brand img");
+    if (logo) {
+      logo.src = theme.logo || THEME_COLORS.b6.logo;
+      logo.alt = theme.logoAlt || THEME_COLORS.b6.logoAlt;
+    }
   }
   return id;
 }

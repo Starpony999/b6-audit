@@ -48,6 +48,17 @@ test("Pizza Ranch uses the Brand Standard Guide palette", () => {
   assert.ok(contrast("#ECA83A", "#F0E4D1") < 3);
 });
 
+test("each theme points at its header logo and logout returns to B6", () => {
+  assert.equal(THEME_COLORS.b6.logo, "assets/b6-logo.png");
+  assert.equal(THEME_COLORS["pizza-ranch"].logo, "assets/logo-pizza-ranch.png");
+  assert.equal(THEME_COLORS.ziggis.logo, "assets/logo-ziggis-light.png");
+  assert.equal(THEME_COLORS["pizza-ranch"].logoAlt, "Pizza Ranch");
+  assert.equal(THEME_COLORS.ziggis.logoAlt, "Ziggi's Coffee");
+  const el = { dataset: {}, style: { props: {}, setProperty(key, value) { this.props[key] = value; } } };
+  assert.equal(applyBrandTheme("ziggis", el), "ziggis");
+  assert.equal(applyBrandTheme("b6", el), "b6");
+});
+
 test("Ziggi's uses the public brand blue on the B6 cream", () => {
   assert.equal(THEME_COLORS.ziggis.maroon, "#368091");
   assert.equal(THEME_COLORS.ziggis.cream, THEME_COLORS.b6.cream);

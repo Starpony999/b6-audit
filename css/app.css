@@ -43,8 +43,9 @@ a { color: var(--brand-text); }
   padding: 10px 24px 4px;
   background: var(--maroon);
 }
-.brand { display: flex; align-items: center; flex: 0 0 auto; line-height: 0; }
-.brand img { height: 68px; width: auto; display: block; }
+.brand { display: flex; align-items: center; flex: 0 0 auto; line-height: 0; min-width: 0; }
+.brand img { height: 68px; width: auto; max-width: 100%; display: block; }
+[data-theme="ziggis"] .brand img { height: auto; max-height: 42px; }
 .site-nav {
   display: flex;
   align-items: center;
@@ -151,6 +152,8 @@ button.nav-toggle {
 }
 @media (max-width: 699px) {
   .brand img { height: 48px; }
+  [data-theme="ziggis"] .brand { flex: 1 1 auto; max-width: 42%; }
+  [data-theme="ziggis"] .brand img { height: auto; max-height: 32px; }
   button.nav-toggle { display: inline-flex; align-items: center; justify-content: center; }
   button.login-pill { margin-left: 0; padding: 8px 16px; }
   .site-header-bar { position: relative; padding: 8px 12px 2px; }
