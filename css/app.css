@@ -123,6 +123,32 @@ button.nav-toggle {
   background: var(--card);
 }
 .card > strong { color: var(--maroon); font-family: var(--font-display); }
+.link-list {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin-top: 8px;
+}
+a.link-card {
+  display: flex;
+  align-items: center;
+  min-height: 56px;
+  padding: 16px 18px;
+  background: var(--card);
+  color: var(--maroon);
+  border: 2px solid var(--maroon);
+  border-radius: 8px;
+  font-weight: 700;
+  font-size: 1.05rem;
+  line-height: 1.3;
+  text-decoration: none;
+  box-sizing: border-box;
+}
+a.link-card:hover,
+a.link-card:active {
+  background: var(--maroon);
+  color: var(--cream);
+}
 .tool-grid {
   display: grid;
   grid-template-columns: 1fr;
