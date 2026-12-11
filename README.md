@@ -4,6 +4,8 @@ This is the phone page for store audits and to-dos at Pizza Ranch (Wentzville an
 
 The page itself is a normal website. GitHub Pages hosts it. The Google Sheet is still the database. A small Apps Script web app is only the door between the page and the sheet. People sign in with an email and a password that an admin creates. They do not sign in with Google. That is what removes the "Sorry, unable to open the file" message that showed up when someone was signed into more than one Google account.
 
+Phones can also keep the page on the home screen so it opens like an app. See **Add to Home Screen** below.
+
 Nothing in this repository is a password or a Backblaze key. Those stay in Apps Script → Project Settings → Script properties, or in the sheet as a scrambled password. The web app address in `js/config.js` is the front door, not a secret.
 
 The website files live in the **root of this repo** (the same folder as this README), not in a `docs` folder. The address is:
@@ -19,14 +21,23 @@ https://audit.b6management.com/
 | `js/config.js` | The website. The Apps Script `/exec` address is already in this file. |
 | `js/api.js` | The website. Sends each action to the script. Do not put secrets here. |
 | `js/app.js` | The website. Login, audits, to-dos, users, past due, certifications. |
+| `js/install.js` | The website. The Add to Home Screen button and the short instructions. |
 | `js/builder.js` | The website. Template builder (admins). |
 | `js/certs.js` | The website. Certification list, questions, results, and the admin editor. |
 | `js/cert-score.js` | The website. Pass, retake, and override scoring. |
 | `js/cert-import.js` | The website. Reads a Word, CSV, or text file into questions before anything is saved. |
 | `js/audit-ui.js` | The website. Section order, due dates, and hiding point values during an audit. |
 | `js/media.js` | The website. Compresses photos and uploads them straight to Backblaze. |
-| `manifest.webmanifest` | The website. Lets a phone offer "Add to Home Screen." |
-| `favicon.svg` | The website. The little B6 icon. |
+| `manifest.webmanifest` | The website. The name, colors, and icon for Add to Home Screen. |
+| `sw.js` | The website. Lets a phone install the page. It does not save old pages or audit data. |
+| `favicon.ico` | The website. Browser tab icon. |
+| `favicon-32x32.png` | The website. Browser tab icon. |
+| `favicon-16x16.png` | The website. Browser tab icon. |
+| `assets/icon-192.png` | The website. Home screen icon. |
+| `assets/icon-512.png` | The website. Larger home screen icon. |
+| `assets/icon-maskable-192.png` | The website. Android home screen icon, with extra maroon so the round crop keeps the medallion. |
+| `assets/icon-maskable-512.png` | The website. Larger Android home screen icon, with the same extra maroon. |
+| `assets/apple-touch-icon.png` | The website. iPhone and iPad home screen icon. |
 | `assets/b6-logo.png` | The website. Logo in the header. Do not recolor it. |
 | `assets/header-edge.svg` | The website. The torn bottom edge of the header. |
 | `.nojekyll` | The website. Tells GitHub Pages not to ignore files. Leave it empty. |
@@ -39,6 +50,14 @@ https://audit.b6management.com/
 | `README.md` | This file. |
 
 You do not compile or bundle anything. The phone loads the HTML, CSS, and JavaScript files as they are.
+
+## Add to Home Screen
+
+On the sign-in page, on Home, and in the phone menu, there is an **Add to Home Screen** button. It hides itself once the page is already opened from the home screen.
+
+On an Android phone, that button can ask Chrome to install the app in one tap. On an iPhone, it shows the three taps in Safari: Share, Add to Home Screen, Add. If the link was opened from Messages, WhatsApp, or Mail, the note says to tap the Safari icon first.
+
+The name on the home screen is B6 Audits. The picture is the B6 branding iron. Android gets a copy with a little extra maroon around the iron so the round icon does not cut off the medallion. `sw.js` is only there so the phone offers the install. It does not keep a copy of the page or the icons, so the next publish shows up the next time someone opens it.
 
 ## One-time setup
 
@@ -65,6 +84,7 @@ On **Users**, add:
 - `failedLoginCount` — wrong tries since the last good sign-in.
 - `lockedUntil` — if this is a time in the future, sign-in is paused.
 - `avatarDataUrl` — a small profile photo, saved as a short data URL when someone uploads a picture in Settings. Blank means their initials show. This is not a Backblaze file.
+- `store_roles` — optional. A blank cell keeps the older `role` and `store` columns. A filled cell is the level at each store, such as `{"WPR":"gm","CPR":"manager"}`. The script adds this column. You do not have to fill it in for people who are already on the sheet.
 
 On **Templates**, add `appliesTo` if it is not there (ALL, RANCH, ZIGGIS, or a list like `WPR,SPZ`). Blank means all stores.
 
@@ -251,7 +271,7 @@ The sign-in token stays in this phone's local storage until you log out or the s
 
 Answers, notes, and attached file names for the audit you are in are saved on the phone as you go, including the section you are on. A refresh keeps them. Photo previews may disappear after a refresh; the file is still attached if the upload finished. That saved copy is removed when the to-dos are created, or when you log out. It is not removed at "Save answers & continue", because that is the copy the phone needs for Fix answers and for refreshing the review screen. The sheet does not send those in-progress answers back.
 
-A manager who opens `#/builder`, `#/builder/<id>`, `#/users`, or `#/past-due` sees "Only an admin can do that." The server does not send the checklist, the user list, or the past-due rows.
+A manager who opens `#/builder`, `#/builder/<id>`, or `#/past-due` sees "Only an admin can do that." The server does not send the checklist or the past-due rows. A GM can open `#/users` and set Manager or GM for the stores where they are the GM. A manager cannot.
 
 ## How sign-in and passwords work
 
@@ -259,7 +279,7 @@ Apps Script cannot run bcrypt or a dedicated password service. This script uses 
 
 The sheet stores `salt`, `passwordHash`, and `passwordIterations`. It never stores the password. A reset shows a temporary password **once** on the admin's screen and stores only the scramble. The person must choose a new password before they can do anything else.
 
-A sign-in returns a random session token. The sheet stores only the SHA-256 hash of that token, plus an expiry (12 hours), on the Sessions tab. Every request checks the token and then **re-reads** that person's role, active flag, and store access from Users. Changing someone from admin to manager, or unchecking Active, takes effect on their next click. Log out revokes that token.
+A sign-in returns a random session token. The sheet stores only the SHA-256 hash of that token, plus an expiry (12 hours), on the Sessions tab. Every request checks the token and then **re-reads** that person's role, active flag, store access, and per-store levels from Users. Changing someone from GM at one store to Manager, or unchecking Active, takes effect on their next click. Log out revokes that token.
 
 ## Who can do what
 
@@ -267,11 +287,13 @@ Store codes for one audit: **WPR, CPR, WZ, SPZ**.
 
 Access codes on a person or a checklist: **ALL**, **RANCH** (WPR + CPR), **ZIGGIS** (WZ + SPZ), or a list of store codes. ALL / RANCH / ZIGGIS are not a single audit location.
 
-Roles: **admin**, **gm**, **manager**.
+Roles: **admin**, **gm**, **manager**. The same person can be a GM at one store and a Manager at another.
 
-- An admin can use Template builder, Past due, and Users. They can audit stores their own store access covers (an admin with ALL can do every store).
-- A gm or manager can audit and complete to-dos only for stores they cover. The server rejects the template builder, Past due, and user changes even if the buttons were visible.
-- To-do assignees must be active people whose access covers the audited store. Leaving a to-do unassigned is allowed. Unassigned to-dos do not send email.
+- An admin can use Template builder, Past due, and Users, and can open every store on their store access (an admin saved from Users is ALL). Admin is not a per-store level.
+- A GM or Manager can audit, certify, schedule, and handle issues and to-dos only at stores where they have that level. A GM can also open Users and set None, Manager, or GM for those stores. They cannot make someone an admin, and they cannot change an admin.
+- If `store_roles` is blank, the older `role` and `store` columns still decide access. A manager with RANCH is a Manager at WPR and CPR. Nothing has to be retyped for people already on the sheet.
+- The server rejects the template builder and Past due for anyone who is not an admin, even if a button were visible.
+- To-do assignees must be active people who can open the audited store. Leaving a to-do unassigned is allowed. Unassigned to-dos do not send email.
 - A person can update or finish their own to-do. An admin can too. Another person cannot finish someone else's to-do.
 - An unassigned to-do can be updated by an admin or by someone whose access covers that store.
 

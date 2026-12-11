@@ -1,0 +1,315 @@
+import { api } from "./api.js";
+import { STORE_CHOICES, canManagePeople, roleLabel, storeRoleParts } from "./roles.js";
+
+function brandFor(code) {
+  const found = STORE_CHOICES.find((store) => store.code === code);
+  return found ? found.brand : "other";
+}
+
+function roleChoices(selected) {
+  const select = document.createElement("select");
+  [["", "None"], ["manager", "Manager"], ["gm", "GM"]].forEach(([value, text]) => {
+    const option = document.createElement("option");
+    option.value = value;
+    option.textContent = text;
+    if (String(selected || "") === value) option.selected = true;
+    select.appendChild(option);
+  });
+  return select;
+}
+
+function badgeRow(person) {
+  const row = document.createElement("p");
+  row.className = "role-badges";
+  if (person.admin) {
+    const admin = document.createElement("span");
+    admin.className = "role-badge admin";
+    admin.textContent = "Admin";
+    row.appendChild(admin);
+  }
+  storeRoleParts(person).forEach((part) => {
+    const badge = document.createElement("span");
+    badge.className = "role-badge";
+    const code = document.createElement("span");
+    code.className = "store-badge " + brandFor(part.code);
+    code.textContent = part.code;
+    badge.append(code, document.createTextNode(roleLabel(part.role) || part.role));
+    row.appendChild(badge);
+  });
+  if (!row.childNodes.length) {
+    const none = document.createElement("span");
+    none.className = "muted";
+    none.textContent = "No store access yet";
+    row.appendChild(none);
+  }
+  return row;
+}
+
+function storeFields(editor, currentRoles, idPrefix) {
+  const grid = document.createElement("div");
+  grid.className = "store-role-grid";
+  (editor.stores || STORE_CHOICES).forEach((store) => {
+    const code = store.code;
+    const row = document.createElement("div");
+    row.className = "store-role-row";
+    const name = document.createElement("span");
+    name.className = "store-role-name";
+    const pill = document.createElement("span");
+    pill.className = "store-badge " + brandFor(code);
+    pill.textContent = code;
+    const words = document.createElement("span");
+    words.textContent = store.label || code;
+    name.append(pill, words);
+    row.appendChild(name);
+    if (store.canEdit === false) {
+      const held = document.createElement("span");
+      held.className = "muted";
+      const level = currentRoles[code] ? roleLabel(currentRoles[code]) : "None";
+      held.textContent = level + " · ask an admin to change this store";
+      row.appendChild(held);
+    } else {
+      const select = roleChoices(currentRoles[code] || "");
+      select.dataset.store = code;
+      select.id = idPrefix + "-store-" + code;
+      select.setAttribute("aria-label", (store.label || code) + " access");
+      row.appendChild(select);
+    }
+    grid.appendChild(row);
+  });
+  return grid;
+}
+
+function readStoreRoles(root) {
+  const storeRoles = {};
+  root.querySelectorAll("select[data-store]").forEach((select) => {
+    if (select.value) storeRoles[select.dataset.store] = select.value;
+  });
+  return storeRoles;
+}
+
+function note(id) {
+  const node = document.createElement("p");
+  node.className = "muted";
+  node.id = id;
+  return node;
+}
+
+function setNote(id, message, failed) {
+  const node = document.getElementById(id);
+  if (!node) return;
+  node.textContent = message || "";
+  node.className = failed ? "error" : "muted";
+}
+
+function paint(box, data, reload) {
+  const editor = data.editor || { admin: false, stores: [] };
+  box.innerHTML = "";
+  const form = document.createElement("form");
+  form.className = "card";
+  const title = document.createElement("strong");
+  title.textContent = "Add someone";
+  const intro = document.createElement("p");
+  intro.className = "muted";
+  intro.textContent = editor.admin
+    ? "Pick None, Manager, or GM at each store. Admins can open every store."
+    : "You can give Manager or GM access at stores where you are the GM.";
+  form.append(title, intro);
+
+  const name = document.createElement("input");
+  name.type = "text";
+  name.placeholder = "Name";
+  name.autocomplete = "off";
+  name.required = true;
+  const email = document.createElement("input");
+  email.type = "email";
+  email.placeholder = "Email";
+  email.autocomplete = "off";
+  email.required = true;
+  const password = document.createElement("input");
+  password.type = "text";
+  password.placeholder = "Temporary password (10+ characters)";
+  password.autocomplete = "off";
+  password.required = true;
+  form.append(fieldWrap(name), fieldWrap(email), fieldWrap(password));
+
+  let adminBox = null;
+  if (editor.admin) {
+    const label = document.createElement("label");
+    label.className = "choice";
+    adminBox = document.createElement("input");
+    adminBox.type = "checkbox";
+    adminBox.id = "newUserAdmin";
+    label.append(adminBox, document.createTextNode(" Admin — can open every store, checklists, and people"));
+    form.appendChild(label);
+  }
+
+  const levels = document.createElement("p");
+  levels.className = "muted";
+  levels.textContent = "What they can do at each store";
+  form.append(levels, storeFields(editor, {}, "new-user"));
+
+  const mustChange = document.createElement("label");
+  mustChange.className = "choice";
+  const mustBox = document.createElement("input");
+  mustBox.type = "checkbox";
+  mustBox.checked = true;
+  mustChange.append(mustBox, document.createTextNode(" They choose a new password the first time they sign in"));
+  const save = document.createElement("button");
+  save.type = "submit";
+  save.textContent = "Add person";
+  form.append(mustChange, save, note("userStatus"));
+  form.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    setNote("userStatus", "Saving…");
+    save.disabled = true;
+    try {
+      const payload = {
+        name: name.value.trim(),
+        email: email.value.trim(),
+        password: password.value,
+        mustChangePassword: mustBox.checked,
+        storeRoles: readStoreRoles(form),
+      };
+      if (adminBox) payload.admin = adminBox.checked;
+      await api("addUser", payload);
+      setNote("userStatus", "Saved.");
+      await reload();
+    } catch (err) {
+      setNote("userStatus", err.message, true);
+      save.disabled = false;
+    }
+  });
+  box.appendChild(form);
+
+  (data.users || []).forEach((person) => paintPerson(box, person, editor, reload));
+}
+
+function fieldWrap(input) {
+  const wrap = document.createElement("p");
+  wrap.appendChild(input);
+  return wrap;
+}
+
+function paintPerson(box, person, editor, reload) {
+  const card = document.createElement("div");
+  card.className = "card";
+  const heading = document.createElement("strong");
+  heading.textContent = person.name || "Person";
+  const email = document.createElement("p");
+  email.className = "muted";
+  const flags = [
+    person.active ? "Active" : "Inactive",
+    person.hasPassword ? "" : "No password yet",
+    person.mustChangePassword ? "Must change password" : "",
+    person.locked ? "Sign-in locked" : "",
+  ].filter(Boolean).join(" · ");
+  email.textContent = person.email + (flags ? " · " + flags : "");
+  card.append(heading, email, badgeRow(person));
+
+  const actions = document.createElement("p");
+  actions.className = "schedule-actions";
+  const edit = document.createElement("button");
+  edit.type = "button";
+  edit.textContent = "Edit access";
+  const reset = document.createElement("button");
+  reset.type = "button";
+  reset.className = "secondary";
+  reset.textContent = "Reset password";
+  const toggle = document.createElement("button");
+  toggle.type = "button";
+  toggle.className = "secondary";
+  toggle.textContent = person.active ? "Deactivate" : "Activate";
+  actions.append(edit, reset, toggle);
+  card.append(actions, note("user-note-" + person.userId));
+
+  const panel = document.createElement("form");
+  panel.className = "card";
+  panel.hidden = true;
+  const panelTitle = document.createElement("strong");
+  panelTitle.textContent = "Access for " + (person.name || "this person");
+  const help = document.createElement("p");
+  help.className = "muted";
+  help.textContent = editor.admin
+    ? "Admin can open every store. Store levels stay on the account and apply if admin is turned off."
+    : "You can change the stores where you are the GM. Other stores stay as they are.";
+  panel.append(panelTitle, help);
+
+  const nameInput = document.createElement("input");
+  nameInput.type = "text";
+  nameInput.value = person.name || "";
+  nameInput.setAttribute("aria-label", "Name");
+  panel.appendChild(fieldWrap(nameInput));
+
+  let adminBox = null;
+  if (editor.admin) {
+    const label = document.createElement("label");
+    label.className = "choice";
+    adminBox = document.createElement("input");
+    adminBox.type = "checkbox";
+    adminBox.checked = !!person.admin;
+    label.append(adminBox, document.createTextNode(" Admin — can open every store, checklists, and people"));
+    panel.appendChild(label);
+  }
+  panel.appendChild(storeFields(editor, person.storeRoles || {}, "user-" + person.userId));
+  const save = document.createElement("button");
+  save.type = "submit";
+  save.textContent = "Save access";
+  panel.append(save, note("user-edit-" + person.userId));
+  panel.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const statusId = "user-edit-" + person.userId;
+    setNote(statusId, "Saving…");
+    save.disabled = true;
+    try {
+      const payload = {
+        userId: person.userId,
+        name: nameInput.value.trim(),
+        storeRoles: readStoreRoles(panel),
+      };
+      if (adminBox) payload.admin = adminBox.checked;
+      await api("updateUser", payload);
+      await reload();
+    } catch (err) {
+      setNote(statusId, err.message, true);
+      save.disabled = false;
+    }
+  });
+  card.appendChild(panel);
+  edit.addEventListener("click", () => { panel.hidden = !panel.hidden; });
+
+  reset.addEventListener("click", async () => {
+    if (!window.confirm("Set a new temporary password for " + (person.name || "this person") + "?")) return;
+    const statusId = "user-note-" + person.userId;
+    try {
+      const result = await api("resetUserPassword", { userId: person.userId });
+      setNote(statusId, "Temporary password (shown once): " + result.temporaryPassword + ". Tell them in person. It is not saved in the sheet.");
+    } catch (err) {
+      setNote(statusId, err.message, true);
+    }
+  });
+  toggle.addEventListener("click", async () => {
+    const statusId = "user-note-" + person.userId;
+    try {
+      await api("setUserActive", { userId: person.userId, active: !person.active });
+      await reload();
+    } catch (err) {
+      setNote(statusId, err.message, true);
+    }
+  });
+  box.appendChild(card);
+}
+
+export async function renderUsers(box, user) {
+  if (!box) return;
+  if (!canManagePeople(user)) {
+    box.innerHTML = "<p class=\"muted\">Only an admin, or a GM for their stores, can change people.</p>";
+    return;
+  }
+  box.textContent = "Loading people…";
+  const reload = () => renderUsers(box, user);
+  try {
+    paint(box, await api("listUsers"), reload);
+  } catch (err) {
+    box.textContent = err.message || "People could not be loaded.";
+  }
+}

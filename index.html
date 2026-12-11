@@ -6,10 +6,28 @@
   <meta name="theme-color" content="#451C1D">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="B6 Audits">
   <title>B6 Management</title>
-  <link rel="icon" href="favicon.svg" type="image/svg+xml">
+  <link rel="icon" href="favicon.ico" sizes="any">
+  <link rel="icon" href="favicon-32x32.png" type="image/png" sizes="32x32">
+  <link rel="icon" href="favicon-16x16.png" type="image/png" sizes="16x16">
+  <link rel="apple-touch-icon" href="assets/apple-touch-icon.png">
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="stylesheet" href="css/app.css">
+  <script>
+    (function () {
+      var installed = false;
+      try {
+        installed = window.navigator.standalone === true;
+        if (!installed && window.matchMedia) {
+          installed = window.matchMedia("(display-mode: standalone)").matches
+            || window.matchMedia("(display-mode: fullscreen)").matches
+            || window.matchMedia("(display-mode: minimal-ui)").matches;
+        }
+      } catch (err) {}
+      if (installed) document.documentElement.classList.add("is-installed");
+    })();
+  </script>
 </head>
 <body>
   <header class="site-header">
@@ -21,7 +39,7 @@
         <a href="#/audits" data-nav="templates">Audit</a>
         <a href="#/certifications" data-nav="certs" data-manager-nav hidden>Certifications</a>
         <a href="#/schedules" data-nav="schedules" data-manager-nav hidden>Schedules</a>
-        <a href="#/users" data-nav="users" data-admin-nav hidden>Users</a>
+        <a href="#/users" data-nav="users" data-users-nav hidden>Users</a>
         <a href="#/issues" data-nav="issues">Issues</a>
         <a href="#/my-todos" data-nav="mytodos">To-Dos</a>
         <a href="#/builder" data-nav="builder" data-admin-nav hidden>Builder</a>
@@ -31,6 +49,7 @@
             <a href="#/past-due" data-nav="pastdue">Past due</a>
           </div>
         </div>
+        <button type="button" class="install-nav" data-install data-install-trigger>Add to Home Screen</button>
       </nav>
       <span id="whoami" class="visually-hidden"></span>
       <div class="header-account">
@@ -64,6 +83,10 @@
     <section id="view-login" class="view">
       <h1>B6 Management</h1>
       <p class="muted">Sign in with the email and password an admin gave you. This is not a Google sign-in.</p>
+      <div class="install-hint" data-install>
+        <button type="button" class="install-text" data-install-trigger>Add to Home Screen</button>
+        <span class="muted">so it opens like an app.</span>
+      </div>
       <form id="loginForm" class="card">
         <label for="loginEmail">Email</label>
         <input id="loginEmail" type="email" autocomplete="username" required>
@@ -201,7 +224,7 @@
       <p id="builderAuth" class="muted">Checking access…</p>
       <div id="builderSchema" class="card" hidden>
         <strong>Sheet columns</strong>
-        <p class="muted">Adds any missing password columns, the profile photo column, Applies to, full-points answer, to-do reminder columns, and the Sessions tab. Does not change existing cell values.</p>
+        <p class="muted">Adds any missing password columns, the profile photo column, store roles, Applies to, full-points answer, to-do reminder columns, and the Sessions tab. Does not change existing cell values.</p>
         <button type="button" id="runSchema">Add missing columns</button>
         <p id="builderSchemaStatus" class="muted"></p>
       </div>
@@ -299,6 +322,15 @@
       <input id="photoFile" type="file" accept="image/*" class="visually-hidden">
     </div>
   </div>
+  <dialog id="installDialog" class="install-dialog" aria-labelledby="installDialogTitle">
+    <div class="install-dialog-card">
+      <h2 id="installDialogTitle" tabindex="-1">Add B6 Audits to your home screen</h2>
+      <p id="installDialogIntro"></p>
+      <ol id="installDialogSteps" class="install-steps"></ol>
+      <p id="installDialogTip" class="install-tip" hidden></p>
+      <button type="button" class="install-close" id="installDialogClose">Got it</button>
+    </div>
+  </dialog>
   <noscript><p>B6 Management needs JavaScript.</p></noscript>
   <script type="module" src="js/app.js"></script>
 </body>

@@ -9,6 +9,8 @@ import {
 } from "./audit-ui.js";
 import { bindBuilderControls, loadBuilderHome, openBuilderTemplate, registerBuilder } from "./builder.js";
 import { canUseCerts, renderCertBuilder, renderCerts } from "./certs.js";
+import { renderUsers } from "./users.js";
+import { canManagePeople, isAdmin, storeChoiceLabel } from "./roles.js";
 import { AUTOSAVE_INTERVAL_MS, buildPausePayload, createAutosaveController, shouldSaveAudit } from "./autosave.js";
 import {
   DEFAULT_PAST_DUE_FILTERS,
@@ -33,6 +35,7 @@ import { openChecklistPoster } from "./checklist-qr.js";
 import { buildAuditReport, renderAuditReportHtml } from "./audit-report.js";
 import { printAuditReport } from "./audit-report-print.js";
 import { openChecklistLink } from "./start-audit.js";
+import { startInstallOffer } from "./install.js";
 import { applyBrandTheme, themeForAccount } from "./theme.js";
 import { bindAccountMenu, closeAccountMenu, paintAccountMenu } from "./account-menu.js";
 import {
@@ -270,7 +273,7 @@ function applyRoute(route) {
   if (route.name === "builder-detail") openBuilderTemplate(route.templateId);
   if (route.name === "certs") renderCerts(route, state.user);
   if (route.name === "cert-builder") {
-    if (!state.user || state.user.role !== "admin") {
+    if (!isAdmin(state.user)) {
       const root = document.getElementById("certBuilderBox");
       if (root) root.innerHTML = "<h1>Manage certifications</h1><p class=\"muted\">Only an admin can edit certification templates.</p>";
       return;
@@ -396,7 +399,7 @@ function renderPausedList(container, items, emptyText) {
   items.forEach((item) => {
     const card = document.createElement("div");
     card.className = "card";
-    const who = state.user && state.user.role === "admin"
+    const who = isAdmin(state.user)
       ? (item.auditorName || item.auditorEmail || "Someone")
       : "";
     card.innerHTML =
@@ -502,7 +505,7 @@ function restoreReview(route) {
 function showHome() {
   const root = document.getElementById("homeRoot");
   if (!root || !state.user) return;
-  const admin = state.user.role === "admin";
+  const admin = isAdmin(state.user);
   const company = currentCompany();
   renderHome(root, {
     api,
@@ -512,6 +515,7 @@ function showHome() {
     narrow: company !== "all",
     scopeLabel: company === "all" ? "" : companyLabel(company),
     isAdmin: admin,
+    canManageUsers: canManagePeople(state.user),
     canCerts: canUseCerts(state.user),
     resume: resumePaused,
     startAudit: startScheduledAudit,
@@ -573,12 +577,14 @@ function paintAccount() {
 function paintHome() {
   applyBrandTheme(themeForAccount(state.user, viewingStores()));
   paintAccount();
-  const admin = !!(state.user && state.user.role === "admin");
+  const admin = isAdmin(state.user);
   ["homeUsersCard", "homeBuilderCard", "homePastDueCard"].forEach((id) => {
     const node = document.getElementById(id);
     if (node) node.hidden = !admin;
   });
   document.querySelectorAll("[data-admin-nav]").forEach((el) => { el.hidden = !admin; });
+  const people = canManagePeople(state.user);
+  document.querySelectorAll("[data-users-nav]").forEach((el) => { el.hidden = !people; });
   const managerUp = canUseCerts(state.user);
   document.querySelectorAll("[data-manager-nav]").forEach((el) => { el.hidden = !managerUp; });
 }
@@ -611,7 +617,7 @@ function fillStores() {
   stores.forEach((store) => {
     const option = document.createElement("option");
     option.value = store.code;
-    option.textContent = store.code + " — " + store.label;
+    option.textContent = storeChoiceLabel(store);
     select.appendChild(option);
   });
   if (Array.from(select.options).some((option) => option.value === current)) select.value = current;
@@ -1235,104 +1241,7 @@ async function createReviewedTodos() {
 }
 
 async function loadUsers() {
-  const box = document.getElementById("usersList");
-  box.textContent = "Loading users…";
-  try {
-    renderUsers((await api("listUsers")).users || []);
-  } catch (err) {
-    box.textContent = err.message;
-  }
-}
-
-function renderUsers(users) {
-  const box = document.getElementById("usersList");
-  box.innerHTML = "";
-  const form = document.createElement("div");
-  form.className = "card";
-  form.innerHTML =
-    "<strong>Add a person</strong>" +
-    '<p><input id="newName" type="text" placeholder="Name"></p>' +
-    '<p><input id="newEmail" type="email" placeholder="Email"></p>' +
-    '<p><input id="newPassword" type="text" placeholder="Temporary password (10+ characters)" autocomplete="off"></p>' +
-    '<p><select id="newRole"><option value="admin">admin</option><option value="gm">gm</option><option value="manager" selected>manager</option></select></p>' +
-    '<p><select id="newStore">' +
-      '<option value="ALL">ALL</option><option value="WPR">WPR (Pizza Ranch Wentzville)</option>' +
-      '<option value="CPR">CPR (Pizza Ranch Cottleville)</option><option value="WZ">WZ (Ziggi\'s Wentzville)</option>' +
-      '<option value="SPZ">SPZ (Ziggi\'s St. Peters)</option><option value="RANCH">RANCH (all Pizza Ranch)</option>' +
-      '<option value="ZIGGIS">ZIGGIS (all Ziggi\'s)</option></select></p>' +
-    '<p><label><input id="newMustChange" type="checkbox" checked style="width:auto"> They must choose a new password at first sign-in</label></p>' +
-    '<button type="button" id="addUserBtn">Add user</button><p id="userStatus" class="muted"></p>';
-  box.appendChild(form);
-  document.getElementById("addUserBtn").addEventListener("click", submitNewUser);
-  users.forEach((user) => {
-    const card = document.createElement("div");
-    card.className = "card";
-    const flags = [
-      user.active ? "active" : "inactive",
-      user.hasPassword ? "" : "no password yet",
-      user.mustChangePassword ? "must change password" : "",
-      user.locked ? "sign-in locked" : "",
-    ].filter(Boolean).join(" · ");
-    card.innerHTML = "<strong>" + escapeHtml(user.name) + "</strong><p class=\"muted\">" +
-      escapeHtml(user.email) + " · " + escapeHtml(user.role) + " · " + escapeHtml(user.store) +
-      " · " + escapeHtml(flags) + "</p>";
-    const reset = document.createElement("button");
-    reset.type = "button";
-    reset.textContent = "Reset password";
-    reset.addEventListener("click", () => resetPassword(user));
-    const toggle = document.createElement("button");
-    toggle.type = "button";
-    toggle.className = "secondary";
-    toggle.textContent = user.active ? "Deactivate" : "Activate";
-    toggle.addEventListener("click", () => setActive(user, !user.active));
-    card.append(reset, document.createTextNode(" "), toggle);
-    const note = document.createElement("p");
-    note.className = "muted";
-    note.id = "user-note-" + user.userId;
-    card.appendChild(note);
-    box.appendChild(card);
-  });
-}
-
-async function submitNewUser() {
-  setStatus("userStatus", "Saving…");
-  try {
-    await api("addUser", {
-      name: document.getElementById("newName").value.trim(),
-      email: document.getElementById("newEmail").value.trim(),
-      password: document.getElementById("newPassword").value,
-      role: document.getElementById("newRole").value,
-      store: document.getElementById("newStore").value,
-      mustChangePassword: document.getElementById("newMustChange").checked,
-    });
-    setStatus("userStatus", "Saved.");
-    await loadUsers();
-  } catch (err) {
-    setStatus("userStatus", err.message, true);
-  }
-}
-
-async function resetPassword(user) {
-  if (!window.confirm("Set a new temporary password for " + user.name + "?")) return;
-  try {
-    const result = await api("resetUserPassword", { userId: user.userId });
-    const note = document.getElementById("user-note-" + user.userId);
-    if (note) {
-      note.textContent = "Temporary password (shown once): " + result.temporaryPassword + ". Tell them in person or by a channel you trust. It is not saved in the sheet.";
-    }
-  } catch (err) {
-    const note = document.getElementById("user-note-" + user.userId);
-    if (note) note.textContent = err.message;
-  }
-}
-
-async function setActive(user, active) {
-  try {
-    await api("setUserActive", { userId: user.userId, active });
-    await loadUsers();
-  } catch (err) {
-    window.alert(err.message);
-  }
+  await renderUsers(document.getElementById("usersList"), state.user);
 }
 
 async function loadMyTodos() {
@@ -1853,6 +1762,7 @@ function openCurrentRoute() {
 }
 
 async function init() {
+  startInstallOffer(window);
   renderUsefulLinks(document.getElementById("linkList"));
   document.body.addEventListener("click", (event) => {
     const nav = event.target.closest("[data-nav]");

@@ -273,6 +273,7 @@ export function buildHomeModel(input) {
     labels,
     isAdmin: admin,
     canCerts,
+    canManageUsers: input.canManageUsers === true,
   };
 }
 

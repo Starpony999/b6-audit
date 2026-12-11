@@ -2,14 +2,12 @@ import { api } from "./api.js";
 import { escapeHtml } from "./audit-ui.js";
 import { parseCertUpload } from "./cert-import.js";
 import { scopeViewData } from "./profile.js";
+import { canUseCerts, isAdmin, storeChoiceLabel } from "./roles.js";
 
-export function canUseCerts(user) {
-  const role = String(user && user.role || "").toLowerCase();
-  return role === "admin" || role === "gm" || role === "manager";
-}
+export { canUseCerts };
 
 export function canManageCerts(user) {
-  return String(user && user.role || "").toLowerCase() === "admin";
+  return isAdmin(user);
 }
 
 let runState = { answers: {}, index: 0 };
@@ -72,7 +70,7 @@ async function renderList(root, user) {
     (data.stores || []).forEach((store) => {
       const option = document.createElement("option");
       option.value = store.code;
-      option.textContent = store.code + " — " + store.label;
+      option.textContent = storeChoiceLabel(store);
       filters.querySelector("#certStoreFilter").appendChild(option);
     });
     const list = document.createElement("div");
@@ -171,7 +169,7 @@ async function renderStart(root, user) {
     const card = document.createElement("form");
     card.className = "card";
     const stores = (data.stores || []).map((store) =>
-      '<option value="' + escapeHtml(store.code) + '">' + escapeHtml(store.code + " — " + store.label) + "</option>"
+      '<option value="' + escapeHtml(store.code) + '">' + escapeHtml(storeChoiceLabel(store)) + "</option>"
     ).join("");
     const ready = (data.templates || []).filter((cert) => Number(cert.questionCount) > 0);
     if (!ready.length) {

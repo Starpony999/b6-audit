@@ -1,4 +1,5 @@
 import { companyChoices, initialsFor, isAvatarDataUrl, readCompany } from "./profile.js";
+import { storeRoleSummary } from "./roles.js";
 
 function byId(id) {
   return document.getElementById(id);
@@ -27,7 +28,10 @@ export function paintAccountMenu(user, stores, storage) {
     return;
   }
   menu.hidden = false;
-  if (who) who.textContent = user.name + " · " + user.role;
+  if (who) {
+    const access = storeRoleSummary(user);
+    who.textContent = user.name + (access ? " · " + access : "");
+  }
   const button = byId("profileBtn");
   const initials = byId("profileInitials");
   const img = byId("profileAvatarImg");
