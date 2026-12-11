@@ -188,7 +188,7 @@ export function buildHomeModel(input) {
   }));
   const storeLine = stores.length === 1
     ? (stores[0].label || stores[0].code)
-    : (stores.length ? "All stores" : "No store assigned");
+    : (input.scopeLabel || (stores.length ? "All stores" : "No store assigned"));
   const activity = []
     .concat(recentCerts.slice(0, 8).map((item) => ({
       title: item.status === "passed"

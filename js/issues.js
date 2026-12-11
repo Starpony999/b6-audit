@@ -5,6 +5,7 @@ import { uploadIssuePhoto } from "./media.js";
 import { hashForRoute } from "./routes.js";
 import { qrSvg, reportLink } from "./qr.js";
 import { canUseCerts } from "./certs.js";
+import { scopeViewData } from "./profile.js";
 
 const CATEGORIES = ["Equipment", "Maintenance", "Safety", "Cleanliness", "Other"];
 const URGENCIES = ["Low", "Medium", "High"];
@@ -53,7 +54,7 @@ export async function renderReport(route, user) {
   }
   root.innerHTML = "<h1>Report a problem</h1><p class=\"muted\">Loading…</p>";
   try {
-    const data = await api("listIssues");
+    const data = scopeViewData(localStorage, user, await api("listIssues"), { pinStore: route && route.store });
     paintReport(root, data, route || {});
   } catch (err) {
     root.innerHTML = "<h1>Report a problem</h1><p class=\"error\">" + escapeHtml(err.message) + "</p>";
@@ -198,7 +199,7 @@ export async function renderIssues(route, user) {
   try {
     const data = await api("listIssues");
     if (route && route.issueId) paintDetail(root, data, route.issueId, user);
-    else paintList(root, data, user);
+    else paintList(root, scopeViewData(localStorage, user, data), user);
   } catch (err) {
     root.innerHTML = "<h1>Issues</h1><p class=\"error\">" + escapeHtml(err.message) + "</p>";
   }

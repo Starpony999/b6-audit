@@ -10,6 +10,7 @@ import {
   storeBrand,
   writeHomeLayout,
 } from "./home-layout.js";
+import { filterToStores } from "./profile.js";
 
 let viewState = { filter: "ALL" };
 
@@ -363,6 +364,8 @@ function storeSelect(model, redraw) {
 }
 
 export function paintHome(root, model, ctx) {
+  const codes = (model.stores || []).map((store) => String(store.code || "").toUpperCase());
+  if (viewState.filter !== "ALL" && codes.indexOf(viewState.filter) === -1) viewState.filter = "ALL";
   const redraw = () => paintHome(root, model, ctx);
   root.innerHTML = "";
   const page = el("div", "home");
@@ -405,6 +408,16 @@ export async function renderHome(root, ctx) {
       index += 1;
     }
     if (ctx.isAdmin) pastDueReport = results[index];
+    if (ctx.narrow) {
+      paused = filterToStores(paused, ctx.stores);
+      todos = filterToStores(todos, ctx.stores);
+      certs = filterToStores(certs, ctx.stores);
+      if (pastDueReport) {
+        pastDueReport = Object.assign({}, pastDueReport, {
+          items: filterToStores(pastDueReport.items || [], ctx.stores),
+        });
+      }
+    }
   } catch (err) {
     root.innerHTML = "<p class=\"error\">" + escapeHtml(err.message) + "</p>";
     return;
@@ -419,6 +432,7 @@ export async function renderHome(root, ctx) {
     today: chicagoDateKey(),
     hour: chicagoHour(),
     canCerts: ctx.canCerts,
+    scopeLabel: ctx.scopeLabel || "",
     canManageUsers: ctx.canManageUsers,
   });
   paintHome(root, model, {

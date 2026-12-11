@@ -225,7 +225,7 @@ test('Add missing columns does not rewrite existing cells', () => {
   const result = h.call({ action: 'ensureSchema', token: admin.token });
   assert.equal(result.ok, true, result.message);
   const headers = h.sheets.Users._rows[0].map((cell) => String(cell));
-  ['passwordHash', 'salt', 'passwordIterations', 'mustChangePassword', 'failedLoginCount', 'lockedUntil'].forEach((name) => {
+  ['passwordHash', 'salt', 'passwordIterations', 'mustChangePassword', 'failedLoginCount', 'lockedUntil', 'avatarDataUrl', 'store_roles'].forEach((name) => {
     assert.ok(headers.includes(name), name);
   });
   assert.equal(h.sheets.Users._rows[1][1], 'Keep This Name');

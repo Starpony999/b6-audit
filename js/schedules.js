@@ -1,7 +1,10 @@
 import { api } from "./api.js";
 import { escapeHtml } from "./audit-ui.js";
 import { canUseCerts } from "./certs.js";
+import { storesForScheduleEdit } from "./profile.js";
 import { storeChoiceLabel } from "./roles.js";
+
+let scheduleUser = null;
 
 const WEEKDAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
 
@@ -32,6 +35,7 @@ export async function renderSchedules(user) {
   }
   root.innerHTML = "<h1>Schedules</h1><p class=\"muted\">Loading…</p>";
   try {
+    scheduleUser = user || null;
     const data = await api("listSchedules");
     paint(root, data, null);
   } catch (err) {
@@ -40,6 +44,7 @@ export async function renderSchedules(user) {
 }
 
 function paint(root, data, editing) {
+  const view = storesForScheduleEdit(localStorage, scheduleUser, data, editing);
   root.innerHTML = "";
   const title = document.createElement("h1");
   title.textContent = "Schedules";
@@ -51,13 +56,14 @@ function paint(root, data, editing) {
     notice.className = "muted";
     notice.setAttribute("role", "status");
     notice.textContent = data.notice;
-    root.append(title, intro, notice, buildForm(data, editing), buildList(data, editing));
+    root.append(title, intro, notice, buildForm(view, editing, data), buildList(view, editing, data));
   } else {
-    root.append(title, intro, buildForm(data, editing), buildList(data, editing));
+    root.append(title, intro, buildForm(view, editing, data), buildList(view, editing, data));
   }
 }
 
-function buildForm(data, editing) {
+function buildForm(data, editing, source) {
+  source = source || data;
   const form = document.createElement("form");
   form.className = "card schedule-form";
   const heading = document.createElement("strong");
@@ -144,7 +150,7 @@ function buildForm(data, editing) {
     cancel.type = "button";
     cancel.className = "secondary";
     cancel.textContent = "Cancel";
-    cancel.addEventListener("click", () => paint(rootBox(), data, null));
+    cancel.addEventListener("click", () => paint(rootBox(), source, null));
     actions.appendChild(cancel);
   }
 
@@ -198,7 +204,8 @@ function buildForm(data, editing) {
   return form;
 }
 
-function buildList(data, editing) {
+function buildList(data, editing, source) {
+  source = source || data;
   const list = document.createElement("div");
   const heading = document.createElement("h2");
   heading.textContent = "Saved schedules";
@@ -242,7 +249,7 @@ function scheduleCard(data, row, editing) {
   note.setAttribute("role", "status");
   actions.append(
     button(row.active ? "Pause" : "Resume", "secondary", () => run(note, () => api("setScheduleActive", { scheduleId: row.scheduleId, active: !row.active }))),
-    button("Edit", "secondary", () => paint(rootBox(), data, row)),
+    button("Edit", "secondary", () => paint(rootBox(), source, row)),
     button("Delete", "secondary", () => {
       if (!window.confirm("Delete this schedule? Tasks already created stay in To-dos.")) return;
       run(note, () => api("deleteSchedule", { scheduleId: row.scheduleId }));

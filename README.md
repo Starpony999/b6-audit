@@ -83,6 +83,7 @@ On **Users**, add:
 - `mustChangePassword` — TRUE when they still need to pick their own password.
 - `failedLoginCount` — wrong tries since the last good sign-in.
 - `lockedUntil` — if this is a time in the future, sign-in is paused.
+- `avatarDataUrl` — a small profile photo, saved as a short data URL when someone uploads a picture in Settings. Blank means their initials show. This is not a Backblaze file.
 - `store_roles` — optional. A blank cell keeps the older `role` and `store` columns. A filled cell is the level at each store, such as `{"WPR":"gm","CPR":"manager"}`. The script adds this column. You do not have to fill it in for people who are already on the sheet.
 
 On **Templates**, add `appliesTo` if it is not there (ALL, RANCH, ZIGGIS, or a list like `WPR,SPZ`). Blank means all stores.
