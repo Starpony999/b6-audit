@@ -7,8 +7,10 @@ import {
   chicagoHour,
   filterByStore,
   readHomeLayout,
+  settleHomeStore,
   storeBrand,
   writeHomeLayout,
+  writeHomeStore,
 } from "./home-layout.js";
 import { filterToStores } from "./profile.js";
 
@@ -235,7 +237,7 @@ function feedView(model, ctx) {
     const chip = el("button", "home-chip" + (viewState.filter === code ? " is-current" : ""), label);
     chip.type = "button";
     chip.addEventListener("click", () => {
-      viewState.filter = code;
+      commitHomeStore(code, ctx);
       page.dispatchEvent(new CustomEvent("homefilter", { bubbles: true }));
     });
     chips.appendChild(chip);
@@ -340,7 +342,14 @@ function scoreView(model) {
   return page;
 }
 
-function storeSelect(model, redraw) {
+function commitHomeStore(code, ctx) {
+  const pageCtx = ctx || {};
+  const email = pageCtx.user && pageCtx.user.email;
+  viewState.filter = writeHomeStore(pageCtx.storage, email, code);
+  if (pageCtx.onStore) pageCtx.onStore(viewState.filter);
+}
+
+function storeSelect(model, ctx, redraw) {
   if ((model.stores || []).length < 2) return null;
   const select = document.createElement("select");
   select.className = "home-store";
@@ -357,30 +366,30 @@ function storeSelect(model, redraw) {
   });
   select.value = viewState.filter;
   select.addEventListener("change", () => {
-    viewState.filter = select.value;
+    commitHomeStore(select.value, ctx);
     redraw();
   });
   return select;
 }
 
 export function paintHome(root, model, ctx) {
-  const codes = (model.stores || []).map((store) => String(store.code || "").toUpperCase());
-  if (viewState.filter !== "ALL" && codes.indexOf(viewState.filter) === -1) viewState.filter = "ALL";
-  const redraw = () => paintHome(root, model, ctx);
+  const pageCtx = ctx || {};
+  viewState.filter = settleHomeStore(pageCtx.storage, pageCtx.user && pageCtx.user.email, model.stores);
+  const redraw = () => paintHome(root, model, pageCtx);
   root.innerHTML = "";
   const page = el("div", "home");
-  const top = head(model, ctx, redraw);
-  const picker = storeSelect(model, redraw);
-  if (picker && ctx.layout !== "scorecard") top.appendChild(picker);
+  const top = head(model, pageCtx, redraw);
+  const picker = storeSelect(model, pageCtx, redraw);
+  if (picker && pageCtx.layout !== "scorecard") top.appendChild(picker);
   page.appendChild(top);
   page.appendChild(reportButton());
-  if (ctx.layout === "launcher") page.appendChild(launcherView(model, ctx));
-  else if (ctx.layout === "feed") {
-    const feed = feedView(model, ctx);
+  if (pageCtx.layout === "launcher") page.appendChild(launcherView(model, pageCtx));
+  else if (pageCtx.layout === "feed") {
+    const feed = feedView(model, pageCtx);
     feed.addEventListener("homefilter", redraw);
     page.appendChild(feed);
-  } else if (ctx.layout === "scorecard") page.appendChild(scoreView(model));
-  else page.appendChild(todayView(model, ctx));
+  } else if (pageCtx.layout === "scorecard") page.appendChild(scoreView(model));
+  else page.appendChild(todayView(model, pageCtx));
   root.appendChild(page);
 }
 
@@ -442,5 +451,6 @@ export async function renderHome(root, ctx) {
     resume: ctx.resume,
     startAudit: ctx.startAudit,
     canCerts: ctx.canCerts,
+    onStore: ctx.onStore,
   });
 }

@@ -111,6 +111,45 @@ export function storeBrand(code) {
   return "other";
 }
 
+function knownHomeStore(code) {
+  const name = String(code || "").trim().toUpperCase();
+  return RANCH[name] || ZIGGIS[name] ? name : "";
+}
+
+export function homeStoreKey(email) {
+  return "b6audit.homeStore." + String(email || "").trim().toLowerCase();
+}
+
+export function readHomeStore(storage, email, stores) {
+  let saved = "";
+  try { saved = (storage && storage.getItem(homeStoreKey(email))) || ""; } catch (err) { saved = ""; }
+  const code = knownHomeStore(saved);
+  if (!code) return "ALL";
+  if (Array.isArray(stores)) {
+    const allowed = stores.map((store) => {
+      const raw = store && store.code != null ? store.code : store;
+      return String(raw || "").trim().toUpperCase();
+    }).filter(Boolean);
+    if (allowed.indexOf(code) === -1) return "ALL";
+  }
+  return code;
+}
+
+export function writeHomeStore(storage, email, code) {
+  const value = knownHomeStore(code) || "ALL";
+  if (!storage || !email) return value;
+  try { storage.setItem(homeStoreKey(email), value); } catch (err) {}
+  return value;
+}
+
+export function settleHomeStore(storage, email, stores) {
+  const resolved = readHomeStore(storage, email, stores);
+  let raw = "";
+  try { raw = (storage && storage.getItem(homeStoreKey(email))) || ""; } catch (err) { raw = ""; }
+  if (String(raw).trim().toUpperCase() !== resolved) writeHomeStore(storage, email, resolved);
+  return resolved;
+}
+
 function firstName(user) {
   const name = String(user && user.name || "").trim();
   return name ? name.split(/\s+/)[0] : "there";

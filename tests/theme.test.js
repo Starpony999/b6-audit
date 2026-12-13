@@ -1,7 +1,20 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
-import { THEME_COLORS, applyBrandTheme, themeForAccount } from "../js/theme.js";
+import {
+  ACTIVE_COMPANY_KEY,
+  ACTIVE_LAYOUT_KEY,
+  ACTIVE_STORE_KEY,
+  THEME_COLORS,
+  THEME_KEY,
+  applyBrandTheme,
+  previewTheme,
+  saveThemeMemory,
+  screenStore,
+  themeForAccount,
+  themeForCompany,
+  themeForStore,
+} from "../js/theme.js";
 
 function channel(hex, index) {
   const value = parseInt(hex.slice(1 + index * 2, 3 + index * 2), 16) / 255;
@@ -64,6 +77,7 @@ test("Ziggi's uses the public brand blue on the B6 cream", () => {
   assert.equal(THEME_COLORS.ziggis.cream, THEME_COLORS.b6.cream);
   assert.equal(THEME_COLORS.ziggis.ink, THEME_COLORS.b6.ink);
   assert.equal(THEME_COLORS.ziggis.onBrand, "#FFFFFF");
+  assert.equal(THEME_COLORS.ziggis.accent, "#8A5A12");
 });
 
 test("each theme keeps button, nav, and heading text at WCAG AA", () => {
@@ -91,4 +105,178 @@ test("the page fallback matches the B6 colors and a theme can be cleared", () =>
   assert.equal(applyBrandTheme("missing", el), "b6");
   assert.equal(el.dataset.theme, "b6");
   assert.equal(el.style.props["--maroon"], THEME_COLORS.b6.maroon);
+});
+
+const BOTH = [
+  { code: "WPR" },
+  { code: "CPR" },
+  { code: "WZ" },
+  { code: "SPZ" },
+];
+
+function memory() {
+  const data = new Map();
+  return {
+    getItem: (key) => (data.has(key) ? data.get(key) : null),
+    setItem: (key, value) => data.set(key, value),
+  };
+}
+
+function fakePage() {
+  const meta = {
+    content: "#451C1D",
+    setAttribute(name, value) { if (name === "content") this.content = value; },
+  };
+  const logo = { src: "assets/b6-logo.png", alt: "B6 Management Group" };
+  const root = { dataset: {}, style: { props: {}, setProperty(key, value) { this.props[key] = value; } } };
+  return {
+    documentElement: root,
+    querySelector(sel) {
+      if (sel === 'meta[name="theme-color"]') return meta;
+      if (sel === ".brand img") return logo;
+      return null;
+    },
+    meta,
+    logo,
+    root,
+  };
+}
+
+test("an admin switching company or store gets that brand, and All companies stays B6", () => {
+  const admin = { role: "admin", email: "cassidy@example.com" };
+  const manager = { role: "manager", email: "sam@example.com" };
+  assert.equal(themeForCompany("ranch"), "pizza-ranch");
+  assert.equal(themeForCompany("ziggis"), "ziggis");
+  assert.equal(themeForCompany("all"), "");
+  assert.equal(themeForStore("WPR"), "pizza-ranch");
+  assert.equal(themeForStore("cpr"), "pizza-ranch");
+  assert.equal(themeForStore("WZ"), "ziggis");
+  assert.equal(themeForStore("spz"), "ziggis");
+  assert.equal(themeForStore("ALL"), "");
+  assert.equal(themeForStore("HQ"), "");
+
+  assert.equal(themeForAccount(admin, BOTH, { company: "all" }), "b6");
+  assert.equal(themeForAccount(admin, BOTH, { company: "ranch" }), "pizza-ranch");
+  assert.equal(themeForAccount(admin, BOTH, { company: "ziggis" }), "ziggis");
+  assert.equal(themeForAccount(admin, BOTH, { company: "all", store: "WPR" }), "pizza-ranch");
+  assert.equal(themeForAccount(admin, BOTH, { company: "all", store: "CPR" }), "pizza-ranch");
+  assert.equal(themeForAccount(admin, BOTH, { company: "all", store: "WZ" }), "ziggis");
+  assert.equal(themeForAccount(admin, BOTH, { company: "all", store: "SPZ" }), "ziggis");
+  assert.equal(themeForAccount(admin, BOTH, { company: "ranch", store: "SPZ" }), "pizza-ranch");
+  assert.equal(themeForAccount(admin, BOTH, { company: "ziggis", store: "WPR" }), "ziggis");
+  assert.equal(themeForAccount(admin, BOTH, { company: "all", store: "" }), "b6");
+  assert.equal(themeForAccount(admin, [{ code: "WPR" }], { company: "all" }), "b6");
+
+  assert.equal(themeForAccount(manager, BOTH, { company: "all" }), "b6");
+  assert.equal(themeForAccount(manager, BOTH, { company: "ranch" }), "pizza-ranch");
+  assert.equal(themeForAccount(manager, BOTH, { company: "ziggis" }), "ziggis");
+  assert.equal(themeForAccount(manager, BOTH, { company: "all", store: "SPZ" }), "ziggis");
+  assert.equal(themeForAccount(manager, [{ code: "CPR" }], { company: "all" }), "pizza-ranch");
+  assert.equal(themeForAccount(manager, [{ code: "WZ" }, { code: "SPZ" }], { company: "all" }), "ziggis");
+});
+
+test("the screen store is the audit, the store picker, or one home store", () => {
+  assert.equal(screenStore({ name: "audit", auditStore: "CPR" }), "CPR");
+  assert.equal(screenStore({ name: "todos", auditStore: "wz" }), "WZ");
+  assert.equal(screenStore({ name: "templates", routeStore: "WPR" }), "WPR");
+  assert.equal(screenStore({ name: "report", routeStore: "SPZ" }), "SPZ");
+  assert.equal(screenStore({ name: "start", routeStore: "CPR" }), "CPR");
+  assert.equal(screenStore({ name: "home", homeLayout: "feed", homeStore: "WPR" }), "WPR");
+  assert.equal(screenStore({ name: "home", homeLayout: "today", homeStore: "SPZ" }), "SPZ");
+  assert.equal(screenStore({ name: "home", homeLayout: "launcher", homeStore: "WZ" }), "WZ");
+  assert.equal(screenStore({ name: "home", homeLayout: "scorecard", homeStore: "WPR" }), "");
+  assert.equal(screenStore({ name: "home", homeLayout: "feed", homeStore: "ALL" }), "");
+  assert.equal(screenStore({ name: "users" }), "");
+  assert.equal(screenStore({ name: "issues" }), "");
+  assert.equal(screenStore({ name: "templates", routeStore: "WPR", focusSet: true, focus: "SPZ" }), "SPZ");
+  assert.equal(screenStore({ name: "templates", routeStore: "WPR", focusSet: true, focus: "" }), "");
+  assert.equal(screenStore({ name: "issues", focusSet: true, focus: "CPR" }), "CPR");
+});
+
+test("a reload keeps the company, the open store, or the account color", () => {
+  const storage = memory();
+  assert.equal(previewTheme(storage, "#/home"), "b6");
+  saveThemeMemory(storage, { company: "ranch", theme: "pizza-ranch", layout: "scorecard", homeStore: "" });
+  assert.equal(storage.getItem(ACTIVE_COMPANY_KEY), "ranch");
+  assert.equal(storage.getItem(THEME_KEY), "pizza-ranch");
+  assert.equal(previewTheme(storage, "#/users"), "pizza-ranch");
+  assert.equal(previewTheme(storage, "#/audits/SPZ"), "pizza-ranch");
+  saveThemeMemory(storage, { company: "ziggis", theme: "ziggis" });
+  assert.equal(previewTheme(storage, "#/home"), "ziggis");
+  saveThemeMemory(storage, { company: "all", theme: "b6", layout: "scorecard", homeStore: "" });
+  assert.equal(previewTheme(storage, "#/home"), "b6");
+  assert.equal(previewTheme(storage, "#/audits/WPR"), "pizza-ranch");
+  assert.equal(previewTheme(storage, "#/audits/spz"), "ziggis");
+  assert.equal(previewTheme(storage, "#/report?store=CPR"), "pizza-ranch");
+  assert.equal(previewTheme(storage, "#/start?template=open&store=WZ"), "ziggis");
+  saveThemeMemory(storage, { company: "all", theme: "b6", layout: "feed", homeStore: "SPZ" });
+  assert.equal(storage.getItem(ACTIVE_STORE_KEY), "SPZ");
+  assert.equal(previewTheme(storage, "#/home"), "ziggis");
+  assert.equal(previewTheme(storage, "#/schedules"), "b6");
+  saveThemeMemory(storage, { layout: "scorecard", homeStore: "WPR", theme: "b6" });
+  assert.equal(previewTheme(storage, "#/home"), "b6");
+  saveThemeMemory(storage, { company: "all", layout: "today", homeStore: "", theme: "pizza-ranch" });
+  assert.equal(previewTheme(storage, "#/users"), "pizza-ranch");
+  assert.equal(previewTheme(storage, "#/audit/abc/section/2"), "pizza-ranch");
+  saveThemeMemory(storage, { theme: "ziggis" });
+  assert.equal(previewTheme(storage, "#/audit/abc/review"), "ziggis");
+  saveThemeMemory(storage, { company: "all", homeStore: "", layout: "", theme: "b6" });
+  assert.equal(previewTheme(storage, "#/home"), "b6");
+  assert.equal(previewTheme(storage, ""), "b6");
+});
+
+test("the theme color and header logo follow the active brand", () => {
+  const page = fakePage();
+  assert.equal(applyBrandTheme("pizza-ranch", null, page), "pizza-ranch");
+  assert.equal(page.root.dataset.theme, "pizza-ranch");
+  assert.equal(page.meta.content, THEME_COLORS["pizza-ranch"].maroon);
+  assert.equal(page.logo.src, THEME_COLORS["pizza-ranch"].logo);
+  assert.equal(page.logo.alt, "Pizza Ranch");
+  assert.equal(applyBrandTheme("ziggis", null, page), "ziggis");
+  assert.equal(page.meta.content, THEME_COLORS.ziggis.maroon);
+  assert.equal(page.root.style.props["--maroon"], "#368091");
+  assert.equal(page.logo.src, "assets/logo-ziggis-light.png");
+  assert.equal(page.logo.alt, "Ziggi's Coffee");
+  assert.equal(applyBrandTheme("b6", null, page), "b6");
+  assert.equal(page.meta.content, "#451C1D");
+  assert.equal(page.root.dataset.theme, "b6");
+  assert.equal(page.logo.src, "assets/b6-logo.png");
+  assert.equal(page.logo.alt, "B6 Management Group");
+});
+
+test("the first paint uses the same brand colors as the theme module", () => {
+  const css = fs.readFileSync(new URL("../css/app.css", import.meta.url), "utf8");
+  const html = fs.readFileSync(new URL("../index.html", import.meta.url), "utf8");
+  const fields = {
+    maroon: "maroon",
+    cream: "cream",
+    ink: "ink",
+    card: "card",
+    line: "line",
+    "on-brand": "onBrand",
+    "brand-text": "brandText",
+    accent: "accent",
+  };
+  ["pizza-ranch", "ziggis"].forEach((id) => {
+    const block = css.match(new RegExp(':root\\[data-theme="' + id + '"\\]\\s*\\{([^}]+)\\}'));
+    assert.ok(block, id);
+    Object.entries(fields).forEach(([cssName, key]) => {
+      const found = block[1].match(new RegExp("--" + cssName + ":\\s*(#[0-9A-Fa-f]{6})"));
+      assert.ok(found, id + " " + cssName);
+      assert.equal(found[1].toUpperCase(), THEME_COLORS[id][key].toUpperCase());
+    });
+  });
+  [ACTIVE_COMPANY_KEY, ACTIVE_STORE_KEY, ACTIVE_LAYOUT_KEY, THEME_KEY].forEach((key) => {
+    assert.ok(html.includes(key), key);
+  });
+  assert.match(html, /<meta name="theme-color" content="#451C1D">/);
+  assert.ok(html.includes(THEME_COLORS["pizza-ranch"].maroon));
+  assert.ok(html.includes(THEME_COLORS.ziggis.maroon));
+  assert.ok(html.includes("assets/logo-pizza-ranch.png"));
+  assert.ok(html.includes("assets/logo-ziggis-light.png"));
+  assert.match(html, /setAttribute\("data-theme", theme\)/);
+  const app = fs.readFileSync(new URL("../js/app.js", import.meta.url), "utf8");
+  assert.match(app, /themeForAccount\(state\.user, viewingStores\(\), \{ company, store \}\)/);
+  assert.match(app, /b6-store-focus/);
+  assert.match(app, /resetThemeMemory\(\)/);
 });

@@ -6,6 +6,7 @@ import { hashForRoute } from "./routes.js";
 import { qrSvg, reportLink } from "./qr.js";
 import { canUseCerts } from "./certs.js";
 import { scopeViewData } from "./profile.js";
+import { announceStoreFocus } from "./theme.js";
 
 const CATEGORIES = ["Equipment", "Maintenance", "Safety", "Cleanliness", "Other"];
 const URGENCIES = ["Low", "Medium", "High"];
@@ -112,8 +113,12 @@ function paintReport(root, data, route) {
     });
     if (previous) equipment.value = previous;
   }
-  store.addEventListener("change", fillEquipment);
+  store.addEventListener("change", () => {
+    announceStoreFocus(store.value);
+    fillEquipment();
+  });
   fillEquipment();
+  announceStoreFocus(store.value);
   const save = document.createElement("button");
   save.type = "submit";
   save.textContent = "Submit report";
@@ -206,6 +211,7 @@ export async function renderIssues(route, user) {
 }
 
 function paintList(root, data, user) {
+  announceStoreFocus("");
   root.innerHTML = "";
   const head = document.createElement("div");
   head.className = "nav-row no-print";
@@ -256,7 +262,10 @@ function paintList(root, data, user) {
     }
     rows.forEach((issue) => list.appendChild(issueCard(issue)));
   }
-  store.addEventListener("change", draw);
+  store.addEventListener("change", () => {
+    announceStoreFocus(store.value);
+    draw();
+  });
   status.addEventListener("change", draw);
   root.append(head, filters, list);
   draw();
@@ -323,12 +332,14 @@ function paintDetail(root, data, issueId, user) {
   back.appendChild(link);
   root.appendChild(back);
   if (!issue) {
+    announceStoreFocus("");
     const missing = document.createElement("p");
     missing.className = "muted";
     missing.textContent = "That issue was not found.";
     root.appendChild(missing);
     return;
   }
+  announceStoreFocus(issue.store);
   const card = document.createElement("div");
   card.className = "card";
   card.appendChild(issueCard(issue));
@@ -467,6 +478,8 @@ function paintEquipment(root, data, user) {
   notes.rows = 2;
   const store = document.createElement("select");
   (data.stores || []).forEach((item, index) => store.appendChild(option(item.code, item.code + " — " + (item.label || ""), index === 0)));
+  store.addEventListener("change", () => announceStoreFocus(store.value));
+  announceStoreFocus(store.value);
   const message = document.createElement("p");
   message.className = "muted";
   const save = document.createElement("button");

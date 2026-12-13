@@ -7,9 +7,13 @@ import {
   homeLayoutKey,
   inWeek,
   chicagoWeek,
+  homeStoreKey,
   readHomeLayout,
+  readHomeStore,
+  settleHomeStore,
   storeBrand,
   writeHomeLayout,
+  writeHomeStore,
 } from "../js/home-layout.js";
 
 function memory() {
@@ -84,6 +88,24 @@ test("the home model uses real counts, urgency, and store brands", () => {
   const week = chicagoWeek("2026-12-10");
   assert.equal(inWeek("2026-12-10", week), true);
   assert.equal(inWeek("2026-12-01", week), false);
+});
+
+test("the home store filter stays with that person and drops a hidden store", () => {
+  const storage = memory();
+  const email = "Cassidy@Example.com";
+  const all = [{ code: "WPR" }, { code: "CPR" }, { code: "WZ" }, { code: "SPZ" }];
+  assert.equal(readHomeStore(storage, email, all), "ALL");
+  assert.equal(writeHomeStore(storage, email, "wpr"), "WPR");
+  assert.equal(storage.getItem(homeStoreKey("cassidy@example.com")), "WPR");
+  assert.equal(readHomeStore(storage, email, all), "WPR");
+  assert.equal(readHomeStore(storage, "other@example.com", all), "ALL");
+  assert.equal(writeHomeStore(storage, email, "nope"), "ALL");
+  assert.equal(writeHomeStore(storage, email, "SPZ"), "SPZ");
+  assert.equal(readHomeStore(storage, email, [{ code: "WZ" }, { code: "SPZ" }]), "SPZ");
+  assert.equal(settleHomeStore(storage, email, [{ code: "WPR" }, { code: "CPR" }]), "ALL");
+  assert.equal(storage.getItem(homeStoreKey(email)), "ALL");
+  assert.equal(writeHomeStore(storage, email, "CPR"), "CPR");
+  assert.equal(settleHomeStore(storage, email, [{ code: "WPR" }, { code: "CPR" }]), "CPR");
 });
 
 test("an empty home stays quiet and hides certifications from non-managers", () => {

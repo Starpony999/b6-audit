@@ -29,6 +29,7 @@ import {
 import { isAppNavClick, renderUsefulLinks } from "./links.js";
 import { mediaPickerSpecs, uploadAuditFile } from "./media.js";
 import { renderHome } from "./home.js";
+import { readHomeLayout, settleHomeStore } from "./home-layout.js";
 import { renderSchedules } from "./schedules.js";
 import { renderIssues, renderReport } from "./issues.js";
 import { openChecklistPoster } from "./checklist-qr.js";
@@ -36,7 +37,12 @@ import { buildAuditReport, renderAuditReportHtml } from "./audit-report.js";
 import { printAuditReport } from "./audit-report-print.js";
 import { openChecklistLink } from "./start-audit.js";
 import { startInstallOffer } from "./install.js";
-import { applyBrandTheme, themeForAccount } from "./theme.js";
+import {
+  applyBrandTheme,
+  saveThemeMemory,
+  screenStore,
+  themeForAccount,
+} from "./theme.js";
 import { bindAccountMenu, closeAccountMenu, paintAccountMenu } from "./account-menu.js";
 import {
   companyLabel,
@@ -74,6 +80,8 @@ const state = {
   builderQuestionIds: [],
   saveAllBusy: false,
   ready: false,
+  focusedStore: "",
+  storeFocusSet: false,
 };
 
 registerBuilder({
@@ -102,6 +110,64 @@ function viewingStores() {
   if (!state.user) return [];
   if (currentCompany() === "all") return accountStores();
   return visibleStores(localStorage, state.user.email, accountStores());
+}
+
+function auditStoreCode(route) {
+  const id = route && route.auditId || "";
+  if (!id) return "";
+  if (state.audit && state.audit.auditId === id) return state.audit.store || "";
+  const draft = draftForUser(localStorage, state.user && state.user.email);
+  if (draft && draft.audit && draft.audit.auditId === id) return draft.audit.store || "";
+  return "";
+}
+
+function storeForTheme(route) {
+  if (!state.user) return "";
+  const name = route && route.name || "";
+  const homeStore = name === "home"
+    ? settleHomeStore(localStorage, state.user.email, viewingStores())
+    : "";
+  const code = screenStore({
+    name,
+    routeStore: route && route.store,
+    auditStore: name === "audit" || name === "todos" ? auditStoreCode(route) : "",
+    homeStore,
+    homeLayout: name === "home" ? readHomeLayout(localStorage, state.user, viewingStores()) : "",
+    focusSet: state.storeFocusSet,
+    focus: state.focusedStore,
+  });
+  if (!code) return "";
+  const visible = viewingStores().map((store) => String(store.code || "").toUpperCase());
+  if (visible.length && visible.indexOf(code) === -1) return "";
+  return code;
+}
+
+function syncTheme(route) {
+  const current = route || routeFromHash(location.hash || "#/home");
+  if (!state.user) {
+    applyBrandTheme("b6");
+    return;
+  }
+  const company = currentCompany();
+  const store = storeForTheme(current);
+  const themeId = themeForAccount(state.user, viewingStores(), { company, store });
+  applyBrandTheme(themeId);
+  const memory = {
+    company,
+    layout: readHomeLayout(localStorage, state.user, viewingStores()),
+    theme: themeId,
+  };
+  if (current.name === "home") memory.homeStore = store;
+  saveThemeMemory(localStorage, memory);
+}
+
+function refreshTheme() {
+  syncTheme(routeFromHash(location.hash || "#/home"));
+}
+
+function resetThemeMemory() {
+  saveThemeMemory(localStorage, { company: "all", homeStore: "", layout: "", theme: "b6" });
+  applyBrandTheme("b6");
 }
 
 function showView(name, extra) {
@@ -220,6 +286,8 @@ function activate(name) {
 }
 
 function applyRoute(route) {
+  state.focusedStore = "";
+  state.storeFocusSet = false;
   if (!state.user && !isOpenRoute(route.name)) {
     try { sessionStorage.setItem(NEXT_KEY, hashForRoute(route)); } catch (err) {}
     if ((location.hash || "") !== "#/login") {
@@ -346,6 +414,7 @@ async function restoreAudit(route) {
   if (state.audit && state.audit.auditId === route.auditId) {
     state.sectionIndex = clampSection(route.section);
     renderAuditSection();
+    refreshTheme();
     return;
   }
   const draft = draftForUser(localStorage, state.user && state.user.email);
@@ -354,6 +423,7 @@ async function restoreAudit(route) {
     state.sectionIndex = clampSection(route.section);
     renderAuditSection();
     autosave.flush();
+    refreshTheme();
     return;
   }
   box.textContent = "Loading paused audit…";
@@ -365,6 +435,7 @@ async function restoreAudit(route) {
     rememberDraft();
     autosave.acknowledge();
     renderAuditSection();
+    refreshTheme();
   } catch (err) {
     state.audit = null;
     const denied = err.code === "forbidden";
@@ -481,6 +552,7 @@ function restoreReview(route) {
   if (state.lastResult && state.lastResult.auditId === route.auditId) {
     autosave.suspend();
     showTodoReview(state.lastResult);
+    refreshTheme();
     return;
   }
   const draft = draftForUser(localStorage, state.user && state.user.email);
@@ -488,6 +560,7 @@ function restoreReview(route) {
     adoptDraft(draft);
     autosave.suspend();
     showTodoReview(draft.lastResult);
+    refreshTheme();
     return;
   }
   if (draft && draft.audit.auditId === route.auditId) {
@@ -519,6 +592,7 @@ function showHome() {
     canCerts: canUseCerts(state.user),
     resume: resumePaused,
     startAudit: startScheduledAudit,
+    onStore: () => refreshTheme(),
   });
 }
 
@@ -531,6 +605,7 @@ function renderSettingsPage(route) {
     api,
     section: route && route.section,
     onCompany: setCompany,
+    onLayout: () => refreshTheme(),
     onLogout: () => logout(),
     onPhoto: () => photoModal.open(),
     onRemovePhoto: removeProfilePhoto,
@@ -575,7 +650,7 @@ function paintAccount() {
 }
 
 function paintHome() {
-  applyBrandTheme(themeForAccount(state.user, viewingStores()));
+  syncTheme(routeFromHash(location.hash || "#/home"));
   paintAccount();
   const admin = isAdmin(state.user);
   ["homeUsersCard", "homeBuilderCard", "homePastDueCard"].forEach((id) => {
@@ -1743,7 +1818,10 @@ async function logout() {
   clearToken();
   clearDraft(localStorage);
   try { sessionStorage.removeItem(NEXT_KEY); } catch (err) {}
+  resetThemeMemory();
   state.user = null;
+  state.focusedStore = "";
+  state.storeFocusSet = false;
   state.stores = [];
   state.audit = null;
   state.answers = {};
@@ -1790,6 +1868,13 @@ async function init() {
   window.addEventListener("hashchange", () => {
     if (!state.ready) return;
     applyRoute(routeFromHash(location.hash));
+  });
+  document.addEventListener("b6-store-focus", (event) => {
+    const detail = event.detail || {};
+    state.storeFocusSet = true;
+    state.focusedStore = String(detail.store || "").trim().toUpperCase();
+    if (!state.ready) return;
+    refreshTheme();
   });
   document.addEventListener("visibilitychange", () => {
     if (document.visibilityState !== "hidden") return;
@@ -1900,6 +1985,7 @@ async function init() {
     openCurrentRoute();
   } catch (err) {
     clearToken();
+    resetThemeMemory();
     go({ name: "login" }, { replace: true });
     setStatus("loginStatus", err.message, true);
   }
