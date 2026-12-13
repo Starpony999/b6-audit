@@ -17,6 +17,29 @@
   --font-display: Arial, Helvetica, sans-serif;
 }
 
+/* Same hex values as js/theme.js. The head script sets data-theme before paint. */
+:root[data-theme="pizza-ranch"] {
+  --maroon: #AD1F2A;
+  --cream: #F0E4D1;
+  --ink: #4C2310;
+  --card: #FFFFFF;
+  --line: #D6A471;
+  --on-brand: #F0E4D1;
+  --brand-text: #AD1F2A;
+  --accent: #ECA83A;
+}
+
+:root[data-theme="ziggis"] {
+  --maroon: #368091;
+  --cream: #F0E5D1;
+  --ink: #2B2118;
+  --card: #FFFDF8;
+  --line: #E4D5BC;
+  --on-brand: #FFFFFF;
+  --brand-text: #2B2118;
+  --accent: #8A5A12;
+}
+
 body {
   font-family: var(--font-body);
   margin: 0;

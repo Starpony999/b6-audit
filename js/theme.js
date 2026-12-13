@@ -1,5 +1,6 @@
-// Brand colors live here and nowhere else. css/app.css repeats only the B6
-// fallback so the page is the right color before this file runs.
+// Brand colors live here. css/app.css repeats the B6 fallback, plus the
+// Pizza Ranch and Ziggi's palettes under [data-theme], so the first paint
+// matches the company or store saved on this phone before this file runs.
 //
 // Pizza Ranch Brand Standard Guide 24-25, digital palette, pages 41-42.
 // Header and nav are maroon, the page is cream, text is maroon or brown,
@@ -47,6 +48,7 @@ export const THEME_COLORS = {
     line: "#E4D5BC",
     onBrand: "#FFFFFF",
     brandText: "#2B2118",
+    accent: "#8A5A12",
     logo: "assets/logo-ziggis-light.png",
     logoAlt: "Ziggi's Coffee",
   },
@@ -62,7 +64,39 @@ function storeCodes(stores) {
   }).filter(Boolean);
 }
 
-export function themeForAccount(user, stores) {
+export const THEME_KEY = "b6audit.theme";
+export const ACTIVE_COMPANY_KEY = "b6audit.activeCompany";
+export const ACTIVE_STORE_KEY = "b6audit.activeStore";
+export const ACTIVE_LAYOUT_KEY = "b6audit.activeLayout";
+
+function canonicalStore(code) {
+  const name = String(code || "").trim().toUpperCase();
+  if (PIZZA_RANCH_STORES.includes(name) || ZIGGIS_STORES.includes(name)) return name;
+  return "";
+}
+
+export function themeForStore(code) {
+  const name = canonicalStore(code);
+  if (!name) return "";
+  return PIZZA_RANCH_STORES.includes(name) ? "pizza-ranch" : "ziggis";
+}
+
+export function themeForCompany(companyId) {
+  const id = String(companyId || "").trim().toLowerCase();
+  if (id === "ranch" || id === "pizza-ranch") return "pizza-ranch";
+  if (id === "ziggis") return "ziggis";
+  return "";
+}
+
+// Company filter wins, then the one store on screen, then the account.
+// Admins and anyone who covers both brands stay on B6 until they pick a
+// company or open one store. A single-brand account keeps that brand.
+export function themeForAccount(user, stores, context) {
+  const ctx = context || {};
+  const companyTheme = themeForCompany(ctx.company);
+  if (companyTheme) return companyTheme;
+  const storeTheme = themeForStore(ctx.store);
+  if (storeTheme) return storeTheme;
   if (!user) return "b6";
   if (String(user.role || "").toLowerCase() === "admin") return "b6";
   const codes = storeCodes(stores);
@@ -74,30 +108,147 @@ export function themeForAccount(user, stores) {
   return "b6";
 }
 
-export function applyBrandTheme(themeId, root) {
+// The store that should color the page. An in-page picker (focusSet) wins,
+// including a cleared picker, so leaving "All stores" returns to the company
+// or account color. The home scorecard is an overview of every store.
+export function screenStore(screen) {
+  const data = screen || {};
+  if (data.focusSet) return canonicalStore(data.focus);
+  const name = String(data.name || "");
+  if (name === "audit" || name === "todos") return canonicalStore(data.auditStore);
+  if (name === "templates" || name === "report" || name === "start") return canonicalStore(data.routeStore);
+  if (name === "home" && String(data.homeLayout || "") !== "scorecard") return canonicalStore(data.homeStore);
+  return "";
+}
+
+function storageGet(storage, key) {
+  try { return (storage && storage.getItem(key)) || ""; } catch (err) { return ""; }
+}
+
+function storageSet(storage, key, value) {
+  try { if (storage) storage.setItem(key, value); } catch (err) {}
+}
+
+export function readActiveCompany(storage) {
+  const id = String(storageGet(storage, ACTIVE_COMPANY_KEY)).trim().toLowerCase();
+  return id === "ranch" || id === "ziggis" ? id : "all";
+}
+
+export function writeActiveCompany(storage, companyId) {
+  const id = String(companyId || "").trim().toLowerCase();
+  const value = id === "ranch" || id === "ziggis" ? id : "all";
+  storageSet(storage, ACTIVE_COMPANY_KEY, value);
+  return value;
+}
+
+export function readActiveStore(storage) {
+  return canonicalStore(storageGet(storage, ACTIVE_STORE_KEY));
+}
+
+export function writeActiveStore(storage, code) {
+  const value = canonicalStore(code);
+  storageSet(storage, ACTIVE_STORE_KEY, value);
+  return value;
+}
+
+export function readActiveLayout(storage) {
+  return String(storageGet(storage, ACTIVE_LAYOUT_KEY) || "");
+}
+
+export function writeActiveLayout(storage, layoutId) {
+  const value = String(layoutId || "");
+  storageSet(storage, ACTIVE_LAYOUT_KEY, value);
+  return value;
+}
+
+export function rememberTheme(storage, themeId) {
+  const id = THEME_COLORS[themeId] ? themeId : "b6";
+  storageSet(storage, THEME_KEY, id);
+  return id;
+}
+
+export function readRememberedTheme(storage) {
+  const id = storageGet(storage, THEME_KEY);
+  return THEME_COLORS[id] ? id : "";
+}
+
+export function saveThemeMemory(storage, memory) {
+  if (!storage || !memory) return;
+  if (memory.company != null) writeActiveCompany(storage, memory.company);
+  if (memory.homeStore != null) writeActiveStore(storage, memory.homeStore);
+  if (memory.layout != null) writeActiveLayout(storage, memory.layout);
+  if (memory.theme != null) rememberTheme(storage, memory.theme);
+}
+
+export function storeCodeFromHash(hash) {
+  const raw = String(hash || "");
+  const pathMatch = raw.match(/^#\/audits\/([A-Za-z0-9]+)/i);
+  if (pathMatch) return canonicalStore(pathMatch[1]);
+  const queryMatch = raw.match(/[?&]store=([A-Za-z0-9]+)/i);
+  if (queryMatch) return canonicalStore(queryMatch[1]);
+  return "";
+}
+
+export function isHomeHash(hash) {
+  const path = String(hash || "").replace(/^#/, "").split("?")[0].replace(/\/+$/, "");
+  return path === "" || path === "/" || path.toLowerCase() === "home" || path.toLowerCase() === "/home";
+}
+
+// First paint and reload. A chosen company wins over the address. A store in
+// the address, or the home store filter, wins over the last account color.
+export function previewTheme(storage, hash) {
+  const companyTheme = themeForCompany(readActiveCompany(storage));
+  if (companyTheme) return companyTheme;
+  const routed = themeForStore(storeCodeFromHash(hash));
+  if (routed) return routed;
+  if (isHomeHash(hash) && readActiveLayout(storage) !== "scorecard") {
+    const home = themeForStore(readActiveStore(storage));
+    if (home) return home;
+  }
+  return readRememberedTheme(storage) || "b6";
+}
+
+export function announceStoreFocus(store) {
+  if (typeof document === "undefined") return;
+  document.dispatchEvent(new CustomEvent("b6-store-focus", {
+    detail: { store: String(store || "").trim().toUpperCase() },
+  }));
+}
+
+export function applyBrandTheme(themeId, root, page) {
   const id = THEME_COLORS[themeId] ? themeId : "b6";
   const theme = THEME_COLORS[id];
-  const el = root || (typeof document !== "undefined" ? document.documentElement : null);
-  if (!el) return id;
-  if (el.dataset) el.dataset.theme = id;
-  if (el.style && el.style.setProperty) {
-    el.style.setProperty("--maroon", theme.maroon);
-    el.style.setProperty("--cream", theme.cream);
-    el.style.setProperty("--ink", theme.ink);
-    el.style.setProperty("--card", theme.card);
-    el.style.setProperty("--line", theme.line);
-    el.style.setProperty("--on-brand", theme.onBrand || theme.cream);
-    el.style.setProperty("--brand-text", theme.brandText || theme.maroon);
-    el.style.setProperty("--accent", theme.accent || "#8A5A12");
+  const doc = page || (!root && typeof document !== "undefined" ? document : null);
+  const el = root || (doc && doc.documentElement) || null;
+  if (el) {
+    if (el.dataset) el.dataset.theme = id;
+    if (el.style && el.style.setProperty) {
+      el.style.setProperty("--maroon", theme.maroon);
+      el.style.setProperty("--cream", theme.cream);
+      el.style.setProperty("--ink", theme.ink);
+      el.style.setProperty("--card", theme.card);
+      el.style.setProperty("--line", theme.line);
+      el.style.setProperty("--on-brand", theme.onBrand || theme.cream);
+      el.style.setProperty("--brand-text", theme.brandText || theme.maroon);
+      el.style.setProperty("--accent", theme.accent || "#8A5A12");
+    }
   }
-  if (!root && typeof document !== "undefined") {
-    const meta = document.querySelector('meta[name="theme-color"]');
-    if (meta) meta.setAttribute("content", theme.maroon);
-    const logo = document.querySelector(".brand img");
+  if (doc && typeof doc.querySelector === "function") {
+    const meta = doc.querySelector('meta[name="theme-color"]');
+    if (meta && meta.setAttribute) meta.setAttribute("content", theme.maroon);
+    const logo = doc.querySelector(".brand img");
     if (logo) {
       logo.src = theme.logo || THEME_COLORS.b6.logo;
       logo.alt = theme.logoAlt || THEME_COLORS.b6.logoAlt;
     }
   }
   return id;
+}
+
+if (typeof document !== "undefined") {
+  try {
+    const storage = typeof localStorage !== "undefined" ? localStorage : null;
+    const hash = typeof location !== "undefined" ? location.hash : "";
+    if (storage) applyBrandTheme(previewTheme(storage, hash));
+  } catch (err) {}
 }

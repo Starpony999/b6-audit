@@ -2,6 +2,7 @@ import { api } from "./api.js";
 import { escapeHtml } from "./audit-ui.js";
 import { parseCertUpload } from "./cert-import.js";
 import { scopeViewData } from "./profile.js";
+import { announceStoreFocus } from "./theme.js";
 import { canUseCerts, isAdmin, storeChoiceLabel } from "./roles.js";
 
 export { canUseCerts };
@@ -103,7 +104,10 @@ async function renderList(root, user) {
       });
     };
     filters.addEventListener("input", draw);
-    filters.addEventListener("change", draw);
+    filters.addEventListener("change", () => {
+      announceStoreFocus(filters.querySelector("#certStoreFilter").value);
+      draw();
+    });
     draw();
   } catch (err) {
     root.innerHTML = "<h1>Certifications</h1><p class=\"error\">" + escapeHtml(err.message) + "</p>";
@@ -191,6 +195,8 @@ async function renderStart(root, user) {
       '<label for="certStore">Store</label><select id="certStore" required><option value="">Select a store…</option>' + stores + "</select>" +
       '<label for="certPick">Certification</label><select id="certPick" required><option value="">Select a certification…</option>' + certs + "</select>" +
       '<p><button type="submit">Begin</button></p><p id="certStartStatus" class="muted"></p>';
+    const certStore = card.querySelector("#certStore");
+    if (certStore) certStore.addEventListener("change", () => announceStoreFocus(certStore.value));
     card.addEventListener("submit", async (event) => {
       event.preventDefault();
       const status = document.getElementById("certStartStatus");
@@ -224,6 +230,7 @@ async function renderRun(root, sessionId) {
       goHash("#/certifications/session/" + encodeURIComponent(sessionId) + "/results");
       return;
     }
+    announceStoreFocus(data.session && data.session.store);
     if (runState.sessionId !== sessionId) runState = { sessionId, answers: {}, index: 0 };
     const draw = () => {
       const index = Math.min(runState.index, questions.length - 1);
@@ -339,6 +346,7 @@ async function renderResults(root, sessionId) {
   try {
     const data = await api("getCertSession", { sessionId });
     const session = data.session;
+    announceStoreFocus(session && session.store);
     root.innerHTML = "";
     const card = document.createElement("div");
     card.className = "card cert-results";
