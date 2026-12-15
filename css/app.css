@@ -83,7 +83,8 @@ a { color: var(--brand-text); }
 .site-nav {
   display: flex;
   align-items: center;
-  gap: 22px;
+  flex-wrap: wrap;
+  gap: 10px 14px;
   flex: 1;
   min-width: 0;
 }
@@ -91,7 +92,8 @@ a { color: var(--brand-text); }
 button.nav-drop-btn {
   font-family: var(--font-display);
   font-weight: 700;
-  font-size: 22px;
+  font-size: 17px;
+  white-space: nowrap;
   line-height: 1.2;
   color: var(--on-brand);
   text-decoration: none;
@@ -321,7 +323,7 @@ label.choice input { width: auto; margin: 0; }
   white-space: nowrap;
   border: 0;
 }
-select, input[type="text"], input[type="email"], input[type="password"], input[type="date"], input[type="number"] {
+select, input[type="text"], input[type="email"], input[type="password"], input[type="date"], input[type="time"], input[type="number"], textarea {
   width: 100%;
   margin-top: 8px;
   padding: 8px;
@@ -773,6 +775,8 @@ button.cert-picked { outline: 3px solid var(--accent); }
 .home-banner.hot { background: var(--maroon); color: var(--on-brand); }
 .home-store { width: auto; margin: 0; }
 .score-cards { grid-template-columns: 1fr 1fr; }
+.score-card { min-width: 0; }
+.score-pill { white-space: normal; }
 .score-card p, .score-card strong { color: inherit; }
 .score-stats { display: flex; gap: 10px; align-items: center; }
 .score-ring {
@@ -1359,4 +1363,84 @@ dialog.install-dialog.install-dialog-fallback .install-dialog-card {
 }
 @media print {
   [data-install], .install-dialog { display: none !important; }
+}
+
+.log-toolbar, .log-summary { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 12px 0; }
+.log-card {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  justify-content: space-between;
+  margin: 10px 0;
+  padding: 14px;
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  text-decoration: none;
+  color: inherit;
+}
+.log-card strong, .log-temp-top strong, .log-check strong { display: block; }
+.log-card-static { align-items: flex-start; }
+.log-card-btn { width: 100%; text-align: left; margin: 8px 0; }
+.log-pill {
+  flex: 0 0 auto;
+  border-radius: 999px;
+  padding: 6px 10px;
+  font-size: 0.85rem;
+  font-weight: 700;
+  background: var(--cream);
+  color: var(--ink);
+  border: 1px solid var(--line);
+}
+.log-pill.overdue { background: #9d1c1c; color: #fff; border-color: #9d1c1c; }
+.log-pill.done { background: #1b5e20; color: #fff; border-color: #1b5e20; }
+.log-pill.done_issues { background: #8a5a12; color: #fff; border-color: #8a5a12; }
+.log-waste-banner, .log-flag, .log-issue, .log-temp, .log-waste-item, .log-line {
+  margin: 12px 0;
+  padding: 14px;
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+}
+.log-waste-banner { display: flex; flex-wrap: wrap; gap: 12px; align-items: baseline; }
+.log-flag { border-color: #9d1c1c; }
+.log-check {
+  display: flex;
+  gap: 12px;
+  align-items: flex-start;
+  min-height: 48px;
+}
+.log-check input { width: 28px; height: 28px; margin: 2px 0 0; flex: 0 0 auto; }
+.log-temp.is-bad, .log-number.is-bad {
+  border-color: #9d1c1c;
+  background: #fff1f0;
+}
+.log-temp.is-bad { border-width: 2px; }
+.log-alert { color: #9d1c1c; font-weight: 700; }
+.log-number { font-size: 1.4rem; min-height: 52px; }
+.log-total { font-size: 1.35rem; font-weight: 700; }
+.log-line-total { font-weight: 700; margin-bottom: 0; }
+.log-form { padding-bottom: 88px; }
+.log-submit-bar { position: sticky; bottom: 0; margin-top: 8px; padding: 12px 0 8px; background: var(--cream); }
+.log-save, .log-card-btn { width: 100%; }
+.log-summary { align-items: stretch; }
+.log-summary-card {
+  flex: 1 1 140px;
+  padding: 12px;
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+}
+.log-summary-card.is-hot { border-color: #9d1c1c; }
+.log-summary-card p { margin: 4px 0; }
+.log-filters { align-items: end; }
+.log-edit-item input[hidden] { display: none; }
+.log-home-row { text-decoration: none; color: inherit; }
+@media (max-width: 699px) {
+  .log-card { flex-wrap: wrap; align-items: flex-start; }
+  .log-card > div { flex: 1 1 100%; }
+}
+@media (min-width: 700px) {
+  .log-filters { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  .log-save { width: auto; min-width: 220px; }
 }

@@ -7,6 +7,7 @@ import {
   canOpenScreen,
   canUseCerts,
   hasCapability,
+  hasCapabilityAtStore,
   isAdmin,
   roleLabel,
   storeChoiceLabel,
@@ -59,6 +60,16 @@ test("people and certification access follow the level at each store", () => {
   assert.equal(hasCapability({ role: "team", storeRoles: { CPR: "team" } }, "links"), true);
   assert.equal(hasCapability({ role: "team", storeRoles: { CPR: "team" } }, "audits"), false);
   assert.equal(hasCapability({ role: "trainer", storeRoles: { WPR: "trainer" } }, "certs"), true);
+  assert.equal(hasCapability({ role: "trainer", storeRoles: { WPR: "trainer" } }, "logs"), true);
+  assert.equal(hasCapability({ role: "team", storeRoles: { WPR: "team" } }, "logs"), false);
+  assert.equal(hasCapability({ role: "manager", storeRoles: { WPR: "manager" } }, "logs.report"), true);
+  assert.equal(hasCapability({ role: "trainer", storeRoles: { WPR: "trainer" } }, "logs.report"), false);
+  assert.equal(hasCapability({ role: "gm", storeRoles: { WPR: "gm" } }, "logs.edit"), true);
+  assert.equal(canOpenScreen({ role: "trainer", storeRoles: { WPR: "trainer" } }, "logs"), true);
+  assert.equal(canOpenScreen({ role: "trainer", storeRoles: { WPR: "trainer" } }, "logs-history"), false);
+  assert.equal(canOpenScreen({ role: "team", storeRoles: { WPR: "team" } }, "logs"), false);
+  assert.equal(hasCapabilityAtStore({ role: "manager", storeRoles: { WPR: "trainer", CPR: "manager" } }, "WPR", "logs.report"), false);
+  assert.equal(hasCapabilityAtStore({ role: "manager", storeRoles: { WPR: "trainer", CPR: "manager" } }, "CPR", "logs"), true);
   assert.equal(hasCapability({ role: "trainer", storeRoles: { WPR: "trainer" } }, "certs.override"), false);
   assert.equal(hasCapability({ role: "manager", storeRoles: { WPR: "manager" } }, "schedules"), true);
   assert.equal(hasCapability({ admin: true, role: "admin" }, "builder"), true);

@@ -29,6 +29,29 @@ const stores = [
   { code: "WZ", label: "Ziggi's Coffee Wentzville" },
 ];
 
+test("today's checklists show on the home model for people who can complete them", () => {
+  const model = buildHomeModel({
+    user: { name: "Riley Coach", role: "trainer", email: "riley@example.com" },
+    stores: [{ code: "WPR", label: "Pizza Ranch Wentzville" }],
+    today: "2026-12-15",
+    hour: 11,
+    canLogs: true,
+    canAudits: false,
+    canTodos: false,
+    canCerts: false,
+    logs: [
+      { templateId: "open", name: "Pizza Ranch Opening", store: "WPR", status: "overdue", slotLabel: "Due by 10:00 AM", dayKey: "2026-12-15", slotKey: "daily" },
+      { templateId: "temps", name: "Buffet / Line Temps", store: "WPR", status: "due", phase: "open", slotLabel: "10:00 AM–12:00 PM", dayKey: "2026-12-15", slotKey: "1000" },
+    ],
+  });
+  assert.equal(model.access.logs, true);
+  assert.equal(model.counts.logsOverdue, 1);
+  assert.equal(model.counts.logsDue, 1);
+  assert.equal(model.feed[0].title, "Pizza Ranch Opening");
+  assert.equal(model.feed[0].action, "log");
+  assert.equal(model.scorecards[0].logOpen, 2);
+});
+
 test("admins and multi-store people start on the scorecard, one store starts on today", () => {
   assert.equal(defaultHomeLayout({ role: "admin" }, [{ code: "WPR" }]), "scorecard");
   assert.equal(defaultHomeLayout({ role: "manager" }, stores), "scorecard");

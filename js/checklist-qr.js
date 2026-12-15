@@ -7,14 +7,17 @@ import {
   storesForPoster,
 } from "./start-link.js";
 
-export function openChecklistPoster(template, userStores) {
+export function openChecklistPoster(template, userStores, options) {
+  const opts = options || {};
+  const urlFor = typeof opts.urlFor === "function" ? opts.urlFor : checklistUrl;
+  const helpText = opts.help || "Scan with your phone camera to start this checklist";
   const allowed = storesForPoster(template, userStores);
   let selected = defaultPosterStore(userStores, allowed);
   const overlay = document.createElement("div");
   overlay.className = "qr-poster-overlay";
   overlay.setAttribute("role", "dialog");
   overlay.setAttribute("aria-modal", "true");
-  overlay.setAttribute("aria-label", "Checklist QR code");
+  overlay.setAttribute("aria-label", opts.dialogLabel || "Checklist QR code");
 
   const frame = document.createElement("div");
   frame.className = "qr-poster";
@@ -56,7 +59,7 @@ export function openChecklistPoster(template, userStores) {
 
   function draw() {
     const logo = posterLogo(selected);
-    const url = checklistUrl(template.templateId, selected);
+    const url = urlFor(template.templateId, selected);
     const name = storeLabel(selected, userStores);
     sheet.innerHTML = "";
     const band = document.createElement("div");
@@ -73,7 +76,7 @@ export function openChecklistPoster(template, userStores) {
     const code = document.createElement("div");
     code.innerHTML = qrSvg(url);
     const help = document.createElement("p");
-    help.textContent = "Scan with your phone camera to start this checklist";
+    help.textContent = helpText;
     const address = document.createElement("p");
     address.className = "muted";
     address.textContent = url;
@@ -99,7 +102,7 @@ export function openChecklistPoster(template, userStores) {
   });
   print.addEventListener("click", () => window.print());
   copy.addEventListener("click", async () => {
-    const url = checklistUrl(template.templateId, selected);
+    const url = urlFor(template.templateId, selected);
     try {
       await navigator.clipboard.writeText(url);
       note.textContent = "Link copied.";

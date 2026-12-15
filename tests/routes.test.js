@@ -35,6 +35,13 @@ const screens = [
   [{ name: "report", store: "wpr", equipmentId: "eq-1" }, "#/report?store=WPR&equipment=eq-1"],
   [{ name: "start", templateId: "tpl-9" }, "#/start?template=tpl-9"],
   [{ name: "start", templateId: "tpl-9", store: "wpr" }, "#/start?template=tpl-9&store=WPR"],
+  [{ name: "logs" }, "#/logs"],
+  [{ name: "logs", store: "wpr" }, "#/logs?store=WPR"],
+  [{ name: "logs-fill", templateId: "tpl-1", store: "WPR", dayKey: "2026-12-15", slotKey: "daily" }, "#/logs/fill?store=WPR&template=tpl-1&day=2026-12-15&slot=daily"],
+  [{ name: "logs-history", store: "WZ", templateId: "tpl-1", from: "2026-12-01", to: "2026-12-15" }, "#/logs/history?store=WZ&template=tpl-1&from=2026-12-01&to=2026-12-15"],
+  [{ name: "logs-templates" }, "#/logs/templates"],
+  [{ name: "logs-template", templateId: "tpl-9" }, "#/logs/templates/tpl-9"],
+  [{ name: "logs-open", templateId: "tpl-9", store: "cpr" }, "#/logs/open?store=CPR&template=tpl-9"],
   [{ name: "certs" }, "#/certifications"],
   [{ name: "certs", certScreen: "start" }, "#/certifications/start"],
   [{ name: "certs", sessionId: "sess-1", certScreen: "run" }, "#/certifications/session/sess-1"],
@@ -53,6 +60,10 @@ test("every screen has a stable hash and parses back", () => {
     if (route.auditId) assert.equal(parsed.auditId, route.auditId);
     if (route.section != null) assert.equal(parsed.section, route.section);
     if (route.templateId) assert.equal(parsed.templateId, route.templateId);
+    if (route.dayKey) assert.equal(parsed.dayKey, route.dayKey);
+    if (route.slotKey) assert.equal(parsed.slotKey, route.slotKey);
+    if (route.from) assert.equal(parsed.from, route.from);
+    if (route.to) assert.equal(parsed.to, route.to);
     if (route.issueId) assert.equal(parsed.issueId, route.issueId);
     if (route.equipmentId) assert.equal(parsed.equipmentId, route.equipmentId);
     if (route.sessionId) assert.equal(parsed.sessionId, route.sessionId);

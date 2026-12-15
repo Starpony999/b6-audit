@@ -124,6 +124,7 @@ export function createHarness() {
       return y + '-' + String(mNum).padStart(2, '0') + '-' + String(dNum).padStart(2, '0');
     }
     if (fmt === 'MMM d, yyyy') return monthName + ' ' + dNum + ', ' + y;
+    if (fmt === 'H|m') return String(Number(bag.hour)) + '|' + String(Number(bag.minute));
     throw new Error('unsupported format ' + fmt);
   }
 

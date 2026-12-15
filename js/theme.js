@@ -122,7 +122,9 @@ export function screenStore(screen) {
   if (data.focusSet) return canonicalStore(data.focus);
   const name = String(data.name || "");
   if (name === "audit" || name === "todos") return canonicalStore(data.auditStore);
-  if (name === "templates" || name === "report" || name === "start") return canonicalStore(data.routeStore);
+  if (name === "templates" || name === "report" || name === "start" || name === "logs" || name === "logs-fill" || name === "logs-open" || name === "logs-history" || name === "logs-template" || name === "logs-templates") {
+    return canonicalStore(data.routeStore);
+  }
   if (name === "home" && String(data.homeLayout || "") !== "scorecard") return canonicalStore(data.homeStore);
   return "";
 }

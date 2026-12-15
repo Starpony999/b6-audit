@@ -37,6 +37,19 @@ export function checklistUrl(templateId, store, base) {
   return appBase(base) + checklistHash(templateId, store);
 }
 
+export function logOpenHash(templateId, store) {
+  const params = [];
+  const id = String(templateId || "").trim();
+  if (id) params.push("template=" + encodeURIComponent(id));
+  const code = String(store || "").trim().toUpperCase();
+  if (/^[A-Z0-9]+$/.test(code)) params.push("store=" + encodeURIComponent(code));
+  return "#/logs/open" + (params.length ? "?" + params.join("&") : "");
+}
+
+export function logOpenUrl(templateId, store, base) {
+  return appBase(base) + logOpenHash(templateId, store);
+}
+
 export function posterLogo(store) {
   const code = String(store || "").toUpperCase();
   if (RANCH[code]) {

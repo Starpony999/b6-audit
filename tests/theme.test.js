@@ -190,6 +190,8 @@ test("the screen store is the audit, the store picker, or one home store", () =>
   assert.equal(screenStore({ name: "templates", routeStore: "WPR" }), "WPR");
   assert.equal(screenStore({ name: "report", routeStore: "SPZ" }), "SPZ");
   assert.equal(screenStore({ name: "start", routeStore: "CPR" }), "CPR");
+  assert.equal(screenStore({ name: "logs", routeStore: "WPR" }), "WPR");
+  assert.equal(screenStore({ name: "logs-fill", routeStore: "wz" }), "WZ");
   assert.equal(screenStore({ name: "home", homeLayout: "feed", homeStore: "WPR" }), "WPR");
   assert.equal(screenStore({ name: "home", homeLayout: "today", homeStore: "SPZ" }), "SPZ");
   assert.equal(screenStore({ name: "home", homeLayout: "launcher", homeStore: "WZ" }), "WZ");

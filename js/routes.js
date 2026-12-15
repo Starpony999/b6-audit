@@ -92,6 +92,35 @@ export function routeFromHash(hash) {
       equipmentId: String(query.equipment || ""),
     };
   }
+  if (head === "logs") {
+    const store = String(query.store || "").toUpperCase();
+    const screen = String(parts[1] || "").toLowerCase();
+    if (!screen) return { name: "logs", store };
+    if (screen === "fill") {
+      return {
+        name: "logs-fill",
+        templateId: String(query.template || ""),
+        store,
+        dayKey: String(query.day || ""),
+        slotKey: String(query.slot || ""),
+      };
+    }
+    if (screen === "history") {
+      return {
+        name: "logs-history",
+        store,
+        templateId: String(query.template || ""),
+        from: String(query.from || ""),
+        to: String(query.to || ""),
+      };
+    }
+    if (screen === "templates" && parts[2]) return { name: "logs-template", templateId: parts[2], store };
+    if (screen === "templates") return { name: "logs-templates" };
+    if (screen === "open") {
+      return { name: "logs-open", templateId: String(query.template || ""), store };
+    }
+    return { name: "logs", store };
+  }
   if (head === "issues") return { name: "issues", issueId: parts[1] || "" };
   if (head === "start") {
     return {
@@ -101,6 +130,33 @@ export function routeFromHash(hash) {
     };
   }
   return { name: "home" };
+}
+
+function hashForLog(route) {
+  const name = route && route.name;
+  const params = [];
+  const store = String(route.store || "").toUpperCase();
+  const templateId = String(route.templateId || "").trim();
+  if (name === "logs-template") {
+    const base = "#/logs/templates/" + encodeURIComponent(templateId || "new");
+    if (store && /^[A-Z0-9]+$/.test(store)) return base + "?store=" + encodeURIComponent(store);
+    return base;
+  }
+  if (name === "logs-templates") return "#/logs/templates";
+  if (store && /^[A-Z0-9]+$/.test(store)) params.push("store=" + encodeURIComponent(store));
+  if (templateId) params.push("template=" + encodeURIComponent(templateId));
+  if (name === "logs-fill") {
+    if (route.dayKey) params.push("day=" + encodeURIComponent(route.dayKey));
+    if (route.slotKey) params.push("slot=" + encodeURIComponent(route.slotKey));
+    return "#/logs/fill" + (params.length ? "?" + params.join("&") : "");
+  }
+  if (name === "logs-history") {
+    if (route.from) params.push("from=" + encodeURIComponent(route.from));
+    if (route.to) params.push("to=" + encodeURIComponent(route.to));
+    return "#/logs/history" + (params.length ? "?" + params.join("&") : "");
+  }
+  if (name === "logs-open") return "#/logs/open" + (params.length ? "?" + params.join("&") : "");
+  return "#/logs" + (params.length ? "?" + params.join("&") : "");
 }
 
 export function hashForRoute(route) {
@@ -150,6 +206,9 @@ export function hashForRoute(route) {
   }
   if (name === "issues") {
     return route.issueId ? "#/issues/" + encodeURIComponent(route.issueId) : "#/issues";
+  }
+  if (name === "logs" || name === "logs-fill" || name === "logs-history" || name === "logs-open" || name === "logs-templates" || name === "logs-template") {
+    return hashForLog(route);
   }
   if (name === "start") {
     const params = [];
