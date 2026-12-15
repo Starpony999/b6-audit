@@ -43,6 +43,7 @@ const ADMIN_ACTIONS = [
   ['addUser', { name: 'X', email: 'x@example.com', role: 'manager', store: 'ALL', password: 'long-password' }],
   ['resetUserPassword', { userId: 'nope' }],
   ['setUserActive', { userId: 'nope', active: false }],
+  ['deleteUser', { userId: 'nope' }],
 ];
 
 test('non-admins cannot open or change the template builder, past due, or users', () => {

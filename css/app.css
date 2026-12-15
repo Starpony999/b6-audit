@@ -10,6 +10,8 @@
   --on-brand: var(--cream);
   --brand-text: var(--maroon);
   --accent: #8A5A12;
+  --danger: #8F1020;
+  --on-danger: #F0E5D1;
   --font-body: Arial, Helvetica, sans-serif;
   /* Nav and headings use --font-display. To switch them to Rosewood later,
      add the Adobe Fonts stylesheet, then change this one line to the family
@@ -27,6 +29,8 @@
   --on-brand: #F0E4D1;
   --brand-text: #AD1F2A;
   --accent: #ECA83A;
+  --danger: #DD3328;
+  --on-danger: #FFFFFF;
 }
 
 :root[data-theme="ziggis"] {
@@ -38,6 +42,8 @@
   --on-brand: #2B2118;
   --brand-text: #2B2118;
   --accent: #8A5A12;
+  --danger: #8A5A12;
+  --on-danger: #F0E5D1;
 }
 
 body {
@@ -275,6 +281,10 @@ button.secondary, .button.secondary {
   border: 2px solid var(--maroon);
 }
 button.good { background: #1b5e20; color: #fff; }
+button.danger, .button.danger {
+  background: var(--danger);
+  color: var(--on-danger);
+}
 button:disabled { opacity: 0.6; cursor: default; }
 .muted { color: #4a4036; font-size: 0.95rem; }
 .error { color: #8f1020; }
