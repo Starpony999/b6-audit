@@ -669,10 +669,19 @@ function paintHome() {
   });
 }
 
+function paintLinks() {
+  renderUsefulLinks(document.getElementById("linkList"), {
+    user: state.user,
+    stores: state.stores,
+    footer: document.getElementById("linkSocials"),
+  });
+}
+
 function acceptSession(data) {
   setToken(data.token);
   state.user = data.user;
   state.stores = data.stores || [];
+  paintLinks();
   if (!draftForUser(localStorage, data.user.email)) clearDraft(localStorage);
   let next = "";
   try { next = sessionStorage.getItem(NEXT_KEY) || ""; } catch (err) { next = ""; }
@@ -1847,6 +1856,7 @@ async function logout() {
   state.media = {};
   state.lastResult = null;
   state.todosLocked = false;
+  paintLinks();
   go({ name: "login" }, { replace: true });
 }
 
@@ -1860,7 +1870,7 @@ function openCurrentRoute() {
 
 async function init() {
   startInstallOffer(window);
-  renderUsefulLinks(document.getElementById("linkList"));
+  if (!getToken()) paintLinks();
   document.body.addEventListener("click", (event) => {
     const nav = event.target.closest("[data-nav]");
     if (nav && isAppNavClick(nav)) {
@@ -1981,6 +1991,7 @@ async function init() {
     const me = await api("me");
     state.user = me.user;
     state.stores = me.stores || [];
+    paintLinks();
     if (me.user.mustChangePassword) {
       const requested = routeFromHash(location.hash || "#/home");
       if (requested.name !== "password" && requested.name !== "login") {
@@ -2005,6 +2016,9 @@ async function init() {
   } catch (err) {
     clearToken();
     resetThemeMemory();
+    state.user = null;
+    state.stores = [];
+    paintLinks();
     go({ name: "login" }, { replace: true });
     setStatus("loginStatus", err.message, true);
   }
