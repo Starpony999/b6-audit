@@ -117,7 +117,7 @@ export function offersInstall(win) {
   return !isInstalledDisplay(installEnvironment(win));
 }
 
-export function createHomeInstallButton(doc) {
+export function createInstallLink(doc) {
   const win = doc && doc.defaultView;
   if (win && !offersInstall(win)) return null;
   if (!win && doc && doc.documentElement && doc.documentElement.classList && doc.documentElement.classList.contains("is-installed")) {
@@ -126,7 +126,7 @@ export function createHomeInstallButton(doc) {
   if (!doc || typeof doc.createElement !== "function") return null;
   const button = doc.createElement("button");
   button.type = "button";
-  button.className = "install-text";
+  button.className = "link-card";
   button.setAttribute("data-install", "");
   button.setAttribute("data-install-trigger", "");
   button.textContent = INSTALL_BUTTON_LABEL;

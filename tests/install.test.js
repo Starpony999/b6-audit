@@ -7,7 +7,7 @@ import {
   INSTALL_BUTTON_LABEL,
   INSTALL_NAME,
   chooseInstallAction,
-  createHomeInstallButton,
+  createInstallLink,
   installGuide,
   installPlatform,
   isInstalledDisplay,
@@ -202,8 +202,15 @@ test("the page links the manifest, icons, and Apple install tags", () => {
   assert.match(html, /display-mode: standalone/);
   const app = read("js/app.js");
   const home = read("js/home.js");
+  const links = read("js/links.js");
   assert.match(app, /startInstallOffer\(window\)/);
-  assert.match(home, /createHomeInstallButton\(document\)/);
+  assert.equal(home.includes("install.js"), false);
+  assert.equal(home.includes("Add to Home Screen"), false);
+  assert.match(links, /createInstallLink/);
+  assert.equal(html.includes("install-nav"), false);
+  const login = html.slice(html.indexOf('id="view-login"'), html.indexOf('id="view-settings"'));
+  assert.match(login, /data-install-trigger>Add to Home Screen</);
+  assert.equal((html.match(/Add to Home Screen/g) || []).length, 1);
 });
 
 test("the service worker always loads fresh files and does not cache API calls", () => {
@@ -305,19 +312,19 @@ test("the button picks the native prompt or plain steps for this phone", () => {
   assert.equal(INSTALL_BUTTON_LABEL, "Add to Home Screen");
 });
 
-test("the home screen button is only offered when the page is in the browser", () => {
+test("the home screen link is only offered when the page is in the browser", () => {
   const installed = {
     defaultView: {
       navigator: { standalone: true, userAgent: "", platform: "", maxTouchPoints: 0 },
       matchMedia() { return { matches: false }; },
       document: { documentElement: { classList: { contains() { return false; } } } },
     },
-    createElement() { throw new Error("installed phones should not get the button"); },
+    createElement() { throw new Error("installed phones should not get the link"); },
   };
-  assert.equal(createHomeInstallButton(installed), null);
+  assert.equal(createInstallLink(installed), null);
   assert.equal(offersInstall(installed.defaultView), false);
 
-  const button = createHomeInstallButton({
+  const button = createInstallLink({
     defaultView: null,
     documentElement: { classList: { contains() { return false; } } },
     createElement() {
@@ -329,7 +336,7 @@ test("the home screen button is only offered when the page is in the browser", (
   });
   assert.equal(button.textContent, "Add to Home Screen");
   assert.equal(button.type, "button");
-  assert.equal(button.className, "install-text");
+  assert.equal(button.className, "link-card");
   assert.equal(button.attrs["data-install"], "");
   assert.equal(button.attrs["data-install-trigger"], "");
 });

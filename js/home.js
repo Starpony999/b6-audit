@@ -1,5 +1,4 @@
 import { escapeHtml } from "./audit-ui.js";
-import { createHomeInstallButton } from "./install.js";
 import {
   HOME_LAYOUTS,
   buildHomeModel,
@@ -66,13 +65,7 @@ function head(model, ctx, redraw) {
   text.append(el("h1", "", model.greeting + ", " + model.firstName));
   text.append(el("p", "muted", [model.dateLabel, model.storeLine].filter(Boolean).join(" · ")));
   const tools = el("div", "home-tools");
-  const fun = el("a", "home-see", "Fun Zone");
-  fun.href = "https://starpony999.github.io/funzone-inventory/";
-  fun.target = "_blank";
-  fun.rel = "noopener";
-  tools.append(fun, layoutPicker(ctx, redraw));
-  const install = createHomeInstallButton(document);
-  if (install) tools.appendChild(install);
+  tools.append(layoutPicker(ctx, redraw));
   box.append(text, tools);
   return box;
 }

@@ -53,7 +53,7 @@ You do not compile or bundle anything. The phone loads the HTML, CSS, and JavaSc
 
 ## Add to Home Screen
 
-On the sign-in page, on Home, and in the phone menu, there is an **Add to Home Screen** button. It hides itself once the page is already opened from the home screen.
+On the sign-in page and on the Links page, there is an **Add to Home Screen** link. It hides itself once the page is already opened from the home screen.
 
 On an Android phone, that button can ask Chrome to install the app in one tap. On an iPhone, it shows the three taps in Safari: Share, Add to Home Screen, Add. If the link was opened from Messages, WhatsApp, or Mail, the note says to tap the Safari icon first.
 
