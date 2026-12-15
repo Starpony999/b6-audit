@@ -225,13 +225,17 @@ test("store social URLs live in one list, and a person's stores are first", () =
   assert.deepEqual(byCode.WPR, [
     "https://www.facebook.com/wentzvillepizzaranch/",
     "https://www.instagram.com/wentzvillepizzaranch/",
+    "https://t.mtrbio.com/WPR",
   ]);
   assert.deepEqual(byCode.CPR, [
     "https://www.facebook.com/PizzaRanchCottleville/",
     "https://www.instagram.com/cottlevillepizzaranch/",
+    "https://t.mtrbio.com/cottleville-pizza-ranch",
   ]);
   assert.deepEqual(byCode.WZ, []);
   assert.deepEqual(byCode.SPZ, ["https://www.facebook.com/ZiggisCoffee92/"]);
+  const socialSource = fs.readFileSync(new URL("../js/links.js", import.meta.url), "utf8");
+  assert.equal(socialSource.includes("t.mtrbio.com/STLPR"), false);
 
   const guest = orderedSocials(null);
   assert.deepEqual(guest.map((group) => group.code), ["WPR", "CPR", "WZ", "SPZ"]);
@@ -276,4 +280,15 @@ test("store social URLs live in one list, and a person's stores are first", () =
   assert.equal(icon.attrs["aria-label"], "Ziggi's Coffee St. Peters on Facebook");
   assert.equal(icon.target, "_blank");
   assert.match(icon.innerHTML, /<svg/);
+
+  const ranchPage = paint({ role: "gm", store: "WPR" }, [{ code: "WPR" }]);
+  const wentzville = groups(ranchPage.footer).find((group) => group.code === "WPR");
+  const cottleville = groups(ranchPage.footer).find((group) => group.code === "CPR");
+  assert.equal(wentzville.hrefs[2], "https://t.mtrbio.com/WPR");
+  assert.equal(cottleville.hrefs[2], "https://t.mtrbio.com/cottleville-pizza-ranch");
+  const bio = ranchPage.footer.children[1].children[0].children
+    .find((child) => child.className === "link-social-links").children[2];
+  assert.equal(bio.className, "social-icon social-icon-bio");
+  assert.equal(bio.attrs["aria-label"], "Pizza Ranch Wentzville, link in bio");
+  assert.match(bio.innerHTML, /<svg/);
 });

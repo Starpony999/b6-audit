@@ -304,6 +304,7 @@ a.social-icon svg { display: block; width: 20px; height: 20px; }
 a.social-icon-facebook { background: #1877F2; }
 a.social-icon-instagram { background: #C13584; }
 a.social-icon-tiktok { background: #111111; }
+a.social-icon-bio { background: var(--maroon); }
 a.social-icon:hover,
 a.social-icon:focus-visible { opacity: 0.88; }
 @media (min-width: 700px) {

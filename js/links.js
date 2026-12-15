@@ -44,7 +44,7 @@ export const USEFUL_LINKS = [
 ];
 
 // Store social pages. This is the only place those URLs live.
-// platform is "facebook", "instagram", or "tiktok".
+// platform is "facebook", "instagram", "tiktok", or "bio".
 // The order here is the order on the page.
 // Leave links empty when a store has no verified page yet.
 export const STORE_SOCIALS = [
@@ -54,6 +54,7 @@ export const STORE_SOCIALS = [
     links: [
       { platform: "facebook", href: "https://www.facebook.com/wentzvillepizzaranch/" },
       { platform: "instagram", href: "https://www.instagram.com/wentzvillepizzaranch/" },
+      { platform: "bio", href: "https://t.mtrbio.com/WPR" },
     ],
   },
   {
@@ -62,6 +63,7 @@ export const STORE_SOCIALS = [
     links: [
       { platform: "facebook", href: "https://www.facebook.com/PizzaRanchCottleville/" },
       { platform: "instagram", href: "https://www.instagram.com/cottlevillepizzaranch/" },
+      { platform: "bio", href: "https://t.mtrbio.com/cottleville-pizza-ranch" },
     ],
   },
   {
@@ -86,12 +88,14 @@ const PLATFORM_NAME = {
   facebook: "Facebook",
   instagram: "Instagram",
   tiktok: "TikTok",
+  bio: "Link in bio",
 };
 
 const SOCIAL_SVG = {
   facebook: '<svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" focusable="false"><path fill="currentColor" d="M14.5 8.5V6.7c0-.6.4-1 1.1-1H17V3h-2.2C12.2 3 11 4.3 11 6.6v1.9H9V11h2v8h3.2v-8h2.2l.4-2.5h-2.3z"/></svg>',
   instagram: '<svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" focusable="false"><path fill="currentColor" d="M8 3h8a5 5 0 0 1 5 5v8a5 5 0 0 1-5 5H8a5 5 0 0 1-5-5V8a5 5 0 0 1 5-5zm8 2H8a3 3 0 0 0-3 3v8a3 3 0 0 0 3 3h8a3 3 0 0 0 3-3V8a3 3 0 0 0-3-3zm-4 3.2A3.8 3.8 0 1 1 8.2 12 3.8 3.8 0 0 1 12 8.2zm0 2A1.8 1.8 0 1 0 13.8 12 1.8 1.8 0 0 0 12 10.2zM17.2 6.4a1 1 0 1 1-1 1 1 1 0 0 1 1-1z"/></svg>',
   tiktok: '<svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" focusable="false"><path fill="currentColor" d="M14.2 3h2.1a5.2 5.2 0 0 0 3.7 3.4v2.2a7.3 7.3 0 0 1-3.7-1.1v6.7a5.7 5.7 0 1 1-5.7-5.7c.2 0 .5 0 .7.1v2.3a3.4 3.4 0 1 0 2.4 3.3V3z"/></svg>',
+  bio: '<svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" focusable="false"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M10 13a5 5 0 0 0 7.5.5l2.1-2.1a5 5 0 0 0-7.1-7.1L11 5.8"/><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M14 11a5 5 0 0 0-7.5-.5l-2.1 2.1a5 5 0 0 0 7.1 7.1L13 18.2"/></svg>',
 };
 
 const HOME_ICON = '<svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true" focusable="false"><rect x="7" y="2.5" width="10" height="19" rx="2" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M11 18.5h2M12 7.2v4.2M10 9.3h4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>';
@@ -296,7 +300,10 @@ function socialGroup(doc, group) {
     link.target = "_blank";
     link.rel = "noopener";
     const name = PLATFORM_NAME[platform] || platform;
-    link.setAttribute("aria-label", group.name + " on " + name);
+    const label = platform === "bio"
+      ? group.name + ", link in bio"
+      : group.name + " on " + name;
+    link.setAttribute("aria-label", label);
     if (SOCIAL_SVG[platform]) link.innerHTML = SOCIAL_SVG[platform];
     else link.textContent = fallbackLetter(name);
     row.appendChild(link);
