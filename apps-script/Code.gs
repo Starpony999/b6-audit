@@ -202,7 +202,7 @@ function dispatch_(body) {
     if (action === 'getPastDueReport') return pastDue_(requireCapability_(user, 'pastdue'));
     if (action === 'listUsers') {
       var editor = requireUserEditor_(user);
-      return { ok: true, users: listUsers().map(toAdminUser_), editor: editorPayload_(editor) };
+      return { ok: true, users: listUsers().map(toListedUser_), editor: editorPayload_(editor) };
     }
     if (action === 'addUser') return addUserAction_(body, requireUserEditor_(user));
     if (action === 'updateUser') return updateUserAction_(body, requireUserEditor_(user));
@@ -1059,6 +1059,12 @@ function toAdminUser_(u) {
   delete pub.avatarDataUrl;
   pub.hasPassword = !!String(u.passwordHash || '').trim();
   pub.locked = userLockActive_(u);
+  return pub;
+}
+
+function toListedUser_(u) {
+  var pub = toAdminUser_(u);
+  pub.avatarDataUrl = safePublicAvatar_(u.avatarDataUrl);
   return pub;
 }
 

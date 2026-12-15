@@ -560,6 +560,43 @@ button.cert-picked { outline: 3px solid var(--accent); }
 .store-role-name { display: flex; align-items: center; gap: 8px; font-weight: 700; }
 .store-badge.ranch, .home-initials.ranch, .score-card.ranch { background: #AD1F2A; color: #F0E4D1; }
 .store-badge.ziggis, .home-initials.ziggis, .score-card.ziggis { background: #4B96AB; color: #FFFFFF; }
+.person-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+}
+.person-id { min-width: 0; flex: 1 1 auto; }
+.person-id > strong {
+  display: block;
+  color: var(--brand-text);
+  font-family: var(--font-display);
+  overflow-wrap: anywhere;
+}
+.person-id > p { margin: 2px 0 0; overflow-wrap: anywhere; }
+.person-avatar {
+  width: 40px;
+  height: 40px;
+  flex: 0 0 40px;
+  border-radius: 50%;
+  overflow: hidden;
+  display: inline-grid;
+  place-items: center;
+  background: var(--maroon);
+  color: var(--on-brand);
+  font-weight: 700;
+  font-size: 14px;
+  letter-spacing: 0.02em;
+  line-height: 1;
+}
+.person-avatar .person-initials,
+.person-avatar img { grid-area: 1 / 1; }
+.person-avatar img {
+  width: 40px;
+  height: 40px;
+  object-fit: cover;
+  display: block;
+}
 .home-actions { grid-template-columns: 1fr 1fr; }
 .home-action {
   display: flex; flex-direction: column; gap: 4px; min-height: 110px;
