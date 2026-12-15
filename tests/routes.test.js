@@ -40,6 +40,7 @@ const screens = [
   [{ name: "certs", sessionId: "sess-1", certScreen: "run" }, "#/certifications/session/sess-1"],
   [{ name: "certs", sessionId: "sess-1", certScreen: "results" }, "#/certifications/session/sess-1/results"],
   [{ name: "cert-builder" }, "#/builder/certifications"],
+  [{ name: "cert-builder", certId: "new" }, "#/builder/certifications?cert=new"],
   [{ name: "cert-builder", certId: "cert-1", questionId: "q-1" }, "#/builder/certifications?cert=cert-1&question=q-1"],
 ];
 
