@@ -79,6 +79,8 @@ a { color: var(--brand-text); }
 }
 .brand { display: flex; align-items: center; flex: 0 0 auto; line-height: 0; min-width: 0; }
 .brand img { height: 68px; width: auto; max-width: 100%; display: block; }
+/* White Pizza Ranch wordmark. Height stays proportional so a narrow bar cannot squash it. */
+[data-theme="pizza-ranch"] .brand img { height: auto; max-height: 68px; object-fit: contain; }
 [data-theme="ziggis"] .brand img { height: auto; max-height: 42px; }
 .site-nav {
   display: flex;
@@ -238,6 +240,7 @@ button.link-card:focus-visible {
 }
 @media (max-width: 699px) {
   .brand img { height: 48px; }
+  [data-theme="pizza-ranch"] .brand img { height: auto; max-height: 48px; object-fit: contain; }
   [data-theme="ziggis"] .brand { flex: 1 1 auto; max-width: 42%; }
   [data-theme="ziggis"] .brand img { height: auto; max-height: 32px; }
   button.nav-toggle { display: inline-flex; align-items: center; justify-content: center; }
@@ -917,10 +920,24 @@ button.cert-picked { outline: 3px solid var(--accent); }
 .home-report { display: inline-block; margin: 0 0 12px; }
 .audit-report { background: #fff; color: #2B2118; max-width: 8in; margin: 0 auto; }
 .audit-report-head { display: flex; gap: 16px; align-items: center; padding: 16px; }
-.audit-report-head img { max-height: 52px; width: auto; max-width: 180px; }
+.audit-report-head img { max-height: 52px; width: auto; max-width: 180px; object-fit: contain; }
 .audit-report-head h1, .audit-report-head p { margin: 0 0 4px; color: inherit; }
 .audit-report-head h1 { font-size: 1.4rem; }
 .audit-report-score { margin-left: auto; background: #fff; color: #2B2118; border-radius: 12px; padding: 10px 14px; text-align: center; min-width: 92px; }
+/* The white wordmark is wide. On a phone, keep the score beside the title instead of past the edge. */
+@media (max-width: 699px) {
+  .audit-report-head {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    grid-template-areas: "logo copy" "logo score";
+    column-gap: 12px;
+    row-gap: 8px;
+    align-items: center;
+  }
+  .audit-report-head img { grid-area: logo; max-height: 64px; max-width: 42%; }
+  .audit-report-head > div:not(.audit-report-score) { grid-area: copy; min-width: 0; }
+  .audit-report-head > .audit-report-score { grid-area: score; margin-left: 0; justify-self: start; }
+}
 .audit-report-score strong { display: block; font-size: 1.6rem; }
 .audit-report-card { border: 1px solid #E4D5BC; border-radius: 10px; padding: 12px; margin: 12px 0; background: #fff; }
 .audit-report-summary { display: flex; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
@@ -967,7 +984,7 @@ button.cert-picked { outline: 3px solid var(--accent); }
 .qr-poster-controls select { width: auto; flex: 1 1 220px; margin: 0; }
 .qr-poster-controls button { margin: 0; }
 .qr-poster-band { display: flex; justify-content: center; align-items: center; min-height: 84px; padding: 12px 16px; margin: -16px -16px 16px; }
-.qr-poster-band img { max-height: 56px; width: auto; max-width: 100%; }
+.qr-poster-band img { max-height: 56px; width: auto; max-width: 100%; object-fit: contain; }
 .qr-poster-band.ziggis img { max-height: 36px; }
 .qr-poster-band.ranch { background: #AD1F2A; }
 .qr-poster-band.ziggis { background: #4B96AB; }

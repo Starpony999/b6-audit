@@ -6,6 +6,8 @@
 // Header and nav are maroon, the page is cream, text is maroon or brown,
 // and yellow is only a hover or focus accent on maroon. The guide's body
 // font is Roboto Condensed; this app keeps its current fonts.
+// The Pizza Ranch logo is a white wordmark. It is drawn on the red header,
+// the red checklist poster, and the red audit report banner.
 // Ziggi's Coffee brand blue is #4B96AB. Text on that blue is white.
 // Text on the cream page is #441F20. Pizza Ranch and B6 keep their own text.
 // The header uses the original dark-brown wordmark, which reads on this blue.
