@@ -42,6 +42,8 @@ https://audit.b6management.com/
 | `assets/icon-maskable-512.png` | The website. Larger Android home screen icon, with the same extra maroon. |
 | `assets/apple-touch-icon.png` | The website. iPhone and iPad home screen icon. |
 | `assets/b6-logo.png` | The website. Logo in the header. Do not recolor it. |
+| `assets/logo-pizza-ranch.png` | The website. White Pizza Ranch wordmark on the red header, the checklist poster, and the printed audit report. |
+| `assets/logo-pizza-ranch-original.png` | The website. Full-size original of that wordmark. The page uses the smaller file above. |
 | `assets/header-edge.svg` | The website. The torn bottom edge of the header. |
 | `.nojekyll` | The website. Tells GitHub Pages not to ignore files. Leave it empty. |
 | `CNAME` | The website. Contains `audit.b6management.com` so the custom domain stays when the site is published. |

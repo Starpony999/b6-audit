@@ -374,3 +374,17 @@ test("the Ziggi's header logo is the original dark wordmark", () => {
   assert.equal(logo.readUInt32BE(20), 74);
   assert.equal(fs.existsSync(new URL("../assets/logo-ziggis-light.png", import.meta.url)), false);
 });
+
+test("the Pizza Ranch logo is the white wordmark, with the full original kept", () => {
+  const logo = fs.readFileSync(new URL("../assets/logo-pizza-ranch.png", import.meta.url));
+  assert.equal(logo.readUInt32BE(16), 600);
+  assert.equal(logo.readUInt32BE(20), 224);
+  assert.equal(logo[25], 6);
+  const original = fs.readFileSync(new URL("../assets/logo-pizza-ranch-original.png", import.meta.url));
+  assert.equal(original.readUInt32BE(16), 1875);
+  assert.equal(original.readUInt32BE(20), 700);
+  assert.equal(original[25], 6);
+  const css = fs.readFileSync(new URL("../css/app.css", import.meta.url), "utf8");
+  assert.match(css, /\[data-theme="pizza-ranch"\] \.brand img \{[^}]*object-fit:\s*contain/);
+  assert.match(css, /\[data-theme="pizza-ranch"\] \.brand img \{[^}]*max-height:\s*48px/);
+});
