@@ -175,6 +175,10 @@ function dispatch_(body) {
 
     if (action === 'setProfilePhoto') return setProfilePhoto_(body, user);
 
+    if (!hasProfilePhoto_(user)) {
+      throw fail_('Add your profile photo before continuing.', 'needs-profile-photo');
+    }
+
     if (action === 'listTemplatesForStore') return listTemplatesForStore_(body, requireCapability_(user, 'audits'));
     if (action === 'beginAudit') return beginAudit_(body, requireCapability_(user, 'audits'));
     if (action === 'pauseAudit') return pauseAudit_(body, requireCapability_(user, 'audits'));
@@ -1037,6 +1041,10 @@ function normalizeAvatarDataUrl_(raw) {
 
 function safePublicAvatar_(raw) {
   try { return normalizeAvatarDataUrl_(raw); } catch (err) { return ''; }
+}
+
+function hasProfilePhoto_(user) {
+  return !!safePublicAvatar_(user && user.avatarDataUrl);
 }
 
 function toPublicUser_(u) {

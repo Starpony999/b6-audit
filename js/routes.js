@@ -3,6 +3,8 @@
 // A path like /past-due would 404. The hash stays in the browser, so refresh,
 // Back, Forward, and bookmarks work with the one index.html file.
 
+import { needsProfilePhoto } from "./profile.js";
+
 export const DRAFT_KEY = "b6audit.draft";
 export const NEXT_KEY = "b6audit.next";
 
@@ -47,6 +49,7 @@ export function routeFromHash(hash) {
   if (head === "links") return { name: "links" };
   if (head === "login") return { name: "login" };
   if (head === "password") return { name: "password" };
+  if (head === "photo") return { name: "photo" };
   if (head === "settings") return { name: "settings", section: query.section === "password" ? "password" : "" };
   if (head === "audits") return { name: "templates", store: String(parts[1] || "").toUpperCase() };
   if (head === "audit" && parts[1]) {
@@ -105,6 +108,7 @@ export function hashForRoute(route) {
   if (name === "login") return "#/login";
   if (name === "links") return "#/links";
   if (name === "password") return "#/password";
+  if (name === "photo") return "#/photo";
   if (name === "settings") return route.section === "password" ? "#/settings?section=password" : "#/settings";
   if (name === "templates") {
     const store = String(route.store || "").toUpperCase();
@@ -156,6 +160,26 @@ export function hashForRoute(route) {
     return "#/start" + (params.length ? "?" + params.join("&") : "");
   }
   return "#/home";
+}
+
+// Signed-out people can open Links. Everyone else needs a password change
+// first, then a profile photo, before any other screen.
+export function forcedSessionRoute(user, route) {
+  const name = (route && route.name) || "home";
+  if (!user) {
+    if (name === "login" || name === "links") return null;
+    return { name: "login", remember: true };
+  }
+  if (user.mustChangePassword) {
+    if (name === "password") return null;
+    return { name: "password", remember: name !== "login" };
+  }
+  if (needsProfilePhoto(user)) {
+    if (name === "photo") return null;
+    return { name: "photo", remember: name !== "login" && name !== "password" };
+  }
+  if (name === "photo") return { name: "home", remember: false };
+  return null;
 }
 
 export function draftFromState(state, ownerEmail) {
