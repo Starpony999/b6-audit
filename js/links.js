@@ -171,12 +171,16 @@ function coversAll(codes) {
 export function accessForLinks(user, stores) {
   if (!user) return { signedIn: false, codes: [], seesAll: false };
   if (isAdmin(user)) return { signedIn: true, codes: PHYSICAL.slice(), seesAll: true };
-  let codes = listedCodes(stores);
+  const fromList = listedCodes(stores);
+  if (fromList.length) return { signedIn: true, codes: fromList, seesAll: coversAll(fromList) };
+  // An explicit storeRoles object wins over the older store column, even when
+  // it is empty. {} means this person has no store, including when store is ALL.
   const roles = user.storeRoles && typeof user.storeRoles === "object" ? user.storeRoles : null;
-  if (!codes.length && roles && Object.keys(roles).length) {
-    codes = listedCodes(Object.keys(roles).filter((code) => roles[code]));
+  if (roles) {
+    const codes = listedCodes(Object.keys(roles).filter((code) => roles[code]));
+    return { signedIn: true, codes: codes, seesAll: coversAll(codes) };
   }
-  if (!codes.length) codes = expandScope(user.store);
+  const codes = expandScope(user.store);
   return { signedIn: true, codes: codes, seesAll: coversAll(codes) };
 }
 

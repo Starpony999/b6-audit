@@ -199,6 +199,10 @@ test("Pizza Ranch people see Ranch tools, Ziggi's people do not, and admins see 
   assert.equal(linkVisible({ stores: "ZIGGIS" }, accessForLinks(ranch, [{ code: "WPR" }])), false);
   assert.equal(linkVisible({ stores: "RANCH" }, accessForLinks({ role: "team", store: "RANCH" })), true);
   assert.equal(linkVisible({ stores: "RANCH" }, accessForLinks({ role: "team", store: "ZIGGIS" })), false);
+  const cleared = { role: "gm", store: "ALL", storeRoles: {} };
+  assert.deepEqual(visibleLinks(cleared, []).map((item) => item.label), SHARED);
+  assert.equal(linkVisible({ stores: "RANCH" }, accessForLinks(cleared, [])), false);
+  assert.deepEqual(orderedSocials(cleared, []).map((group) => group.yours), [false, false, false, false]);
 
   const ranchPage = paint(ranch, [{ code: "WPR" }]);
   assert.equal(ranchPage.list.children.some((node) => cardLabel(node) === "FunZone Inventory App"), true);
