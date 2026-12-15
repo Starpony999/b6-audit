@@ -53,6 +53,7 @@ test("the poster QR changes with the store and uses the store logo", () => {
   assert.equal(posterLogo("").brand, "b6");
   assert.equal(posterLogo("CPR").src, "assets/logo-pizza-ranch.png");
   assert.equal(posterLogo("SPZ").brand, "ziggis");
+  assert.equal(posterLogo("SPZ").src, "assets/logo-ziggis.png");
   assert.equal(defaultPosterStore([{ code: "WPR" }], [{ code: "WPR" }]), "WPR");
   assert.equal(defaultPosterStore(stores, stores), "");
 });
