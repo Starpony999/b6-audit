@@ -1,4 +1,5 @@
 import { HOME_LAYOUTS, readHomeLayout, writeHomeLayout } from "./home-layout.js";
+import { layoutPreviewSrc, layoutPreviewTheme } from "./layout-previews.js";
 import {
   companyChoices,
   companyLabel,
@@ -143,6 +144,120 @@ function companyCard(user, stores, companies, ctx) {
   return card;
 }
 
+function previewThemeFor(ctx) {
+  if (ctx && ctx.theme) return layoutPreviewTheme(ctx.theme);
+  let fromDoc = "";
+  if (typeof document !== "undefined" && document.documentElement && document.documentElement.getAttribute) {
+    fromDoc = document.documentElement.getAttribute("data-theme") || "";
+  }
+  return layoutPreviewTheme(fromDoc);
+}
+
+function bindLayoutLightbox() {
+  if (typeof document === "undefined" || document.getElementById("layoutLightbox")) return;
+  const modal = document.createElement("div");
+  modal.id = "layoutLightbox";
+  modal.className = "modal layout-lightbox";
+  modal.hidden = true;
+  const card = document.createElement("div");
+  card.className = "modal-card";
+  card.setAttribute("role", "dialog");
+  card.setAttribute("aria-modal", "true");
+  card.setAttribute("aria-labelledby", "layoutLightboxTitle");
+  const title = document.createElement("h2");
+  title.id = "layoutLightboxTitle";
+  const img = document.createElement("img");
+  img.id = "layoutLightboxImage";
+  img.alt = "";
+  const note = document.createElement("p");
+  note.id = "layoutLightboxNote";
+  note.className = "muted";
+  const close = document.createElement("button");
+  close.type = "button";
+  close.className = "secondary";
+  close.id = "layoutLightboxClose";
+  close.textContent = "Close";
+  card.append(title, img, note, close);
+  modal.appendChild(card);
+  const host = document.body || document.documentElement;
+  if (host) host.appendChild(modal);
+
+  let returnFocus = null;
+  function closeLightbox() {
+    modal.hidden = true;
+    if (returnFocus && returnFocus.focus) returnFocus.focus();
+    returnFocus = null;
+  }
+  close.addEventListener("click", closeLightbox);
+  modal.addEventListener("click", (event) => {
+    if (event.target === modal) closeLightbox();
+  });
+  document.addEventListener("keydown", (event) => {
+    if (event.key === "Escape" && !modal.hidden) closeLightbox();
+  });
+  modal.openPreview = function (item, src, opener) {
+    title.textContent = item.title;
+    note.textContent = item.blurb || "";
+    img.src = src;
+    img.alt = item.title + " preview";
+    returnFocus = opener || null;
+    modal.hidden = false;
+    close.focus();
+  };
+}
+
+function openLayoutLightbox(item, src, opener) {
+  bindLayoutLightbox();
+  const modal = document.getElementById("layoutLightbox");
+  if (modal && modal.openPreview) modal.openPreview(item, src, opener);
+}
+
+function layoutChoice(item, theme, checked, onPick) {
+  const choice = document.createElement("article");
+  choice.className = "layout-choice" + (checked ? " is-current" : "");
+  const label = document.createElement("label");
+  const input = document.createElement("input");
+  input.type = "radio";
+  input.name = "settingsLayout";
+  input.value = item.id;
+  input.checked = !!checked;
+  const frame = document.createElement("span");
+  frame.className = "layout-frame";
+  const img = document.createElement("img");
+  const src = layoutPreviewSrc(theme, item.id);
+  img.src = src;
+  img.alt = "";
+  frame.appendChild(img);
+  const heading = document.createElement("span");
+  heading.className = "layout-title";
+  const strong = document.createElement("strong");
+  strong.textContent = item.title;
+  const mark = document.createElement("span");
+  mark.className = "layout-mark";
+  mark.textContent = "Current";
+  heading.append(strong, mark);
+  const blurb = document.createElement("span");
+  blurb.className = "muted";
+  blurb.textContent = item.blurb;
+  label.append(input, frame, heading, blurb);
+  const zoom = document.createElement("button");
+  zoom.type = "button";
+  zoom.className = "layout-zoom";
+  zoom.textContent = "View larger";
+  zoom.setAttribute("aria-label", "View larger: " + item.title);
+  zoom.addEventListener("click", (event) => {
+    event.preventDefault();
+    event.stopPropagation();
+    openLayoutLightbox(item, src, zoom);
+  });
+  input.addEventListener("change", () => {
+    if (!input.checked) return;
+    onPick(item);
+  });
+  choice.append(label, zoom);
+  return choice;
+}
+
 function layoutCard(user, ctx) {
   const card = document.createElement("section");
   card.className = "card";
@@ -151,28 +266,30 @@ function layoutCard(user, ctx) {
   title.textContent = "Page layout";
   const note = document.createElement("p");
   note.className = "muted";
-  note.textContent = "Choose how your home page is arranged. This stays on this phone and updates Home right away.";
+  note.textContent = "Choose how your home page is arranged. The pictures match the colors you're using now. This stays on this phone and updates Home right away.";
+  const theme = previewThemeFor(ctx);
   const current = readHomeLayout(ctx.storage, user, ctx.stores);
+  const list = document.createElement("div");
+  list.className = "layout-choices";
+  list.setAttribute("role", "radiogroup");
+  list.setAttribute("aria-label", "Page layout");
   const status = document.createElement("p");
   status.className = "muted";
   status.setAttribute("role", "status");
-  card.append(title, note);
+  bindLayoutLightbox();
   HOME_LAYOUTS.forEach((item) => {
-    const row = optionRow("settingsLayout", item.id, item.title, item.blurb, item.id === current);
-    row.querySelector("input").addEventListener("change", () => {
-      const saved = writeHomeLayout(ctx.storage, user.email, item.id);
-      card.querySelectorAll(".settings-option").forEach((label) => {
-        const input = label.querySelector("input");
-        label.classList.toggle("is-current", !!(input && input.checked));
+    list.appendChild(layoutChoice(item, theme, item.id === current, (picked) => {
+      const saved = writeHomeLayout(ctx.storage, user.email, picked.id);
+      list.querySelectorAll(".layout-choice").forEach((choice) => {
+        const input = choice.querySelector("input");
+        choice.classList.toggle("is-current", !!(input && input.checked));
       });
-      status.textContent = saved ? "Saved. Home is using " + item.title + "." : "That layout could not be saved.";
-      if (!saved) status.className = "error";
-      else status.className = "muted";
-      if (ctx.onLayout) ctx.onLayout(item.id);
-    });
-    card.appendChild(row);
+      status.textContent = saved ? "Saved. Home is using " + picked.title + "." : "That layout could not be saved.";
+      status.className = saved ? "muted" : "error";
+      if (ctx.onLayout) ctx.onLayout(picked.id);
+    }));
   });
-  card.appendChild(status);
+  card.append(title, note, list, status);
   return card;
 }
 

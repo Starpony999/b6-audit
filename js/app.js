@@ -614,6 +614,7 @@ function renderSettingsPage(route) {
     storage: localStorage,
     api,
     section: route && route.section,
+    theme: document.documentElement.getAttribute("data-theme") || "",
     onCompany: setCompany,
     onLayout: () => refreshTheme(),
     onLogout: () => logout(),
