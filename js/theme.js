@@ -6,8 +6,8 @@
 // Header and nav are maroon, the page is cream, text is maroon or brown,
 // and yellow is only a hover or focus accent on maroon. The guide's body
 // font is Roboto Condensed; this app keeps its current fonts.
-// Ziggi's Coffee brand blue is #4B96AB. The page background is the B6 cream.
-// White on this blue is below WCAG AA, so text sitting on it uses the dark ink.
+// Ziggi's Coffee brand blue is #4B96AB. Text on that blue is white.
+// Text on the cream page is #441F20. Pizza Ranch and B6 keep their own text.
 // The header uses the original dark-brown wordmark, which reads on this blue.
 //
 // Delete uses a fill that is not the primary button: B6 wine, the Pizza Ranch
@@ -47,11 +47,11 @@ export const THEME_COLORS = {
   ziggis: {
     maroon: "#4B96AB",
     cream: "#F0E5D1",
-    ink: "#2B2118",
+    ink: "#441F20",
     card: "#FFFDF8",
     line: "#E4D5BC",
-    onBrand: "#2B2118",
-    brandText: "#2B2118",
+    onBrand: "#FFFFFF",
+    brandText: "#441F20",
     accent: "#8A5A12",
     logo: "assets/logo-ziggis.png",
     logoAlt: "Ziggi's Coffee",

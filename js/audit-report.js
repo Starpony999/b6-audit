@@ -23,7 +23,7 @@ export function brandForStore(store) {
       logo: "assets/logo-ziggis.png",
       logoAlt: "Ziggi's Coffee",
       color: "#4B96AB",
-      onColor: "#2B2118",
+      onColor: "#FFFFFF",
     };
   }
   return {

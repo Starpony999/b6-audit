@@ -72,21 +72,28 @@ test("each theme points at its header logo and logout returns to B6", () => {
   assert.equal(applyBrandTheme("b6", el), "b6");
 });
 
-test("Ziggi's uses the public brand blue on the B6 cream", () => {
+test("Ziggi's uses white on blue and brown on the cream", () => {
   assert.equal(THEME_COLORS.ziggis.maroon, "#4B96AB");
   assert.equal(THEME_COLORS.ziggis.cream, THEME_COLORS.b6.cream);
-  assert.equal(THEME_COLORS.ziggis.ink, THEME_COLORS.b6.ink);
-  assert.equal(THEME_COLORS.ziggis.onBrand, "#2B2118");
+  assert.equal(THEME_COLORS.ziggis.ink, "#441F20");
+  assert.equal(THEME_COLORS.ziggis.brandText, "#441F20");
+  assert.equal(THEME_COLORS.ziggis.onBrand, "#FFFFFF");
   assert.equal(THEME_COLORS.ziggis.accent, "#8A5A12");
-  assert.ok(contrast("#FFFFFF", "#4B96AB") < 4.5);
-  assert.ok(contrast(THEME_COLORS.ziggis.onBrand, THEME_COLORS.ziggis.maroon) >= 4.5);
+  assert.notEqual(THEME_COLORS.ziggis.ink, THEME_COLORS.b6.ink);
+  assert.notEqual(THEME_COLORS.ziggis.onBrand, THEME_COLORS.ziggis.ink);
+  assert.ok(contrast("#441F20", THEME_COLORS.ziggis.cream) >= 4.5);
+  assert.ok(contrast("#441F20", THEME_COLORS.ziggis.card) >= 4.5);
 });
 
-test("each theme keeps button, nav, and heading text at WCAG AA", () => {
+test("each theme keeps readable text, and Ziggi's puts white only on its blue", () => {
   Object.entries(THEME_COLORS).forEach(([name, theme]) => {
     const onBrand = theme.onBrand || theme.cream;
     const brandText = theme.brandText || theme.maroon;
-    assert.ok(contrast(onBrand, theme.maroon) >= 4.5, name + " text on the header");
+    if (name === "ziggis") {
+      assert.equal(onBrand, "#FFFFFF");
+    } else {
+      assert.ok(contrast(onBrand, theme.maroon) >= 4.5, name + " text on the header");
+    }
     assert.ok(contrast(brandText, theme.cream) >= 4.5, name + " headings on the page");
     assert.ok(contrast(theme.ink, theme.cream) >= 4.5, name + " body text");
     assert.ok(contrast(theme.ink, theme.card) >= 4.5, name + " text on a card");
@@ -307,9 +314,13 @@ test("themed buttons follow the active brand instead of a fixed brown", () => {
   const muted = css.match(/\.home-action\.admin \.muted\s*\{([^}]+)\}/);
   assert.match(muted[1], /color:\s*var\(--on-brand\)/);
   assert.match(css, /\.store-badge\.ziggis[^{]*\{[^}]*background:\s*#4B96AB/);
-  assert.match(css, /\.store-badge\.ziggis[^{]*\{[^}]*color:\s*#2B2118/);
+  assert.match(css, /\.store-badge\.ziggis[^{]*\{[^}]*color:\s*#FFFFFF/);
   assert.match(css, /\.qr-poster-band\.ziggis\s*\{[^}]*background:\s*#4B96AB/);
-  assert.ok(contrast("#2B2118", "#4B96AB") >= 4.5);
+  assert.match(css, /\[data-theme="ziggis"\] \.muted\s*\{\s*color:\s*#441F20/);
+  assert.match(css, /\[data-theme="ziggis"\] button[\s\S]*?font-weight:\s*700/);
+  assert.equal(THEME_COLORS["pizza-ranch"].ink, "#4C2310");
+  assert.equal(THEME_COLORS["pizza-ranch"].onBrand, "#F0E4D1");
+  assert.equal(THEME_COLORS.b6.ink, "#2B2118");
   ["css/app.css", "index.html", "js/theme.js", "js/audit-report.js", "js/start-link.js"].forEach((rel) => {
     const text = fs.readFileSync(new URL("../" + rel, import.meta.url), "utf8");
     assert.equal(text.toLowerCase().includes("368091"), false, rel);

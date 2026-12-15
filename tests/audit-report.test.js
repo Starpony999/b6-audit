@@ -75,7 +75,7 @@ test("an in-progress report does not invent pass or fail", () => {
   assert.equal(report.failed.length, 0);
   assert.equal(report.brand.logo, "assets/logo-ziggis.png");
   assert.equal(report.brand.color, "#4B96AB");
-  assert.equal(report.brand.onColor, "#2B2118");
+  assert.equal(report.brand.onColor, "#FFFFFF");
   const html = renderAuditReportHtml(report);
   assert.match(html, /Not scored/);
   assert.match(html, /Answered 1/);
