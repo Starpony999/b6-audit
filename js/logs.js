@@ -1,0 +1,911 @@
+import { api } from "./api.js";
+import { openChecklistPoster } from "./checklist-qr.js";
+import { readHomeStore, writeHomeStore } from "./home-layout.js";
+import { uploadLogPhoto } from "./media.js";
+import {
+  LOG_TYPES,
+  WASTE_REASONS,
+  formatClock,
+  logTypeLabel,
+  money,
+  rangeLabel,
+  readingState,
+  scheduleSlots,
+  statusLabel,
+  wasteDollars,
+} from "./log-rules.js";
+import { hasCapability, hasCapabilityAtStore } from "./roles.js";
+import { hashForRoute } from "./routes.js";
+import { logOpenUrl, storeLabel } from "./start-link.js";
+
+let renderToken = 0;
+
+function el(tag, className, text) {
+  const node = document.createElement(tag);
+  if (className) node.className = className;
+  if (text != null) node.textContent = text;
+  return node;
+}
+
+function go(route) {
+  location.hash = hashForRoute(route);
+}
+
+function whenLabel(iso) {
+  if (!iso) return "";
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return "";
+  return new Intl.DateTimeFormat("en-US", {
+    timeZone: "America/Chicago",
+    month: "short",
+    day: "numeric",
+    hour: "numeric",
+    minute: "2-digit",
+  }).format(date);
+}
+
+function pageStores(extras) {
+  return (extras && extras.stores) || [];
+}
+
+function pickStore(route, stores, storage, email) {
+  const allowed = stores.map((store) => String(store.code || "").toUpperCase());
+  const asked = String(route.store || "").toUpperCase();
+  if (allowed.indexOf(asked) !== -1) return asked;
+  const saved = readHomeStore(storage, email, stores);
+  if (saved && saved !== "ALL" && allowed.indexOf(saved) !== -1) return saved;
+  return allowed[0] || "";
+}
+
+function storePicker(stores, current, onChange) {
+  if (stores.length < 2) return null;
+  const select = document.createElement("select");
+  select.setAttribute("aria-label", "Store");
+  stores.forEach((store) => {
+    const option = document.createElement("option");
+    option.value = String(store.code || "").toUpperCase();
+    option.textContent = (store.code || "") + " — " + (store.label || storeLabel(store.code));
+    select.appendChild(option);
+  });
+  select.value = current;
+  select.addEventListener("change", () => onChange(select.value));
+  return select;
+}
+
+function back(href, text) {
+  const row = el("p", "nav-row");
+  const link = el("a", "button", text);
+  link.href = href;
+  row.appendChild(link);
+  return row;
+}
+
+function photoControl(store, keys, statusNode) {
+  const wrap = el("div", "log-photo");
+  const button = el("button", "secondary", keys.length ? "Add another photo" : "Add photo");
+  button.type = "button";
+  const input = document.createElement("input");
+  input.type = "file";
+  input.accept = "image/*";
+  input.className = "visually-hidden";
+  const count = el("p", "muted", keys.length ? keys.length + " photo" + (keys.length === 1 ? "" : "s") + " attached" : "");
+  button.addEventListener("click", () => input.click());
+  input.addEventListener("change", async () => {
+    const file = input.files && input.files[0];
+    input.value = "";
+    if (!file) return;
+    button.disabled = true;
+    statusNode.textContent = "Uploading photo…";
+    try {
+      const saved = await uploadLogPhoto(api, file, store);
+      keys.push(saved.objectKey);
+      count.textContent = keys.length + " photo" + (keys.length === 1 ? "" : "s") + " attached";
+      button.textContent = "Add another photo";
+      statusNode.textContent = "Photo added.";
+    } catch (err) {
+      statusNode.textContent = err.message || "That photo did not upload.";
+    } finally {
+      button.disabled = false;
+    }
+  });
+  wrap.append(button, input, count);
+  return wrap;
+}
+
+export async function renderLogs(route, user, extras) {
+  const root = document.getElementById("logsRoot");
+  if (!root) return;
+  const token = ++renderToken;
+  const name = route && route.name;
+  root.innerHTML = "";
+  root.appendChild(el("p", "muted", "Loading checklists…"));
+  try {
+    if (name === "logs-open") await openFromQr(root, route, user, extras, token);
+    else if (name === "logs-fill") await paintFill(root, route, user, token);
+    else if (name === "logs-history") await paintHistory(root, route, user, extras, token);
+    else if (name === "logs-template") await paintEditor(root, route, user, extras, token);
+    else if (name === "logs-templates") await paintTemplateList(root, user, extras, token);
+    else await paintToday(root, route, user, extras, token);
+  } catch (err) {
+    if (token !== renderToken) return;
+    root.innerHTML = "";
+    root.append(el("h1", "", "Checklists"), el("p", "error", err.message || "Checklists could not be opened."));
+  }
+}
+
+async function paintToday(root, route, user, extras, token) {
+  const stores = pageStores(extras);
+  const store = pickStore(route, stores, extras && extras.storage, user && user.email);
+  if (!store) {
+    root.innerHTML = "";
+    root.append(el("h1", "", "Checklists"), el("p", "muted", "Your account is not on a store yet."));
+    return;
+  }
+  const data = await api("listLogsToday", { store });
+  if (token !== renderToken) return;
+  root.innerHTML = "";
+  root.appendChild(back("#/home", "← Home"));
+  root.appendChild(el("h1", "", "Checklists"));
+  root.appendChild(el("p", "muted", "Today's logs for this store. These are separate from scored audits."));
+  const tools = el("div", "log-toolbar");
+  const picker = storePicker(stores, store, (next) => {
+    writeHomeStore(extras && extras.storage, user && user.email, next);
+    go({ name: "logs", store: next });
+  });
+  if (picker) tools.appendChild(picker);
+  if (hasCapability(user, "logs.report")) {
+    const history = el("a", "button secondary", "History");
+    history.href = hashForRoute({ name: "logs-history", store });
+    tools.appendChild(history);
+  }
+  if (hasCapability(user, "logs.edit")) {
+    const edit = el("a", "button secondary", "Edit templates");
+    edit.href = "#/logs/templates";
+    tools.appendChild(edit);
+  }
+  root.appendChild(tools);
+  const waste = data.waste && data.waste[store];
+  if (waste && (data.items || []).some((item) => item.kind === "waste")) {
+    const totals = el("div", "log-waste-banner");
+    totals.append(el("strong", "", "Food waste"));
+    totals.append(el("span", "", "Today " + money(waste.today)));
+    totals.append(el("span", "", "This week " + money(waste.week)));
+    root.appendChild(totals);
+  }
+  const followUps = data.followUps || [];
+  if (followUps.length) {
+    const flag = el("div", "log-flag");
+    const followCount = followUps.length;
+    const followWord = followCount === 1 ? "temperature still needs" : "temperatures still need";
+    flag.append(el("strong", "", followCount + " " + followWord + " a follow-up"));
+    followUps.slice(0, 3).forEach((item) => {
+      flag.append(el("p", "", item.label + " · " + item.reading + "°F · " + (item.slotLabel || item.dayKey)));
+    });
+    if (hasCapabilityAtStore(user, store, "logs.report")) {
+      const link = el("a", "", "Review follow-ups");
+      link.href = hashForRoute({ name: "logs-history", store });
+      flag.appendChild(link);
+    }
+    root.appendChild(flag);
+  }
+  const items = data.items || [];
+  if (!items.length) root.appendChild(el("p", "muted", "Nothing is scheduled for this store today."));
+  items.forEach((item) => {
+    const card = el("a", "log-card");
+    card.href = hashForRoute({
+      name: "logs-fill",
+      templateId: item.templateId,
+      store: item.store,
+      dayKey: item.dayKey,
+      slotKey: item.slotKey,
+    });
+    const copy = el("div", "");
+    copy.append(el("strong", "", item.name));
+    const bits = [logTypeLabel(item), item.dueLabel || item.slotLabel];
+    if (item.completedByName) bits.push(item.completedByName);
+    copy.append(el("p", "muted", bits.filter(Boolean).join(" · ")));
+    card.append(copy, el("span", "log-pill " + item.status, statusLabel(item.status)));
+    root.appendChild(card);
+  });
+}
+
+async function paintFill(root, route, user, token) {
+  const data = await api("getLogForm", {
+    templateId: route.templateId,
+    store: route.store,
+    dayKey: route.dayKey,
+    slotKey: route.slotKey,
+  });
+  if (token !== renderToken) return;
+  drawFill(root, data, user, route.store);
+}
+
+function drawFill(root, data, user, store) {
+  root.innerHTML = "";
+  const backHref = hashForRoute({ name: "logs", store: store || data.store });
+  root.appendChild(back(backHref, "← Today's checklists"));
+  root.appendChild(el("h1", "", data.template.name || "Checklist"));
+  const intro = el("p", "muted", "");
+  const kind = data.template.kind || data.template.logType;
+  if (kind === "temp") intro.textContent = "Type each temperature in °F. A number outside the safe range turns red. Write what you did, add a photo if you have one, and take it again.";
+  else if (kind === "waste") intro.textContent = "Enter the quantity wasted. The dollar amount uses the cost set on the template.";
+  else intro.textContent = "Check each line when it is done. A note or photo is optional.";
+  root.appendChild(intro);
+  root.appendChild(el("p", "log-when", [data.storeLabel || data.store, data.slotLabel].filter(Boolean).join(" · ")));
+  if (data.occurrence && data.occurrence.completedByName) {
+    root.appendChild(el("p", "muted", "Last saved by " + data.occurrence.completedByName + (data.occurrence.completedAt ? " · " + whenLabel(data.occurrence.completedAt) : "")));
+  }
+  const form = document.createElement("form");
+  form.className = "log-form";
+  const status = el("p", "muted", "");
+  status.setAttribute("role", "status");
+  const answers = {};
+  (data.items || []).forEach((item) => {
+    answers[item.itemId] = {
+      checked: !!item.checked,
+      note: item.note || "",
+      mediaKeys: (item.mediaKeys || []).slice(),
+      reading: item.reading || "",
+      correctiveNote: item.correctiveNote || "",
+      correctiveMedia: (item.correctiveMedia || []).slice(),
+      recheckReading: item.recheckReading || "",
+      reason: item.reason || "",
+      quantity: item.reading || "",
+    };
+  });
+  if (kind === "temp") data.items.forEach((item) => form.appendChild(tempBlock(item, answers[item.itemId], data.store, status)));
+  else if (kind === "waste") {
+    const total = el("p", "log-total", "");
+    data.items.forEach((item) => form.appendChild(wasteBlock(item, answers[item.itemId], () => {
+      const sum = data.items.reduce((acc, row) => acc + wasteDollars(answers[row.itemId].quantity, row.costPerUnit), 0);
+      total.textContent = "This log " + money(sum);
+    })));
+    form.appendChild(total);
+  } else data.items.forEach((item) => form.appendChild(checkBlock(item, answers[item.itemId], data.store, status)));
+  const save = el("button", "log-save", "Save checklist");
+  save.type = "submit";
+  form.append(status, el("div", "log-submit-bar", null) );
+  form.querySelector(".log-submit-bar").appendChild(save);
+  form.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    save.disabled = true;
+    status.textContent = "Saving…";
+    try {
+      const payload = (data.items || []).map((item) => {
+        const row = answers[item.itemId];
+        if (kind === "temp") {
+          return {
+            itemId: item.itemId,
+            reading: row.reading,
+            correctiveNote: row.correctiveNote,
+            correctiveMedia: row.correctiveMedia,
+            recheckReading: row.recheckReading,
+          };
+        }
+        if (kind === "waste") {
+          return { itemId: item.itemId, quantity: row.quantity, reason: row.reason };
+        }
+        return { itemId: item.itemId, checked: row.checked, note: row.note, mediaKeys: row.mediaKeys };
+      });
+      const saved = await api("submitLog", {
+        templateId: data.template.templateId,
+        store: data.store,
+        dayKey: data.dayKey,
+        slotKey: data.slotKey,
+        answers: payload,
+      });
+      drawFill(root, saved, user, data.store);
+      const note = root.querySelector(".log-form [role=status]");
+      if (note) note.textContent = saved.emailMessage || "Saved.";
+    } catch (err) {
+      status.textContent = err.message || "Could not save.";
+      save.disabled = false;
+    }
+  });
+  root.appendChild(form);
+}
+
+function checkBlock(item, row, store, status) {
+  const card = el("label", "log-check");
+  const box = document.createElement("input");
+  box.type = "checkbox";
+  box.checked = !!row.checked;
+  box.addEventListener("change", () => { row.checked = box.checked; });
+  const copy = el("span", "");
+  copy.append(el("strong", "", item.label));
+  if (item.help) copy.append(el("small", "muted", item.help));
+  card.append(box, copy);
+  const extra = el("div", "log-extra");
+  const note = document.createElement("textarea");
+  note.rows = 2;
+  note.placeholder = "Note (optional)";
+  note.value = row.note || "";
+  note.addEventListener("input", () => { row.note = note.value; });
+  extra.append(note, photoControl(store, row.mediaKeys, status));
+  const wrap = el("div", "log-line");
+  wrap.append(card, extra);
+  return wrap;
+}
+
+function tempBlock(item, row, store, status) {
+  const card = el("div", "log-temp");
+  const top = el("div", "log-temp-top");
+  top.append(el("strong", "", item.label), el("span", "muted", item.rangeLabel || rangeLabel(item.minF, item.maxF)));
+  const field = el("label", "", "Temperature °F");
+  const input = document.createElement("input");
+  input.type = "number";
+  input.inputMode = "decimal";
+  input.step = "0.1";
+  input.className = "log-number";
+  input.value = row.reading;
+  input.setAttribute("aria-label", item.label + " temperature");
+  const fix = el("div", "log-correct");
+  const alert = el("p", "log-alert", "Outside the safe range. Write what you did, then take the temperature again.");
+  const note = document.createElement("textarea");
+  note.rows = 3;
+  note.placeholder = "What did you do?";
+  note.value = row.correctiveNote || "";
+  note.addEventListener("input", () => { row.correctiveNote = note.value; });
+  const againLabel = el("label", "", "Recheck °F");
+  const again = document.createElement("input");
+  again.type = "number";
+  again.inputMode = "decimal";
+  again.step = "0.1";
+  again.className = "log-number";
+  again.value = row.recheckReading;
+  again.setAttribute("aria-label", item.label + " recheck");
+  again.addEventListener("input", () => {
+    row.recheckReading = again.value;
+    paintRecheck();
+  });
+  const recheckNote = el("p", "muted", "");
+  function paintRecheck() {
+    const state = readingState(again.value, item.minF, item.maxF);
+    again.classList.toggle("is-bad", !state.missing && state.outOfRange);
+    if (!again.value) recheckNote.textContent = "";
+    else if (state.outOfRange) recheckNote.textContent = "Still outside the range. This stays as a follow-up until it is back in range or a manager resolves it.";
+    else recheckNote.textContent = "Recheck is back in range.";
+  }
+  function paint() {
+    const state = readingState(input.value, item.minF, item.maxF);
+    const bad = !state.missing && state.outOfRange;
+    card.classList.toggle("is-bad", bad);
+    fix.hidden = !bad;
+    input.classList.toggle("is-bad", bad);
+  }
+  input.addEventListener("input", () => {
+    row.reading = input.value;
+    paint();
+  });
+  againLabel.appendChild(again);
+  fix.append(alert, note, photoControl(store, row.correctiveMedia, status), againLabel, recheckNote);
+  field.appendChild(input);
+  card.append(top, field, fix);
+  paint();
+  paintRecheck();
+  return card;
+}
+
+function wasteBlock(item, row, onChange) {
+  const card = el("div", "log-waste-item");
+  card.append(el("strong", "", item.label));
+  card.append(el("p", "muted", money(item.costPerUnit) + " per " + (item.unit || "unit")));
+  const qtyLabel = el("label", "", "Quantity (" + (item.unit || "units") + ")");
+  const qty = document.createElement("input");
+  qty.type = "number";
+  qty.min = "0";
+  qty.step = "0.01";
+  qty.inputMode = "decimal";
+  qty.className = "log-number";
+  qty.value = row.quantity === "" || row.quantity == null ? "" : row.quantity;
+  qty.setAttribute("aria-label", item.label + " quantity");
+  const reasonLabel = el("label", "", "Reason");
+  const reason = document.createElement("select");
+  reason.appendChild(new Option("No waste", ""));
+  WASTE_REASONS.forEach((name) => reason.appendChild(new Option(name, name)));
+  if (row.reason && WASTE_REASONS.indexOf(row.reason) === -1) reason.appendChild(new Option(row.reason, row.reason));
+  reason.value = row.reason || "";
+  const line = el("p", "log-line-total", "");
+  function paint() {
+    row.quantity = qty.value;
+    row.reason = reason.value;
+    const dollars = wasteDollars(qty.value, item.costPerUnit);
+    line.textContent = money(dollars);
+    reasonLabel.hidden = !(Number(qty.value) > 0);
+    onChange();
+  }
+  qty.addEventListener("input", paint);
+  reason.addEventListener("change", paint);
+  qtyLabel.appendChild(qty);
+  reasonLabel.appendChild(reason);
+  card.append(qtyLabel, reasonLabel, line);
+  paint();
+  return card;
+}
+
+async function openFromQr(root, route, user, extras, token) {
+  let store = String(route.store || "").toUpperCase();
+  const stores = pageStores(extras);
+  if (!store && stores.length === 1) store = String(stores[0].code || "").toUpperCase();
+  if (!store) {
+    if (token !== renderToken) return;
+    root.innerHTML = "";
+    root.append(el("h1", "", "Which store?"), el("p", "muted", "This checklist can be used at more than one store."));
+    stores.forEach((item) => {
+      const button = el("button", "log-card-btn", item.code + " — " + (item.label || ""));
+      button.type = "button";
+      button.addEventListener("click", () => go({ name: "logs-open", templateId: route.templateId, store: item.code }));
+      root.appendChild(button);
+    });
+    return;
+  }
+  const data = await api("openLog", { templateId: route.templateId, store });
+  if (token !== renderToken) return;
+  const occ = data.occurrence;
+  const hash = hashForRoute({
+    name: "logs-fill",
+    templateId: occ.templateId,
+    store: occ.store,
+    dayKey: occ.dayKey,
+    slotKey: occ.slotKey,
+  });
+  history.replaceState(null, "", hash);
+  await paintFill(root, { templateId: occ.templateId, store: occ.store, dayKey: occ.dayKey, slotKey: occ.slotKey }, user, token);
+}
+
+async function paintHistory(root, route, user, extras, token) {
+  const data = await api("listLogReport", {
+    store: route.store || "",
+    templateId: route.templateId || "",
+    from: route.from || "",
+    to: route.to || "",
+  });
+  if (token !== renderToken) return;
+  root.innerHTML = "";
+  root.appendChild(back(hashForRoute({ name: "logs", store: route.store || pickStore(route, pageStores(extras), extras && extras.storage, user && user.email) }), "← Today's checklists"));
+  root.appendChild(el("h1", "", "Checklist history"));
+  root.appendChild(el("p", "muted", "Completed logs, temperatures outside the safe range, and waste totals."));
+  const filters = document.createElement("form");
+  filters.className = "log-filters card";
+  filters.append(
+    labeled("Store", selectOf([{ code: "", label: "All my stores" }].concat(data.stores || []), route.store || "", "store")),
+    labeled("Checklist", selectOf([{ templateId: "", name: "All checklists" }].concat(data.templates || []), route.templateId || "", "template")),
+    labeled("From", dateInput("from", data.from)),
+    labeled("To", dateInput("to", data.to)),
+  );
+  const apply = el("button", "", "Show");
+  apply.type = "submit";
+  filters.appendChild(apply);
+  filters.addEventListener("submit", (event) => {
+    event.preventDefault();
+    const body = new FormData(filters);
+    go({
+      name: "logs-history",
+      store: String(body.get("store") || ""),
+      templateId: String(body.get("template") || ""),
+      from: String(body.get("from") || ""),
+      to: String(body.get("to") || ""),
+    });
+  });
+  root.appendChild(filters);
+  root.appendChild(el("h2", "", "Yesterday"));
+  const summary = el("div", "log-summary");
+  (data.summary || []).forEach((row) => {
+    const card = el("article", "log-summary-card" + (row.missed ? " is-hot" : ""));
+    card.append(el("strong", "", row.store));
+    card.append(el("p", "", row.done + " done · " + row.missed + " missed"));
+    card.append(el("p", "", row.issues + " out of range"));
+    card.append(el("p", "", "Waste " + row.wasteLabel));
+    summary.appendChild(card);
+  });
+  if (!summary.childElementCount) summary.appendChild(el("p", "muted", "No stores to summarize."));
+  root.appendChild(summary);
+  if ((data.followUps || []).length) {
+    root.appendChild(el("h2", "", "Follow-ups"));
+    data.followUps.forEach((item) => root.appendChild(followUpCard(item, user, route)));
+  }
+  root.appendChild(el("h2", "", "Waste in this date range · " + (data.wasteLabel || money(0))));
+  if ((data.wasteDays || []).length) {
+    data.wasteDays.forEach((row) => {
+      root.appendChild(el("p", "log-report-row", row.dayKey + " · " + row.store + " · " + money(row.total)));
+    });
+  } else root.appendChild(el("p", "muted", "No waste recorded in this range."));
+  root.appendChild(el("h2", "", "Out of range"));
+  if ((data.issues || []).length) {
+    data.issues.forEach((item) => {
+      const card = el("article", "log-issue");
+      card.append(el("strong", "", item.label + " · " + item.reading + "°F"));
+      card.append(el("p", "muted", [item.store, item.dayKey, item.templateName, item.rangeLabel].filter(Boolean).join(" · ")));
+      card.append(el("p", "", "Corrective action: " + (item.correctiveNote || "")));
+      card.append(el("p", "", "Recheck: " + (item.recheckReading ? item.recheckReading + "°F" : "missing") + (item.followUp === "open" ? " · Follow-up open" : "")));
+      if (item.resolvedNote) card.append(el("p", "muted", "Resolved: " + item.resolvedNote));
+      root.appendChild(card);
+    });
+  } else root.appendChild(el("p", "muted", "No out-of-range temperatures in this range."));
+  root.appendChild(el("h2", "", "Completed logs"));
+  const done = (data.entries || []).filter((row) => row.status === "done" || row.status === "done_issues");
+  if (!done.length) root.appendChild(el("p", "muted", "Nothing completed in this range."));
+  done.forEach((row) => {
+    const card = el("a", "log-card");
+    card.href = hashForRoute({
+      name: "logs-fill",
+      templateId: row.templateId,
+      store: row.store,
+      dayKey: row.dayKey,
+      slotKey: row.slotKey,
+    });
+    const copy = el("div", "");
+    copy.append(el("strong", "", row.name));
+    const bits = [row.store, row.dayKey, row.slotLabel, row.completedByName];
+    if (row.logType === "waste") bits.push(money(row.wasteTotal));
+    copy.append(el("p", "muted", bits.filter(Boolean).join(" · ")));
+    card.append(copy, el("span", "log-pill " + row.status, statusLabel(row.status)));
+    root.appendChild(card);
+  });
+}
+
+function followUpCard(item, user, route) {
+  const card = el("article", "log-issue");
+  card.append(el("strong", "", item.label + " · " + item.reading + "°F"));
+  card.append(el("p", "muted", [item.store, item.dayKey, item.templateName, item.correctiveNote].filter(Boolean).join(" · ")));
+  if (hasCapabilityAtStore(user, item.store, "logs.report")) {
+    const note = document.createElement("input");
+    note.type = "text";
+    note.placeholder = "What fixed it?";
+    const button = el("button", "", "Mark resolved");
+    button.type = "button";
+    const status = el("p", "muted", "");
+    button.addEventListener("click", async () => {
+      button.disabled = true;
+      status.textContent = "Saving…";
+      try {
+        await api("resolveLogFollowUp", { answerId: item.answerId, note: note.value });
+        go({ name: "logs-history", store: route.store, templateId: route.templateId, from: route.from, to: route.to });
+      } catch (err) {
+        status.textContent = err.message || "Could not resolve that.";
+        button.disabled = false;
+      }
+    });
+    card.append(note, button, status);
+  }
+  return card;
+}
+
+function labeled(text, control) {
+  const label = el("label", "", text);
+  label.appendChild(control);
+  return label;
+}
+
+function selectOf(options, current, name) {
+  const select = document.createElement("select");
+  select.name = name;
+  options.forEach((item) => {
+    const option = document.createElement("option");
+    option.value = item.code != null ? item.code : (item.templateId || "");
+    option.textContent = item.label || item.name || "All";
+    select.appendChild(option);
+  });
+  select.value = current || "";
+  return select;
+}
+
+function dateInput(name, value) {
+  const input = document.createElement("input");
+  input.type = "date";
+  input.name = name;
+  input.value = value || "";
+  return input;
+}
+
+async function paintTemplateList(root, user, extras, token) {
+  const data = await api("listLogTemplates");
+  if (token !== renderToken) return;
+  root.innerHTML = "";
+  root.appendChild(back("#/logs", "← Checklists"));
+  root.appendChild(el("h1", "", "Checklist templates"));
+  root.appendChild(el("p", "muted", "Senior Management and admins build these. Starter lists are already here for Pizza Ranch and Ziggi's. Change the lines, the stores, or the times, then print a QR code for the line."));
+  const create = el("a", "button", "New checklist");
+  create.href = "#/logs/templates/new";
+  root.appendChild(create);
+  (data.templates || []).forEach((template) => {
+    const card = el("article", "log-card log-card-static");
+    const copy = el("div", "");
+    copy.append(el("strong", "", template.name));
+    const schedule = template.scheduleKind === "windows"
+      ? "Every " + template.windowEveryHours + " hours, " + template.windowFrom + "–" + template.windowTo
+      : "Due by " + (template.dueTime || "");
+    copy.append(el("p", "muted", [logTypeLabel(template), appliesLabel(template.appliesTo), schedule, template.active ? "" : "Off"].filter(Boolean).join(" · ")));
+    const actions = el("div", "log-toolbar");
+    const edit = el("a", "button secondary", template.canEdit ? "Edit" : "View");
+    edit.href = hashForRoute({ name: "logs-template", templateId: template.templateId, store: themeStore(template) });
+    const qr = el("button", "secondary", "QR code");
+    qr.type = "button";
+    qr.addEventListener("click", () => openChecklistPoster(template, posterStores(template, extras), {
+      urlFor: logOpenUrl,
+      help: "Scan with your phone camera to open this checklist",
+    }));
+    actions.append(edit, qr);
+    card.append(copy, actions);
+    root.appendChild(card);
+  });
+}
+
+function posterStores(template, extras) {
+  const known = {
+    WPR: "Pizza Ranch Wentzville",
+    CPR: "Pizza Ranch Cottleville",
+    WZ: "Ziggi's Coffee Wentzville",
+    SPZ: "Ziggi's Coffee St. Peters",
+  };
+  const mine = pageStores(extras);
+  const codes = template.appliesStores || [];
+  const list = (mine.length ? mine : codes.map((code) => ({ code, label: known[code] || code })))
+    .filter((store) => !codes.length || codes.indexOf(String(store.code || "").toUpperCase()) !== -1);
+  return list;
+}
+
+function themeStore(template) {
+  const applies = String(template && template.appliesTo || "");
+  if (applies === "RANCH" || applies === "WPR") return "WPR";
+  if (applies === "CPR") return "CPR";
+  if (applies === "ZIGGIS" || applies === "WZ") return "WZ";
+  if (applies === "SPZ") return "SPZ";
+  const codes = applies.split(",").filter(Boolean);
+  if (codes.length && codes.every((code) => code === "WPR" || code === "CPR")) return "WPR";
+  if (codes.length && codes.every((code) => code === "WZ" || code === "SPZ")) return "WZ";
+  return "";
+}
+
+function appliesLabel(value) {
+  if (value === "RANCH") return "Pizza Ranch";
+  if (value === "ZIGGIS") return "Ziggi's";
+  if (!value || value === "ALL") return "All stores";
+  return value;
+}
+
+async function paintEditor(root, route, user, extras, token) {
+  const data = await api("listLogTemplates");
+  if (token !== renderToken) return;
+  const id = route.templateId === "new" ? "" : route.templateId;
+  const existing = id ? (data.templates || []).find((item) => item.templateId === id) : null;
+  if (id && !existing) {
+    root.innerHTML = "";
+    root.append(el("h1", "", "Checklist templates"), el("p", "error", "That checklist was not found."));
+    return;
+  }
+  drawEditor(root, existing, user, extras);
+}
+
+function drawEditor(root, existing, user, extras) {
+  const template = existing || {
+    name: "",
+    kind: "opening",
+    appliesTo: "ALL",
+    scheduleKind: "daily",
+    dueTime: "10:00",
+    windowEveryHours: 2,
+    windowFrom: "10:00",
+    windowTo: "20:00",
+    active: true,
+    canEdit: true,
+    items: [{ label: "" }],
+  };
+  const locked = existing && existing.canEdit === false;
+  root.innerHTML = "";
+  root.appendChild(back("#/logs/templates", "← Templates"));
+  root.appendChild(el("h1", "", existing ? template.name : "New checklist"));
+  if (locked) {
+    root.appendChild(el("p", "muted", "This checklist is shared with a store where you are not Senior Management. An admin, or Senior Management at every store it covers, can change it. You can still print the QR code."));
+  }
+  const form = document.createElement("form");
+  form.className = "card log-editor";
+  const name = document.createElement("input");
+  name.type = "text";
+  name.required = true;
+  name.value = template.name || "";
+  name.placeholder = "Checklist name";
+  const kind = document.createElement("select");
+  LOG_TYPES.forEach((item) => kind.appendChild(new Option(item.label, item.id, false, item.id === (template.kind || "opening"))));
+  const applies = document.createElement("select");
+  [["ALL", "All stores"], ["RANCH", "Pizza Ranch only (WPR + CPR)"], ["ZIGGIS", "Ziggi's only (WZ + SPZ)"], ["SELECTED", "Selected stores…"]].forEach(([value, text]) => {
+    applies.appendChild(new Option(text, value));
+  });
+  const picked = String(template.appliesTo || "ALL");
+  applies.value = picked === "ALL" || picked === "RANCH" || picked === "ZIGGIS" ? picked : "SELECTED";
+  const storePick = el("div", "store-picks");
+  ["WPR", "CPR", "WZ", "SPZ"].forEach((code) => {
+    const label = el("label", "choice");
+    const box = document.createElement("input");
+    box.type = "checkbox";
+    box.value = code;
+    box.checked = applies.value === "SELECTED" && picked.split(",").indexOf(code) !== -1;
+    label.append(box, document.createTextNode(" " + code));
+    storePick.appendChild(label);
+  });
+  const schedule = document.createElement("select");
+  schedule.append(new Option("Once a day, due by a time", "daily"), new Option("Repeating through the day", "windows"));
+  schedule.value = template.scheduleKind === "windows" ? "windows" : "daily";
+  const due = document.createElement("input");
+  due.type = "time";
+  due.value = template.dueTime || "10:00";
+  const every = document.createElement("input");
+  every.type = "number";
+  every.min = "1";
+  every.max = "12";
+  every.value = String(template.windowEveryHours || 2);
+  const from = document.createElement("input");
+  from.type = "time";
+  from.value = template.windowFrom || "10:00";
+  const to = document.createElement("input");
+  to.type = "time";
+  to.value = template.windowTo || "20:00";
+  const active = document.createElement("input");
+  active.type = "checkbox";
+  active.checked = template.active !== false;
+  const activeLabel = el("label", "choice");
+  activeLabel.append(active, document.createTextNode(" In use"));
+  const items = el("div", "log-edit-items");
+  (template.items && template.items.length ? template.items : [{ label: "" }]).forEach((item) => items.appendChild(itemRow(item)));
+  const add = el("button", "secondary", "Add a line");
+  add.type = "button";
+  add.addEventListener("click", () => items.appendChild(itemRow({ label: "" })));
+  const preview = el("p", "muted", "");
+  const status = el("p", "muted", "");
+  status.setAttribute("role", "status");
+  function sync() {
+    const windows = schedule.value === "windows";
+    due.parentElement.hidden = windows;
+    every.parentElement.hidden = !windows;
+    from.parentElement.hidden = !windows;
+    to.parentElement.hidden = !windows;
+    storePick.hidden = applies.value !== "SELECTED";
+    items.querySelectorAll(".log-edit-item").forEach((row) => tuneItem(row, kind.value));
+    const slots = scheduleSlots({
+      scheduleKind: schedule.value,
+      dueTime: due.value,
+      windowEveryHours: every.value,
+      windowFrom: from.value,
+      windowTo: to.value,
+    });
+    preview.textContent = slots.length
+      ? slots.map((slot) => slot.label).join(", ")
+      : "Enter a start, an end, and how many hours apart.";
+  }
+  kind.addEventListener("change", sync);
+  schedule.addEventListener("change", sync);
+  applies.addEventListener("change", sync);
+  [due, every, from, to].forEach((input) => input.addEventListener("input", sync));
+  const save = el("button", "", existing ? "Save checklist" : "Create checklist");
+  save.type = "submit";
+  const qr = el("button", "secondary", "QR code");
+  qr.type = "button";
+  qr.hidden = !existing;
+  qr.addEventListener("click", () => openChecklistPoster(existing, posterStores(existing, extras), {
+    urlFor: logOpenUrl,
+    help: "Scan with your phone camera to open this checklist",
+  }));
+  if (locked) {
+    [name, kind, applies, schedule, due, every, from, to, active, add, save].forEach((node) => { node.disabled = true; });
+    items.querySelectorAll("input, button").forEach((node) => { node.disabled = true; });
+  }
+  form.append(
+    labeled("Name", name),
+    labeled("Type", kind),
+    labeled("Applies to", applies),
+    storePick,
+    labeled("Schedule", schedule),
+    labeled("Due by", due),
+    labeled("Every how many hours?", every),
+    labeled("From", from),
+    labeled("To", to),
+    preview,
+    activeLabel,
+    el("h2", "", "Lines"),
+    items,
+    add,
+    status,
+  );
+  const actions = el("div", "log-toolbar");
+  actions.append(save, qr);
+  form.appendChild(actions);
+  form.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    if (locked) return;
+    const appliesTo = applies.value === "SELECTED"
+      ? Array.from(storePick.querySelectorAll("input:checked")).map((box) => box.value).join(",")
+      : applies.value;
+    const body = readEditor(items, kind.value);
+    save.disabled = true;
+    status.textContent = "Saving…";
+    try {
+      const saved = await api("saveLogTemplate", {
+        templateId: existing ? existing.templateId : "",
+        name: name.value,
+        kind: kind.value,
+        appliesTo,
+        scheduleKind: schedule.value,
+        dueTime: due.value,
+        windowEveryHours: every.value,
+        windowFrom: from.value,
+        windowTo: to.value,
+        active: active.checked,
+        items: body,
+      });
+      status.textContent = "Saved.";
+      go({ name: "logs-template", templateId: saved.template.templateId, store: themeStore(saved.template) });
+    } catch (err) {
+      status.textContent = err.message || "Could not save.";
+      save.disabled = false;
+    }
+  });
+  root.appendChild(form);
+  sync();
+}
+
+function itemRow(item) {
+  const row = el("div", "log-edit-item card");
+  if (item.itemId) row.dataset.id = item.itemId;
+  const label = document.createElement("input");
+  label.type = "text";
+  label.dataset.field = "label";
+  label.placeholder = "Line name";
+  label.value = item.label || "";
+  const min = document.createElement("input");
+  min.type = "number";
+  min.step = "0.1";
+  min.dataset.field = "minF";
+  min.placeholder = "At least °F";
+  if (item.minF != null) min.value = String(item.minF);
+  const max = document.createElement("input");
+  max.type = "number";
+  max.step = "0.1";
+  max.dataset.field = "maxF";
+  max.placeholder = "At most °F";
+  if (item.maxF != null) max.value = String(item.maxF);
+  const unit = document.createElement("input");
+  unit.type = "text";
+  unit.dataset.field = "unit";
+  unit.placeholder = "Unit (slice, each, lb)";
+  unit.value = item.unit || "";
+  const cost = document.createElement("input");
+  cost.type = "number";
+  cost.min = "0";
+  cost.step = "0.01";
+  cost.dataset.field = "cost";
+  cost.placeholder = "Cost per unit";
+  if (item.costPerUnit != null) cost.value = String(item.costPerUnit);
+  const remove = el("button", "secondary", "Remove");
+  remove.type = "button";
+  remove.addEventListener("click", () => row.remove());
+  row.append(label, min, max, unit, cost, remove);
+  return row;
+}
+
+function tuneItem(row, kind) {
+  const show = (field, on) => {
+    const node = row.querySelector("[data-field=" + field + "]");
+    if (node) node.hidden = !on;
+  };
+  show("minF", kind === "temp");
+  show("maxF", kind === "temp");
+  show("unit", kind === "waste");
+  show("cost", kind === "waste");
+}
+
+function readEditor(box, kind) {
+  return Array.from(box.querySelectorAll(".log-edit-item")).map((row) => {
+    const value = (field) => {
+      const node = row.querySelector("[data-field=" + field + "]");
+      return node ? node.value : "";
+    };
+    return {
+      itemId: row.dataset.id || "",
+      label: value("label"),
+      minF: kind === "temp" ? value("minF") : "",
+      maxF: kind === "temp" ? value("maxF") : "",
+      unit: kind === "waste" ? value("unit") : "",
+      costPerUnit: kind === "waste" ? value("cost") : "",
+    };
+  });
+}

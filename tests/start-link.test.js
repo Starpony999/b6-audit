@@ -5,6 +5,7 @@ import { qrMatrix } from "../js/qr.js";
 import {
   START_REUSE_MS,
   checklistUrl,
+  logOpenUrl,
   defaultPosterStore,
   posterLogo,
   readRecentStart,
@@ -43,6 +44,10 @@ test("a checklist link keeps the template and store through login", () => {
   assert.equal(
     checklistUrl("tpl-open", "", "https://preview.example/app/"),
     "https://preview.example/app/#/start?template=tpl-open",
+  );
+  assert.equal(
+    logOpenUrl("log-1", "WPR", "https://audit.b6management.com/"),
+    "https://audit.b6management.com/#/logs/open?template=log-1&store=WPR",
   );
 });
 

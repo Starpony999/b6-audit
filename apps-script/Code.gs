@@ -4,6 +4,9 @@
  * Paste this whole file into the Apps Script editor as Code.gs.
  * The spreadsheet it is bound to is the database (tabs Users, Templates,
  * Questions, Audits, Answers, Todos, and Sessions created on first login).
+ * Food-safety checklists are separate from scored audits. The first time
+ * someone opens Checklists, the script adds LogTemplates, LogItems,
+ * LogEntries, LogAnswers, and LogDigests. New columns go at the end.
  *
  * Deploy as a web app: Execute as me, Who has access: Anyone.
  * The phone page is the GitHub Pages site. This script only answers JSON.
@@ -241,6 +244,16 @@ function dispatch_(body) {
     if (action === 'saveEquipment') return saveEquipment_(body, requireCapability_(user, 'issues'));
     if (action === 'getEquipment') return getEquipment_(body, user);
     if (action === 'signIssuePhoto') return signIssuePhoto_(body, user);
+
+    if (action === 'listLogsToday') return listLogsToday_(body, requireCapability_(user, 'logs'));
+    if (action === 'getLogForm') return getLogForm_(body, requireCapability_(user, 'logs'));
+    if (action === 'submitLog') return submitLog_(body, requireCapability_(user, 'logs'));
+    if (action === 'openLog') return openLog_(body, requireCapability_(user, 'logs'));
+    if (action === 'listLogReport') return listLogReport_(body, requireCapability_(user, 'logs.report'));
+    if (action === 'resolveLogFollowUp') return resolveLogFollowUp_(body, requireCapability_(user, 'logs.report'));
+    if (action === 'listLogTemplates') return listLogTemplates_(requireCapability_(user, 'logs.edit'));
+    if (action === 'saveLogTemplate') return saveLogTemplate_(body, requireCapability_(user, 'logs.edit'));
+    if (action === 'signLogPhoto') return signLogPhoto_(body, requireCapability_(user, 'logs'));
 
     throw fail_('Unknown action.', 'unknown-action');
   } catch (err) {
@@ -747,14 +760,15 @@ function normalizeEmailKey_(email) {
 // Older sheet rows whose role is not one of these levels can still report.
 var LEVEL_CAPABILITIES_ = {
   team: ['home', 'links', 'profile'],
-  trainer: ['home', 'links', 'profile', 'certs'],
-  manager: ['home', 'links', 'profile', 'certs', 'certs.override', 'certs.export', 'audits', 'todos', 'schedules', 'issues'],
-  gm: ['home', 'links', 'profile', 'certs', 'certs.override', 'certs.export', 'audits', 'todos', 'schedules', 'issues', 'people']
+  trainer: ['home', 'links', 'profile', 'certs', 'logs'],
+  manager: ['home', 'links', 'profile', 'certs', 'certs.override', 'certs.export', 'audits', 'todos', 'schedules', 'issues', 'logs', 'logs.report'],
+  gm: ['home', 'links', 'profile', 'certs', 'certs.override', 'certs.export', 'audits', 'todos', 'schedules', 'issues', 'people', 'logs', 'logs.report', 'logs.edit']
 };
 var ADMIN_CAPABILITIES_ = [
   'home', 'links', 'profile', 'certs', 'certs.override', 'certs.export',
   'audits', 'todos', 'schedules', 'issues', 'people',
-  'builder', 'pastdue', 'certs.edit'
+  'builder', 'pastdue', 'certs.edit',
+  'logs', 'logs.report', 'logs.edit'
 ];
 var STORE_LEVEL_RANK_ = { team: 1, trainer: 2, manager: 3, gm: 4 };
 
@@ -2861,6 +2875,14 @@ function sendTodoRemindersUnlocked_() {
     byEmail[email].lines.push(line);
     byEmail[email].marks.push({ todoId: t.todoId, field: markField, value: today.key });
   });
+  var checklists = { skipped: true };
+  try {
+    if (SpreadsheetApp.getActiveSpreadsheet().getSheetByName('LogTemplates')) {
+      checklists = checklistReminders_({ summary: true });
+    }
+  } catch (err) {
+    checklists = { error: err && err.message ? err.message : String(err) };
+  }
   var appUrl = getAppUrl_();
   var sentTo = 0;
   var items = 0;
@@ -2884,7 +2906,7 @@ function sendTodoRemindersUnlocked_() {
       failures.push({ email: email, error: err && err.message ? err.message : String(err) });
     }
   });
-  return { sentTo: sentTo, items: items, failures: failures, today: today.key, timezone: today.tz, schedules: generated };
+  return { sentTo: sentTo, items: items, failures: failures, today: today.key, timezone: today.tz, schedules: generated, checklists: checklists };
 }
 
 function installTodoReminderTrigger() {
@@ -3045,12 +3067,14 @@ function ensureSchema_(admin) {
     added.push('Questions.fullPointsAnswer');
   }
   added = added.concat(ensureNamedColumns_('Todos', TODO_MARKER_COLUMNS));
+  var logSheets = ensureLogSheets_();
+  if (logSheets.created.length) added = added.concat(logSheets.created);
   return {
     ok: true,
     added: added,
     message: added.length
       ? ('Added: ' + added.join(', ') + '. Existing cells were not changed.')
-      : 'Nothing to add. Password columns, profile photo, store roles, Applies to, full-points answer, to-do markers, and Sessions were already there. Existing cells were not changed.'
+      : 'Nothing to add. Password columns, profile photo, store roles, Applies to, full-points answer, to-do markers, Sessions, and checklist tabs were already there. Existing cells were not changed.'
   };
 }
 
@@ -3439,18 +3463,21 @@ function signRead_(body, user) {
   keys.forEach(function (key) {
     var parsed = parseAuditObjectKey_(key);
     var issueKey = parsed ? null : parseIssueObjectKey_(key);
-    if (!parsed && !issueKey) throw fail_('That file key is not valid.', 'bad-media');
+    var logKey = (parsed || issueKey) ? null : parseLogObjectKey_(key);
+    if (!parsed && !issueKey && !logKey) throw fail_('That file key is not valid.', 'bad-media');
     if (parsed) {
       if (!seenAudit[parsed.auditId]) {
         requireMediaRead_(parsed.auditId, user);
         seenAudit[parsed.auditId] = true;
       }
-    } else {
+    } else if (issueKey) {
       if (!canReportIssueAt_(user, issueKey.store)) {
         throw fail_('Your account cannot do that at ' + issueKey.store + '.', 'forbidden');
       }
+    } else if (!userHasCapabilityAtStore_(user, logKey.store, 'logs')) {
+      throw fail_('Your account cannot do that at ' + logKey.store + '.', 'forbidden');
     }
-    var objectKey = parsed ? parsed.key : issueKey.key;
+    var objectKey = parsed ? parsed.key : (issueKey ? issueKey.key : logKey.key);
     var signed = buildPresignedUrl_({
       method: 'GET',
       host: host,
@@ -5290,4 +5317,1545 @@ function getEquipment_(body, user) {
     return a.createdAt < b.createdAt ? 1 : -1;
   });
   return { ok: true, equipment: publicEquipment_(row), issues: issues };
+}
+
+// --- food safety checklists (not scored audits) ---
+//
+// New tabs, created on first use. Do not insert a column in front of column A.
+// Add missing columns appends at the end and does not rewrite existing cells.
+//
+// LogTemplates: templateId, name, logType (check|temp|waste), checkKind
+//   (opening|closing|cleaning), appliesTo (ALL, RANCH, ZIGGIS, or WPR,CPR),
+//   scheduleKind (daily|windows), dueTime (HH:MM, daily), windowEveryHours,
+//   windowFrom, windowTo, active, seedKey, createdAt, updatedAt
+// LogItems: itemId, templateId, sortOrder, label, help, minF, maxF, unit,
+//   costPerUnit, active
+// LogEntries: entryId, templateId, templateName, logType, store, dayKey,
+//   windowKey, slotKey, slotLabel, dueMinutes, status (open|done|done_issues),
+//   completedByUserId, completedByName, completedByEmail, completedAt,
+//   issueCount, wasteTotal, overdueNotifiedOn, createdAt
+// LogAnswers: answerId, entryId, itemId, label, checked, note, mediaKeys,
+//   reading, unit, minF, maxF, outOfRange, correctiveNote, correctiveMedia,
+//   recheckReading, recheckOutOfRange, reason, costPerUnit, dollarValue,
+//   followUp (none|open|resolved), followUpNotifiedOn, resolvedByName,
+//   resolvedAt, resolvedNote
+// LogDigests: digestKey, email, dayKey, sentAt
+//   One row per manager per day so the morning summary is not sent twice.
+
+var LOG_TEMPLATE_HEADERS = [
+  'templateId', 'name', 'logType', 'checkKind', 'appliesTo', 'scheduleKind', 'dueTime',
+  'windowEveryHours', 'windowFrom', 'windowTo', 'active', 'seedKey', 'createdAt', 'updatedAt'
+];
+var LOG_ITEM_HEADERS = [
+  'itemId', 'templateId', 'sortOrder', 'label', 'help', 'minF', 'maxF', 'unit', 'costPerUnit', 'active'
+];
+var LOG_ENTRY_HEADERS = [
+  'entryId', 'templateId', 'templateName', 'logType', 'store', 'dayKey', 'windowKey', 'slotKey',
+  'slotLabel', 'dueMinutes', 'status', 'completedByUserId', 'completedByName', 'completedByEmail',
+  'completedAt', 'issueCount', 'wasteTotal', 'overdueNotifiedOn', 'createdAt'
+];
+var LOG_ANSWER_HEADERS = [
+  'answerId', 'entryId', 'itemId', 'label', 'checked', 'note', 'mediaKeys', 'reading', 'unit',
+  'minF', 'maxF', 'outOfRange', 'correctiveNote', 'correctiveMedia', 'recheckReading',
+  'recheckOutOfRange', 'reason', 'costPerUnit', 'dollarValue', 'followUp', 'followUpNotifiedOn',
+  'resolvedByName', 'resolvedAt', 'resolvedNote'
+];
+var LOG_DIGEST_HEADERS = ['digestKey', 'email', 'dayKey', 'sentAt'];
+
+var LOG_STARTERS_ = [
+  {
+    seedKey: 'ranch-opening', name: 'Pizza Ranch Opening', logType: 'check', checkKind: 'opening',
+    appliesTo: 'RANCH', scheduleKind: 'daily', dueTime: '10:00',
+    items: [
+      'Lights, ovens, and buffet turned on',
+      'Hand sinks stocked with soap and towels',
+      'Buffet pans labeled and stocked',
+      'Dining room set and restrooms checked',
+      'Cash drawer counted',
+      'Team knows today\'s specials and 86\'d items'
+    ]
+  },
+  {
+    seedKey: 'ranch-closing', name: 'Pizza Ranch Closing', logType: 'check', checkKind: 'closing',
+    appliesTo: 'RANCH', scheduleKind: 'daily', dueTime: '22:00',
+    items: [
+      'Buffet broken down and food stored safely',
+      'Floors swept and mopped',
+      'Coolers wiped down',
+      'Trash taken out',
+      'Deposit prepared',
+      'Doors locked'
+    ]
+  },
+  {
+    seedKey: 'ranch-temps', name: 'Buffet / Line Temps', logType: 'temp', checkKind: '',
+    appliesTo: 'RANCH', scheduleKind: 'windows', windowEveryHours: '2', windowFrom: '10:00', windowTo: '20:00',
+    items: [
+      { label: 'Pizza hot hold', minF: '135' },
+      { label: 'Chicken hot hold', minF: '135' },
+      { label: 'Soup / hot bar', minF: '135' },
+      { label: 'Salad bar', maxF: '41' },
+      { label: 'Dessert cooler', maxF: '41' }
+    ]
+  },
+  {
+    seedKey: 'ranch-waste', name: 'Pizza Ranch Food Waste', logType: 'waste', checkKind: '',
+    appliesTo: 'RANCH', scheduleKind: 'daily', dueTime: '21:00',
+    items: [
+      { label: 'Pizza', unit: 'slice', costPerUnit: '2.50' },
+      { label: 'Chicken', unit: 'piece', costPerUnit: '1.75' },
+      { label: 'Salad bar', unit: 'lb', costPerUnit: '4.00' },
+      { label: 'Breadstick', unit: 'each', costPerUnit: '0.75' },
+      { label: 'Dessert', unit: 'serving', costPerUnit: '1.25' }
+    ]
+  },
+  {
+    seedKey: 'ziggis-opening', name: "Ziggi's Opening", logType: 'check', checkKind: 'opening',
+    appliesTo: 'ZIGGIS', scheduleKind: 'daily', dueTime: '06:00',
+    items: [
+      'Espresso machines on and dialed in',
+      'Milk and dairy dated',
+      'Pastry case stocked',
+      'Lobby and restroom checked',
+      'Cash drawer counted',
+      'Team knows today\'s outages'
+    ]
+  },
+  {
+    seedKey: 'ziggis-closing', name: "Ziggi's Closing", logType: 'check', checkKind: 'closing',
+    appliesTo: 'ZIGGIS', scheduleKind: 'daily', dueTime: '21:00',
+    items: [
+      'Machines cleaned and turned off',
+      'Fridges wiped and product dated',
+      'Pastry case cleared',
+      'Floors swept and mopped',
+      'Trash taken out',
+      'Doors locked'
+    ]
+  },
+  {
+    seedKey: 'ziggis-temps', name: 'Fridge Temps', logType: 'temp', checkKind: '',
+    appliesTo: 'ZIGGIS', scheduleKind: 'windows', windowEveryHours: '4', windowFrom: '06:00', windowTo: '18:00',
+    items: [
+      { label: 'Walk-in cooler', maxF: '41' },
+      { label: 'Reach-in fridge', maxF: '41' },
+      { label: 'Milk fridge', maxF: '41' },
+      { label: 'Freezer', maxF: '0' }
+    ]
+  },
+  {
+    seedKey: 'ziggis-waste', name: "Ziggi's Food Waste", logType: 'waste', checkKind: '',
+    appliesTo: 'ZIGGIS', scheduleKind: 'daily', dueTime: '20:00',
+    items: [
+      { label: 'Espresso drink', unit: 'each', costPerUnit: '3.50' },
+      { label: 'Drip coffee', unit: 'each', costPerUnit: '2.25' },
+      { label: 'Pastry', unit: 'each', costPerUnit: '3.00' },
+      { label: 'Breakfast sandwich', unit: 'each', costPerUnit: '5.50' },
+      { label: 'Milk', unit: 'gallon', costPerUnit: '4.00' }
+    ]
+  }
+];
+
+function ensureLogSheet_(name, headers) {
+  var ss = SpreadsheetApp.getActiveSpreadsheet();
+  var sheet = ss.getSheetByName(name);
+  var created = '';
+  if (!sheet) {
+    sheet = ss.insertSheet(name);
+    sheet.appendRow(headers);
+    created = name;
+  }
+  headers.forEach(function (header) { ensureColumn_(sheet, header); });
+  return created;
+}
+
+function ensureLogSheets_() {
+  var created = [];
+  [ 
+    ['LogTemplates', LOG_TEMPLATE_HEADERS],
+    ['LogItems', LOG_ITEM_HEADERS],
+    ['LogEntries', LOG_ENTRY_HEADERS],
+    ['LogAnswers', LOG_ANSWER_HEADERS],
+    ['LogDigests', LOG_DIGEST_HEADERS]
+  ].forEach(function (pair) {
+    var name = ensureLogSheet_(pair[0], pair[1]);
+    if (name) created.push(name);
+  });
+  seedLogTemplates_();
+  return { created: created };
+}
+
+function seedLogTemplates_() {
+  var existing = {};
+  rowsToObjects_(getSheet_('LogTemplates')).forEach(function (row) {
+    if (row.seedKey) existing[String(row.seedKey)] = true;
+  });
+  var stamp = now_().toISOString();
+  LOG_STARTERS_.forEach(function (starter) {
+    if (existing[starter.seedKey]) return;
+    var templateId = Utilities.getUuid();
+    appendRowByHeaders_(getSheet_('LogTemplates'), {
+      templateId: templateId,
+      name: starter.name,
+      logType: starter.logType,
+      checkKind: starter.checkKind || '',
+      appliesTo: starter.appliesTo,
+      scheduleKind: starter.scheduleKind,
+      dueTime: starter.dueTime || '',
+      windowEveryHours: starter.windowEveryHours || '',
+      windowFrom: starter.windowFrom || '',
+      windowTo: starter.windowTo || '',
+      active: 'true',
+      seedKey: starter.seedKey,
+      createdAt: stamp,
+      updatedAt: stamp
+    });
+    starter.items.forEach(function (item, index) {
+      var row = typeof item === 'string' ? { label: item } : item;
+      appendRowByHeaders_(getSheet_('LogItems'), {
+        itemId: Utilities.getUuid(),
+        templateId: templateId,
+        sortOrder: index + 1,
+        label: row.label,
+        help: row.help || '',
+        minF: row.minF || '',
+        maxF: row.maxF || '',
+        unit: row.unit || '',
+        costPerUnit: row.costPerUnit || '',
+        active: 'true'
+      });
+    });
+  });
+}
+
+function logRowActive_(value) {
+  if (value == null || String(value).trim() === '') return true;
+  return isTruthyActive_(value);
+}
+
+function logFlag_(value) {
+  return isTruthyActive_(value);
+}
+
+function logParseClock_(value) {
+  var text = String(value || '').trim().toLowerCase();
+  var match = /^(\d{1,2})(?::(\d{2}))?\s*(am|pm)?$/.exec(text);
+  if (!match) return null;
+  var hour = Number(match[1]);
+  var minute = match[2] == null ? 0 : Number(match[2]);
+  var suffix = match[3] || '';
+  if (!isFinite(hour) || !isFinite(minute) || minute > 59 || hour > 23) return null;
+  if (suffix) {
+    if (hour < 1 || hour > 12) return null;
+    if (suffix === 'pm' && hour < 12) hour += 12;
+    if (suffix === 'am' && hour === 12) hour = 0;
+  }
+  return hour * 60 + minute;
+}
+
+function logFormatClock_(minutes) {
+  var total = ((Math.round(Number(minutes)) % 1440) + 1440) % 1440;
+  var hour = Math.floor(total / 60);
+  var minute = total % 60;
+  var suffix = hour >= 12 ? 'PM' : 'AM';
+  hour = hour % 12;
+  if (hour === 0) hour = 12;
+  var mm = (minute < 10 ? '0' : '') + minute;
+  return hour + ':' + mm + ' ' + suffix;
+}
+
+function logClockInput_(minutes) {
+  var total = ((Math.round(Number(minutes)) % 1440) + 1440) % 1440;
+  var hour = Math.floor(total / 60);
+  var minute = total % 60;
+  var hh = (hour < 10 ? '0' : '') + hour;
+  var mm = (minute < 10 ? '0' : '') + minute;
+  return hh + ':' + mm;
+}
+
+function logClockKey_(minutes) {
+  var total = ((Math.round(Number(minutes)) % 1440) + 1440) % 1440;
+  var hour = Math.floor(total / 60);
+  var minute = total % 60;
+  var hh = (hour < 10 ? '0' : '') + hour;
+  var mm = (minute < 10 ? '0' : '') + minute;
+  return hh + mm;
+}
+
+function logSlots_(schedule) {
+  var kind = String(schedule && schedule.scheduleKind || 'daily');
+  if (kind === 'windows') {
+    var from = logParseClock_(schedule.windowFrom);
+    var to = logParseClock_(schedule.windowTo);
+    var every = Number(schedule.windowEveryHours);
+    if (from == null || to == null || !(every > 0) || to <= from) return [];
+    var step = Math.round(every * 60);
+    if (step < 60) return [];
+    var slots = [];
+    for (var start = from; start < to && slots.length < 24; start += step) {
+      var due = Math.min(start + step, to);
+      slots.push({
+        start: start,
+        due: due,
+        key: logClockKey_(start),
+        label: logFormatClock_(start) + '–' + logFormatClock_(due)
+      });
+    }
+    return slots;
+  }
+  var dueTime = logParseClock_(schedule && schedule.dueTime);
+  var dueMinutes = dueTime == null ? 22 * 60 : dueTime;
+  return [{
+    start: 0,
+    due: dueMinutes,
+    key: 'daily',
+    label: 'Due by ' + logFormatClock_(dueMinutes)
+  }];
+}
+
+function logBlankNumber_(value) {
+  if (value == null || String(value).trim() === '') return null;
+  var n = Number(value);
+  return isFinite(n) ? n : null;
+}
+
+function logReading_(value, minF, maxF) {
+  if (value == null || String(value).trim() === '') return { missing: true, outOfRange: false, value: null };
+  var n = Number(value);
+  if (!isFinite(n)) return { missing: true, outOfRange: false, value: null };
+  var min = logBlankNumber_(minF);
+  var max = logBlankNumber_(maxF);
+  var low = min != null && n < min;
+  var high = max != null && n > max;
+  return { missing: false, outOfRange: !!(low || high), value: n };
+}
+
+function logRangeLabel_(minF, maxF) {
+  var min = logBlankNumber_(minF);
+  var max = logBlankNumber_(maxF);
+  if (min != null && max != null) return min + '–' + max + '°F';
+  if (min != null) return min + '°F or higher';
+  if (max != null) return max + '°F or lower';
+  return 'No safe range set';
+}
+
+function logWasteDollars_(qty, cost) {
+  var q = Number(qty);
+  var c = Number(cost);
+  if (!isFinite(q) || q <= 0 || !isFinite(c) || c < 0) return 0;
+  return Math.round(q * c * 100) / 100;
+}
+
+function logMoney_(amount) {
+  var n = Math.round((Number(amount) || 0) * 100) / 100;
+  var sign = n < 0 ? '-' : '';
+  return sign + '$' + Math.abs(n).toFixed(2);
+}
+
+function logComputeStatus_(saved, dayKey, clock, dueMinutes) {
+  if (saved === 'done' || saved === 'done_issues') return saved;
+  if (dayKey < clock.key || (dayKey === clock.key && clock.minutes >= dueMinutes)) return 'overdue';
+  return 'due';
+}
+
+function logPhase_(status, slotKey, dayKey, clock, startMinutes) {
+  if (status === 'done' || status === 'done_issues') return 'done';
+  if (slotKey !== 'daily' && dayKey === clock.key && clock.minutes < startMinutes) return 'later';
+  return 'open';
+}
+
+function chicagoNowClock_() {
+  var day = calendarTodayParts_();
+  var raw = Utilities.formatDate(now_(), day.tz, 'H|m');
+  var parts = String(raw).split('|');
+  day.hour = Number(parts[0]);
+  day.minute = Number(parts[1]);
+  day.minutes = day.hour * 60 + day.minute;
+  return day;
+}
+
+function logWindowKey_(templateId, store, dayKey, slotKey) {
+  return [templateId, store, dayKey, slotKey].join('|');
+}
+
+function logKindId_(row) {
+  if (String(row.logType) === 'temp') return 'temp';
+  if (String(row.logType) === 'waste') return 'waste';
+  var kind = String(row.checkKind || 'opening');
+  if (kind === 'closing' || kind === 'cleaning') return kind;
+  return 'opening';
+}
+
+function logStoresFor_(user, cap) {
+  var codes = [];
+  PHYSICAL_STORE_CODES.forEach(function (code) {
+    if (userHasCapabilityAtStore_(user, code, cap)) codes.push(code);
+  });
+  return codes;
+}
+
+function logCanEditScope_(user, appliesTo) {
+  if (isAdmin_(user)) return true;
+  var mine = gmStoreCodes_(user);
+  var stores = parseAppliesTo_(appliesTo).stores;
+  if (!stores.length) return false;
+  for (var i = 0; i < stores.length; i++) {
+    if (mine.indexOf(stores[i]) === -1) return false;
+  }
+  return true;
+}
+
+function logCreatedMinutes_(template) {
+  if (!template || !template.createdAt) return null;
+  var date = new Date(template.createdAt);
+  if (isNaN(date.getTime())) return null;
+  var raw = Utilities.formatDate(date, getScriptTimeZone_(), 'H|m');
+  var parts = String(raw).split('|');
+  if (parts.length < 2 || isNaN(Number(parts[0]))) return null;
+  return Number(parts[0]) * 60 + Number(parts[1]);
+}
+
+// A slot that already ended before the checklist was created is not "missed".
+// The first afternoon the feature is on should not email everyone about the morning.
+function logSlotLive_(template, dayKey, slot) {
+  var created = parseDueCalendarDay_(template && template.createdAt);
+  if (!created) return true;
+  if (String(dayKey) < created.key) return false;
+  if (String(dayKey) > created.key) return true;
+  var minutes = logCreatedMinutes_(template);
+  if (minutes == null) return true;
+  return slot.due > minutes;
+}
+
+function logTemplateTouches_(user, template) {
+  if (isAdmin_(user)) return true;
+  var mine = gmStoreCodes_(user);
+  var stores = parseAppliesTo_(template.appliesTo).stores;
+  for (var i = 0; i < stores.length; i++) {
+    if (mine.indexOf(stores[i]) !== -1) return true;
+  }
+  return false;
+}
+
+function logTemplates_() {
+  return rowsToObjects_(getSheet_('LogTemplates'));
+}
+
+function findLogTemplate_(id) {
+  var want = String(id || '').trim();
+  if (!want) throw fail_('Pick a checklist.', 'bad-request');
+  var rows = logTemplates_();
+  for (var i = 0; i < rows.length; i++) {
+    if (String(rows[i].templateId) === want) return rows[i];
+  }
+  throw fail_('That checklist was not found.', 'not-found');
+}
+
+function logItemsFor_(templateId) {
+  var rows = rowsToObjects_(getSheet_('LogItems')).filter(function (row) {
+    return String(row.templateId) === String(templateId) && logRowActive_(row.active);
+  });
+  rows.sort(function (a, b) {
+    var diff = (Number(a.sortOrder) || 0) - (Number(b.sortOrder) || 0);
+    if (diff) return diff;
+    return String(a.label || '').localeCompare(String(b.label || ''));
+  });
+  return rows;
+}
+
+function logEntries_() {
+  return rowsToObjects_(getSheet_('LogEntries'));
+}
+
+function logEntryByWindow_(windowKey) {
+  var rows = logEntries_();
+  for (var i = 0; i < rows.length; i++) {
+    if (String(rows[i].windowKey) === String(windowKey)) return rows[i];
+  }
+  return null;
+}
+
+function logAnswersFor_(entryId) {
+  if (!entryId) return [];
+  return rowsToObjects_(getSheet_('LogAnswers')).filter(function (row) {
+    return String(row.entryId) === String(entryId);
+  });
+}
+
+function publicLogItem_(row) {
+  return {
+    itemId: String(row.itemId || ''),
+    label: String(row.label || ''),
+    help: String(row.help || ''),
+    minF: logBlankNumber_(row.minF),
+    maxF: logBlankNumber_(row.maxF),
+    unit: String(row.unit || ''),
+    costPerUnit: logBlankNumber_(row.costPerUnit),
+    sortOrder: Number(row.sortOrder) || 0,
+    rangeLabel: logRangeLabel_(row.minF, row.maxF)
+  };
+}
+
+function publicLogTemplate_(row, items, user) {
+  var applies = parseAppliesTo_(row.appliesTo);
+  return {
+    templateId: String(row.templateId || ''),
+    name: String(row.name || ''),
+    logType: String(row.logType || 'check'),
+    checkKind: String(row.checkKind || ''),
+    kind: logKindId_(row),
+    appliesTo: applies.value,
+    appliesStores: applies.stores.slice(),
+    scheduleKind: String(row.scheduleKind || 'daily'),
+    dueTime: String(row.dueTime || ''),
+    windowEveryHours: logBlankNumber_(row.windowEveryHours),
+    windowFrom: String(row.windowFrom || ''),
+    windowTo: String(row.windowTo || ''),
+    active: logRowActive_(row.active),
+    seedKey: String(row.seedKey || ''),
+    canEdit: !!(user && logCanEditScope_(user, applies.value)),
+    items: (items || []).map(publicLogItem_)
+  };
+}
+
+function deleteRowsWhere_(sheetName, header, value) {
+  var sheet = getSheet_(sheetName);
+  var data = sheet.getDataRange().getValues();
+  var headers = trimHeaders_(data[0] || []);
+  var col = headers.indexOf(header);
+  if (col < 0) return;
+  for (var i = data.length - 1; i >= 1; i--) {
+    if (String(data[i][col]) === String(value)) sheet.deleteRow(i + 1);
+  }
+}
+
+function normalizeLogKind_(body) {
+  var id = String(body.kind || body.checkKind || body.logType || '').toLowerCase().trim();
+  if (id === 'temp' || id === 'temperature') return { logType: 'temp', checkKind: '' };
+  if (id === 'waste') return { logType: 'waste', checkKind: '' };
+  if (id === 'closing') return { logType: 'check', checkKind: 'closing' };
+  if (id === 'cleaning') return { logType: 'check', checkKind: 'cleaning' };
+  if (id === 'opening' || id === 'check') {
+    var checkKind = String(body.checkKind || 'opening').toLowerCase();
+    if (checkKind !== 'closing' && checkKind !== 'cleaning') checkKind = 'opening';
+    if (id === 'opening') checkKind = 'opening';
+    return { logType: 'check', checkKind: checkKind };
+  }
+  throw fail_('Pick a checklist type.', 'bad-request');
+}
+
+function normalizeLogSchedule_(body) {
+  var kind = String(body.scheduleKind || 'daily').toLowerCase().trim();
+  if (kind === 'windows' || kind === 'window' || kind === 'repeating') {
+    var every = Number(body.windowEveryHours);
+    if (!isFinite(every) || every < 1 || every > 12) throw fail_('Repeat every 1 to 12 hours.', 'bad-request');
+    var from = logParseClock_(body.windowFrom);
+    var to = logParseClock_(body.windowTo);
+    if (from == null || to == null) throw fail_('Enter a start and end time.', 'bad-request');
+    if (to <= from) throw fail_('The end time has to be after the start time.', 'bad-request');
+    var schedule = {
+      scheduleKind: 'windows',
+      dueTime: '',
+      windowEveryHours: String(Math.round(every)),
+      windowFrom: logClockInput_(from),
+      windowTo: logClockInput_(to)
+    };
+    if (!logSlots_(schedule).length) throw fail_('That schedule does not make a check.', 'bad-request');
+    return schedule;
+  }
+  var due = logParseClock_(body.dueTime);
+  if (due == null) throw fail_('Enter the time this checklist is due.', 'bad-request');
+  return {
+    scheduleKind: 'daily',
+    dueTime: logClockInput_(due),
+    windowEveryHours: '',
+    windowFrom: '',
+    windowTo: ''
+  };
+}
+
+function normalizeLogItems_(kind, rawItems) {
+  var list = Array.isArray(rawItems) ? rawItems : [];
+  if (!list.length) throw fail_('Add at least one line.', 'bad-request');
+  if (list.length > 40) throw fail_('A checklist can have up to 40 lines.', 'bad-request');
+  return list.map(function (raw) {
+    var label = clipText_(raw && raw.label, 140, 'Line name');
+    if (!label) throw fail_('Every line needs a name.', 'bad-request');
+    var item = {
+      itemId: String(raw.itemId || '').trim(),
+      label: label,
+      help: clipText_(raw.help, 240, 'Help'),
+      minF: '',
+      maxF: '',
+      unit: '',
+      costPerUnit: ''
+    };
+    if (kind.logType === 'temp') {
+      var min = logBlankNumber_(raw.minF);
+      var max = logBlankNumber_(raw.maxF);
+      if (min == null && max == null) throw fail_(label + ' needs a safe range, such as 135 or higher, or 41 or lower.', 'bad-request');
+      if (min != null && max != null && min > max) throw fail_(label + ': the low number has to be less than the high number.', 'bad-request');
+      if (min != null) item.minF = String(min);
+      if (max != null) item.maxF = String(max);
+    }
+    if (kind.logType === 'waste') {
+      var unit = clipText_(raw.unit, 24, 'Unit');
+      if (!unit) throw fail_(label + ' needs a unit, such as slice, each, or lb.', 'bad-request');
+      var cost = logBlankNumber_(raw.costPerUnit);
+      if (cost == null || cost < 0) throw fail_(label + ' needs a cost per unit. Use 0 if it is free.', 'bad-request');
+      item.unit = unit;
+      item.costPerUnit = String(Math.round(cost * 100) / 100);
+    }
+    return item;
+  });
+}
+
+function listLogTemplates_(user) {
+  ensureLogSheets_();
+  var templates = logTemplates_().filter(function (row) { return logTemplateTouches_(user, row); });
+  templates.sort(function (a, b) { return String(a.name).localeCompare(String(b.name)); });
+  return {
+    ok: true,
+    templates: templates.map(function (row) {
+      return publicLogTemplate_(row, logItemsFor_(row.templateId), user);
+    })
+  };
+}
+
+function saveLogTemplate_(body, user) {
+  ensureLogSheets_();
+  var name = clipText_(body.name, 80, 'Checklist name');
+  if (!name) throw fail_('Checklist name is required.', 'bad-request');
+  var kind = normalizeLogKind_(body);
+  var schedule = normalizeLogSchedule_(body);
+  var appliesTo = normalizeAppliesToValue_(body.appliesTo);
+  if (!logCanEditScope_(user, appliesTo)) {
+    throw fail_('You can only build checklists for stores where you are Senior Management.', 'forbidden');
+  }
+  var items = normalizeLogItems_(kind, body.items);
+  var active = !(body.active === false || String(body.active).toLowerCase() === 'false');
+  var templateId = String(body.templateId || '').trim();
+  var stamp = now_().toISOString();
+  if (!templateId) {
+    templateId = Utilities.getUuid();
+    appendRowByHeaders_(getSheet_('LogTemplates'), {
+      templateId: templateId,
+      name: name,
+      logType: kind.logType,
+      checkKind: kind.checkKind,
+      appliesTo: appliesTo,
+      scheduleKind: schedule.scheduleKind,
+      dueTime: schedule.dueTime,
+      windowEveryHours: schedule.windowEveryHours,
+      windowFrom: schedule.windowFrom,
+      windowTo: schedule.windowTo,
+      active: active ? 'true' : 'false',
+      seedKey: '',
+      createdAt: stamp,
+      updatedAt: stamp
+    });
+  } else {
+    var current = findLogTemplate_(templateId);
+    if (!logCanEditScope_(user, current.appliesTo)) {
+      throw fail_('This checklist covers a store where you are not Senior Management. An admin can change it.', 'forbidden');
+    }
+    writeSheetFields_('LogTemplates', 'templateId', templateId, {
+      name: name,
+      logType: kind.logType,
+      checkKind: kind.checkKind,
+      appliesTo: appliesTo,
+      scheduleKind: schedule.scheduleKind,
+      dueTime: schedule.dueTime,
+      windowEveryHours: schedule.windowEveryHours,
+      windowFrom: schedule.windowFrom,
+      windowTo: schedule.windowTo,
+      active: active ? 'true' : 'false',
+      updatedAt: stamp
+    });
+  }
+  var kept = {};
+  items.forEach(function (item) { if (item.itemId) kept[item.itemId] = true; });
+  logItemsFor_(templateId).forEach(function (row) {
+    if (!kept[String(row.itemId)]) deleteRowsWhere_('LogItems', 'itemId', row.itemId);
+  });
+  items.forEach(function (item, index) {
+    var fields = {
+      templateId: templateId,
+      sortOrder: index + 1,
+      label: item.label,
+      help: item.help,
+      minF: item.minF,
+      maxF: item.maxF,
+      unit: item.unit,
+      costPerUnit: item.costPerUnit,
+      active: 'true'
+    };
+    var existingItem = item.itemId ? findSheetRow_('LogItems', 'itemId', item.itemId) : null;
+    if (existingItem && String(existingItem.templateId) === String(templateId)) {
+      writeSheetFields_('LogItems', 'itemId', item.itemId, fields);
+    } else {
+      fields.itemId = Utilities.getUuid();
+      appendRowByHeaders_(getSheet_('LogItems'), fields);
+    }
+  });
+  return { ok: true, template: publicLogTemplate_(findLogTemplate_(templateId), logItemsFor_(templateId), user) };
+}
+
+function logOccurrence_(template, store, dayKey, slot, clock, entry) {
+  var saved = entry ? String(entry.status || '') : '';
+  var status = logComputeStatus_(saved, dayKey, clock, slot.due);
+  var openFollowUps = 0;
+  if (entry && entry.entryId) {
+    logAnswersFor_(entry.entryId).forEach(function (answer) {
+      if (String(answer.followUp) === 'open') openFollowUps++;
+    });
+  }
+  return {
+    windowKey: logWindowKey_(template.templateId, store, dayKey, slot.key),
+    templateId: String(template.templateId),
+    name: String(template.name || ''),
+    logType: String(template.logType || 'check'),
+    checkKind: String(template.checkKind || ''),
+    kind: logKindId_(template),
+    store: store,
+    dayKey: dayKey,
+    slotKey: slot.key,
+    slotLabel: entry && entry.slotLabel ? String(entry.slotLabel) : slot.label,
+    dueLabel: slot.label,
+    startMinutes: slot.start,
+    dueMinutes: slot.due,
+    status: status,
+    phase: logPhase_(status, slot.key, dayKey, clock, slot.start),
+    entryId: entry ? String(entry.entryId || '') : '',
+    completedByName: entry ? String(entry.completedByName || '') : '',
+    completedAt: entry ? String(entry.completedAt || '') : '',
+    issueCount: entry ? (Number(entry.issueCount) || 0) : 0,
+    wasteTotal: entry ? (Number(entry.wasteTotal) || 0) : 0,
+    openFollowUps: openFollowUps
+  };
+}
+
+function logOccurrencesFor_(template, store, dayKey, clock) {
+  var slots = logSlots_(template);
+  return slots.map(function (slot) {
+    var key = logWindowKey_(template.templateId, store, dayKey, slot.key);
+    return logOccurrence_(template, store, dayKey, slot, clock, logEntryByWindow_(key));
+  });
+}
+
+function logRank_(item) {
+  if (item.status === 'overdue') return 0;
+  if (item.status === 'due' && item.phase !== 'later') return 1;
+  if (item.status === 'due') return 2;
+  if (item.status === 'done_issues') return 3;
+  return 4;
+}
+
+function logWasteBetween_(store, fromKey, toKey, entries) {
+  var total = 0;
+  (entries || logEntries_()).forEach(function (row) {
+    if (String(row.store) !== store) return;
+    if (String(row.logType) !== 'waste') return;
+    var status = String(row.status || '');
+    if (status !== 'done' && status !== 'done_issues') return;
+    var day = String(row.dayKey || '');
+    if (day < fromKey || day > toKey) return;
+    total += Number(row.wasteTotal) || 0;
+  });
+  return Math.round(total * 100) / 100;
+}
+
+function logWeekBounds_(dayKey) {
+  var parts = parseDueCalendarDay_(dayKey);
+  var utc = new Date(Date.UTC(parts.y, parts.m - 1, parts.d));
+  var weekday = utc.getUTCDay();
+  var mondayOffset = weekday === 0 ? -6 : 1 - weekday;
+  var start = addCalendarDaysKey_(parts, mondayOffset);
+  var end = addCalendarDaysKey_(start, 6);
+  return { start: start.key, end: end.key };
+}
+
+function logTodayPayload_(body, user) {
+  var clock = chicagoNowClock_();
+  var allowed = logStoresFor_(user, 'logs');
+  var storeFilter = String(body.store || '').trim().toUpperCase();
+  if (storeFilter && storeFilter !== 'ALL') {
+    storeFilter = assertPhysicalStore_(storeFilter);
+    if (allowed.indexOf(storeFilter) === -1) throw fail_('That store is outside your account.', 'forbidden');
+    allowed = [storeFilter];
+  }
+  var templates = logTemplates_().filter(function (row) { return logRowActive_(row.active); });
+  var entries = logEntries_();
+  var items = [];
+  allowed.forEach(function (store) {
+    templates.forEach(function (template) {
+      if (!templateAppliesToStore_(template, store)) return;
+      logSlots_(template).forEach(function (slot) {
+        var key = logWindowKey_(template.templateId, store, clock.key, slot.key);
+        var entry = null;
+        for (var i = 0; i < entries.length; i++) {
+          if (String(entries[i].windowKey) === key) entry = entries[i];
+        }
+        items.push(logOccurrence_(template, store, clock.key, slot, clock, entry));
+      });
+    });
+  });
+  items.sort(function (a, b) {
+    var rank = logRank_(a) - logRank_(b);
+    if (rank) return rank;
+    if (a.dueMinutes !== b.dueMinutes) return a.dueMinutes - b.dueMinutes;
+    return String(a.name).localeCompare(String(b.name));
+  });
+  var week = logWeekBounds_(clock.key);
+  var waste = {};
+  allowed.forEach(function (store) {
+    waste[store] = {
+      today: logWasteBetween_(store, clock.key, clock.key, entries),
+      week: logWasteBetween_(store, week.start, week.end, entries)
+    };
+  });
+  return {
+    ok: true,
+    today: clock.key,
+    nowMinutes: clock.minutes,
+    items: items,
+    waste: waste,
+    followUps: logOpenFollowUps_(allowed),
+    stores: allowed.map(function (code) {
+      return { code: code, label: PHYSICAL_STORE_LABELS[code] || code };
+    })
+  };
+}
+
+function listLogsToday_(body, user) {
+  ensureLogSheets_();
+  try { checklistReminders_({ summary: false }); } catch (err) {}
+  return logTodayPayload_(body || {}, user);
+}
+
+function logOpenFollowUps_(stores) {
+  var allowed = {};
+  (stores || []).forEach(function (code) { allowed[code] = true; });
+  var entries = {};
+  logEntries_().forEach(function (row) { entries[String(row.entryId)] = row; });
+  var list = [];
+  rowsToObjects_(getSheet_('LogAnswers')).forEach(function (answer) {
+    if (String(answer.followUp) !== 'open') return;
+    var entry = entries[String(answer.entryId)];
+    if (!entry || !allowed[String(entry.store)]) return;
+    list.push({
+      answerId: String(answer.answerId || ''),
+      entryId: String(entry.entryId || ''),
+      store: String(entry.store || ''),
+      templateId: String(entry.templateId || ''),
+      templateName: String(entry.templateName || ''),
+      dayKey: String(entry.dayKey || ''),
+      slotKey: String(entry.slotKey || ''),
+      slotLabel: String(entry.slotLabel || ''),
+      windowKey: String(entry.windowKey || ''),
+      label: String(answer.label || ''),
+      reading: String(answer.reading || ''),
+      recheckReading: String(answer.recheckReading || ''),
+      correctiveNote: String(answer.correctiveNote || ''),
+      rangeLabel: logRangeLabel_(answer.minF, answer.maxF)
+    });
+  });
+  list.sort(function (a, b) {
+    if (a.dayKey === b.dayKey) return a.label.localeCompare(b.label);
+    return a.dayKey < b.dayKey ? 1 : -1;
+  });
+  return list;
+}
+
+function logFormPayload_(template, store, dayKey, slot, user) {
+  var clock = chicagoNowClock_();
+  var key = logWindowKey_(template.templateId, store, dayKey, slot.key);
+  var entry = logEntryByWindow_(key);
+  var answers = {};
+  logAnswersFor_(entry && entry.entryId).forEach(function (row) { answers[String(row.itemId)] = row; });
+  var items = logItemsFor_(template.templateId).map(function (item) {
+    var pub = publicLogItem_(item);
+    var answer = answers[String(item.itemId)] || null;
+    pub.checked = !!(answer && logFlag_(answer.checked));
+    pub.note = answer ? String(answer.note || '') : '';
+    pub.mediaKeys = answer ? parseMediaUrlList_(answer.mediaKeys) : [];
+    pub.reading = answer && answer.reading != null && String(answer.reading) !== '' ? String(answer.reading) : '';
+    pub.correctiveNote = answer ? String(answer.correctiveNote || '') : '';
+    pub.correctiveMedia = answer ? parseMediaUrlList_(answer.correctiveMedia) : [];
+    pub.recheckReading = answer && answer.recheckReading != null && String(answer.recheckReading) !== '' ? String(answer.recheckReading) : '';
+    pub.reason = answer ? String(answer.reason || '') : '';
+    pub.dollarValue = answer ? (Number(answer.dollarValue) || 0) : 0;
+    pub.outOfRange = !!(answer && logFlag_(answer.outOfRange));
+    pub.followUp = answer ? String(answer.followUp || 'none') : 'none';
+    pub.answerId = answer ? String(answer.answerId || '') : '';
+    return pub;
+  });
+  var occurrence = logOccurrence_(template, store, dayKey, slot, clock, entry);
+  return {
+    ok: true,
+    template: publicLogTemplate_(template, null, user),
+    store: store,
+    storeLabel: PHYSICAL_STORE_LABELS[store] || store,
+    dayKey: dayKey,
+    slotKey: slot.key,
+    slotLabel: slot.label,
+    occurrence: occurrence,
+    items: items
+  };
+}
+
+function logFindSlot_(template, slotKey) {
+  var found = null;
+  logSlots_(template).forEach(function (slot) {
+    if (slot.key === String(slotKey || '')) found = slot;
+  });
+  if (!found) throw fail_('That checklist time was not found.', 'bad-request');
+  return found;
+}
+
+function logAssertDay_(dayKey) {
+  var key = String(dayKey || '').trim();
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(key)) throw fail_('That date was not understood.', 'bad-request');
+  var clock = chicagoNowClock_();
+  if (key > clock.key) throw fail_('That checklist is not open yet.', 'bad-request');
+  return key;
+}
+
+function getLogForm_(body, user) {
+  ensureLogSheets_();
+  var store = requireCapabilityAtStore_(user, body.store, 'logs');
+  var template = findLogTemplate_(body.templateId);
+  if (!templateAppliesToStore_(template, store)) throw fail_('That checklist is not used at ' + store + '.', 'bad-store');
+  var dayKey = logAssertDay_(body.dayKey || chicagoNowClock_().key);
+  var slot = logFindSlot_(template, body.slotKey);
+  return logFormPayload_(template, store, dayKey, slot, user);
+}
+
+function logMediaKeys_(raw, store) {
+  var keys = parseMediaUrlList_(raw);
+  if (keys.length > 3) throw fail_('Limit of 3 photos per line.', 'media-limit');
+  keys.forEach(function (key) {
+    var parsed = parseLogObjectKey_(key);
+    if (!parsed || parsed.store !== store) throw fail_('A photo does not belong to this store.', 'bad-media');
+  });
+  return serializeMediaUrlList_(keys);
+}
+
+function submitLog_(body, user) {
+  ensureLogSheets_();
+  var store = requireCapabilityAtStore_(user, body.store, 'logs');
+  var template = findLogTemplate_(body.templateId);
+  if (!logRowActive_(template.active)) throw fail_('That checklist is turned off.', 'bad-request');
+  if (!templateAppliesToStore_(template, store)) throw fail_('That checklist is not used at ' + store + '.', 'bad-store');
+  var dayKey = logAssertDay_(body.dayKey || chicagoNowClock_().key);
+  var slot = logFindSlot_(template, body.slotKey);
+  var items = logItemsFor_(template.templateId);
+  if (!items.length) throw fail_('This checklist has no lines yet.', 'bad-request');
+  var incoming = {};
+  (Array.isArray(body.answers) ? body.answers : []).forEach(function (answer) {
+    if (answer && answer.itemId) incoming[String(answer.itemId)] = answer;
+  });
+  var logType = String(template.logType || 'check');
+  var built = [];
+  var issueCount = 0;
+  var wasteTotal = 0;
+  var issueMail = [];
+  items.forEach(function (item) {
+    var raw = incoming[String(item.itemId)];
+    if (!raw) throw fail_('Fill in every line before saving. Still open: ' + item.label, 'bad-request');
+    var row = {
+      itemId: String(item.itemId),
+      label: String(item.label || ''),
+      checked: '',
+      note: clipText_(raw.note, 2000, 'Note'),
+      mediaKeys: logMediaKeys_(raw.mediaKeys, store),
+      reading: '',
+      unit: String(item.unit || ''),
+      minF: item.minF || '',
+      maxF: item.maxF || '',
+      outOfRange: 'false',
+      correctiveNote: '',
+      correctiveMedia: '',
+      recheckReading: '',
+      recheckOutOfRange: 'false',
+      reason: '',
+      costPerUnit: item.costPerUnit || '',
+      dollarValue: '',
+      followUp: 'none'
+    };
+    if (logType === 'temp') {
+      var reading = logReading_(raw.reading, item.minF, item.maxF);
+      if (reading.missing) throw fail_('Enter a temperature for ' + item.label + '.', 'bad-request');
+      row.reading = String(reading.value);
+      if (reading.outOfRange) {
+        var corrective = clipText_(raw.correctiveNote, 2000, 'Corrective action');
+        if (!corrective) {
+          throw fail_(item.label + ' is outside the safe range. Write what you did, then take the temperature again.', 'bad-request');
+        }
+        var again = logReading_(raw.recheckReading, item.minF, item.maxF);
+        if (again.missing) throw fail_(item.label + ' needs a recheck temperature.', 'bad-request');
+        row.outOfRange = 'true';
+        row.correctiveNote = corrective;
+        row.correctiveMedia = logMediaKeys_(raw.correctiveMedia, store);
+        row.recheckReading = String(again.value);
+        row.recheckOutOfRange = again.outOfRange ? 'true' : 'false';
+        row.followUp = again.outOfRange ? 'open' : 'resolved';
+        if (!again.outOfRange) {
+          row.resolvedByName = String(user.name || '');
+          row.resolvedAt = now_().toISOString();
+          row.resolvedNote = 'Recheck was back in range.';
+        }
+        issueCount++;
+        issueMail.push({
+          label: row.label,
+          reading: row.reading,
+          rangeLabel: logRangeLabel_(item.minF, item.maxF),
+          corrective: corrective,
+          recheck: row.recheckReading,
+          followUp: row.followUp
+        });
+      }
+    } else if (logType === 'waste') {
+      var qty = raw.quantity == null || String(raw.quantity).trim() === '' ? 0 : Number(raw.quantity);
+      if (raw.reading != null && String(raw.reading).trim() !== '' && (raw.quantity == null || String(raw.quantity).trim() === '')) {
+        qty = Number(raw.reading);
+      }
+      if (!isFinite(qty) || qty < 0) throw fail_('Enter a quantity of 0 or more for ' + item.label + '.', 'bad-request');
+      var reason = '';
+      if (qty > 0) {
+        reason = clipText_(raw.reason, 80, 'Reason');
+        if (!reason) throw fail_('Add a reason for ' + item.label + '.', 'bad-request');
+      }
+      var dollars = logWasteDollars_(qty, item.costPerUnit);
+      row.reading = String(qty);
+      row.reason = reason;
+      row.dollarValue = dollars;
+      wasteTotal += dollars;
+    } else if (!logFlag_(raw.checked)) {
+      throw fail_('Check every line before saving. Still open: ' + item.label, 'bad-request');
+    } else {
+      row.checked = 'true';
+    }
+    built.push(row);
+  });
+  wasteTotal = Math.round(wasteTotal * 100) / 100;
+  var status = issueCount ? 'done_issues' : 'done';
+  var windowKey = logWindowKey_(template.templateId, store, dayKey, slot.key);
+  var existing = logEntryByWindow_(windowKey);
+  var entryId = existing ? String(existing.entryId) : Utilities.getUuid();
+  var stamp = now_().toISOString();
+  var entryFields = {
+    templateId: String(template.templateId),
+    templateName: String(template.name || ''),
+    logType: logType,
+    store: store,
+    dayKey: dayKey,
+    windowKey: windowKey,
+    slotKey: slot.key,
+    slotLabel: slot.label,
+    dueMinutes: slot.due,
+    status: status,
+    completedByUserId: String(user.userId || ''),
+    completedByName: String(user.name || ''),
+    completedByEmail: String(user.email || ''),
+    completedAt: stamp,
+    issueCount: issueCount,
+    wasteTotal: wasteTotal
+  };
+  if (!existing) {
+    entryFields.entryId = entryId;
+    entryFields.overdueNotifiedOn = '';
+    entryFields.createdAt = stamp;
+    appendRowByHeaders_(getSheet_('LogEntries'), entryFields);
+  } else {
+    writeSheetFields_('LogEntries', 'entryId', entryId, entryFields);
+    deleteRowsWhere_('LogAnswers', 'entryId', entryId);
+  }
+  built.forEach(function (row) {
+    row.answerId = Utilities.getUuid();
+    row.entryId = entryId;
+    if (!row.resolvedByName) {
+      row.resolvedByName = '';
+      row.resolvedAt = '';
+      row.resolvedNote = '';
+    }
+    row.followUpNotifiedOn = '';
+    appendRowByHeaders_(getSheet_('LogAnswers'), row);
+  });
+  var mail = { attempted: 0, sent: 0 };
+  if (issueMail.length) mail = checklistRangeMail_(store, template, slot, user, issueMail, dayKey);
+  var form = logFormPayload_(template, store, dayKey, slot, user);
+  form.emailStatus = mail.attempted ? (mail.sent ? 'ok' : 'failed') : 'none';
+  form.emailMessage = mail.attempted
+    ? (mail.sent ? 'Managers were emailed about the out-of-range temperature.' : 'Saved. The manager email did not send. Do not enter it again.')
+    : '';
+  return form;
+}
+
+function openLog_(body, user) {
+  ensureLogSheets_();
+  var store = requireCapabilityAtStore_(user, body.store, 'logs');
+  var template = findLogTemplate_(body.templateId);
+  if (!logRowActive_(template.active)) throw fail_('That checklist is turned off.', 'bad-request');
+  if (!templateAppliesToStore_(template, store)) throw fail_('That checklist is not used at ' + store + '.', 'bad-store');
+  var clock = chicagoNowClock_();
+  var items = logOccurrencesFor_(template, store, clock.key, clock);
+  var best = null;
+  items.forEach(function (item) {
+    if (!best || logRank_(item) < logRank_(best) || (logRank_(item) === logRank_(best) && item.dueMinutes < best.dueMinutes)) best = item;
+  });
+  if (!best) throw fail_('That checklist has no times set.', 'bad-request');
+  return { ok: true, occurrence: best };
+}
+
+function resolveLogFollowUp_(body, user) {
+  ensureLogSheets_();
+  var answerId = String(body.answerId || '').trim();
+  var answer = findSheetRow_('LogAnswers', 'answerId', answerId);
+  if (!answer) throw fail_('That follow-up was not found.', 'not-found');
+  if (String(answer.followUp) !== 'open') throw fail_('That follow-up is already resolved.', 'bad-request');
+  var entry = findSheetRow_('LogEntries', 'entryId', answer.entryId);
+  if (!entry) throw fail_('That checklist log was not found.', 'not-found');
+  if (!userHasCapabilityAtStore_(user, entry.store, 'logs.report')) {
+    throw fail_('Your account cannot do that at ' + entry.store + '.', 'forbidden');
+  }
+  var note = clipText_(body.note, 500, 'Note') || 'Marked resolved.';
+  writeSheetFields_('LogAnswers', 'answerId', answerId, {
+    followUp: 'resolved',
+    resolvedByName: String(user.name || ''),
+    resolvedAt: now_().toISOString(),
+    resolvedNote: note
+  });
+  return { ok: true, followUps: logOpenFollowUps_(logStoresFor_(user, 'logs.report')) };
+}
+
+function logDateKey_(value, fallback) {
+  var key = String(value || '').trim();
+  if (!key) return fallback;
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(key)) throw fail_('That date was not understood.', 'bad-request');
+  return key;
+}
+
+function logStoreDayStats_(store, dayKey, templates) {
+  var done = 0;
+  var missed = 0;
+  var issues = 0;
+  var waste = 0;
+  var entries = {};
+  logEntries_().forEach(function (row) {
+    if (String(row.store) === store && String(row.dayKey) === dayKey) entries[String(row.windowKey)] = row;
+  });
+  templates.forEach(function (template) {
+    if (!logRowActive_(template.active)) return;
+    if (parseAppliesTo_(template.appliesTo).stores.indexOf(store) === -1) return;
+    logSlots_(template).forEach(function (slot) {
+      var key = logWindowKey_(template.templateId, store, dayKey, slot.key);
+      var entry = entries[key];
+      var saved = entry ? String(entry.status || '') : '';
+      var live = logSlotLive_(template, dayKey, slot);
+      if (saved === 'done' || saved === 'done_issues') {
+        done++;
+        issues += Number(entry.issueCount) || 0;
+        if (String(entry.logType) === 'waste') waste += Number(entry.wasteTotal) || 0;
+      } else if (live) {
+        missed++;
+      }
+    });
+  });
+  return {
+    store: store,
+    dayKey: dayKey,
+    done: done,
+    missed: missed,
+    issues: issues,
+    waste: Math.round(waste * 100) / 100,
+    wasteLabel: logMoney_(waste)
+  };
+}
+
+function listLogReport_(body, user) {
+  ensureLogSheets_();
+  var allowed = logStoresFor_(user, 'logs.report');
+  if (!allowed.length) throw fail_('Your account cannot do that.', 'forbidden');
+  var clock = chicagoNowClock_();
+  var from = logDateKey_(body.from, addCalendarDaysKey_(clock, -6).key);
+  var to = logDateKey_(body.to, clock.key);
+  if (from > to) {
+    var swap = from;
+    from = to;
+    to = swap;
+  }
+  var storeFilter = String(body.store || '').trim().toUpperCase();
+  if (storeFilter && storeFilter !== 'ALL') {
+    storeFilter = assertPhysicalStore_(storeFilter);
+    if (allowed.indexOf(storeFilter) === -1) throw fail_('That store is outside your account.', 'forbidden');
+  } else {
+    storeFilter = '';
+  }
+  var templateFilter = String(body.templateId || '').trim();
+  var stores = storeFilter ? [storeFilter] : allowed.slice();
+  var templates = logTemplates_().filter(function (row) {
+    var applies = parseAppliesTo_(row.appliesTo).stores;
+    for (var i = 0; i < stores.length; i++) {
+      if (applies.indexOf(stores[i]) !== -1) return true;
+    }
+    return false;
+  });
+  var yesterday = addCalendarDaysKey_(clock, -1).key;
+  var summary = stores.map(function (store) {
+    return logStoreDayStats_(store, yesterday, templates);
+  });
+  var entryRows = logEntries_().filter(function (row) {
+    if (stores.indexOf(String(row.store)) === -1) return false;
+    var day = String(row.dayKey || '');
+    if (day < from || day > to) return false;
+    if (templateFilter && String(row.templateId) !== templateFilter) return false;
+    return true;
+  });
+  entryRows.sort(function (a, b) {
+    if (a.dayKey === b.dayKey) return String(a.templateName).localeCompare(String(b.templateName));
+    return a.dayKey < b.dayKey ? 1 : -1;
+  });
+  var entryIds = {};
+  entryRows.forEach(function (row) { entryIds[String(row.entryId)] = row; });
+  var issues = [];
+  rowsToObjects_(getSheet_('LogAnswers')).forEach(function (answer) {
+    if (!logFlag_(answer.outOfRange)) return;
+    var entry = entryIds[String(answer.entryId)];
+    if (!entry) return;
+    issues.push({
+      answerId: String(answer.answerId || ''),
+      entryId: String(entry.entryId || ''),
+      store: String(entry.store || ''),
+      dayKey: String(entry.dayKey || ''),
+      templateId: String(entry.templateId || ''),
+      templateName: String(entry.templateName || ''),
+      slotLabel: String(entry.slotLabel || ''),
+      slotKey: String(entry.slotKey || ''),
+      label: String(answer.label || ''),
+      reading: String(answer.reading || ''),
+      recheckReading: String(answer.recheckReading || ''),
+      recheckOutOfRange: logFlag_(answer.recheckOutOfRange),
+      correctiveNote: String(answer.correctiveNote || ''),
+      followUp: String(answer.followUp || ''),
+      resolvedNote: String(answer.resolvedNote || ''),
+      resolvedByName: String(answer.resolvedByName || ''),
+      rangeLabel: logRangeLabel_(answer.minF, answer.maxF),
+      completedByName: String(entry.completedByName || '')
+    });
+  });
+  var wasteMap = {};
+  var wasteTotal = 0;
+  entryRows.forEach(function (row) {
+    if (String(row.logType) !== 'waste') return;
+    var status = String(row.status || '');
+    if (status !== 'done' && status !== 'done_issues') return;
+    var amount = Number(row.wasteTotal) || 0;
+    var bucket = String(row.dayKey) + '|' + String(row.store);
+    if (!wasteMap[bucket]) wasteMap[bucket] = { dayKey: String(row.dayKey), store: String(row.store), total: 0 };
+    wasteMap[bucket].total = Math.round((wasteMap[bucket].total + amount) * 100) / 100;
+    wasteTotal = Math.round((wasteTotal + amount) * 100) / 100;
+  });
+  var wasteDays = Object.keys(wasteMap).map(function (key) { return wasteMap[key]; });
+  wasteDays.sort(function (a, b) {
+    if (a.dayKey === b.dayKey) return a.store.localeCompare(b.store);
+    return a.dayKey < b.dayKey ? 1 : -1;
+  });
+  return {
+    ok: true,
+    today: clock.key,
+    yesterday: yesterday,
+    from: from,
+    to: to,
+    stores: allowed.map(function (code) {
+      return { code: code, label: PHYSICAL_STORE_LABELS[code] || code };
+    }),
+    templates: templates.map(function (row) {
+      return { templateId: String(row.templateId), name: String(row.name || ''), logType: String(row.logType || ''), kind: logKindId_(row) };
+    }).sort(function (a, b) { return a.name.localeCompare(b.name); }),
+    summary: summary,
+    entries: entryRows.map(function (row) {
+      return {
+        entryId: String(row.entryId || ''),
+        templateId: String(row.templateId || ''),
+        name: String(row.templateName || ''),
+        logType: String(row.logType || ''),
+        store: String(row.store || ''),
+        dayKey: String(row.dayKey || ''),
+        slotKey: String(row.slotKey || ''),
+        slotLabel: String(row.slotLabel || ''),
+        status: String(row.status || ''),
+        completedByName: String(row.completedByName || ''),
+        completedAt: String(row.completedAt || ''),
+        issueCount: Number(row.issueCount) || 0,
+        wasteTotal: Number(row.wasteTotal) || 0
+      };
+    }),
+    issues: issues,
+    wasteDays: wasteDays,
+    wasteTotal: wasteTotal,
+    wasteLabel: logMoney_(wasteTotal),
+    followUps: logOpenFollowUps_(stores)
+  };
+}
+
+function parseLogObjectKey_(key) {
+  var text = String(key || '');
+  if (!text || text.indexOf('..') !== -1 || text.charAt(0) === '/') return null;
+  var match = /^logs\/(WPR|CPR|WZ|SPZ)\/[A-Za-z0-9_-]{8,80}\/[A-Za-z0-9._-]{1,80}$/.exec(text);
+  if (!match) return null;
+  return { store: match[1], key: text };
+}
+
+function signLogPhoto_(body, user) {
+  var store = requireCapabilityAtStore_(user, body.store, 'logs');
+  var cfg = getB2Config_(user);
+  var mime = assertAllowedMediaMime_(body.mimeType, body.byteLength);
+  if (mime.indexOf('image/') !== 0) throw fail_('Please choose a photo.', 'bad-media');
+  var uploadKey = String(body.clientUploadId || '').trim();
+  if (!/^[A-Za-z0-9_-]{8,80}$/.test(uploadKey)) throw fail_('Upload id is required.', 'bad-request');
+  var objectKey = 'logs/' + store + '/' + uploadKey + '/' + sanitizeMediaFileName_(body.fileName);
+  if (!parseLogObjectKey_(objectKey)) throw fail_('Could not name that photo safely.', 'bad-media');
+  var dates = amzDates_(now_());
+  var host = cfg.bucket + '.' + cfg.endpoint;
+  var signed = buildPresignedUrl_({
+    method: 'PUT',
+    host: host,
+    canonicalUri: canonicalUriForKey_(objectKey),
+    region: cfg.region,
+    accessKeyId: cfg.keyId,
+    secretAccessKey: cfg.appKey,
+    expiresSeconds: MEDIA_PUT_SECONDS,
+    amzDate: dates.amzDate,
+    dateStamp: dates.dateStamp,
+    contentType: mime
+  });
+  return {
+    ok: true,
+    objectKey: objectKey,
+    uploadUrl: signed.url,
+    method: 'PUT',
+    headers: { 'Content-Type': mime },
+    expiresIn: MEDIA_PUT_SECONDS
+  };
+}
+
+function logNotifyRecipients_(store) {
+  return listUsers().filter(function (person) {
+    if (!isTruthyActive_(person.active)) return false;
+    if (String(person.email || '').indexOf('@') === -1) return false;
+    return userHasCapabilityAtStore_(person, store, 'logs.report');
+  }).map(function (person) {
+    return { email: String(person.email), name: String(person.name || '') };
+  });
+}
+
+function logAppLink_() {
+  var url = getAppUrl_();
+  if (!url) return '';
+  if (url.charAt(url.length - 1) !== '/') url += '/';
+  return url + '#/logs';
+}
+
+function checklistRangeMail_(store, template, slot, user, issues, dayKey) {
+  var people = logNotifyRecipients_(store);
+  var result = { attempted: people.length, sent: 0 };
+  if (!people.length) return result;
+  var lines = issues.map(function (issue) {
+    return '• ' + issue.label + ': ' + issue.reading + '°F (' + issue.rangeLabel + ')' +
+      '\n  Corrective action: ' + issue.corrective +
+      '\n  Recheck: ' + issue.recheck + '°F' +
+      '\n  Follow-up: ' + (issue.followUp === 'open' ? 'still open' : 'recheck was back in range');
+  });
+  var body = 'Hi,\n\nA temperature at ' + (PHYSICAL_STORE_LABELS[store] || store) +
+    ' was outside the safe range.\n\n' +
+    (template.name || 'Temperature log') + ' · ' + (slot.label || '') + ' · ' + dayKey +
+    '\nCompleted by ' + (user.name || user.email || 'a teammate') + '\n\n' +
+    lines.join('\n\n');
+  var link = logAppLink_();
+  if (link) body += '\n\nOpen Checklists: ' + link;
+  else body += '\n\nOpen the B6 app and go to Checklists.';
+  body += '\n\n— B6 Audit App';
+  var notified = [];
+  people.forEach(function (person) {
+    try {
+      MailApp.sendEmail({
+        to: person.email,
+        subject: 'B6 Checklists: temperature out of range at ' + store,
+        body: body
+      });
+      result.sent++;
+      notified.push(person.email);
+    } catch (err) {}
+  });
+  if (result.sent) {
+    var entry = logEntryByWindow_(logWindowKey_(template.templateId, store, dayKey, slot.key));
+    if (entry) {
+      logAnswersFor_(entry.entryId).forEach(function (answer) {
+        if (String(answer.followUp) === 'open') {
+          writeSheetFields_('LogAnswers', 'answerId', answer.answerId, { followUpNotifiedOn: chicagoNowClock_().key });
+        }
+      });
+    }
+  }
+  return result;
+}
+
+function logDigestKey_(email, dayKey) {
+  return normalizeEmailKey_(email) + '|' + dayKey + '|summary';
+}
+
+function checklistReminders_(opts) {
+  var wantSummary = !!(opts && opts.summary);
+  ensureLogSheets_();
+  var clock = chicagoNowClock_();
+  var yesterdayKey = addCalendarDaysKey_(clock, -1).key;
+  var templates = logTemplates_().filter(function (row) { return logRowActive_(row.active); });
+  var byWindow = {};
+  var byEntry = {};
+  logEntries_().forEach(function (row) {
+    byWindow[String(row.windowKey)] = row;
+    byEntry[String(row.entryId)] = row;
+  });
+  var overdue = [];
+  [yesterdayKey, clock.key].forEach(function (dayKey) {
+    templates.forEach(function (template) {
+      parseAppliesTo_(template.appliesTo).stores.forEach(function (store) {
+        logSlots_(template).forEach(function (slot) {
+          var key = logWindowKey_(template.templateId, store, dayKey, slot.key);
+          var entry = byWindow[key] || null;
+          var saved = entry ? String(entry.status || '') : '';
+          if (saved === 'done' || saved === 'done_issues') return;
+          if (!logSlotLive_(template, dayKey, slot)) return;
+          if (logComputeStatus_(saved, dayKey, clock, slot.due) !== 'overdue') return;
+          if (entry && String(entry.overdueNotifiedOn || '') === clock.key) return;
+          overdue.push({ template: template, store: store, dayKey: dayKey, slot: slot, key: key, entry: entry });
+        });
+      });
+    });
+  });
+  overdue.forEach(function (item) {
+    if (item.entry) return;
+    var entryId = Utilities.getUuid();
+    appendRowByHeaders_(getSheet_('LogEntries'), {
+      entryId: entryId,
+      templateId: item.template.templateId,
+      templateName: item.template.name,
+      logType: item.template.logType,
+      store: item.store,
+      dayKey: item.dayKey,
+      windowKey: item.key,
+      slotKey: item.slot.key,
+      slotLabel: item.slot.label,
+      dueMinutes: item.slot.due,
+      status: 'open',
+      completedByUserId: '',
+      completedByName: '',
+      completedByEmail: '',
+      completedAt: '',
+      issueCount: 0,
+      wasteTotal: '',
+      overdueNotifiedOn: '',
+      createdAt: now_().toISOString()
+    });
+    item.entry = { entryId: entryId, store: item.store };
+    byWindow[item.key] = item.entry;
+  });
+  var followUps = [];
+  rowsToObjects_(getSheet_('LogAnswers')).forEach(function (answer) {
+    if (String(answer.followUp) !== 'open') return;
+    if (String(answer.followUpNotifiedOn || '') === clock.key) return;
+    var entry = byEntry[String(answer.entryId)];
+    if (!entry) return;
+    followUps.push({ answer: answer, entry: entry });
+  });
+  var recipients = {};
+  function bucketFor(email, name) {
+    if (!recipients[email]) recipients[email] = { email: email, name: name || '', overdue: [], followUps: [], stores: {} };
+    return recipients[email];
+  }
+  function addForStore(store, bucket, payload) {
+    logNotifyRecipients_(store).forEach(function (person) {
+      var bundle = bucketFor(person.email, person.name);
+      bundle.stores[store] = true;
+      bundle[bucket].push(payload);
+    });
+  }
+  overdue.forEach(function (item) { addForStore(item.store, 'overdue', item); });
+  followUps.forEach(function (item) { addForStore(String(item.entry.store), 'followUps', item); });
+  if (wantSummary) {
+    listUsers().forEach(function (person) {
+      if (!isTruthyActive_(person.active)) return;
+      if (!userHasCapability_(person, 'logs.report')) return;
+      var email = String(person.email || '');
+      if (email.indexOf('@') === -1) return;
+      var bundle = bucketFor(email, person.name);
+      logStoresFor_(person, 'logs.report').forEach(function (store) { bundle.stores[store] = true; });
+    });
+  }
+  var digests = {};
+  if (wantSummary) {
+    rowsToObjects_(getSheet_('LogDigests')).forEach(function (row) { digests[String(row.digestKey)] = true; });
+  }
+  var sent = 0;
+  var summaries = 0;
+  Object.keys(recipients).forEach(function (email) {
+    var bundle = recipients[email];
+    var digestKey = logDigestKey_(email, clock.key);
+    var sendSummary = wantSummary && !digests[digestKey] && Object.keys(bundle.stores).length > 0;
+    if (!bundle.overdue.length && !bundle.followUps.length && !sendSummary) return;
+    var lines = [];
+    if (bundle.overdue.length) {
+      lines.push('Overdue checklists:');
+      bundle.overdue.forEach(function (item) {
+        lines.push('• ' + item.template.name + ' (' + item.store + ') ' + item.dayKey + ' — ' + item.slot.label);
+      });
+    }
+    if (bundle.followUps.length) {
+      lines.push('Temperatures still needing a follow-up:');
+      bundle.followUps.forEach(function (item) {
+        lines.push('• ' + (item.answer.label || 'Temperature') + ' at ' + item.entry.store +
+          ' on ' + item.entry.dayKey + ': ' + item.answer.reading + '°F. ' + (item.answer.correctiveNote || ''));
+      });
+    }
+    if (sendSummary) {
+      lines.push('Yesterday:');
+      Object.keys(bundle.stores).sort().forEach(function (store) {
+        var stats = logStoreDayStats_(store, yesterdayKey, templates);
+        lines.push('• ' + store + ': ' + stats.done + ' done, ' + stats.missed + ' missed, ' +
+          stats.issues + ' out of range, waste ' + stats.wasteLabel);
+      });
+    }
+    var body = 'Hi,\n\n' + lines.join('\n');
+    var link = logAppLink_();
+    if (link) body += '\n\nOpen Checklists: ' + link;
+    else body += '\n\nOpen the B6 app and go to Checklists.';
+    body += '\n\n— B6 Audit App';
+    try {
+      MailApp.sendEmail({
+        to: bundle.email,
+        subject: bundle.overdue.length ? 'B6 Checklists: overdue logs' : 'B6 Checklists: yesterday at your stores',
+        body: body
+      });
+      sent++;
+      bundle.overdue.forEach(function (item) {
+        if (item.entry && item.entry.entryId) {
+          writeSheetFields_('LogEntries', 'entryId', item.entry.entryId, { overdueNotifiedOn: clock.key });
+        }
+      });
+      bundle.followUps.forEach(function (item) {
+        writeSheetFields_('LogAnswers', 'answerId', item.answer.answerId, { followUpNotifiedOn: clock.key });
+      });
+      if (sendSummary) {
+        appendRowByHeaders_(getSheet_('LogDigests'), {
+          digestKey: digestKey,
+          email: email,
+          dayKey: clock.key,
+          sentAt: now_().toISOString()
+        });
+        summaries++;
+      }
+    } catch (err) {}
+  });
+  return { sent: sent, overdue: overdue.length, summaries: summaries };
 }

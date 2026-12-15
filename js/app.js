@@ -29,6 +29,7 @@ import {
 import { isAppNavClick, renderUsefulLinks } from "./links.js";
 import { mediaPickerSpecs, uploadAuditFile } from "./media.js";
 import { renderHome } from "./home.js";
+import { renderLogs } from "./logs.js";
 import { readHomeLayout, settleHomeStore } from "./home-layout.js";
 import { renderSchedules } from "./schedules.js";
 import { renderIssues, renderReport } from "./issues.js";
@@ -64,7 +65,7 @@ import {
   saveDraft,
 } from "./routes.js";
 
-const VIEWS = ["login", "password", "photo", "settings", "home", "links", "templates", "users", "audit", "todos", "mytodos", "pastdue", "schedules", "issues", "report", "start", "builder", "builder-detail", "certs", "cert-builder"];
+const VIEWS = ["login", "password", "photo", "settings", "home", "links", "templates", "users", "audit", "todos", "mytodos", "pastdue", "schedules", "issues", "report", "start", "builder", "builder-detail", "certs", "cert-builder", "logs"];
 
 let photoModal = { open() {}, close() {}, isOpen() { return false; } };
 let photoGate = null;
@@ -289,14 +290,20 @@ function go(route, opts) {
   location.hash = hash;
 }
 
+function viewIdFor(name) {
+  if (String(name || "").indexOf("logs") === 0) return "logs";
+  return name;
+}
+
 function activate(name) {
   closeAccountMenu();
+  const viewName = viewIdFor(name);
   VIEWS.forEach((view) => {
     const el = document.getElementById("view-" + view);
-    if (el) el.classList.toggle("active", view === name);
+    if (el) el.classList.toggle("active", view === viewName);
   });
   document.querySelectorAll("#siteNav a[data-nav]").forEach((link) => {
-    const on = link.dataset.nav === name;
+    const on = link.dataset.nav === viewName;
     link.classList.toggle("is-current", on);
     if (on) link.setAttribute("aria-current", "page");
     else link.removeAttribute("aria-current");
@@ -350,6 +357,9 @@ function applyRoute(route) {
   if (route.name === "pastdue") loadPastDue();
   if (route.name === "schedules") renderSchedules(state.user);
   if (route.name === "issues") renderIssues(route, state.user);
+  if (String(route.name || "").indexOf("logs") === 0) {
+    renderLogs(route, state.user, { stores: viewingStores(), storage: localStorage });
+  }
   if (route.name === "report") renderReport(route, state.user);
   if (route.name === "start") openChecklistLink(route, {
     api,
@@ -615,6 +625,7 @@ function showHome() {
     canTodos: hasCapability(state.user, "todos"),
     canSchedules: hasCapability(state.user, "schedules"),
     canIssues: hasCapability(state.user, "issues"),
+    canLogs: hasCapability(state.user, "logs"),
     resume: resumePaused,
     startAudit: startScheduledAudit,
     onStore: () => refreshTheme(),
@@ -712,7 +723,7 @@ function paintAccount() {
 function paintHome() {
   syncTheme(routeFromHash(location.hash || "#/home"));
   paintAccount();
-  const loggedOutHidden = { certs: true, schedules: true, people: true, builder: true, pastdue: true, "certs.edit": true };
+  const loggedOutHidden = { certs: true, schedules: true, people: true, builder: true, pastdue: true, "certs.edit": true, logs: true };
   document.querySelectorAll("[data-cap]").forEach((el) => {
     const cap = el.dataset.cap;
     el.hidden = state.user ? !hasCapability(state.user, cap) : !!loggedOutHidden[cap];

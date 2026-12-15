@@ -164,3 +164,35 @@ export async function uploadIssuePhoto(api, file, store) {
   }
   return { objectKey: signed.objectKey, previewUrl: packed.previewUrl };
 }
+
+export async function uploadLogPhoto(api, file, store) {
+  const type = String((file && file.type) || "");
+  if (!type.startsWith("image/") || type === "image/svg+xml") {
+    throw new Error("Please choose a photo.");
+  }
+  const packed = await compressImageFile(file, 1600, 0.72);
+  if (packed.blob.size > MEDIA_MAX_IMAGE_BYTES) {
+    URL.revokeObjectURL(packed.previewUrl);
+    throw new Error("Photo is still too large after compression. Try a smaller picture.");
+  }
+  let signed;
+  try {
+    signed = await api("signLogPhoto", {
+      store,
+      fileName: packed.fileName,
+      mimeType: packed.mimeType,
+      byteLength: packed.blob.size,
+      clientUploadId: newClientUploadId(),
+    });
+  } catch (err) {
+    URL.revokeObjectURL(packed.previewUrl);
+    throw err;
+  }
+  try {
+    await putPresigned(signed.uploadUrl, (signed.headers && signed.headers["Content-Type"]) || packed.mimeType, packed.blob);
+  } catch (err) {
+    URL.revokeObjectURL(packed.previewUrl);
+    throw err;
+  }
+  return { objectKey: signed.objectKey, previewUrl: packed.previewUrl };
+}

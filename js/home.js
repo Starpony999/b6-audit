@@ -97,6 +97,7 @@ function accessOf(model) {
     issues: true,
     people: !!(model && model.canManageUsers),
     links: true,
+    logs: !!(model && model.access && model.access.logs),
   };
 }
 
@@ -149,6 +150,42 @@ function seeAll(href, nav, label) {
   return link;
 }
 
+function logHref(item) {
+  const params = [
+    "template=" + encodeURIComponent(item.templateId || ""),
+    "store=" + encodeURIComponent(item.store || ""),
+    "day=" + encodeURIComponent(item.dayKey || ""),
+    "slot=" + encodeURIComponent(item.slotKey || ""),
+  ];
+  return "#/logs/fill?" + params.join("&");
+}
+
+function logStatusText(status) {
+  if (status === "overdue") return "Overdue";
+  if (status === "done") return "Done";
+  if (status === "done_issues") return "Done with issues";
+  return "Due";
+}
+
+function logRow(item) {
+  const row = el("a", "home-row log-home-row");
+  row.href = logHref(item);
+  const copy = el("div", "");
+  copy.append(el("strong", "", item.name));
+  copy.append(el("p", "muted", [logStatusText(item.status), item.slotLabel].filter(Boolean).join(" · ")));
+  row.append(copy, el("span", "log-pill " + (item.status || "due"), logStatusText(item.status)));
+  return row;
+}
+
+function checklistPanel(model) {
+  const panel = el("section", "home-panel");
+  panel.appendChild(section("Today's checklists", seeAll("#/logs", "logs", "See all")));
+  const items = filterByStore(model.logs || [], viewState.filter);
+  if (!items.length) panel.appendChild(empty("No checklists for this store today."));
+  items.slice(0, 6).forEach((item) => panel.appendChild(logRow(item)));
+  return panel;
+}
+
 function todayView(model, ctx) {
   const access = accessOf(model);
   const page = el("div", "home-today");
@@ -165,8 +202,12 @@ function todayView(model, ctx) {
       tile(model.counts.certsThisWeek, "Certifications this week", false),
     );
   }
+  if (access.logs) {
+    tiles.append(tile((model.counts.logsOverdue || 0) + (model.counts.logsDue || 0), "Checklists", (model.counts.logsOverdue || 0) > 0));
+  }
   if (tiles.childElementCount) page.appendChild(tiles);
   const split = el("div", "home-split");
+  if (access.logs) split.appendChild(checklistPanel(model));
   if (access.audits) {
     const main = el("section", "home-panel");
     main.appendChild(section("Today's audits", seeAll("#/audits", "templates", "See all")));
@@ -227,6 +268,10 @@ function launcherView(model, ctx) {
   const access = accessOf(model);
   const page = el("div", "home-launcher");
   const grid = el("div", "home-actions");
+  if (access.logs) {
+    const waiting = (model.counts.logsOverdue || 0) + (model.counts.logsDue || 0);
+    grid.appendChild(actionCard("#/logs", "logs", "Checklists", waiting ? waiting + " still open" : "Today's logs", waiting ? "accent" : ""));
+  }
   if (access.audits) grid.appendChild(actionCard("#/audits", "templates", "Start Audit", model.counts.dueToday + " due today", "accent"));
   if (access.certs) grid.appendChild(actionCard("#/certifications", "certs", "Certify Employee", model.recentCerts.length + " on file", ""));
   if (access.todos) grid.appendChild(actionCard(model.isAdmin ? "#/past-due" : "#/my-todos", model.isAdmin ? "pastdue" : "mytodos", "Past Due", model.counts.pastDue ? "Oldest needs attention" : "None right now", model.counts.pastDue ? "warn" : ""));
@@ -285,7 +330,7 @@ function feedView(model, ctx) {
   items.slice(0, 40).forEach((item) => {
     if (item.kind !== lastKind) {
       lastKind = item.kind;
-      const labels = { past: "Past due", today: "Due today", retake: "Needs retake", upcoming: "Upcoming", done: "Completed" };
+      const labels = { past: "Past due", today: "Due today", log: "Checklists", retake: "Needs retake", upcoming: "Upcoming", done: "Completed" };
       list.appendChild(el("h2", "", labels[item.kind] || "Updates"));
     }
     const row = el("div", "home-row");
@@ -293,7 +338,11 @@ function feedView(model, ctx) {
     const copy = el("div", "");
     copy.append(el("strong", "", item.title), el("p", "muted", item.detail));
     row.appendChild(copy);
-    if (item.action === "audit" && item.templateId && ctx.startAudit) {
+    if (item.action === "log") {
+      const link = el("a", "button", "Open");
+      link.href = logHref(item);
+      row.appendChild(link);
+    } else if (item.action === "audit" && item.templateId && ctx.startAudit) {
       const button = el("button", "", "Start");
       button.type = "button";
       button.addEventListener("click", () => ctx.startAudit(item.templateId, item.store));
@@ -332,6 +381,7 @@ function scoreView(model) {
       card.appendChild(stats);
     }
     if (access.todos) card.appendChild(el("span", "score-pill", store.pastDue + " past due"));
+    if (access.logs) card.appendChild(el("span", "score-pill", (store.logOpen || 0) + " checklists open"));
     cards.appendChild(card);
   });
   page.appendChild(cards);
@@ -445,6 +495,7 @@ export async function renderHome(root, ctx) {
   let todos = [];
   let certs = [];
   let pastDueReport = null;
+  let logs = [];
   try {
     const jobs = [];
     const order = [];
@@ -460,6 +511,10 @@ export async function renderHome(root, ctx) {
       order.push("certs");
       jobs.push(ctx.api("listCertHome"));
     }
+    if (ctx.canLogs) {
+      order.push("logs");
+      jobs.push(ctx.api("listLogsToday", {}));
+    }
     if (ctx.isAdmin) {
       order.push("past");
       jobs.push(ctx.api("getPastDueReport"));
@@ -471,11 +526,13 @@ export async function renderHome(root, ctx) {
       if (key === "todos") todos = (data && data.todos) || [];
       if (key === "certs") certs = (data && data.sessions) || [];
       if (key === "past") pastDueReport = data;
+      if (key === "logs") logs = (data && data.items) || [];
     });
     if (ctx.narrow) {
       paused = filterToStores(paused, ctx.stores);
       todos = filterToStores(todos, ctx.stores);
       certs = filterToStores(certs, ctx.stores);
+      logs = filterToStores(logs, ctx.stores);
       if (pastDueReport) {
         pastDueReport = Object.assign({}, pastDueReport, {
           items: filterToStores(pastDueReport.items || [], ctx.stores),
@@ -500,6 +557,8 @@ export async function renderHome(root, ctx) {
     canTodos: ctx.canTodos,
     canSchedules: ctx.canSchedules,
     canIssues: ctx.canIssues,
+    canLogs: ctx.canLogs,
+    logs,
     scopeLabel: ctx.scopeLabel || "",
     canManageUsers: ctx.canManageUsers,
   });

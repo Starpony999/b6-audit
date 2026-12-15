@@ -21,6 +21,8 @@ https://audit.b6management.com/
 | `js/config.js` | The website. The Apps Script `/exec` address is already in this file. |
 | `js/api.js` | The website. Sends each action to the script. Do not put secrets here. |
 | `js/app.js` | The website. Login, audits, to-dos, users, past due, certifications. |
+| `js/logs.js` | The website. Food-safety checklists: today's list, filling a log, history, and the template editor. |
+| `js/log-rules.js` | The website. Safe temperature ranges, waste dollars, and due times. |
 | `js/install.js` | The website. The Add to Home Screen button and the short instructions. |
 | `js/builder.js` | The website. Template builder (admins). |
 | `js/certs.js` | The website. Certification list, questions, results, and the admin editor. |
@@ -268,6 +270,11 @@ Each screen has its own address after the `#`. The host cannot route paths like 
 | Checklist editor | `#/builder/<checklist id>` |
 | Users | `#/users` |
 | Past due | `#/past-due` |
+| Checklists | `#/logs` |
+| Fill a checklist | `#/logs/fill?template=…&store=WPR&day=2026-12-15&slot=daily` |
+| Checklist history | `#/logs/history` |
+| Checklist templates | `#/logs/templates` |
+| Open a checklist from a QR code | `#/logs/open?template=…&store=WPR` |
 
 Fun Zone Inventory is a separate site, `https://starpony999.github.io/funzone-inventory/`. Photo and video view links are short-lived Backblaze addresses opened in a new tab. They expire, so they are not bookmarks.
 
@@ -371,6 +378,38 @@ They use a fake spreadsheet, fake mail, and a fake Apps Script `Utilities` in No
 They do check: password scrambling against a known PBKDF2 result, sessions stored only as a hash, lockout, logout, role and active re-read, forced password change, admin-only builder / past due / users, store and assignee filtering, scoring (including "No gets full points"), save-all refusing a bad row without writing, to-do creation, the 30-day default, reminder dates, past-due grouping, media rules, and the AWS sample signature for presigned URLs. They also check that every JavaScript file parses, that `js/config.js` points at this deployed `/exec` URL, and that pause/resume permissions, the 7-day discard, and save/restore work on a fake sheet. Auto-save checks that a repeated save does not add a second paused row, that an unchanged timer tick does not save, and that submit removes the paused row.
 
 Not verified live: a real deploy, a real sign-in through Google's web app, a real MailApp delivery, a real Backblaze upload from a phone, or GitHub Pages itself.
+
+## Food safety checklists
+
+Checklists are daily logs. They are not scored audits. The Audit button still opens the scored checklists. The Checklists button opens opening, closing, cleaning, temperature, and food waste logs.
+
+Trainer and above at that store can see and complete them. Team Members do not see the section. Managers and up can open History. Senior Management and admins can edit the templates.
+
+The first time someone opens Checklists, the script adds five tabs if they are missing. Nothing already on the sheet is rewritten. New columns, if a later update needs them, go at the end of the row.
+
+| Tab | What it stores |
+| --- | --- |
+| LogTemplates | Name, type, which stores, and the schedule (due by a time, or every few hours). |
+| LogItems | The lines. Temperatures store the safe range in °F. Waste lines store the unit and the cost per unit. |
+| LogEntries | One saved log: store, day, time window, who finished it, and when. |
+| LogAnswers | Each line on that log, including a temperature, a corrective action, a recheck, or a waste quantity. |
+| LogDigests | A marker so the morning summary email goes out once per person per day. |
+
+Starter templates are added once, and only if that starter is not already there. Admins can rename them, change the lines, or turn them off. They are not replaced on the next visit.
+
+Pizza Ranch (WPR and CPR): Opening due by 10:00 AM, Closing due by 10:00 PM, Buffet / Line Temps every 2 hours from 10:00 AM to 8:00 PM, and Food Waste due by 9:00 PM.
+
+Ziggi's (WZ and SPZ): Opening due by 6:00 AM, Closing due by 9:00 PM, Fridge Temps every 4 hours from 6:00 AM to 6:00 PM, and Food Waste due by 8:00 PM.
+
+Hot food is safe at 135°F or higher. Cold food is safe at 41°F or lower. A number outside that range turns red. The person has to write what they did and take the temperature again. A photo is optional. If the recheck is still outside the range, it stays on a follow-up list until a manager marks it resolved.
+
+Waste dollars are quantity times the cost on the template. Today's total and this week's total show on the Checklists page. History can filter by store, dates, and checklist.
+
+A missed log emails managers and Senior Management at that store, using the same mail the to-do reminders use. An out-of-range temperature emails them right away. The morning reminder also sends a short note about yesterday at each store: how many logs were done, how many were missed, how many temperatures were out of range, and the waste total. Opening Checklists does not send a "you missed yesterday" email for a template that did not exist yet that morning.
+
+The template editor has the same QR poster as audits. The code opens that checklist instead of a scored audit. Scan it with the phone camera.
+
+To click through Checklists on a computer before the Apps Script deploy, from this folder run `node scripts/checklist-preview.mjs` and open http://127.0.0.1:4173/#/login . Sign in as `preview@b6.example` with password `preview-pass`. That preview uses a pretend sheet on your computer. It does not change the live Google Sheet.
 
 ## Known limits
 

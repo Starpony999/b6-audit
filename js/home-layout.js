@@ -209,6 +209,7 @@ export function buildHomeModel(input) {
     issues: input.canIssues != null ? !!input.canIssues : input.canAudits !== false,
     people: input.canManageUsers === true,
     links: true,
+    logs: !!input.canLogs,
   };
   const reportItems = input.pastDueReport && input.pastDueReport.items;
   const todos = (access.todos
@@ -259,8 +260,22 @@ export function buildHomeModel(input) {
     })));
   activity.sort((a, b) => (a.when < b.when ? 1 : a.when > b.when ? -1 : 0));
   const scheduledAudits = open.filter((item) => item.kind === "audit" && item.templateId && (item.dueState === "today" || item.dueState === "past"));
+  const logs = access.logs ? (input.logs || []).map((item) => ({
+    templateId: String(item.templateId || ""),
+    name: String(item.name || "Checklist"),
+    store: String(item.store || "").toUpperCase(),
+    status: String(item.status || "due"),
+    slotLabel: String(item.slotLabel || item.dueLabel || ""),
+    dayKey: String(item.dayKey || ""),
+    slotKey: String(item.slotKey || ""),
+    phase: String(item.phase || ""),
+  })) : [];
+  const logsOverdue = logs.filter((item) => item.status === "overdue");
+  const logsDue = logs.filter((item) => item.status === "due");
   const feed = []
+    .concat(logsOverdue.map((item) => ({ rank: 0, when: item.dayKey, kind: "log", title: item.name, detail: item.store + " · Overdue · " + item.slotLabel, store: item.store, action: "log", templateId: item.templateId, dayKey: item.dayKey, slotKey: item.slotKey, id: item.templateId })))
     .concat(pastDue.map((item) => ({ rank: 0, when: item.due, kind: "past", title: item.title, detail: item.store + (item.who ? " · " + item.who : ""), store: item.store, action: item.kind === "audit" ? "audit" : "todo", templateId: item.templateId, id: item.id })))
+    .concat(logsDue.filter((item) => item.phase !== "later").map((item) => ({ rank: 1, when: item.dayKey, kind: "log", title: item.name, detail: item.store + " · Due · " + item.slotLabel, store: item.store, action: "log", templateId: item.templateId, dayKey: item.dayKey, slotKey: item.slotKey, id: item.templateId })))
     .concat(dueToday.map((item) => ({ rank: 1, when: item.due, kind: "today", title: item.title, detail: item.store, store: item.store, action: item.kind === "audit" ? "audit" : "todo", templateId: item.templateId, id: item.id })))
     .concat(recentCerts.filter((item) => item.status === "needs_retake").map((item) => ({
       rank: 2, when: item.date, kind: "retake", title: item.cert + " needs a retake", detail: item.name + " · " + item.store, store: item.store, action: "cert", id: item.id,
@@ -281,6 +296,7 @@ export function buildHomeModel(input) {
       label: store.label || code,
       brand: storeBrand(code),
       pastDue: pastDue.filter((item) => item.store === code).length,
+      logOpen: logs.filter((item) => item.store === code && (item.status === "due" || item.status === "overdue")).length,
       lastScore: latest ? latest.score : null,
       lastCert: latest ? latest.cert : "",
     };
@@ -309,7 +325,10 @@ export function buildHomeModel(input) {
       pastDue: pastDue.length,
       doneThisWeek: passedThisWeek.length,
       certsThisWeek: certsThisWeek.length,
+      logsDue: logsDue.length,
+      logsOverdue: logsOverdue.length,
     },
+    logs,
     paused,
     scheduledAudits,
     pastDue,

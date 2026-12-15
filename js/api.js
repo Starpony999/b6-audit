@@ -2,8 +2,20 @@ import { SCRIPT_URL } from "./config.js";
 
 const TOKEN_KEY = "b6audit.token";
 
+export function activeScriptUrl() {
+  const configured = String(SCRIPT_URL || "").trim();
+  try {
+    const host = typeof location !== "undefined" ? location.hostname : "";
+    if ((host === "127.0.0.1" || host === "localhost") && typeof localStorage !== "undefined") {
+      const preview = localStorage.getItem("b6audit.previewScript") || "";
+      if (/^http:\/\/(127\.0\.0\.1|localhost):\d+(\/.*)?$/.test(preview)) return preview;
+    }
+  } catch (err) {}
+  return configured;
+}
+
 export function scriptConfigured() {
-  return !!String(SCRIPT_URL || "").trim();
+  return !!activeScriptUrl();
 }
 
 export function getToken() {
@@ -27,7 +39,7 @@ export function requestBody(action, payload) {
 // sendBeacon is only the fallback when fetch cannot be started. Apps Script
 // often drops beacon bodies on that redirect, so this is best effort.
 export function sendKeepalive(action, payload) {
-  const url = String(SCRIPT_URL || "").trim();
+  const url = activeScriptUrl();
   if (!url) return false;
   const body = requestBody(action, payload);
   if (body.length > 60000) return false;
@@ -52,7 +64,7 @@ export function sendKeepalive(action, payload) {
 }
 
 export async function api(action, payload, opts) {
-  const url = String(SCRIPT_URL || "").trim();
+  const url = activeScriptUrl();
   if (!url) {
     const err = new Error("This copy of the app does not have its Apps Script link yet. Add it in js/config.js.");
     err.code = "not-configured";
