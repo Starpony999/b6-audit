@@ -99,6 +99,9 @@ function buildForm(data, editing, source) {
   (data.assignees || []).forEach((person) => {
     assignee.appendChild(option(person.email, person.name || person.email, editing && editing.assigneeEmail === person.email));
   });
+  if (editing && editing.assigneeEmail && !(data.assignees || []).some((person) => person.email === editing.assigneeEmail)) {
+    assignee.appendChild(option(editing.assigneeEmail, editing.assigneeName || "Deleted user", true));
+  }
   const due = document.createElement("input");
   due.type = "number";
   due.min = "0";
@@ -231,7 +234,7 @@ function scheduleCard(data, row, editing) {
   summary.textContent = row.summary || "";
   const meta = document.createElement("p");
   meta.className = "muted";
-  const who = row.assigneeEmail || "Unassigned";
+  const who = row.assigneeName || row.assigneeEmail || "Unassigned";
   const kind = row.kind === "audit" ? "Scheduled audit" : "Task";
   meta.textContent = kind + " · " + who + (row.dueInDays ? " · Due " + row.dueInDays + " day" + (row.dueInDays === 1 ? "" : "s") + " later" : " · Due the day it is created");
   if (row.details) {

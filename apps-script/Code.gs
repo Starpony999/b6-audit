@@ -208,6 +208,7 @@ function dispatch_(body) {
     if (action === 'updateUser') return updateUserAction_(body, requireUserEditor_(user));
     if (action === 'resetUserPassword') return resetPassword_(body, requireUserEditor_(user));
     if (action === 'setUserActive') return setActive_(body, requireUserEditor_(user));
+    if (action === 'deleteUser') return deleteUser_(body, requireAdmin_(user));
 
     if (action === 'listCertHome') return listCertHome_(requireCapability_(user, 'certs'));
     if (action === 'startCertSession') return startCertSession_(body, requireCapability_(user, 'certs'));
@@ -990,11 +991,36 @@ function findUserByEmail_(email) {
 
 function findUserById_(userId) {
   var id = String(userId || '');
+  if (!id) return null;
   var users = listUsers();
   for (var i = 0; i < users.length; i++) {
     if (String(users[i].userId) === id) return users[i];
   }
   return null;
+}
+
+function personRecord_(ref) {
+  var raw = String(ref || '').trim();
+  if (!raw) return null;
+  var user = findUserByEmail_(raw) || findUserById_(raw);
+  if (!user) return null;
+  return {
+    name: String(user.name || '').trim(),
+    email: String(user.email || '').trim(),
+    active: isTruthyActive_(user.active)
+  };
+}
+
+// A saved name wins. A live account is next. A leftover id or email with no
+// account and no saved name shows as Deleted user, not a blank or a raw id.
+function displayPersonName_(ref, storedName) {
+  var saved = String(storedName || '').trim();
+  if (saved) return saved;
+  var record = personRecord_(ref);
+  if (record && record.name) return record.name;
+  if (record && record.email) return record.email;
+  if (String(ref || '').trim()) return 'Deleted user';
+  return '';
 }
 
 function normalizeAvatarDataUrl_(raw) {
@@ -1437,6 +1463,7 @@ function requireUserEditor_(user) {
 function editorPayload_(actor) {
   return {
     admin: isAdmin_(actor),
+    userId: String(actor.userId || ''),
     stores: PHYSICAL_STORE_CODES.map(function (code) {
       return {
         code: code,
@@ -1540,6 +1567,44 @@ function setActive_(body, admin) {
   }
   setUserFields_(user.userId, { active: want });
   return { ok: true, user: toAdminUser_(findUserById_(user.userId)) };
+}
+
+function revokeSessionsForUser_(userId) {
+  var sheet = SpreadsheetApp.getActiveSpreadsheet().getSheetByName('Sessions');
+  if (!sheet) return;
+  var info = sheetIndex_(sheet);
+  if (info.map.userId == null || info.map.revoked == null) return;
+  for (var i = 1; i < info.data.length; i++) {
+    if (String(info.data[i][info.map.userId]) !== String(userId)) continue;
+    writeCell_(info, i, 'revoked', true);
+  }
+}
+
+function deleteUserRow_(userId) {
+  var sheet = getSheet_('Users');
+  var data = sheet.getDataRange().getValues();
+  var headers = trimHeaders_(data[0] || []);
+  var col = headers.indexOf('userId');
+  if (col < 0) throw fail_('Users sheet is missing userId.', 'schema');
+  var removed = false;
+  for (var i = data.length - 1; i >= 1; i--) {
+    if (String(data[i][col]) !== String(userId)) continue;
+    sheet.deleteRow(i + 1);
+    removed = true;
+  }
+  if (!removed) throw fail_('User not found.', 'not-found');
+}
+
+function deleteUser_(body, actor) {
+  if (!isAdmin_(actor)) throw fail_('Only an admin can do that.', 'forbidden');
+  var user = findUserById_(body && body.userId);
+  if (!user) throw fail_('User not found.', 'not-found');
+  if (String(user.userId) === String(actor.userId)) {
+    throw fail_('You cannot delete your own account.', 'forbidden');
+  }
+  revokeSessionsForUser_(user.userId);
+  deleteUserRow_(user.userId);
+  return { ok: true, userId: String(user.userId) };
 }
 
 function requireAdmin_(user) {
@@ -2096,7 +2161,7 @@ function publicPausedSummary_(row) {
     store: store,
     storeLabel: PHYSICAL_STORE_LABELS[store] || store,
     auditorEmail: String(row.auditorEmail || ''),
-    auditorName: String(row.auditorName || ''),
+    auditorName: displayPersonName_(row.auditorEmail, row.auditorName),
     sectionIndex: Number(row.sectionIndex) || 0,
     updatedAt: row.updatedAt ? String(row.updatedAt) : '',
     startedAt: row.startedAt ? String(row.startedAt) : ''
@@ -2181,7 +2246,7 @@ function resumePausedAudit_(body, user) {
     answers: answers,
     updatedAt: row.updatedAt ? String(row.updatedAt) : '',
     auditorEmail: String(meta.auditorEmail || ''),
-    auditorName: String(row.auditorName || starterName_(meta.auditorEmail))
+    auditorName: displayPersonName_(meta.auditorEmail, row.auditorName)
   };
 }
 
@@ -2849,13 +2914,17 @@ function pastDue_(admin) {
     var delta = dueParts ? daysFromToCalendar_(today, dueParts) : null;
     var emailRaw = String(t.assignedTo || '').trim();
     var roleAssigned = !emailRaw && String(t.assignedRole || '').toLowerCase() === 'admin';
-    var personKey = emailRaw ? normalizeEmailKey_(emailRaw) : (roleAssigned ? '__admins__' : '__unassigned__');
-    var known = emailRaw ? usersByEmail[personKey] : null;
+    var known = emailRaw ? (usersByEmail[normalizeEmailKey_(emailRaw)] || personRecord_(emailRaw)) : null;
+    var personKey = emailRaw
+      ? normalizeEmailKey_(known && known.email ? known.email : emailRaw)
+      : (roleAssigned ? '__admins__' : '__unassigned__');
+    var shownEmail = known && known.email ? known.email : (emailRaw.indexOf('@') !== -1 ? emailRaw : '');
+    var shownName = roleAssigned ? 'Admins' : (emailRaw ? displayPersonName_(emailRaw, '') : 'Unassigned');
     var status = canonicalTodoStatus_(t.status) || 'todo';
     if (emailRaw && !peopleMap[personKey]) {
       peopleMap[personKey] = {
-        email: known && known.email ? known.email : emailRaw,
-        name: known && known.name ? known.name : emailRaw
+        email: shownEmail,
+        name: shownName
       };
     }
     items.push({
@@ -2872,12 +2941,12 @@ function pastDue_(admin) {
       statusLabel: todoStatusLabel_(status),
       closed: isClosedTodoStatus_(status),
       assignedTo: emailRaw,
-      email: emailRaw,
+      email: shownEmail,
       kind: String(t.kind || ''),
       templateId: String(t.templateId || ''),
       scheduleId: String(t.scheduleId || ''),
       builderLink: certReportBuilderLink_(t),
-      displayName: roleAssigned ? 'Admins' : (known && known.name ? known.name : (emailRaw || 'Unassigned')),
+      displayName: shownName,
       inactiveUser: !!(known && !known.active),
       unassigned: !emailRaw && !roleAssigned
     });
@@ -2887,8 +2956,8 @@ function pastDue_(admin) {
     if (!groupMap[key]) {
       groupMap[key] = {
         key: key,
-        email: emailRaw || '',
-        displayName: roleAssigned ? 'Admins' : (known && known.name ? known.name : (emailRaw || 'Unassigned')),
+        email: shownEmail,
+        displayName: shownName,
         inactiveUser: !!(known && !known.active),
         unassigned: !emailRaw && !roleAssigned,
         items: []
@@ -4490,6 +4559,7 @@ function publicSchedule_(row) {
     templateId: String(row.template_id || ''),
     stores: String(row.stores || '').split(',').filter(Boolean),
     assigneeEmail: String(row.assignee_email || ''),
+    assigneeName: String(row.assignee_email || '').trim() ? displayPersonName_(row.assignee_email, '') : '',
     frequency: String(row.frequency || 'once'),
     weekday: String(row.weekday || ''),
     monthDay: String(row.month_day || ''),
@@ -4930,7 +5000,7 @@ function publicIssue_(row) {
     issueId: String(row.id || ''),
     createdAt: String(row.created_at || ''),
     reportedBy: String(row.reported_by || ''),
-    reportedByName: String(row.reported_by_name || row.reported_by || ''),
+    reportedByName: displayPersonName_(row.reported_by, row.reported_by_name),
     store: String(row.store || ''),
     title: String(row.title || ''),
     description: String(row.description || ''),

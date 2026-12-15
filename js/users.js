@@ -1,6 +1,25 @@
 import { api } from "./api.js";
 import { STORE_CHOICES, STORE_LEVELS, canManagePeople, roleLabel, storeRoleParts } from "./roles.js";
 
+export function canShowDelete(editor, person) {
+  if (!editor || editor.admin !== true) return false;
+  if (!person || !person.userId) return false;
+  if (editor.userId && String(editor.userId) === String(person.userId)) return false;
+  return true;
+}
+
+export function deleteConfirmCopy(name) {
+  const who = String(name || "").trim() || "this person";
+  return {
+    title: "Are you sure?",
+    remove: "Delete " + who + " permanently? This removes them and can't be undone.",
+    keep: "Deactivate turns off their login but keeps them.",
+    confirm: "Delete permanently",
+    deactivate: "Deactivate instead",
+    cancel: "Cancel",
+  };
+}
+
 function brandFor(code) {
   const found = STORE_CHOICES.find((store) => store.code === code);
   return found ? found.brand : "other";
@@ -220,6 +239,14 @@ function paintPerson(box, person, editor, reload) {
   toggle.className = "secondary";
   toggle.textContent = person.active ? "Deactivate" : "Activate";
   actions.append(edit, reset, toggle);
+  if (canShowDelete(editor, person)) {
+    const remove = document.createElement("button");
+    remove.type = "button";
+    remove.className = "danger";
+    remove.textContent = "Delete";
+    remove.addEventListener("click", () => openDeleteDialog(person, reload));
+    actions.appendChild(remove);
+  }
   card.append(actions, note("user-note-" + person.userId));
 
   const panel = document.createElement("form");
@@ -297,6 +324,92 @@ function paintPerson(box, person, editor, reload) {
     }
   });
   box.appendChild(card);
+}
+
+function openDeleteDialog(person, reload) {
+  const copy = deleteConfirmCopy(person.name);
+  const modal = document.createElement("div");
+  modal.className = "modal";
+  modal.setAttribute("role", "dialog");
+  modal.setAttribute("aria-modal", "true");
+  modal.setAttribute("aria-labelledby", "deleteUserTitle");
+  const card = document.createElement("div");
+  card.className = "modal-card";
+  const title = document.createElement("h2");
+  title.id = "deleteUserTitle";
+  title.tabIndex = -1;
+  title.textContent = copy.title;
+  const remove = document.createElement("p");
+  remove.id = "deleteUserRemove";
+  remove.textContent = copy.remove;
+  const keep = document.createElement("p");
+  keep.id = "deleteUserKeep";
+  keep.textContent = copy.keep;
+  const actions = document.createElement("div");
+  actions.className = "nav-row";
+  const confirm = document.createElement("button");
+  confirm.type = "button";
+  confirm.className = "danger";
+  confirm.textContent = copy.confirm;
+  const deactivate = document.createElement("button");
+  deactivate.type = "button";
+  deactivate.className = "secondary";
+  deactivate.textContent = copy.deactivate;
+  const cancel = document.createElement("button");
+  cancel.type = "button";
+  cancel.className = "secondary";
+  cancel.textContent = copy.cancel;
+  const status = document.createElement("p");
+  status.className = "muted";
+  status.setAttribute("role", "status");
+  modal.setAttribute("aria-describedby", "deleteUserRemove deleteUserKeep");
+  actions.append(confirm, deactivate, cancel);
+  card.append(title, remove, keep, actions, status);
+  modal.appendChild(card);
+
+  const opener = document.activeElement;
+  function setBusy(on) {
+    confirm.disabled = on;
+    deactivate.disabled = on;
+    cancel.disabled = on;
+  }
+  function close(restore) {
+    document.removeEventListener("keydown", onKey);
+    modal.remove();
+    if (restore && opener && typeof opener.focus === "function") opener.focus();
+  }
+  function onKey(event) {
+    if (event.key !== "Escape") return;
+    event.preventDefault();
+    close(true);
+  }
+  async function run(task) {
+    setBusy(true);
+    status.className = "muted";
+    status.textContent = "Saving…";
+    try {
+      await task();
+      close(false);
+      await reload();
+    } catch (err) {
+      status.textContent = err.message || "That did not work.";
+      status.className = "error";
+      setBusy(false);
+    }
+  }
+  document.addEventListener("keydown", onKey);
+  modal.addEventListener("click", (event) => {
+    if (event.target === modal) close(true);
+  });
+  cancel.addEventListener("click", () => close(true));
+  deactivate.addEventListener("click", () => {
+    run(() => api("setUserActive", { userId: person.userId, active: false }));
+  });
+  confirm.addEventListener("click", () => {
+    run(() => api("deleteUser", { userId: person.userId }));
+  });
+  document.body.appendChild(modal);
+  title.focus();
 }
 
 export async function renderUsers(box, user) {

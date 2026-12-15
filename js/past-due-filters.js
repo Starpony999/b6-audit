@@ -131,6 +131,11 @@ export function savePastDueFilters(storage, email, filters) {
   storage.setItem(filterStorageKey(email), JSON.stringify(sanitizeFilters(filters)));
 }
 
+function contactEmail(value) {
+  const text = String(value || "").trim();
+  return text.indexOf("@") !== -1 ? text : "";
+}
+
 function personKey(item) {
   if (!item || item.unassigned || !String(item.assignedTo || item.email || "").trim()) return "__unassigned__";
   return String(item.email || item.assignedTo).toLowerCase();
@@ -171,8 +176,8 @@ export function groupPastDueItems(items) {
     if (!map[key]) {
       map[key] = {
         key,
-        email: item.unassigned ? "" : (item.email || item.assignedTo || ""),
-        displayName: item.displayName || (item.unassigned ? "Unassigned" : (item.email || "Unassigned")),
+        email: item.unassigned ? "" : (contactEmail(item.email) || contactEmail(item.assignedTo)),
+        displayName: item.displayName || (item.unassigned ? "Unassigned" : (contactEmail(item.email) || contactEmail(item.assignedTo) || "Deleted user")),
         inactiveUser: !!item.inactiveUser,
         unassigned: key === "__unassigned__",
         items: [],

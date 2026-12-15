@@ -9,6 +9,9 @@
 // Ziggi's Coffee brand blue is #4B96AB. The page background is the B6 cream.
 // White on this blue is below WCAG AA, so text sitting on it uses the dark ink.
 // The header uses the original dark-brown wordmark, which reads on this blue.
+//
+// Delete uses a fill that is not the primary button: B6 wine, the Pizza Ranch
+// guide red, and Ziggi's brown accent. Light text on each of those passes WCAG AA.
 
 export const THEME_COLORS = {
   b6: {
@@ -19,6 +22,8 @@ export const THEME_COLORS = {
     line: "#E4D5BC",
     logo: "assets/b6-logo.png",
     logoAlt: "B6 Management Group",
+    danger: "#8F1020",
+    onDanger: "#F0E5D1",
   },
   "pizza-ranch": {
     maroon: "#AD1F2A",
@@ -36,6 +41,8 @@ export const THEME_COLORS = {
     accent: "#ECA83A",
     logo: "assets/logo-pizza-ranch.png",
     logoAlt: "Pizza Ranch",
+    danger: "#DD3328",
+    onDanger: "#FFFFFF",
   },
   ziggis: {
     maroon: "#4B96AB",
@@ -48,6 +55,8 @@ export const THEME_COLORS = {
     accent: "#8A5A12",
     logo: "assets/logo-ziggis.png",
     logoAlt: "Ziggi's Coffee",
+    danger: "#8A5A12",
+    onDanger: "#F0E5D1",
   },
 };
 
@@ -228,6 +237,8 @@ export function applyBrandTheme(themeId, root, page) {
       el.style.setProperty("--on-brand", theme.onBrand || theme.cream);
       el.style.setProperty("--brand-text", theme.brandText || theme.maroon);
       el.style.setProperty("--accent", theme.accent || "#8A5A12");
+      el.style.setProperty("--danger", theme.danger || THEME_COLORS.b6.danger);
+      el.style.setProperty("--on-danger", theme.onDanger || THEME_COLORS.b6.onDanger);
     }
   }
   if (doc && typeof doc.querySelector === "function") {

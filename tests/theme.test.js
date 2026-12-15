@@ -237,6 +237,8 @@ test("the theme color and header logo follow the active brand", () => {
   assert.equal(applyBrandTheme("ziggis", null, page), "ziggis");
   assert.equal(page.meta.content, THEME_COLORS.ziggis.maroon);
   assert.equal(page.root.style.props["--maroon"], "#4B96AB");
+  assert.equal(page.root.style.props["--danger"], THEME_COLORS.ziggis.danger);
+  assert.equal(page.root.style.props["--on-danger"], THEME_COLORS.ziggis.onDanger);
   assert.equal(page.logo.src, "assets/logo-ziggis.png");
   assert.equal(page.logo.alt, "Ziggi's Coffee");
   assert.equal(applyBrandTheme("b6", null, page), "b6");
@@ -258,6 +260,8 @@ test("the first paint uses the same brand colors as the theme module", () => {
     "on-brand": "onBrand",
     "brand-text": "brandText",
     accent: "accent",
+    danger: "danger",
+    "on-danger": "onDanger",
   };
   ["pizza-ranch", "ziggis"].forEach((id) => {
     const block = css.match(new RegExp(':root\\[data-theme="' + id + '"\\]\\s*\\{([^}]+)\\}'));
@@ -282,6 +286,15 @@ test("the first paint uses the same brand colors as the theme module", () => {
   assert.match(app, /themeForAccount\(state\.user, viewingStores\(\), \{ company, store \}\)/);
   assert.match(app, /b6-store-focus/);
   assert.match(app, /resetThemeMemory\(\)/);
+  const root = css.match(/:root \{([^}]+)\}/);
+  assert.ok(root);
+  assert.equal(root[1].match(/--danger:\s*(#[0-9A-Fa-f]{6})/)[1].toUpperCase(), THEME_COLORS.b6.danger.toUpperCase());
+  assert.equal(root[1].match(/--on-danger:\s*(#[0-9A-Fa-f]{6})/)[1].toUpperCase(), THEME_COLORS.b6.onDanger.toUpperCase());
+  ["b6", "pizza-ranch", "ziggis"].forEach((id) => {
+    assert.ok(contrast(THEME_COLORS[id].onDanger, THEME_COLORS[id].danger) >= 4.5, id);
+  });
+  assert.match(css, /button\.danger[^{]*\{[^}]*background:\s*var\(--danger\)/);
+  assert.match(css, /button\.danger[^{]*\{[^}]*color:\s*var\(--on-danger\)/);
 });
 
 test("themed buttons follow the active brand instead of a fixed brown", () => {
