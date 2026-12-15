@@ -147,8 +147,8 @@ button.nav-toggle {
 .header-edge {
   display: block;
   width: 100%;
-  /* Drawn art is 3220×182. Height follows that ratio. Past the cap, cover
-     keeps the rip and crops the solid top instead of stretching it flat. */
+  /* Art is 3220×182. The top 99 units are solid color; the rip is the rest.
+     Phone keeps the whole drawing. Width-fit sizing never stretches it. */
   aspect-ratio: 3220 / 182;
   max-height: 120px;
   margin-top: -1px;
@@ -161,8 +161,13 @@ button.nav-toggle {
   mask-repeat: no-repeat;
   -webkit-mask-position: center bottom;
   mask-position: center bottom;
-  -webkit-mask-size: cover;
-  mask-size: cover;
+  -webkit-mask-size: 100% auto;
+  mask-size: 100% auto;
+}
+@media (min-width: 700px) {
+  /* Crop the solid top so the rip sits just under the logo and nav.
+     100 units keeps the whole rip plus a short solid lip. */
+  .header-edge { aspect-ratio: 3220 / 100; }
 }
 .card {
   border: 1px solid var(--line);
