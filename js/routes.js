@@ -59,7 +59,13 @@ export function routeFromHash(hash) {
     };
   }
   if (head === "my-todos") return { name: "mytodos" };
-  if (head === "builder" && String(parts[1] || "").toLowerCase() === "certifications") return { name: "cert-builder" };
+  if (head === "builder" && String(parts[1] || "").toLowerCase() === "certifications") {
+    return {
+      name: "cert-builder",
+      certId: String(query.cert || ""),
+      questionId: String(query.question || ""),
+    };
+  }
   if (head === "builder" && parts[1]) return { name: "builder-detail", templateId: parts[1] };
   if (head === "builder") return { name: "builder" };
   if (head === "certifications") {
@@ -113,7 +119,12 @@ export function hashForRoute(route) {
   if (name === "mytodos") return "#/my-todos";
   if (name === "builder-detail") return "#/builder/" + encodeURIComponent(route.templateId || "missing");
   if (name === "builder") return "#/builder";
-  if (name === "cert-builder") return "#/builder/certifications";
+  if (name === "cert-builder") {
+    const params = [];
+    if (route.certId) params.push("cert=" + encodeURIComponent(route.certId));
+    if (route.questionId) params.push("question=" + encodeURIComponent(route.questionId));
+    return "#/builder/certifications" + (params.length ? "?" + params.join("&") : "");
+  }
   if (name === "certs") {
     if (route.certScreen === "start") return "#/certifications/start";
     if (route.sessionId && route.certScreen === "results") {

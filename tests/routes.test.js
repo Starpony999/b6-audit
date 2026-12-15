@@ -39,6 +39,7 @@ const screens = [
   [{ name: "certs", sessionId: "sess-1", certScreen: "run" }, "#/certifications/session/sess-1"],
   [{ name: "certs", sessionId: "sess-1", certScreen: "results" }, "#/certifications/session/sess-1/results"],
   [{ name: "cert-builder" }, "#/builder/certifications"],
+  [{ name: "cert-builder", certId: "cert-1", questionId: "q-1" }, "#/builder/certifications?cert=cert-1&question=q-1"],
 ];
 
 test("every screen has a stable hash and parses back", () => {
@@ -54,6 +55,8 @@ test("every screen has a stable hash and parses back", () => {
     if (route.equipmentId) assert.equal(parsed.equipmentId, route.equipmentId);
     if (route.sessionId) assert.equal(parsed.sessionId, route.sessionId);
     if (route.certScreen) assert.equal(parsed.certScreen, route.certScreen === "run" ? "run" : route.certScreen);
+    if (route.certId) assert.equal(parsed.certId, route.certId);
+    if (route.questionId) assert.equal(parsed.questionId, route.questionId);
   });
   assert.equal(routeFromHash("").name, "home");
   assert.equal(routeFromHash("#/nope").name, "home");

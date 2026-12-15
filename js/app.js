@@ -346,7 +346,7 @@ function applyRoute(route) {
       if (root) root.innerHTML = "<h1>Manage certifications</h1><p class=\"muted\">Only an admin can edit certification templates.</p>";
       return;
     }
-    renderCertBuilder();
+    renderCertBuilder(route);
   }
 }
 
@@ -1341,7 +1341,7 @@ async function loadMyTodos() {
       card.innerHTML =
         "<strong>" + escapeHtml(todo.title) + "</strong>" +
         (stateLabel ? ' <span class="muted">(' + stateLabel + ")</span>" : "") +
-        '<p class="muted">' + escapeHtml(todo.details || "") + "</p>" +
+        '<p class="muted todo-details">' + escapeHtml(todo.details || "") + "</p>" +
         '<p class="muted">Store: ' + escapeHtml(todo.store || "") + " · Due: " + escapeHtml(todo.dueDate || "No due date") + "</p>" +
         '<p><input type="date" id="due-' + todo.todoId + '" value="' + escapeHtml(todo.dueDate || "") + '"></p>' +
         '<p id="status-' + todo.todoId + '" class="muted"></p>';
@@ -1356,6 +1356,13 @@ async function loadMyTodos() {
         start.textContent = "Start audit";
         start.addEventListener("click", () => startScheduledAudit(todo.templateId, todo.store));
         card.append(start, document.createTextNode(" "));
+      }
+      if (todo.kind === "cert_report" && todo.builderLink) {
+        const openQuestion = document.createElement("a");
+        openQuestion.className = "button secondary";
+        openQuestion.href = todo.builderLink;
+        openQuestion.textContent = "Open question";
+        card.append(openQuestion, document.createTextNode(" "));
       }
       card.appendChild(statusMenu(todo, () => loadMyTodos()));
       String(todo.mediaUrls || "").split("|").filter(Boolean).forEach((key) => {
@@ -1577,6 +1584,13 @@ function renderPastDuePage() {
         start.textContent = "Start audit";
         start.addEventListener("click", () => startScheduledAudit(item.templateId, item.store));
         row.appendChild(start);
+      }
+      if (item.builderLink) {
+        const openQuestion = document.createElement("a");
+        openQuestion.className = "button secondary";
+        openQuestion.href = item.builderLink;
+        openQuestion.textContent = "Open question";
+        row.appendChild(openQuestion);
       }
       row.appendChild(statusMenu(item, loadPastDue));
       card.appendChild(row);

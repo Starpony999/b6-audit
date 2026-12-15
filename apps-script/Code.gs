@@ -215,6 +215,8 @@ function dispatch_(body) {
     if (action === 'submitCertAttempt') return submitCertAttempt_(body, requireCertManager_(user));
     if (action === 'overrideCertPass') return overrideCertPass_(body, requireCertManager_(user));
     if (action === 'exportCertDoc') return exportCertDoc_(body, requireCertManager_(user));
+    if (action === 'reportCertQuestion') return reportCertQuestion_(body, requireCertManager_(user));
+    if (action === 'resolveCertReport') return resolveCertReport_(body, requireAdmin_(user));
     if (action === 'importLegacyCertifications') return importLegacyCertifications_(requireAdmin_(user));
     if (action === 'listCertBuilder') return listCertBuilder_(requireAdmin_(user));
     if (action === 'saveCertTemplate') return saveCertTemplate_(body, requireAdmin_(user));
@@ -2366,6 +2368,7 @@ function listAssignees_(body, user) {
 
 function userCanTouchTodo_(todo, user) {
   if (isAdmin_(user)) return true;
+  if (String(todo.assignedRole || '').toLowerCase() === 'admin' || String(todo.kind || '') === 'cert_report') return false;
   var assignee = normalizeEmailKey_(todo.assignedTo);
   var me = normalizeEmailKey_(user.email);
   if (assignee && assignee === me) return true;
@@ -2410,7 +2413,8 @@ function listMyTodos_(user) {
   var today = calendarTodayParts_();
   return rowsToObjects_(getSheet_('Todos')).filter(function (t) {
     if (isClosedTodoStatus_(t.status)) return false;
-    return normalizeEmailKey_(t.assignedTo) === email;
+    if (normalizeEmailKey_(t.assignedTo) === email) return true;
+    return isAdmin_(user) && String(t.assignedRole || '').toLowerCase() === 'admin';
   }).map(function (t) {
     var due = parseDueCalendarDay_(t.dueDate);
     var delta = due ? daysFromToCalendar_(today, due) : null;
@@ -2433,7 +2437,8 @@ function listMyTodos_(user) {
       auditId: String(t.auditId || ''),
       kind: String(t.kind || ''),
       templateId: String(t.templateId || ''),
-      scheduleId: String(t.scheduleId || '')
+      scheduleId: String(t.scheduleId || ''),
+      builderLink: certReportBuilderLink_(t)
     };
   });
 }
@@ -2470,6 +2475,7 @@ function writeTodoStatus_(todo, user, rawStatus) {
       info = sheetIndex_(getSheet_('Todos'));
     }
     writeCell_(info, i, 'completedAt', isClosedTodoStatus_(status) ? now_().toISOString() : '');
+    if (status === 'complete') resolveReportForCompletedTodo_(todo, user);
     return { ok: true, status: status, label: todoStatusLabel_(status) };
   }
   throw fail_('To-do not found.', 'not-found');
@@ -2753,7 +2759,8 @@ function pastDue_(admin) {
     var dueParts = parseDueCalendarDay_(t.dueDate);
     var delta = dueParts ? daysFromToCalendar_(today, dueParts) : null;
     var emailRaw = String(t.assignedTo || '').trim();
-    var personKey = emailRaw ? normalizeEmailKey_(emailRaw) : '__unassigned__';
+    var roleAssigned = !emailRaw && String(t.assignedRole || '').toLowerCase() === 'admin';
+    var personKey = emailRaw ? normalizeEmailKey_(emailRaw) : (roleAssigned ? '__admins__' : '__unassigned__');
     var known = emailRaw ? usersByEmail[personKey] : null;
     var status = canonicalTodoStatus_(t.status) || 'todo';
     if (emailRaw && !peopleMap[personKey]) {
@@ -2780,9 +2787,10 @@ function pastDue_(admin) {
       kind: String(t.kind || ''),
       templateId: String(t.templateId || ''),
       scheduleId: String(t.scheduleId || ''),
-      displayName: known && known.name ? known.name : (emailRaw || 'Unassigned'),
+      builderLink: certReportBuilderLink_(t),
+      displayName: roleAssigned ? 'Admins' : (known && known.name ? known.name : (emailRaw || 'Unassigned')),
       inactiveUser: !!(known && !known.active),
-      unassigned: !emailRaw
+      unassigned: !emailRaw && !roleAssigned
     });
     if (isClosedTodoStatus_(status)) return;
     if (!dueParts || delta === null || delta >= 0) return;
@@ -2791,9 +2799,9 @@ function pastDue_(admin) {
       groupMap[key] = {
         key: key,
         email: emailRaw || '',
-        displayName: known && known.name ? known.name : (emailRaw || 'Unassigned'),
+        displayName: roleAssigned ? 'Admins' : (known && known.name ? known.name : (emailRaw || 'Unassigned')),
         inactiveUser: !!(known && !known.active),
-        unassigned: !emailRaw,
+        unassigned: !emailRaw && !roleAssigned,
         items: []
       };
     }
@@ -3296,8 +3304,14 @@ var CERT_SESSION_HEADERS = [
 ];
 var CERT_ANSWER_HEADERS = [
   'answer_id', 'session_id', 'attempt_number', 'question_id', 'question_text', 'answer_key',
-  'needs_text', 'is_correct', 'text_response', 'certifier_name', 'certifier_email', 'answered_at'
+  'needs_text', 'is_correct', 'text_response', 'certifier_notes', 'certifier_name', 'certifier_email', 'answered_at'
 ];
+var CERT_REPORT_HEADERS = [
+  'report_id', 'cert_id', 'cert_name', 'question_id', 'question_text', 'answer_key',
+  'reason', 'details', 'reporter_email', 'reporter_name', 'store', 'created_at',
+  'status', 'resolved_by', 'resolved_at', 'todo_id'
+];
+var CERT_REPORT_REASONS = ['Question is irrelevant', 'Answer has changed', 'Something else'];
 var LEGACY_CERT_NAMES = [
   'Pizza Buffet', 'Chicken Buffet', 'Salad Buffet', 'OTD/Phones', 'Counter',
   'Chicken', 'Pizza', 'Dish', 'Guest Attendant', 'FunZone Closing'
@@ -3320,6 +3334,7 @@ function ensureCertSheets_() {
   ensureCertSheet_('CertQuestions', CERT_QUESTION_HEADERS);
   ensureCertSheet_('CertSessions', CERT_SESSION_HEADERS);
   ensureCertSheet_('CertAnswers', CERT_ANSWER_HEADERS);
+  ensureCertSheet_('CertReports', CERT_REPORT_HEADERS);
 }
 
 function certBool_(value) {
@@ -3452,6 +3467,7 @@ function certAttempts_(sessionId) {
       questionId: String(row.question_id || ''),
       isCorrect: isTruthyActive_(row.is_correct),
       textResponse: String(row.text_response || ''),
+      notes: String(row.certifier_notes || ''),
       questionText: String(row.question_text || ''),
       certifierName: String(row.certifier_name || ''),
       certifierEmail: String(row.certifier_email || ''),
@@ -3672,7 +3688,16 @@ function getCertSession_(body, user) {
         attemptNumber: attempt.attemptNumber,
         certifierName: attempt.answers[0] ? attempt.answers[0].certifierName : '',
         certifierEmail: attempt.answers[0] ? attempt.answers[0].certifierEmail : '',
-        date: attempt.answers[0] ? attempt.answers[0].answeredAt : ''
+        date: attempt.answers[0] ? attempt.answers[0].answeredAt : '',
+        answers: (attempt.answers || []).map(function (answer) {
+          return {
+            questionId: answer.questionId,
+            questionText: answer.questionText,
+            isCorrect: !!answer.isCorrect,
+            textResponse: answer.textResponse,
+            notes: String(answer.notes || '')
+          };
+        })
       };
     }),
     missed: score.missed
@@ -3694,7 +3719,11 @@ function submitCertAttempt_(body, user) {
     if (answer && answer.questionId) incoming[String(answer.questionId)] = answer;
   });
   expected.forEach(function (question) {
-    if (!incoming[question.questionId]) throw fail_('Answer every question before finishing.', 'bad-request');
+    var answer = incoming[question.questionId];
+    if (!answer) throw fail_('Answer every question before finishing.', 'bad-request');
+    if (certAnswerKeyBlank_(question) && !certifierNotesFromAnswer_(answer)) {
+      throw fail_('Notes are required for this question.', 'bad-request');
+    }
   });
   var nextAttempt = attempts.length ? (attempts[attempts.length - 1].attemptNumber + 1) : 1;
   var today = certToday_();
@@ -3712,6 +3741,7 @@ function submitCertAttempt_(body, user) {
       needs_text: certBool_(question.needsText),
       is_correct: certBool_(correct),
       text_response: String(answer.textResponse || ''),
+      certifier_notes: certifierNotesFromAnswer_(answer),
       certifier_name: String(user.name || ''),
       certifier_email: String(user.email || ''),
       answered_at: today
@@ -3777,8 +3807,13 @@ function exportCertDoc_(body, user) {
   if (!loaded.attempts.length) docBody.appendParagraph('No attempts yet.');
   loaded.attempts.forEach(function (attempt) {
     docBody.appendParagraph('Attempt ' + attempt.attemptNumber + ': ' + (attempt.certifierName || attempt.certifierEmail || 'Certifier') + ' on ' + (attempt.date || ''));
+    (attempt.answers || []).forEach(function (answer) {
+      var notes = String(answer.notes || '').trim();
+      if (!notes) return;
+      docBody.appendParagraph((answer.questionText || 'Question') + ' — Certifier notes: ' + notes);
+    });
   });
-  var table = [['Question', 'Result', 'Written response', 'Passed on attempt']];
+  var table = [['Question', 'Result', 'Written response', 'Passed on attempt', 'Certifier notes']];
   var answers = certAnswersFor_(session.sessionId);
   var byQuestion = {};
   answers.forEach(function (row) {
@@ -3803,7 +3838,7 @@ function exportCertDoc_(body, user) {
         passedOn = '';
       }
     });
-    table.push([question.question, result, written, passedOn]);
+    table.push([question.question, result, written, passedOn, certifierNotesCell_(rows)]);
   });
   docBody.appendParagraph('Questions');
   docBody.appendTable(table);
@@ -3869,11 +3904,29 @@ function importLegacyCertifications_(admin) {
 function listCertBuilder_(admin) {
   ensureCertSheets_();
   var templates = certTemplates_().map(function (row) {
+    var reports = certReportsFor_(row.cert_id).map(publicCertReport_);
+    reports.sort(function (a, b) {
+      if (a.status !== b.status) return a.status === 'open' ? -1 : 1;
+      return a.createdAt < b.createdAt ? 1 : -1;
+    });
+    var openByQuestion = {};
+    var openCount = 0;
+    reports.forEach(function (report) {
+      if (report.status !== 'open') return;
+      openCount++;
+      openByQuestion[report.questionId] = (openByQuestion[report.questionId] || 0) + 1;
+    });
     return {
       certId: String(row.cert_id),
       name: String(row.name || ''),
       active: isTruthyActive_(row.active),
-      questions: certQuestions_(row.cert_id).map(publicCertQuestion_)
+      openReportCount: openCount,
+      reports: reports,
+      questions: certQuestions_(row.cert_id).map(function (question) {
+        var plain = publicCertQuestion_(question);
+        plain.openReportCount = openByQuestion[plain.questionId] || 0;
+        return plain;
+      })
     };
   });
   return { ok: true, templates: templates };
@@ -3943,6 +3996,204 @@ function saveCertQuestions_(body, admin) {
   for (var r = 1; r < info.data.length; r++) {
     if (String(info.data[r][info.map.cert_id]) !== String(template.cert_id)) continue;
     writeCell_(info, r, 'updated_at', now_().toISOString());
+  }
+  return listCertBuilder_(admin);
+}
+
+function certAnswerKeyBlank_(question) {
+  if (!question || question.answer == null) return true;
+  return !String(question.answer).trim();
+}
+
+function certifierNotesFromAnswer_(answer) {
+  if (!answer) return '';
+  var raw = answer.notes != null ? answer.notes : answer.certifierNotes;
+  return String(raw || '').trim();
+}
+
+function certifierNotesCell_(rows) {
+  var noted = [];
+  (rows || []).forEach(function (row) {
+    var notes = String(row.certifier_notes || '').trim();
+    if (!notes) return;
+    noted.push({ attempt: Number(row.attempt_number) || 0, notes: notes });
+  });
+  noted.sort(function (a, b) { return a.attempt - b.attempt; });
+  if (!noted.length) return '';
+  if (noted.length === 1) return noted[0].notes;
+  return noted.map(function (item) { return 'Attempt ' + item.attempt + ': ' + item.notes; }).join('\n');
+}
+
+function certBuilderHash_(certId, questionId) {
+  var hash = '#/builder/certifications';
+  var params = [];
+  if (certId) params.push('cert=' + encodeURIComponent(String(certId)));
+  if (questionId) params.push('question=' + encodeURIComponent(String(questionId)));
+  if (params.length) hash += '?' + params.join('&');
+  return hash;
+}
+
+function certReportBuilderLink_(todo) {
+  if (!todo || String(todo.kind || '') !== 'cert_report') return '';
+  return certBuilderHash_(todo.certId || '', todo.questionId || '');
+}
+
+function canonicalCertReportReason_(raw) {
+  var text = String(raw || '').trim().toLowerCase();
+  var i;
+  for (i = 0; i < CERT_REPORT_REASONS.length; i++) {
+    if (CERT_REPORT_REASONS[i].toLowerCase() === text) return CERT_REPORT_REASONS[i];
+  }
+  if (text === 'irrelevant') return CERT_REPORT_REASONS[0];
+  if (text === 'answer_changed' || text === 'answer changed') return CERT_REPORT_REASONS[1];
+  if (text === 'other') return CERT_REPORT_REASONS[2];
+  throw fail_('Choose why you are reporting this question.', 'bad-request');
+}
+
+function certReportsFor_(certId) {
+  ensureCertSheets_();
+  return rowsToObjects_(getSheet_('CertReports')).filter(function (row) {
+    return String(row.cert_id) === String(certId);
+  });
+}
+
+function publicCertReport_(row) {
+  var status = String(row.status || 'open').toLowerCase() === 'resolved' ? 'resolved' : 'open';
+  return {
+    reportId: String(row.report_id || ''),
+    certId: String(row.cert_id || ''),
+    certName: String(row.cert_name || ''),
+    questionId: String(row.question_id || ''),
+    question: String(row.question_text || ''),
+    answer: String(row.answer_key || ''),
+    reason: String(row.reason || ''),
+    details: String(row.details || ''),
+    reporterEmail: String(row.reporter_email || ''),
+    reporterName: String(row.reporter_name || ''),
+    store: String(row.store || ''),
+    createdAt: String(row.created_at || ''),
+    status: status,
+    resolvedBy: String(row.resolved_by || ''),
+    resolvedAt: String(row.resolved_at || ''),
+    todoId: String(row.todo_id || '')
+  };
+}
+
+function findCertReport_(reportId) {
+  ensureCertSheets_();
+  var id = String(reportId || '').trim();
+  if (!id) throw fail_('Report id is required.', 'bad-request');
+  var found = null;
+  rowsToObjects_(getSheet_('CertReports')).forEach(function (row) {
+    if (String(row.report_id) === id) found = row;
+  });
+  if (!found) throw fail_('That report was not found.', 'not-found');
+  return found;
+}
+
+function reportCertQuestion_(body, user) {
+  ensureCertSheets_();
+  var session = findCertSession_(body.sessionId);
+  assertUserCoversStore_(user, session.store);
+  var questionId = String(body.questionId || '').trim();
+  var questions = questionsForSession_(session);
+  var question = null;
+  questions.forEach(function (item) {
+    if (String(item.questionId) === questionId) question = item;
+  });
+  if (!question) throw fail_('That question is not on this certification.', 'not-found');
+  var reason = canonicalCertReportReason_(body.reason);
+  var details = String(body.details || '').trim();
+  if (!details) throw fail_('Add a few details so an admin knows what to look at.', 'bad-request');
+  if (details.length > 2000) throw fail_('Those details are too long.', 'bad-request');
+  var reportId = Utilities.getUuid();
+  var todoId = Utilities.getUuid();
+  var title = 'Review reported question: ' + String(session.cert_name || 'Certification');
+  var link = certBuilderHash_(session.cert_id, question.questionId);
+  var answerOnFile = String(question.answer || '').trim();
+  var todoDetails = 'Reason: ' + reason +
+    '\nDetails: ' + details +
+    '\nQuestion: ' + String(question.question || '') +
+    '\nAnswer on file: ' + (answerOnFile || '(blank)') +
+    '\nOpen this question in the certification builder: ' + link;
+  appendRowByHeaders_(getSheet_('CertReports'), {
+    report_id: reportId,
+    cert_id: String(session.cert_id || ''),
+    cert_name: String(session.cert_name || ''),
+    question_id: question.questionId,
+    question_text: String(question.question || ''),
+    answer_key: String(question.answer || ''),
+    reason: reason,
+    details: details,
+    reporter_email: String(user.email || ''),
+    reporter_name: String(user.name || ''),
+    store: String(session.store || ''),
+    created_at: now_().toISOString(),
+    status: 'open',
+    resolved_by: '',
+    resolved_at: '',
+    todo_id: todoId
+  });
+  appendRowByHeaders_(getSheet_('Todos'), {
+    todoId: todoId,
+    auditId: '',
+    questionId: question.questionId,
+    title: title,
+    details: todoDetails,
+    assignedTo: '',
+    assignedBy: String(user.email || ''),
+    store: String(session.store || ''),
+    dueDate: certToday_(),
+    status: 'todo',
+    mediaUrls: '',
+    createdAt: now_().toISOString(),
+    completedAt: '',
+    lastDueDateChange: '',
+    kind: 'cert_report',
+    assignedRole: 'admin',
+    reportId: reportId,
+    certId: String(session.cert_id || '')
+  });
+  return {
+    ok: true,
+    reportId: reportId,
+    todoId: todoId,
+    builderLink: link
+  };
+}
+
+function resolveReportForCompletedTodo_(todo, user) {
+  if (!todo || String(todo.kind || '') !== 'cert_report') return;
+  var reportId = String(todo.reportId || '').trim();
+  if (!reportId) return;
+  ensureCertSheets_();
+  var found = null;
+  rowsToObjects_(getSheet_('CertReports')).forEach(function (row) {
+    if (String(row.report_id) === reportId) found = row;
+  });
+  if (!found || String(found.status || '').toLowerCase() === 'resolved') return;
+  writeSheetFields_('CertReports', 'report_id', found.report_id, {
+    status: 'resolved',
+    resolved_by: String(user && user.email || ''),
+    resolved_at: now_().toISOString()
+  });
+}
+
+function resolveCertReport_(body, admin) {
+  var report = findCertReport_(body.reportId);
+  if (String(report.status || '').toLowerCase() !== 'resolved') {
+    writeSheetFields_('CertReports', 'report_id', report.report_id, {
+      status: 'resolved',
+      resolved_by: String(admin.email || ''),
+      resolved_at: now_().toISOString()
+    });
+  }
+  var todoId = String(report.todo_id || '').trim();
+  if (todoId) {
+    try {
+      var todo = findTodo_(todoId);
+      if (canonicalTodoStatus_(todo.status) !== 'complete') writeTodoStatus_(todo, admin, 'complete');
+    } catch (err) {}
   }
   return listCertBuilder_(admin);
 }
