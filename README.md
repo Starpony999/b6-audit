@@ -84,7 +84,7 @@ On **Users**, add:
 - `failedLoginCount` — wrong tries since the last good sign-in.
 - `lockedUntil` — if this is a time in the future, sign-in is paused.
 - `avatarDataUrl` — a small profile photo, saved as a short data URL when someone uploads a picture in Settings. Blank means their initials show. This is not a Backblaze file.
-- `store_roles` — optional. A blank cell keeps the older `role` and `store` columns. A filled cell is the level at each store, such as `{"WPR":"gm","CPR":"manager"}`. Levels are `team` (Team Member), `trainer`, `manager`, and `gm`. The script adds this column. You do not have to fill it in, or change existing cells, for people who are already on the sheet.
+- `store_roles` — optional. A blank cell keeps the older `role` and `store` columns. A filled cell is the level at each store, such as `{"WPR":"gm","CPR":"manager"}`. Levels stored in the sheet are `team` (Team Member), `trainer`, `manager`, and `gm` (shown in the app as Senior Management). The script adds this column. You do not have to fill it in, or change existing cells, for people who are already on the sheet.
 
 On **Templates**, add `appliesTo` if it is not there (ALL, RANCH, ZIGGIS, or a list like `WPR,SPZ`). Blank means all stores.
 
@@ -271,7 +271,7 @@ The sign-in token stays in this phone's local storage until you log out or the s
 
 Answers, notes, and attached file names for the audit you are in are saved on the phone as you go, including the section you are on. A refresh keeps them. Photo previews may disappear after a refresh; the file is still attached if the upload finished. That saved copy is removed when the to-dos are created, or when you log out. It is not removed at "Save answers & continue", because that is the copy the phone needs for Fix answers and for refreshing the review screen. The sheet does not send those in-progress answers back.
 
-A manager who opens `#/builder`, `#/builder/<id>`, or `#/past-due` sees "Only an admin can do that." The server does not send the checklist or the past-due rows. A GM can open `#/users` and set Manager or GM for the stores where they are the GM. A manager cannot.
+A manager who opens `#/builder`, `#/builder/<id>`, or `#/past-due` sees "Only an admin can do that." The server does not send the checklist or the past-due rows. Someone set to Senior Management can open `#/users` and set Manager or Senior Management for the stores where they have that level. A manager cannot.
 
 ## How sign-in and passwords work
 
@@ -279,7 +279,7 @@ Apps Script cannot run bcrypt or a dedicated password service. This script uses 
 
 The sheet stores `salt`, `passwordHash`, and `passwordIterations`. It never stores the password. A reset shows a temporary password **once** on the admin's screen and stores only the scramble. The person must choose a new password before they can do anything else.
 
-A sign-in returns a random session token. The sheet stores only the SHA-256 hash of that token, plus an expiry (12 hours), on the Sessions tab. Every request checks the token and then **re-reads** that person's role, active flag, store access, and per-store levels from Users. Changing someone from GM at one store to Manager, or unchecking Active, takes effect on their next click. Log out revokes that token.
+A sign-in returns a random session token. The sheet stores only the SHA-256 hash of that token, plus an expiry (12 hours), on the Sessions tab. Every request checks the token and then **re-reads** that person's role, active flag, store access, and per-store levels from Users. Changing someone from Senior Management at one store to Manager, or unchecking Active, takes effect on their next click. Log out revokes that token.
 
 ## Who can do what
 
@@ -287,10 +287,10 @@ Store codes for one audit: **WPR, CPR, WZ, SPZ**.
 
 Access codes on a person or a checklist: **ALL**, **RANCH** (WPR + CPR), **ZIGGIS** (WZ + SPZ), or a list of store codes. ALL / RANCH / ZIGGIS are not a single audit location.
 
-Roles: **admin**, **gm**, **manager**. The same person can be a GM at one store and a Manager at another.
+Roles stored in the sheet: **admin**, **gm**, **manager**. The app shows `gm` as **Senior Management**. The same person can be Senior Management at one store and a Manager at another.
 
 - An admin can use Template builder, Past due, and Users, and can open every store on their store access (an admin saved from Users is ALL). Admin is not a per-store level.
-- A GM or Manager can audit, certify, schedule, and handle issues and to-dos only at stores where they have that level. A GM can also open Users and set None, Manager, or GM for those stores. They cannot make someone an admin, and they cannot change an admin.
+- Senior Management or a Manager can audit, certify, schedule, and handle issues and to-dos only at stores where they have that level. Senior Management can also open Users and set None, Manager, or Senior Management for those stores. They cannot make someone an admin, and they cannot change an admin.
 - If `store_roles` is blank, the older `role` and `store` columns still decide access. A manager with RANCH is a Manager at WPR and CPR. Nothing has to be retyped for people already on the sheet.
 - The server rejects the template builder and Past due for anyone who is not an admin, even if a button were visible.
 - To-do assignees must be active people who can open the audited store. Leaving a to-do unassigned is allowed. Unassigned to-dos do not send email.
@@ -303,7 +303,7 @@ New to-dos default to **30 days** out. Reminders go out **7 days before**, **the
 
 ## Help testing
 
-Do these two with a real manager (or gm) login and a real admin login. The automatic tests cover the same rules with a fake sheet. They are not a substitute for this check on the live script.
+Do these two with a real manager (or Senior Management, stored as `gm`) login and a real admin login. The automatic tests cover the same rules with a fake sheet. They are not a substitute for this check on the live script.
 
 1. A non-admin cannot open the Template builder, and cannot create or edit a checklist, question, or "Add missing columns." The server refuses the request.
 2. A non-admin cannot open the Past due page or load its list. The server refuses the request.

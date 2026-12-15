@@ -119,7 +119,9 @@ function buildForm(data, editing, source) {
     box.type = "checkbox";
     box.value = store.code;
     box.checked = !!(editing && (editing.stores || []).indexOf(store.code) !== -1);
-    label.append(box, document.createTextNode(" " + storeChoiceLabel(store)));
+    const words = document.createElement("span");
+    words.textContent = storeChoiceLabel(store);
+    label.append(box, words);
     stores.appendChild(label);
   });
   const status = document.createElement("p");

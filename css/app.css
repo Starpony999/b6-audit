@@ -338,7 +338,8 @@ select, input[type="text"], input[type="email"], input[type="password"], input[t
 .media-row { margin: 8px 0; }
 .media-row img { max-width: 100%; max-height: 160px; display: block; margin-bottom: 4px; }
 .filter-controls { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
-.filter-controls select, .filter-due input { width: auto; margin: 0; }
+.filter-controls > label { min-width: 0; max-width: 100%; }
+.filter-controls select, .filter-due input { width: auto; max-width: 100%; margin: 0; }
 .filter-due { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
 .filter-pop { position: relative; }
 .filter-pop summary {
@@ -494,8 +495,13 @@ button.cert-picked { outline: 3px solid var(--accent); }
   }
   button.cert-report-btn { min-height: 44px; }
 }
-.store-picks label { display: inline-flex; align-items: center; gap: 4px; margin-right: 12px; }
-.store-picks input { width: auto; margin: 0; }
+.store-picks { display: grid; gap: 8px; }
+.store-picks label {
+  display: flex; align-items: flex-start; gap: 8px; margin: 0; max-width: 100%;
+  line-height: 1.35;
+}
+.store-picks input { width: auto; margin: 2px 0 0; flex: 0 0 auto; }
+.store-picks label span { min-width: 0; overflow-wrap: anywhere; }
 :focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
 .site-header :focus-visible { outline-color: var(--on-brand); }
 [data-theme="pizza-ranch"] .site-nav a:hover,
@@ -556,16 +562,34 @@ button.cert-picked { outline: 3px solid var(--accent); }
 .store-badge { min-width: 48px; height: 28px; border-radius: 8px; font-size: 0.85rem; }
 .role-badges { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0; }
 .role-badge {
-  display: inline-flex; align-items: center; gap: 6px;
+  display: inline-flex; align-items: center; flex-wrap: wrap; gap: 6px;
+  max-width: 100%;
   background: var(--cream); color: var(--ink); border: 1px solid var(--line);
   border-radius: 999px; padding: 3px 10px 3px 4px; font-size: 0.9rem; font-weight: 700;
+  line-height: 1.25;
 }
 .role-badge.admin { padding: 3px 10px; background: var(--maroon); color: var(--on-brand); border-color: var(--maroon); }
-.role-badge .store-badge { height: 22px; min-width: 42px; font-size: 0.75rem; }
+.role-badge .store-badge { height: 22px; min-width: 42px; font-size: 0.75rem; flex: 0 0 auto; }
 .store-role-grid { display: grid; gap: 8px; margin-top: 8px; }
-.store-role-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
-.store-role-row select { width: auto; min-width: 8.5rem; margin: 0; }
-.store-role-name { display: flex; align-items: center; gap: 8px; font-weight: 700; }
+.store-role-row {
+  display: flex; align-items: center; justify-content: space-between;
+  gap: 8px 12px; flex-wrap: wrap;
+}
+.store-role-row select {
+  width: auto; min-width: min(100%, 12.5rem); max-width: 100%;
+  margin: 0; flex: 1 1 12.5rem;
+}
+.store-role-row > .muted { flex: 1 1 12rem; min-width: 0; overflow-wrap: anywhere; }
+.store-role-name {
+  display: flex; align-items: center; gap: 8px; font-weight: 700;
+  min-width: 0; flex: 1 1 9rem;
+}
+.store-role-name > span:last-child { min-width: 0; overflow-wrap: anywhere; }
+@media (max-width: 699px) {
+  .filter-controls > label { flex: 1 1 100%; }
+  .filter-controls select, .filter-due input { width: 100%; }
+  .store-role-row select { flex-basis: 100%; width: 100%; }
+}
 .store-badge.ranch, .home-initials.ranch, .score-card.ranch { background: #AD1F2A; color: #F0E4D1; }
 .store-badge.ziggis, .home-initials.ziggis, .score-card.ziggis { background: #4B96AB; color: #FFFFFF; }
 .person-row {

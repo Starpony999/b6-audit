@@ -201,7 +201,7 @@ test("store_roles replaces a broader store column and an admin still opens every
   assert.equal(last.error, "forbidden");
 });
 
-test("a GM can set levels only at stores where they are the GM", () => {
+test("Senior Management can set levels only at stores where that level is stored as gm", () => {
   const h = createHarness();
   const admin = bootAdmin(h);
   const created = h.call({
@@ -278,6 +278,8 @@ test("a GM can set levels only at stores where they are the GM", () => {
     storeRoles: { WPR: "manager", CPR: "gm" },
   });
   assert.equal(hired.error, "forbidden");
+  assert.match(hired.message, /Senior Management/);
+  assert.doesNotMatch(hired.message, /\bGM\b/);
   const hiredOk = h.call({
     action: "addUser",
     token: riley.token,
@@ -290,5 +292,38 @@ test("a GM can set levels only at stores where they are the GM", () => {
   assert.equal(hiredOk.ok, true, hiredOk.message);
   assert.deepEqual(hiredOk.user.storeRoles, { WPR: "manager" });
   const avery = h.call({ action: "login", email: "avery@example.com", password: "avery-secret" });
-  assert.equal(h.call({ action: "listUsers", token: avery.token }).error, "forbidden");
+  const denied = h.call({ action: "listUsers", token: avery.token });
+  assert.equal(denied.error, "forbidden");
+  assert.match(denied.message, /Senior Management/);
+  assert.doesNotMatch(denied.message, /\bGM\b/);
+});
+
+test("a bad level says Senior Management and a saved gm code stays gm", () => {
+  const h = createHarness();
+  const admin = bootAdmin(h);
+  const bad = h.call({
+    action: "addUser",
+    token: admin.token,
+    name: "Pat",
+    email: "pat@example.com",
+    password: "shared-secret",
+    storeRoles: { WPR: "boss" },
+  });
+  assert.equal(bad.error, "bad-role");
+  assert.match(bad.message, /Senior Management/);
+  assert.doesNotMatch(bad.message, /\bGM\b/);
+
+  const created = h.call({
+    action: "addUser",
+    token: admin.token,
+    name: "Pat",
+    email: "pat@example.com",
+    password: "shared-secret",
+    storeRoles: { WPR: "gm" },
+  });
+  assert.equal(created.ok, true, created.message);
+  assert.equal(created.user.role, "gm");
+  assert.equal(created.user.storeRoles.WPR, "gm");
+  assert.equal(userRow(h, "pat@example.com").role, "gm");
+  assert.match(String(userRow(h, "pat@example.com").store_roles), /"WPR":"gm"/);
 });
