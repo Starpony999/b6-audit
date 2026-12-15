@@ -175,31 +175,31 @@ function dispatch_(body) {
 
     if (action === 'setProfilePhoto') return setProfilePhoto_(body, user);
 
-    if (action === 'listTemplatesForStore') return listTemplatesForStore_(body, user);
-    if (action === 'beginAudit') return beginAudit_(body, user);
-    if (action === 'pauseAudit') return pauseAudit_(body, user);
-    if (action === 'resumePausedAudit') return resumePausedAudit_(body, user);
-    if (action === 'listPausedAudits') return listPausedAudits_(body, user);
-    if (action === 'deletePausedAudit') return deletePausedAudit_(body, user);
-    if (action === 'submitAuditAnswers') return submitAudit_(body, user);
-    if (action === 'listEligibleAssignees') return listAssignees_(body, user);
-    if (action === 'createTodosFromReview') return createTodos_(body, user);
-    if (action === 'listMyTodos') return { ok: true, todos: listMyTodos_(user) };
-    if (action === 'updateTodoDueDate') return updateDue_(body, user);
-    if (action === 'markTodoDone') return markDone_(body, user);
-    if (action === 'setTodoStatus') return setTodoStatus_(body, user);
-    if (action === 'signMediaUpload') return signUpload_(body, user);
+    if (action === 'listTemplatesForStore') return listTemplatesForStore_(body, requireCapability_(user, 'audits'));
+    if (action === 'beginAudit') return beginAudit_(body, requireCapability_(user, 'audits'));
+    if (action === 'pauseAudit') return pauseAudit_(body, requireCapability_(user, 'audits'));
+    if (action === 'resumePausedAudit') return resumePausedAudit_(body, requireCapability_(user, 'audits'));
+    if (action === 'listPausedAudits') return listPausedAudits_(body, requireCapability_(user, 'audits'));
+    if (action === 'deletePausedAudit') return deletePausedAudit_(body, requireCapability_(user, 'audits'));
+    if (action === 'submitAuditAnswers') return submitAudit_(body, requireCapability_(user, 'audits'));
+    if (action === 'listEligibleAssignees') return listAssignees_(body, requireCapability_(user, 'audits'));
+    if (action === 'createTodosFromReview') return createTodos_(body, requireCapability_(user, 'audits'));
+    if (action === 'listMyTodos') return { ok: true, todos: listMyTodos_(requireCapability_(user, 'todos')) };
+    if (action === 'updateTodoDueDate') return updateDue_(body, requireCapability_(user, 'todos'));
+    if (action === 'markTodoDone') return markDone_(body, requireCapability_(user, 'todos'));
+    if (action === 'setTodoStatus') return setTodoStatus_(body, requireCapability_(user, 'todos'));
+    if (action === 'signMediaUpload') return signUpload_(body, requireCapability_(user, 'audits'));
     if (action === 'signMediaRead') return signRead_(body, user);
 
-    if (action === 'getBuilderHome') return builderHome_(requireAdmin_(user));
-    if (action === 'ensureSchema') return ensureSchema_(requireAdmin_(user));
-    if (action === 'createTemplate') return createTemplateAction_(body, requireAdmin_(user));
-    if (action === 'updateTemplateMeta') return updateMeta_(body, requireAdmin_(user));
-    if (action === 'listBuilderQuestions') return listBuilderQs_(body, requireAdmin_(user));
-    if (action === 'addBuilderQuestion') return addBuilderQ_(body, requireAdmin_(user));
-    if (action === 'updateBuilderQuestion') return updateBuilderQ_(body, requireAdmin_(user));
-    if (action === 'saveAllBuilderTemplate') return saveAll_(body, requireAdmin_(user));
-    if (action === 'getPastDueReport') return pastDue_(requireAdmin_(user));
+    if (action === 'getBuilderHome') return builderHome_(requireCapability_(user, 'builder'));
+    if (action === 'ensureSchema') return ensureSchema_(requireCapability_(user, 'builder'));
+    if (action === 'createTemplate') return createTemplateAction_(body, requireCapability_(user, 'builder'));
+    if (action === 'updateTemplateMeta') return updateMeta_(body, requireCapability_(user, 'builder'));
+    if (action === 'listBuilderQuestions') return listBuilderQs_(body, requireCapability_(user, 'builder'));
+    if (action === 'addBuilderQuestion') return addBuilderQ_(body, requireCapability_(user, 'builder'));
+    if (action === 'updateBuilderQuestion') return updateBuilderQ_(body, requireCapability_(user, 'builder'));
+    if (action === 'saveAllBuilderTemplate') return saveAll_(body, requireCapability_(user, 'builder'));
+    if (action === 'getPastDueReport') return pastDue_(requireCapability_(user, 'pastdue'));
     if (action === 'listUsers') {
       var editor = requireUserEditor_(user);
       return { ok: true, users: listUsers().map(toAdminUser_), editor: editorPayload_(editor) };
@@ -209,31 +209,31 @@ function dispatch_(body) {
     if (action === 'resetUserPassword') return resetPassword_(body, requireUserEditor_(user));
     if (action === 'setUserActive') return setActive_(body, requireUserEditor_(user));
 
-    if (action === 'listCertHome') return listCertHome_(requireCertManager_(user));
-    if (action === 'startCertSession') return startCertSession_(body, requireCertManager_(user));
-    if (action === 'getCertSession') return getCertSession_(body, requireCertManager_(user));
-    if (action === 'submitCertAttempt') return submitCertAttempt_(body, requireCertManager_(user));
-    if (action === 'overrideCertPass') return overrideCertPass_(body, requireCertManager_(user));
-    if (action === 'exportCertDoc') return exportCertDoc_(body, requireCertManager_(user));
-    if (action === 'reportCertQuestion') return reportCertQuestion_(body, requireCertManager_(user));
-    if (action === 'resolveCertReport') return resolveCertReport_(body, requireAdmin_(user));
-    if (action === 'importLegacyCertifications') return importLegacyCertifications_(requireAdmin_(user));
-    if (action === 'listCertBuilder') return listCertBuilder_(requireAdmin_(user));
-    if (action === 'saveCertTemplate') return saveCertTemplate_(body, requireAdmin_(user));
-    if (action === 'saveCertQuestions') return saveCertQuestions_(body, requireAdmin_(user));
+    if (action === 'listCertHome') return listCertHome_(requireCapability_(user, 'certs'));
+    if (action === 'startCertSession') return startCertSession_(body, requireCapability_(user, 'certs'));
+    if (action === 'getCertSession') return getCertSession_(body, requireCapability_(user, 'certs'));
+    if (action === 'submitCertAttempt') return submitCertAttempt_(body, requireCapability_(user, 'certs'));
+    if (action === 'overrideCertPass') return overrideCertPass_(body, requireCapability_(user, 'certs.override'));
+    if (action === 'exportCertDoc') return exportCertDoc_(body, requireCapability_(user, 'certs.export'));
+    if (action === 'reportCertQuestion') return reportCertQuestion_(body, requireCapability_(user, 'certs'));
+    if (action === 'resolveCertReport') return resolveCertReport_(body, requireCapability_(user, 'certs.edit'));
+    if (action === 'importLegacyCertifications') return importLegacyCertifications_(requireCapability_(user, 'certs.edit'));
+    if (action === 'listCertBuilder') return listCertBuilder_(requireCapability_(user, 'certs.edit'));
+    if (action === 'saveCertTemplate') return saveCertTemplate_(body, requireCapability_(user, 'certs.edit'));
+    if (action === 'saveCertQuestions') return saveCertQuestions_(body, requireCapability_(user, 'certs.edit'));
 
-    if (action === 'listSchedules') return listSchedules_(requireScheduleEditor_(user));
-    if (action === 'saveSchedule') return saveSchedule_(body, requireScheduleEditor_(user));
-    if (action === 'setScheduleActive') return setScheduleActive_(body, requireScheduleEditor_(user));
-    if (action === 'deleteSchedule') return deleteSchedule_(body, requireScheduleEditor_(user));
-    if (action === 'generateSchedules') return generateSchedules_(body, requireScheduleEditor_(user));
+    if (action === 'listSchedules') return listSchedules_(requireCapability_(user, 'schedules'));
+    if (action === 'saveSchedule') return saveSchedule_(body, requireCapability_(user, 'schedules'));
+    if (action === 'setScheduleActive') return setScheduleActive_(body, requireCapability_(user, 'schedules'));
+    if (action === 'deleteSchedule') return deleteSchedule_(body, requireCapability_(user, 'schedules'));
+    if (action === 'generateSchedules') return generateSchedules_(body, requireCapability_(user, 'schedules'));
 
     if (action === 'listIssues') return listIssues_(body, user);
     if (action === 'createIssue') return createIssue_(body, user);
     if (action === 'updateIssue') return updateIssue_(body, user);
-    if (action === 'issueToTodo') return issueToTodo_(body, requireIssueManager_(user));
+    if (action === 'issueToTodo') return issueToTodo_(body, requireCapability_(user, 'issues'));
     if (action === 'listEquipment') return listEquipment_(body, user);
-    if (action === 'saveEquipment') return saveEquipment_(body, requireIssueManager_(user));
+    if (action === 'saveEquipment') return saveEquipment_(body, requireCapability_(user, 'issues'));
     if (action === 'getEquipment') return getEquipment_(body, user);
     if (action === 'signIssuePhoto') return signIssuePhoto_(body, user);
 
@@ -731,17 +731,56 @@ function normalizeEmailKey_(email) {
   return String(email || '').toLowerCase().trim();
 }
 
+// Store levels, lowest to highest. Admin is not a store level.
+// Keep this list identical to LEVEL_CAPABILITIES and ADMIN_CAPABILITIES
+// in js/roles.js. tests/levels.test.js fails if they drift.
+// To let Team Member or Trainer use another feature later, add the
+// capability name to that level here and in js/roles.js. A store-scoped
+// action also requires the capability at that store.
+// `issues` includes reporting a problem, equipment, and turning a problem
+// into a to-do. `issues.report` is report-only and is not on these levels.
+// Older sheet rows whose role is not one of these levels can still report.
+var LEVEL_CAPABILITIES_ = {
+  team: ['home', 'links', 'profile'],
+  trainer: ['home', 'links', 'profile', 'certs'],
+  manager: ['home', 'links', 'profile', 'certs', 'certs.override', 'certs.export', 'audits', 'todos', 'schedules', 'issues'],
+  gm: ['home', 'links', 'profile', 'certs', 'certs.override', 'certs.export', 'audits', 'todos', 'schedules', 'issues', 'people']
+};
+var ADMIN_CAPABILITIES_ = [
+  'home', 'links', 'profile', 'certs', 'certs.override', 'certs.export',
+  'audits', 'todos', 'schedules', 'issues', 'people',
+  'builder', 'pastdue', 'certs.edit'
+];
+var STORE_LEVEL_RANK_ = { team: 1, trainer: 2, manager: 3, gm: 4 };
+
+function levelCapabilityTable_() {
+  return {
+    levels: {
+      team: LEVEL_CAPABILITIES_.team.slice(),
+      trainer: LEVEL_CAPABILITIES_.trainer.slice(),
+      manager: LEVEL_CAPABILITIES_.manager.slice(),
+      gm: LEVEL_CAPABILITIES_.gm.slice()
+    },
+    admin: ADMIN_CAPABILITIES_.slice()
+  };
+}
+
+function levelHasCapability_(level, cap) {
+  var list = LEVEL_CAPABILITIES_[String(level || '').toLowerCase()] || [];
+  return list.indexOf(cap) !== -1;
+}
+
 function normalizeRole_(role) {
   var r = String(role || '').toLowerCase().trim();
-  if (r === 'admin' || r === 'gm' || r === 'manager') return r;
-  throw fail_('Role must be admin, gm, or manager.', 'bad-role');
+  if (r === 'admin' || STORE_LEVEL_RANK_[r]) return r;
+  throw fail_('Role must be admin, GM, manager, trainer, or team member.', 'bad-role');
 }
 
 function normalizeStoreLevel_(role) {
   var r = String(role || '').toLowerCase().trim();
   if (!r || r === 'none') return '';
-  if (r === 'gm' || r === 'manager') return r;
-  throw fail_('Each store can be None, Manager, or GM.', 'bad-role');
+  if (STORE_LEVEL_RANK_[r]) return r;
+  throw fail_('Each store can be None, Team Member, Trainer, Manager, or GM.', 'bad-role');
 }
 
 function isAdmin_(user) {
@@ -782,7 +821,7 @@ function explicitStoreRoleMap_(user) {
 function legacyStoreRoleMap_(user) {
   var map = {};
   var role = String(user && user.role || '').toLowerCase().trim();
-  if (role !== 'gm' && role !== 'manager') return map;
+  if (!STORE_LEVEL_RANK_[role]) return map;
   PHYSICAL_STORE_CODES.forEach(function (code) {
     if (userCoversPhysicalStore_(user.store, code)) map[code] = role;
   });
@@ -816,15 +855,56 @@ function roleAtStore_(user, storeCode) {
   return map[code] || '';
 }
 
-function isCertManager_(user) {
-  if (isAdmin_(user)) return true;
+function userHasCapability_(user, cap) {
+  if (!user) return false;
+  if (isAdmin_(user)) return ADMIN_CAPABILITIES_.indexOf(cap) !== -1;
   var explicit = explicitStoreRoleMap_(user);
   var map = explicit || legacyStoreRoleMap_(user);
   for (var i = 0; i < PHYSICAL_STORE_CODES.length; i++) {
-    var role = map[PHYSICAL_STORE_CODES[i]];
-    if (role === 'gm' || role === 'manager') return true;
+    if (levelHasCapability_(map[PHYSICAL_STORE_CODES[i]], cap)) return true;
+  }
+  if (cap === 'issues.report' && legacyIssueReporter_(user)) {
+    for (var j = 0; j < PHYSICAL_STORE_CODES.length; j++) {
+      if (userCanAccessStore_(user, PHYSICAL_STORE_CODES[j])) return true;
+    }
   }
   return false;
+}
+
+function userHasCapabilityAtStore_(user, storeCode, cap) {
+  if (!user) return false;
+  if (isAdmin_(user)) return userCanAccessStore_(user, storeCode);
+  if (levelHasCapability_(roleAtStore_(user, storeCode), cap)) return true;
+  // Older rows whose role is not a named level (for example employee) can
+  // still report a problem at a store their store column covers. Team Member
+  // and Trainer do not get that, because their level is named and omits it.
+  if (cap === 'issues.report' && legacyIssueReporter_(user) && userCanAccessStore_(user, storeCode)) return true;
+  return false;
+}
+
+function legacyIssueReporter_(user) {
+  if (!user || isAdmin_(user)) return false;
+  var role = String(user.role || '').toLowerCase().trim();
+  if (STORE_LEVEL_RANK_[role]) return false;
+  if (explicitStoreRoleMap_(user)) return false;
+  return true;
+}
+
+function canReportIssueAt_(user, storeCode) {
+  return userHasCapabilityAtStore_(user, storeCode, 'issues') || userHasCapabilityAtStore_(user, storeCode, 'issues.report');
+}
+
+function requireCapability_(user, cap) {
+  if (!userHasCapability_(user, cap)) throw fail_('Your account cannot do that.', 'forbidden');
+  return user;
+}
+
+function requireCapabilityAtStore_(user, storeCode, cap) {
+  var code = assertPhysicalStore_(storeCode);
+  if (!userHasCapabilityAtStore_(user, code, cap)) {
+    throw fail_('Your account cannot do that at ' + code + '.', 'forbidden');
+  }
+  return code;
 }
 
 function gmStoreCodes_(user) {
@@ -848,20 +928,23 @@ function storeRolesJson_(map) {
 }
 
 function summaryRoleFromMap_(map) {
-  var anyGm = false;
-  var any = false;
+  var best = '';
+  var bestRank = 0;
   PHYSICAL_STORE_CODES.forEach(function (code) {
-    if (!map || !map[code]) return;
-    any = true;
-    if (map[code] === 'gm') anyGm = true;
+    var level = map && map[code];
+    var rank = STORE_LEVEL_RANK_[level] || 0;
+    if (rank > bestRank) {
+      bestRank = rank;
+      best = level;
+    }
   });
-  if (!any) throw fail_('Pick Manager or GM for at least one store.', 'bad-role');
-  return anyGm ? 'gm' : 'manager';
+  if (!best) throw fail_('Pick Team Member, Trainer, Manager, or GM for at least one store.', 'bad-role');
+  return best;
 }
 
 function summaryStoreFromMap_(map) {
   var codes = PHYSICAL_STORE_CODES.filter(function (code) { return !!(map && map[code]); });
-  if (!codes.length) throw fail_('Pick Manager or GM for at least one store.', 'bad-role');
+  if (!codes.length) throw fail_('Pick Team Member, Trainer, Manager, or GM for at least one store.', 'bad-role');
   return normalizeAppliesToValue_(codes.join(','));
 }
 
@@ -881,7 +964,7 @@ function mergeStoreRoleEdits_(actor, current, incoming) {
     var had = current && current[code] ? current[code] : '';
     if (!actorCanAssignStore_(actor, code)) {
       if (desired && desired !== had) {
-        throw fail_('You can only set Manager or GM for stores where you are the GM.', 'forbidden');
+        throw fail_('You can only set a level at stores where you are the GM.', 'forbidden');
       }
       return;
     }
@@ -889,11 +972,6 @@ function mergeStoreRoleEdits_(actor, current, incoming) {
     else delete next[code];
   });
   return next;
-}
-
-function requireCertManager_(user) {
-  if (!isCertManager_(user)) throw fail_('Only a manager, gm, or admin can open certifications.', 'forbidden');
-  return user;
 }
 
 function listUsers() {
@@ -1352,7 +1430,7 @@ function addUserAction_(body, actor) {
 }
 
 function requireUserEditor_(user) {
-  if (isAdmin_(user) || gmStoreCodes_(user).length) return user;
+  if (userHasCapability_(user, 'people')) return user;
   throw fail_('Only an admin, or a GM for their stores, can change people.', 'forbidden');
 }
 
@@ -1729,7 +1807,7 @@ function nextQuestionOrder_(templateId) {
 }
 
 function listTemplatesForStore_(body, user) {
-  var storeCode = assertUserCoversStore_(user, body.store);
+  var storeCode = requireCapabilityAtStore_(user, body.store, 'audits');
   var templates = listTemplates().filter(function (t) {
     return templateAppliesToStore_(t, storeCode);
   }).map(toPlainTemplate_);
@@ -1737,7 +1815,7 @@ function listTemplatesForStore_(body, user) {
 }
 
 function beginAudit_(body, user) {
-  var storeCode = assertUserCoversStore_(user, body.store);
+  var storeCode = requireCapabilityAtStore_(user, body.store, 'audits');
   var template = findTemplateById_(body.templateId);
   if (!templateAppliesToStore_(template, storeCode)) {
     throw fail_('Checklist "' + (template.name || '') + '" does not apply to store ' + storeCode + '.', 'bad-store');
@@ -1954,11 +2032,14 @@ function requirePauseAccess_(auditId, user) {
   var me = normalizeEmailKey_(user.email);
   var starter = normalizeEmailKey_(meta.auditorEmail);
   var isStarter = !!(starter && starter === me);
-  if (!isAdmin_(user) && !isStarter) {
-    throw fail_('Only the person who started this audit, or an admin, can do that.', 'forbidden');
-  }
   if (!isAdmin_(user) && !userCanAccessStore_(user, meta.store)) {
     throw fail_('Your account no longer covers store ' + meta.store + '.', 'forbidden');
+  }
+  if (!isAdmin_(user) && !userHasCapabilityAtStore_(user, meta.store, 'audits')) {
+    throw fail_('Your account cannot do that at ' + meta.store + '.', 'forbidden');
+  }
+  if (!isAdmin_(user) && !isStarter) {
+    throw fail_('Only the person who started this audit, or an admin, can do that.', 'forbidden');
   }
   if (auditHasPersistedTodos_(meta.auditId)) {
     throw fail_('To-dos already exist for this audit.', 'locked');
@@ -2109,12 +2190,13 @@ function listPausedAudits_(body, user) {
   var storeFilter = String(body.store || '').trim();
   if (storeFilter) {
     storeFilter = assertPhysicalStore_(storeFilter);
-    if (!isAdmin_(user)) assertUserCoversStore_(user, storeFilter);
+    if (!isAdmin_(user)) requireCapabilityAtStore_(user, storeFilter, 'audits');
   }
   ensurePausedAuditsSheet_();
   var me = normalizeEmailKey_(user.email);
   var rows = rowsToObjects_(getSheet_('PausedAudits')).filter(function (row) {
     if (storeFilter && String(row.store || '').toUpperCase() !== storeFilter) return false;
+    if (!isAdmin_(user) && !userHasCapabilityAtStore_(user, row.store, 'audits')) return false;
     if (isAdmin_(user)) return true;
     return normalizeEmailKey_(row.auditorEmail) === me;
   }).map(publicPausedSummary_);
@@ -2160,10 +2242,10 @@ function requireAuditActor_(auditId, user) {
   var me = normalizeEmailKey_(user.email);
   var auditor = normalizeEmailKey_(meta.auditorEmail);
   if (isAdmin_(user)) return meta;
-  if (!(auditor && auditor === me)) throw fail_('You cannot change this audit.', 'forbidden');
-  if (!userCanAccessStore_(user, meta.store)) {
-    throw fail_('Your account no longer covers store ' + meta.store + '.', 'forbidden');
+  if (!userHasCapabilityAtStore_(user, meta.store, 'audits')) {
+    throw fail_('Your account cannot do that at ' + meta.store + '.', 'forbidden');
   }
+  if (!(auditor && auditor === me)) throw fail_('You cannot change this audit.', 'forbidden');
   return meta;
 }
 
@@ -2334,7 +2416,7 @@ function listEligibleAssigneesForStore_(physicalStore) {
   var storeCode = assertPhysicalStore_(physicalStore);
   return listUsers().filter(function (u) {
     if (!isTruthyActive_(u.active)) return false;
-    return userCanAccessStore_(u, storeCode);
+    return userHasCapabilityAtStore_(u, storeCode, 'todos');
   }).map(function (u) {
     return {
       email: String(u.email || ''),
@@ -2360,19 +2442,22 @@ function assertAssigneeEligibleForStore_(email, physicalStore) {
 
 function listAssignees_(body, user) {
   var meta = getAuditMetaById_(body.auditId);
-  var me = normalizeEmailKey_(user.email);
-  var allowed = isAdmin_(user) || normalizeEmailKey_(meta.auditorEmail) === me || userCanAccessStore_(user, meta.store);
-  if (!allowed) throw fail_('You cannot view assignees for this audit.', 'forbidden');
+  if (!isAdmin_(user) && !userHasCapabilityAtStore_(user, meta.store, 'audits')) {
+    throw fail_('You cannot view assignees for this audit.', 'forbidden');
+  }
   return { ok: true, store: meta.store, users: listEligibleAssigneesForStore_(meta.store) };
 }
 
 function userCanTouchTodo_(todo, user) {
   if (isAdmin_(user)) return true;
   if (String(todo.assignedRole || '').toLowerCase() === 'admin' || String(todo.kind || '') === 'cert_report') return false;
+  var store = String(todo.store || '').toUpperCase();
+  if (store && !userHasCapabilityAtStore_(user, store, 'todos')) return false;
+  if (!store && !userHasCapability_(user, 'todos')) return false;
   var assignee = normalizeEmailKey_(todo.assignedTo);
   var me = normalizeEmailKey_(user.email);
   if (assignee && assignee === me) return true;
-  if (!assignee && todo.store && userCanAccessStore_(user, todo.store)) return true;
+  if (!assignee && store && userCanAccessStore_(user, store)) return true;
   return false;
 }
 
@@ -2413,7 +2498,11 @@ function listMyTodos_(user) {
   var today = calendarTodayParts_();
   return rowsToObjects_(getSheet_('Todos')).filter(function (t) {
     if (isClosedTodoStatus_(t.status)) return false;
-    if (normalizeEmailKey_(t.assignedTo) === email) return true;
+    if (normalizeEmailKey_(t.assignedTo) === email) {
+      var store = String(t.store || '').toUpperCase();
+      if (store && !isAdmin_(user) && !userHasCapabilityAtStore_(user, store, 'todos')) return false;
+      return true;
+    }
     return isAdmin_(user) && String(t.assignedRole || '').toLowerCase() === 'admin';
   }).map(function (t) {
     var due = parseDueCalendarDay_(t.dueDate);
@@ -3244,12 +3333,13 @@ function signUpload_(body, user) {
 function requireMediaRead_(auditId, user) {
   var meta = getAuditMetaById_(auditId);
   if (isAdmin_(user)) return meta;
-  if (normalizeEmailKey_(meta.auditorEmail) === normalizeEmailKey_(user.email)) return meta;
-  if (userCanAccessStore_(user, meta.store)) return meta;
+  var mine = normalizeEmailKey_(meta.auditorEmail) === normalizeEmailKey_(user.email);
+  if ((mine || userCanAccessStore_(user, meta.store)) && userHasCapabilityAtStore_(user, meta.store, 'audits')) return meta;
   var me = normalizeEmailKey_(user.email);
   var todos = rowsToObjects_(getSheet_('Todos'));
   for (var i = 0; i < todos.length; i++) {
-    if (String(todos[i].auditId) === String(auditId) && normalizeEmailKey_(todos[i].assignedTo) === me) return meta;
+    if (String(todos[i].auditId) === String(auditId) && normalizeEmailKey_(todos[i].assignedTo) === me &&
+        userHasCapabilityAtStore_(user, meta.store, 'todos')) return meta;
   }
   throw fail_('You cannot view files for that audit.', 'forbidden');
 }
@@ -3273,7 +3363,9 @@ function signRead_(body, user) {
         seenAudit[parsed.auditId] = true;
       }
     } else {
-      assertUserCoversStore_(user, issueKey.store);
+      if (!canReportIssueAt_(user, issueKey.store)) {
+        throw fail_('Your account cannot do that at ' + issueKey.store + '.', 'forbidden');
+      }
     }
     var objectKey = parsed ? parsed.key : issueKey.key;
     var signed = buildPresignedUrl_({
@@ -3601,7 +3693,9 @@ function listCertHome_(user) {
       questionCount: certQuestions_(row.cert_id).length
     };
   });
-  var myStores = listMyStores_(user);
+  var myStores = listMyStores_(user).filter(function (store) {
+    return userHasCapabilityAtStore_(user, store.code, 'certs');
+  });
   var allowedStore = {};
   myStores.forEach(function (store) { allowedStore[store.code] = true; });
   var sessions = rowsToObjects_(getSheet_('CertSessions')).map(function (row) {
@@ -3633,7 +3727,7 @@ function startCertSession_(body, user) {
   var last = String(body.employeeLast || '').trim();
   if (!first || !last) throw fail_('Enter the employee first and last name.', 'bad-request');
   if (first.length > 80 || last.length > 80) throw fail_('That name is too long.', 'bad-request');
-  var store = assertUserCoversStore_(user, body.store);
+  var store = requireCapabilityAtStore_(user, body.store, 'certs');
   var template = findCertTemplate_(body.certId);
   if (!isTruthyActive_(template.active)) throw fail_('That certification is not active.', 'bad-request');
   var snap = snapshotCertQuestions_(template.cert_id);
@@ -3671,7 +3765,7 @@ function startCertSession_(body, user) {
 function getCertSession_(body, user) {
   ensureCertSheets_();
   var session = findCertSession_(body.sessionId);
-  assertUserCoversStore_(user, session.store);
+  requireCapabilityAtStore_(user, session.store, 'certs');
   var questions = questionsForSession_(session);
   var attempts = certAttempts_(session.session_id);
   var score = scoreCert_(questions, attempts);
@@ -3706,7 +3800,7 @@ function getCertSession_(body, user) {
 
 function submitCertAttempt_(body, user) {
   var session = findCertSession_(body.sessionId);
-  assertUserCoversStore_(user, session.store);
+  requireCapabilityAtStore_(user, session.store, 'certs');
   if (String(session.status) === 'passed' && !isTruthyActive_(session.passed_override) && Number(session.score_pct) === 100) {
     throw fail_('This certification is already passed.', 'locked');
   }
@@ -3764,7 +3858,7 @@ function submitCertAttempt_(body, user) {
 
 function overrideCertPass_(body, user) {
   var session = findCertSession_(body.sessionId);
-  assertUserCoversStore_(user, session.store);
+  requireCapabilityAtStore_(user, session.store, 'certs.override');
   var questions = questionsForSession_(session);
   var score = scoreCert_(questions, certAttempts_(session.session_id));
   writeCertSessionFields_(session.session_id, {
@@ -3787,6 +3881,8 @@ function certStatusLabel_(session) {
 }
 
 function exportCertDoc_(body, user) {
+  var existing = findCertSession_(body.sessionId);
+  requireCapabilityAtStore_(user, existing.store, 'certs.export');
   var loaded = getCertSession_({ sessionId: body.sessionId, forceRetake: true }, user);
   var session = loaded.session;
   var title = String(session.employeeFirst || '').trim() + ' ' + String(session.employeeLast || '').trim() + ' ' +
@@ -4094,7 +4190,7 @@ function findCertReport_(reportId) {
 function reportCertQuestion_(body, user) {
   ensureCertSheets_();
   var session = findCertSession_(body.sessionId);
-  assertUserCoversStore_(user, session.store);
+  requireCapabilityAtStore_(user, session.store, 'certs');
   var questionId = String(body.questionId || '').trim();
   var questions = questionsForSession_(session);
   var question = null;
@@ -4206,11 +4302,6 @@ var SCHEDULE_HEADERS = [
   'next_run_date', 'last_generated_date', 'created_by', 'created_at', 'updated_at'
 ];
 
-function requireScheduleEditor_(user) {
-  if (!isCertManager_(user)) throw fail_('Only a manager, gm, or admin can manage schedules.', 'forbidden');
-  return user;
-}
-
 function ensureSchedulesSheet_() {
   var ss = SpreadsheetApp.getActiveSpreadsheet();
   var sheet = ss.getSheetByName('Schedules');
@@ -4234,7 +4325,7 @@ function scheduleStores_(raw) {
 
 function assertEditorCoversStores_(user, stores) {
   if (isAdmin_(user)) return stores;
-  stores.forEach(function (code) { assertUserCoversStore_(user, code); });
+  stores.forEach(function (code) { requireCapabilityAtStore_(user, code, 'schedules'); });
   return stores;
 }
 
@@ -4243,7 +4334,7 @@ function editorCanSeeSchedule_(row, user) {
   var stores = String(row.stores || '').split(',').filter(Boolean);
   if (!stores.length) return false;
   for (var i = 0; i < stores.length; i++) {
-    if (!userCanAccessStore_(user, stores[i])) return false;
+    if (!userHasCapabilityAtStore_(user, stores[i], 'schedules')) return false;
   }
   return true;
 }
@@ -4688,11 +4779,6 @@ var ISSUE_CATEGORIES = ['Equipment', 'Maintenance', 'Safety', 'Cleanliness', 'Ot
 var ISSUE_URGENCIES = ['Low', 'Medium', 'High'];
 var ISSUE_STATUSES = ['open', 'in_progress', 'resolved'];
 
-function requireIssueManager_(user) {
-  if (!isCertManager_(user)) throw fail_('Only a manager, gm, or admin can do that.', 'forbidden');
-  return user;
-}
-
 function ensureIssuesSheet_() {
   var ss = SpreadsheetApp.getActiveSpreadsheet();
   var sheet = ss.getSheetByName('Issues');
@@ -4717,7 +4803,7 @@ function ensureEquipmentSheet_() {
 
 function issueStoreCodes_(user) {
   if (isAdmin_(user)) return PHYSICAL_STORE_CODES.slice();
-  return listMyStores_(user).map(function (store) { return store.code; });
+  return PHYSICAL_STORE_CODES.filter(function (code) { return canReportIssueAt_(user, code); });
 }
 
 function userCanSeeStore_(user, store) {
@@ -4790,7 +4876,7 @@ function parseIssueObjectKey_(key) {
 
 function signIssuePhoto_(body, user) {
   var store = assertPhysicalStore_(body.store);
-  assertUserCoversStore_(user, store);
+  if (!canReportIssueAt_(user, store)) throw fail_('Your account cannot do that at ' + store + '.', 'forbidden');
   var cfg = getB2Config_(user);
   var mime = assertAllowedMediaMime_(body.mimeType, body.byteLength);
   if (mime.indexOf('image/') !== 0) throw fail_('Please choose a photo.', 'bad-media');
@@ -4898,10 +4984,11 @@ function listIssues_(body, user) {
   ensureIssuesSheet_();
   ensureEquipmentSheet_();
   var allowed = issueStoreCodes_(user);
+  if (!isAdmin_(user) && !allowed.length) throw fail_('Your account cannot do that.', 'forbidden');
   var storeFilter = String(body.store || '').trim().toUpperCase();
   if (storeFilter && storeFilter !== 'ALL') {
     storeFilter = assertPhysicalStore_(storeFilter);
-    if (!userCanSeeStore_(user, storeFilter)) throw fail_('That store is outside your account.', 'forbidden');
+    if (!canReportIssueAt_(user, storeFilter)) throw fail_('That store is outside your account.', 'forbidden');
   } else {
     storeFilter = '';
   }
@@ -4933,7 +5020,7 @@ function listIssues_(body, user) {
     equipment: equipment,
     stores: allowed.map(function (code) { return { code: code, label: PHYSICAL_STORE_LABELS[code] || code }; }),
     assignees: issueAssignees_(allowed),
-    canManage: isCertManager_(user)
+    canManage: userHasCapability_(user, 'issues')
   };
 }
 
@@ -4946,7 +5033,7 @@ function findEquipmentRow_(equipmentId) {
 
 function createIssue_(body, user) {
   var store = assertPhysicalStore_(body.store);
-  assertUserCoversStore_(user, store);
+  if (!canReportIssueAt_(user, store)) throw fail_('Your account cannot do that at ' + store + '.', 'forbidden');
   var title = clipText_(body.title, 140, 'Title');
   if (!title) throw fail_('A title is required.', 'bad-request');
   var description = clipText_(body.description, 4000, 'Description');
@@ -4996,13 +5083,13 @@ function findIssueRow_(issueId) {
 }
 
 function requireIssueVisible_(row, user) {
-  if (!userCanSeeStore_(user, row.store)) throw fail_('That issue is outside your stores.', 'forbidden');
+  if (!canReportIssueAt_(user, row.store)) throw fail_('That issue is outside your stores.', 'forbidden');
   return row;
 }
 
 function updateIssue_(body, user) {
   var row = requireIssueVisible_(findIssueRow_(body.issueId), user);
-  var manager = isCertManager_(user);
+  var manager = userHasCapabilityAtStore_(user, row.store, 'issues');
   var reporter = normalizeEmailKey_(row.reported_by) === normalizeEmailKey_(user.email);
   if (!manager && !(reporter && String(row.status) === 'open')) {
     throw fail_('You cannot change that issue.', 'forbidden');
@@ -5084,8 +5171,7 @@ function saveEquipment_(body, user) {
   var active = !(body.active === false || String(body.active).toLowerCase() === 'false');
   var equipmentId = String(body.equipmentId || '').trim();
   if (!equipmentId) {
-    var store = assertPhysicalStore_(body.store);
-    assertUserCoversStore_(user, store);
+    var store = requireCapabilityAtStore_(user, body.store, 'issues');
     equipmentId = Utilities.getUuid();
     appendRowByHeaders_(ensureEquipmentSheet_(), {
       id: equipmentId,
@@ -5098,7 +5184,7 @@ function saveEquipment_(body, user) {
     });
   } else {
     var existing = findEquipmentRow_(equipmentId);
-    if (!userCanSeeStore_(user, existing.store)) throw fail_('That equipment is outside your stores.', 'forbidden');
+    if (!userHasCapabilityAtStore_(user, existing.store, 'issues')) throw fail_('That equipment is outside your stores.', 'forbidden');
     writeSheetFields_('Equipment', 'id', equipmentId, {
       name: name,
       location: location,
@@ -5111,7 +5197,7 @@ function saveEquipment_(body, user) {
 
 function getEquipment_(body, user) {
   var row = findEquipmentRow_(body.equipmentId);
-  if (!userCanSeeStore_(user, row.store)) throw fail_('That equipment is outside your stores.', 'forbidden');
+  if (!canReportIssueAt_(user, row.store)) throw fail_('That equipment is outside your stores.', 'forbidden');
   var issues = rowsToObjects_(ensureIssuesSheet_()).filter(function (issue) {
     return String(issue.equipment_id) === String(row.id);
   }).map(publicIssue_);

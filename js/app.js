@@ -10,7 +10,7 @@ import {
 import { bindBuilderControls, loadBuilderHome, openBuilderTemplate, registerBuilder } from "./builder.js";
 import { canUseCerts, renderCertBuilder, renderCerts } from "./certs.js";
 import { renderUsers } from "./users.js";
-import { canManagePeople, isAdmin, storeChoiceLabel } from "./roles.js";
+import { canManagePeople, canOpenScreen, hasCapability, isAdmin, storeChoiceLabel } from "./roles.js";
 import { AUTOSAVE_INTERVAL_MS, buildPausePayload, createAutosaveController, shouldSaveAudit } from "./autosave.js";
 import {
   DEFAULT_PAST_DUE_FILTERS,
@@ -302,6 +302,12 @@ function applyRoute(route) {
     activate("password");
     return;
   }
+  if (state.user && !canOpenScreen(state.user, route.name)) {
+    if ((location.hash || "") !== "#/home") history.replaceState(null, "", "#/home");
+    activate("home");
+    showHome();
+    return;
+  }
   const onAudit = document.getElementById("view-audit").classList.contains("active");
   if (onAudit && state.audit && route.auditId === state.audit.auditId && (route.name === "audit" || route.name === "todos")) {
     captureSection();
@@ -590,6 +596,10 @@ function showHome() {
     isAdmin: admin,
     canManageUsers: canManagePeople(state.user),
     canCerts: canUseCerts(state.user),
+    canAudits: hasCapability(state.user, "audits"),
+    canTodos: hasCapability(state.user, "todos"),
+    canSchedules: hasCapability(state.user, "schedules"),
+    canIssues: hasCapability(state.user, "issues"),
     resume: resumePaused,
     startAudit: startScheduledAudit,
     onStore: () => refreshTheme(),
@@ -652,16 +662,11 @@ function paintAccount() {
 function paintHome() {
   syncTheme(routeFromHash(location.hash || "#/home"));
   paintAccount();
-  const admin = isAdmin(state.user);
-  ["homeUsersCard", "homeBuilderCard", "homePastDueCard"].forEach((id) => {
-    const node = document.getElementById(id);
-    if (node) node.hidden = !admin;
+  const loggedOutHidden = { certs: true, schedules: true, people: true, builder: true, pastdue: true, "certs.edit": true };
+  document.querySelectorAll("[data-cap]").forEach((el) => {
+    const cap = el.dataset.cap;
+    el.hidden = state.user ? !hasCapability(state.user, cap) : !!loggedOutHidden[cap];
   });
-  document.querySelectorAll("[data-admin-nav]").forEach((el) => { el.hidden = !admin; });
-  const people = canManagePeople(state.user);
-  document.querySelectorAll("[data-users-nav]").forEach((el) => { el.hidden = !people; });
-  const managerUp = canUseCerts(state.user);
-  document.querySelectorAll("[data-manager-nav]").forEach((el) => { el.hidden = !managerUp; });
 }
 
 function acceptSession(data) {

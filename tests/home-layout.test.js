@@ -126,3 +126,47 @@ test("an empty home stays quiet and hides certifications from non-managers", () 
   assert.equal(model.scorecards[0].lastScore, null);
   assert.equal(model.paused.length, 0);
 });
+
+test("team member and trainer homes keep only the work those levels can do", () => {
+  const shared = {
+    stores: [{ code: "WPR", label: "Pizza Ranch Wentzville" }],
+    today: "2026-12-11",
+    hour: 9,
+    todos: [{ todoId: "t1", title: "Mats", store: "WPR", dueDate: "2026-12-08", dueState: "past" }],
+    paused: [{ auditId: "a1", templateName: "Opening", store: "WPR" }],
+    certs: [{ sessionId: "c1", employeeFirst: "A", employeeLast: "B", certName: "Dish", store: "WPR", status: "passed", scorePct: 90, latestDate: "2026-12-11" }],
+  };
+  const team = buildHomeModel(Object.assign({
+    user: { name: "Pat Lee", role: "team", email: "pat@example.com" },
+    canAudits: false,
+    canTodos: false,
+    canCerts: false,
+    canSchedules: false,
+    canIssues: false,
+  }, shared));
+  assert.equal(team.counts.pastDue, 0);
+  assert.equal(team.counts.dueToday, 0);
+  assert.equal(team.paused.length, 0);
+  assert.equal(team.recentCerts.length, 0);
+  assert.equal(team.feed.length, 0);
+  assert.equal(team.access.audits, false);
+  assert.equal(team.access.links, true);
+  assert.equal(team.access.issues, false);
+
+  const trainer = buildHomeModel(Object.assign({
+    user: { name: "Riley", role: "trainer", email: "riley@example.com" },
+    canAudits: false,
+    canTodos: false,
+    canCerts: true,
+    canSchedules: false,
+    canIssues: false,
+  }, shared));
+  assert.equal(trainer.paused.length, 0);
+  assert.equal(trainer.counts.pastDue, 0);
+  assert.equal(trainer.recentCerts.length, 1);
+  assert.equal(trainer.access.certs, true);
+  assert.equal(trainer.access.schedules, false);
+  assert.equal(trainer.access.audits, false);
+  assert.equal(trainer.feed.some((item) => item.kind === "done"), true);
+  assert.equal(trainer.feed.some((item) => item.kind === "past"), false);
+});

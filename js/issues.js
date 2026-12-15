@@ -4,7 +4,7 @@ import { storeBrand } from "./home-layout.js";
 import { uploadIssuePhoto } from "./media.js";
 import { hashForRoute } from "./routes.js";
 import { qrSvg, reportLink } from "./qr.js";
-import { canUseCerts } from "./certs.js";
+import { hasCapability } from "./roles.js";
 import { scopeViewData } from "./profile.js";
 import { announceStoreFocus } from "./theme.js";
 
@@ -51,6 +51,10 @@ export async function renderReport(route, user) {
   if (!root) return;
   if (!user) {
     root.innerHTML = "<h1>Report a problem</h1><p class=\"muted\">Sign in to report a problem.</p>";
+    return;
+  }
+  if (!hasCapability(user, "issues")) {
+    root.innerHTML = "<h1>Report a problem</h1><p class=\"muted\">Your account cannot report problems.</p>";
     return;
   }
   root.innerHTML = "<h1>Report a problem</h1><p class=\"muted\">Loading…</p>";
@@ -200,6 +204,10 @@ export async function renderIssues(route, user) {
     root.innerHTML = "<h1>Issues</h1><p class=\"muted\">Sign in to see reported problems.</p>";
     return;
   }
+  if (!hasCapability(user, "issues")) {
+    root.innerHTML = "<h1>Issues</h1><p class=\"muted\">Your account cannot open issues.</p>";
+    return;
+  }
   root.innerHTML = "<h1>Issues</h1><p class=\"muted\">Loading…</p>";
   try {
     const data = await api("listIssues");
@@ -224,7 +232,7 @@ function paintList(root, data, user) {
   report.dataset.nav = "report";
   report.textContent = "Report a problem";
   head.append(title, report);
-  if (data.canManage || canUseCerts(user)) {
+  if (data.canManage) {
     const equipment = document.createElement("button");
     equipment.type = "button";
     equipment.className = "secondary";
@@ -354,7 +362,7 @@ function paintDetail(root, data, issueId, user) {
     notes.textContent = "Notes: " + issue.resolutionNotes;
     card.appendChild(notes);
   }
-  const manager = !!(data.canManage || canUseCerts(user));
+  const manager = !!data.canManage;
   const reporter = String(issue.reportedBy || "").toLowerCase() === String(user.email || "").toLowerCase();
   const canUpdate = manager || (reporter && issue.status === "open");
   if (canUpdate) card.appendChild(statusForm(issue, data, user));

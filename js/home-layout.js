@@ -196,16 +196,30 @@ export function buildHomeModel(input) {
   const stores = input.stores || [];
   const today = input.today || chicagoDateKey();
   const week = chicagoWeek(today);
-  const admin = String(user.role || "").toLowerCase() === "admin";
-  const canCerts = input.canCerts !== false && ["admin", "gm", "manager"].includes(String(user.role || "").toLowerCase());
+  const admin = String(user.role || "").toLowerCase() === "admin" || user.admin === true;
+  const role = String(user.role || "").toLowerCase();
+  const canCerts = input.canCerts === true || (
+    input.canCerts !== false && ["admin", "gm", "manager", "trainer"].includes(role)
+  );
+  const access = {
+    audits: input.canAudits !== false,
+    todos: input.canTodos !== false,
+    certs: !!canCerts,
+    schedules: input.canSchedules != null ? !!input.canSchedules : !!canCerts && role !== "trainer",
+    issues: input.canIssues != null ? !!input.canIssues : input.canAudits !== false,
+    people: input.canManageUsers === true,
+    links: true,
+  };
   const reportItems = input.pastDueReport && input.pastDueReport.items;
-  const todos = (admin && reportItems ? reportItems.map(todoFromReport) : (input.todos || []).map(todoFromMine))
-    .filter((item) => item.id || item.title);
+  const todos = (access.todos
+    ? (admin && reportItems ? reportItems.map(todoFromReport) : (input.todos || []).map(todoFromMine))
+    : []
+  ).filter((item) => item.id || item.title);
   const open = todos.filter((item) => item.dueState !== "closed");
   const pastDue = open.filter((item) => item.dueState === "past").sort((a, b) => (a.due < b.due ? -1 : a.due > b.due ? 1 : a.title.localeCompare(b.title)));
   const dueToday = open.filter((item) => item.dueState === "today").sort(byDue);
   const upcoming = open.filter((item) => item.dueState === "upcoming").sort(byDue);
-  const certs = canCerts ? (input.certs || []).map((session) => ({
+  const certs = access.certs ? (input.certs || []).map((session) => ({
     id: String(session.sessionId || ""),
     name: (String(session.employeeFirst || "") + " " + String(session.employeeLast || "")).trim(),
     cert: String(session.certName || "Certification"),
@@ -217,7 +231,7 @@ export function buildHomeModel(input) {
   const recentCerts = certs.slice().sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : a.name.localeCompare(b.name)));
   const passedThisWeek = recentCerts.filter((item) => item.status === "passed" && inWeek(item.date, week));
   const certsThisWeek = recentCerts.filter((item) => inWeek(item.date, week));
-  const paused = (input.paused || []).map((item) => ({
+  const paused = (access.audits ? (input.paused || []) : []).map((item) => ({
     id: String(item.auditId || ""),
     title: String(item.templateName || "Audit"),
     store: String(item.store || "").toUpperCase(),
@@ -311,8 +325,9 @@ export function buildHomeModel(input) {
     weekLines: weekLines.slice(0, 4),
     labels,
     isAdmin: admin,
-    canCerts,
-    canManageUsers: input.canManageUsers === true,
+    canCerts: access.certs,
+    canManageUsers: access.people,
+    access,
   };
 }
 

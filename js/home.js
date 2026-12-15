@@ -95,7 +95,23 @@ function auditRow(item, ctx) {
   return row;
 }
 
-function todoRow(item, model) {
+function accessOf(model) {
+  return (model && model.access) || {
+    audits: true,
+    todos: true,
+    certs: !!(model && model.canCerts),
+    schedules: !!(model && model.canCerts),
+    issues: true,
+    people: !!(model && model.canManageUsers),
+    links: true,
+  };
+}
+
+function linksCallout() {
+  return actionCard("#/links", "links", "Links", "Forms and pages", "");
+}
+
+function todoRow(item, model, ctx) {
   const row = el("div", "home-row");
   const copy = el("div", "");
   copy.append(el("strong", "", item.title));
@@ -141,46 +157,61 @@ function seeAll(href, nav, label) {
 }
 
 function todayView(model, ctx) {
+  const access = accessOf(model);
   const page = el("div", "home-today");
   const tiles = el("div", "home-tiles");
-  tiles.append(
-    tile(model.counts.dueToday, "Due Today", false),
-    tile(model.counts.pastDue, "Past Due", model.counts.pastDue > 0),
-    tile(model.counts.doneThisWeek, "Passed this week", false),
-    tile(model.counts.certsThisWeek, "Certifications this week", false),
-  );
-  page.appendChild(tiles);
-  const split = el("div", "home-split");
-  const main = el("section", "home-panel");
-  main.appendChild(section("Today's audits", seeAll("#/audits", "templates", "See all")));
-  const audits = filterByStore(model.paused, viewState.filter);
-  const scheduled = filterByStore(model.scheduledAudits || [], viewState.filter);
-  if (!audits.length && !scheduled.length) main.appendChild(empty("No audits in progress."));
-  audits.forEach((item) => main.appendChild(auditRow(item, ctx)));
-  scheduled.forEach((item) => main.appendChild(todoRow(item, model, ctx)));
-  const start = el("a", "button secondary", "Start an audit");
-  start.href = "#/audits";
-  start.dataset.nav = "templates";
-  main.appendChild(start);
-  const side = el("div", "");
-  const past = el("section", "home-panel");
-  past.appendChild(section("Past due", model.isAdmin ? seeAll("#/past-due", "pastdue", "View all") : seeAll("#/my-todos", "mytodos", "View all")));
-  const pastItems = filterByStore(model.pastDue, viewState.filter);
-  if (!pastItems.length) past.appendChild(empty("Nothing is past due."));
-  pastItems.slice(0, 6).forEach((item) => past.appendChild(todoRow(item, model, ctx)));
-  const certs = el("section", "home-panel");
-  certs.appendChild(section("Recent certifications", ctx.canCerts ? seeAll("#/certifications", "certs", "All") : null));
-  if (!ctx.canCerts) certs.appendChild(empty("Certifications are for managers and above."));
-  else if (!model.recentCerts.length) certs.appendChild(empty("No certifications yet."));
-  else {
-    const row = el("div", "home-certs");
-    filterByStore(model.recentCerts, viewState.filter).slice(0, 6).forEach((item) => row.appendChild(certCard(item)));
-    if (!row.childElementCount) row.appendChild(empty("No certifications for this store."));
-    certs.appendChild(row);
+  if (access.todos || access.audits) {
+    tiles.append(
+      tile(model.counts.dueToday, "Due Today", false),
+      tile(model.counts.pastDue, "Past Due", model.counts.pastDue > 0),
+    );
   }
-  side.append(past, certs);
-  split.append(main, side);
-  page.appendChild(split);
+  if (access.certs) {
+    tiles.append(
+      tile(model.counts.doneThisWeek, "Passed this week", false),
+      tile(model.counts.certsThisWeek, "Certifications this week", false),
+    );
+  }
+  if (tiles.childElementCount) page.appendChild(tiles);
+  const split = el("div", "home-split");
+  if (access.audits) {
+    const main = el("section", "home-panel");
+    main.appendChild(section("Today's audits", seeAll("#/audits", "templates", "See all")));
+    const audits = filterByStore(model.paused, viewState.filter);
+    const scheduled = filterByStore(model.scheduledAudits || [], viewState.filter);
+    if (!audits.length && !scheduled.length) main.appendChild(empty("No audits in progress."));
+    audits.forEach((item) => main.appendChild(auditRow(item, ctx)));
+    scheduled.forEach((item) => main.appendChild(todoRow(item, model, ctx)));
+    const start = el("a", "button secondary", "Start an audit");
+    start.href = "#/audits";
+    start.dataset.nav = "templates";
+    main.appendChild(start);
+    split.appendChild(main);
+  }
+  const side = el("div", "");
+  if (access.todos) {
+    const past = el("section", "home-panel");
+    past.appendChild(section("Past due", model.isAdmin ? seeAll("#/past-due", "pastdue", "View all") : seeAll("#/my-todos", "mytodos", "View all")));
+    const pastItems = filterByStore(model.pastDue, viewState.filter);
+    if (!pastItems.length) past.appendChild(empty("Nothing is past due."));
+    pastItems.slice(0, 6).forEach((item) => past.appendChild(todoRow(item, model, ctx)));
+    side.appendChild(past);
+  }
+  if (access.certs) {
+    const certs = el("section", "home-panel");
+    certs.appendChild(section("Recent certifications", seeAll("#/certifications", "certs", "All")));
+    if (!model.recentCerts.length) certs.appendChild(empty("No certifications yet."));
+    else {
+      const row = el("div", "home-certs");
+      filterByStore(model.recentCerts, viewState.filter).slice(0, 6).forEach((item) => row.appendChild(certCard(item)));
+      if (!row.childElementCount) row.appendChild(empty("No certifications for this store."));
+      certs.appendChild(row);
+    }
+    side.appendChild(certs);
+  }
+  if (side.childElementCount) split.appendChild(side);
+  if (split.childElementCount) page.appendChild(split);
+  if (!access.audits) page.appendChild(linksCallout());
   return page;
 }
 
@@ -200,37 +231,46 @@ function actionCard(href, nav, title, detail, className) {
 }
 
 function launcherView(model, ctx) {
+  const access = accessOf(model);
   const page = el("div", "home-launcher");
   const grid = el("div", "home-actions");
-  grid.appendChild(actionCard("#/audits", "templates", "Start Audit", model.counts.dueToday + " due today", "accent"));
-  if (ctx.canCerts) grid.appendChild(actionCard("#/certifications", "certs", "Certify Employee", model.recentCerts.length + " on file", ""));
-  grid.appendChild(actionCard(model.isAdmin ? "#/past-due" : "#/my-todos", model.isAdmin ? "pastdue" : "mytodos", "Past Due", model.counts.pastDue ? "Oldest needs attention" : "None right now", model.counts.pastDue ? "warn" : ""));
+  if (access.audits) grid.appendChild(actionCard("#/audits", "templates", "Start Audit", model.counts.dueToday + " due today", "accent"));
+  if (access.certs) grid.appendChild(actionCard("#/certifications", "certs", "Certify Employee", model.recentCerts.length + " on file", ""));
+  if (access.todos) grid.appendChild(actionCard(model.isAdmin ? "#/past-due" : "#/my-todos", model.isAdmin ? "pastdue" : "mytodos", "Past Due", model.counts.pastDue ? "Oldest needs attention" : "None right now", model.counts.pastDue ? "warn" : ""));
   grid.appendChild(actionCard("#/links", "links", "Links", "Forms and pages", ""));
-  if (ctx.canCerts) grid.appendChild(actionCard("#/schedules", "schedules", "Schedules", "Repeating work", ""));
-  if (model.canManageUsers && !model.isAdmin) grid.appendChild(actionCard("#/users", "users", "People", "Store access", ""));
+  if (access.schedules) grid.appendChild(actionCard("#/schedules", "schedules", "Schedules", "Repeating work", ""));
+  if (access.people && !model.isAdmin) grid.appendChild(actionCard("#/users", "users", "People", "Store access", ""));
   if (model.isAdmin) grid.appendChild(actionCard("#/builder", "builder", "Templates", "Admin", "admin"));
   page.appendChild(grid);
-  const split = el("div", "home-split");
-  const next = el("section", "home-panel");
-  next.appendChild(section("Up next today"));
-  const upcoming = filterByStore(model.upNext, viewState.filter);
-  if (!upcoming.length) next.appendChild(empty("Nothing else is scheduled."));
-  upcoming.forEach((item) => next.appendChild(todoRow(item, model, ctx)));
-  const activity = el("section", "home-panel");
-  activity.appendChild(section("Recent activity"));
-  const acts = filterByStore(model.activity, viewState.filter);
-  if (!acts.length) activity.appendChild(empty("No recent activity yet."));
-  acts.forEach((item) => {
-    const row = el("div", "home-activity");
-    row.append(el("strong", "", item.title), el("p", "muted", item.detail));
-    activity.appendChild(row);
-  });
-  split.append(next, activity);
-  page.appendChild(split);
+  if (access.todos || access.certs || access.audits) {
+    const split = el("div", "home-split");
+    if (access.todos || access.audits) {
+      const next = el("section", "home-panel");
+      next.appendChild(section("Up next today"));
+      const upcoming = filterByStore(model.upNext, viewState.filter);
+      if (!upcoming.length) next.appendChild(empty("Nothing else is scheduled."));
+      upcoming.forEach((item) => next.appendChild(todoRow(item, model, ctx)));
+      split.appendChild(next);
+    }
+    if (access.certs || access.audits) {
+      const activity = el("section", "home-panel");
+      activity.appendChild(section("Recent activity"));
+      const acts = filterByStore(model.activity, viewState.filter);
+      if (!acts.length) activity.appendChild(empty("No recent activity yet."));
+      acts.forEach((item) => {
+        const row = el("div", "home-activity");
+        row.append(el("strong", "", item.title), el("p", "muted", item.detail));
+        activity.appendChild(row);
+      });
+      split.appendChild(activity);
+    }
+    page.appendChild(split);
+  }
   return page;
 }
 
 function feedView(model, ctx) {
+  const access = accessOf(model);
   const page = el("div", "home-feed");
   const chips = el("div", "home-chips");
   [["ALL", "All"]].concat(model.stores.map((store) => [String(store.code).toUpperCase(), store.code])).forEach(([code, label]) => {
@@ -245,7 +285,7 @@ function feedView(model, ctx) {
   const items = filterByStore(model.feed, viewState.filter);
   const summary = el("div", "home-banner" + (model.counts.pastDue ? " hot" : ""));
   const pastCount = filterByStore(model.pastDue, viewState.filter).length;
-  summary.append(el("strong", "", pastCount ? pastCount + " past due" : "Nothing past due"));
+  if (access.todos) summary.append(el("strong", "", pastCount ? pastCount + " past due" : "Nothing past due"));
   const list = el("div", "home-feed-list");
   if (!items.length) list.appendChild(empty("Nothing in this feed yet."));
   let lastKind = "";
@@ -268,7 +308,10 @@ function feedView(model, ctx) {
     }
     list.appendChild(row);
   });
-  page.append(chips, summary, list);
+  page.append(chips);
+  if (summary.childElementCount) page.appendChild(summary);
+  page.appendChild(list);
+  if (!access.audits && !access.todos && !access.certs) page.appendChild(linksCallout());
   return page;
 }
 
@@ -281,44 +324,51 @@ function ring(score, brand) {
 }
 
 function scoreView(model) {
+  const access = accessOf(model);
   const page = el("div", "home-score");
   const cards = el("div", "score-cards");
   if (!model.scorecards.length) cards.appendChild(empty("No stores are assigned to this account."));
   model.scorecards.forEach((store) => {
     const card = el("article", "score-card " + store.brand);
     card.append(el("strong", "", store.code), el("p", "", store.label));
-    const stats = el("div", "score-stats");
-    stats.appendChild(ring(store.lastScore, store.brand));
-    const note = el("p", "", store.lastScore == null ? "No certification yet" : "Last cert " + store.lastScore + "%");
-    stats.appendChild(note);
-    card.appendChild(stats);
-    card.appendChild(el("span", "score-pill", store.pastDue + " past due"));
+    if (access.certs) {
+      const stats = el("div", "score-stats");
+      stats.appendChild(ring(store.lastScore, store.brand));
+      const note = el("p", "", store.lastScore == null ? "No certification yet" : "Last cert " + store.lastScore + "%");
+      stats.appendChild(note);
+      card.appendChild(stats);
+    }
+    if (access.todos) card.appendChild(el("span", "score-pill", store.pastDue + " past due"));
     cards.appendChild(card);
   });
   page.appendChild(cards);
   const split = el("div", "home-split home-split-3");
-  const week = el("section", "home-panel");
-  week.appendChild(section("This week"));
-  if (!model.weekLines.length) week.appendChild(empty("Nothing due this week."));
-  model.weekLines.forEach((line) => {
-    const row = el("p", "week-line " + line.state, line.title);
-    week.appendChild(row);
-  });
-  const certs = el("section", "home-panel");
-  certs.appendChild(section("Certifications"));
-  if (!model.canCerts) certs.appendChild(empty("Certifications are for managers and above."));
-  else if (!model.certBars.length) certs.appendChild(empty("No certifications yet."));
-  model.certBars.forEach((bar) => {
-    const row = el("div", "cert-bar");
-    row.append(el("span", "", bar.name), el("span", "muted", bar.passed + "/" + bar.total + " passed"));
-    const track = el("div", "cert-track");
-    const fill = el("span", "cert-fill " + (bar.passed === bar.total && bar.total ? "done" : ""));
-    fill.style.width = (bar.total ? Math.round((bar.passed * 100) / bar.total) : 0) + "%";
-    track.appendChild(fill);
-    row.appendChild(track);
-    certs.appendChild(row);
-  });
-  split.append(week, certs);
+  if (access.todos) {
+    const week = el("section", "home-panel");
+    week.appendChild(section("This week"));
+    if (!model.weekLines.length) week.appendChild(empty("Nothing due this week."));
+    model.weekLines.forEach((line) => {
+      const row = el("p", "week-line " + line.state, line.title);
+      week.appendChild(row);
+    });
+    split.appendChild(week);
+  }
+  if (access.certs) {
+    const certs = el("section", "home-panel");
+    certs.appendChild(section("Certifications"));
+    if (!model.certBars.length) certs.appendChild(empty("No certifications yet."));
+    model.certBars.forEach((bar) => {
+      const row = el("div", "cert-bar");
+      row.append(el("span", "", bar.name), el("span", "muted", bar.passed + "/" + bar.total + " passed"));
+      const track = el("div", "cert-track");
+      const fill = el("span", "cert-fill " + (bar.passed === bar.total && bar.total ? "done" : ""));
+      fill.style.width = (bar.total ? Math.round((bar.passed * 100) / bar.total) : 0) + "%";
+      track.appendChild(fill);
+      row.appendChild(track);
+      certs.appendChild(row);
+    });
+    split.appendChild(certs);
+  }
   if (model.isAdmin) {
     const shortcuts = el("section", "home-panel");
     shortcuts.appendChild(section("Admin shortcuts"));
@@ -331,14 +381,15 @@ function scoreView(model) {
     );
     shortcuts.appendChild(row);
     split.appendChild(shortcuts);
-  } else if (model.canCerts || model.canManageUsers) {
+  } else if (access.schedules || access.people) {
     const shortcuts = el("section", "home-panel");
-    shortcuts.appendChild(section(model.canManageUsers ? "Shortcuts" : "Schedules"));
-    if (model.canManageUsers) shortcuts.appendChild(actionCard("#/users", "users", "People", "Store access", ""));
-    if (model.canCerts) shortcuts.appendChild(actionCard("#/schedules", "schedules", "Schedules", "Repeating tasks and audits", ""));
+    shortcuts.appendChild(section(access.people ? "Shortcuts" : "Schedules"));
+    if (access.people) shortcuts.appendChild(actionCard("#/users", "users", "People", "Store access", ""));
+    if (access.schedules) shortcuts.appendChild(actionCard("#/schedules", "schedules", "Schedules", "Repeating tasks and audits", ""));
     split.appendChild(shortcuts);
   }
-  page.appendChild(split);
+  if (!access.audits && !access.todos && !access.certs) split.appendChild(linksCallout());
+  if (split.childElementCount) page.appendChild(split);
   return page;
 }
 
@@ -382,7 +433,7 @@ export function paintHome(root, model, ctx) {
   const picker = storeSelect(model, pageCtx, redraw);
   if (picker && pageCtx.layout !== "scorecard") top.appendChild(picker);
   page.appendChild(top);
-  page.appendChild(reportButton());
+  if (accessOf(model).issues) page.appendChild(reportButton());
   if (pageCtx.layout === "launcher") page.appendChild(launcherView(model, pageCtx));
   else if (pageCtx.layout === "feed") {
     const feed = feedView(model, pageCtx);
@@ -402,21 +453,32 @@ export async function renderHome(root, ctx) {
   let certs = [];
   let pastDueReport = null;
   try {
-    const jobs = [
-      ctx.api("listPausedAudits", {}),
-      ctx.api("listMyTodos"),
-    ];
-    if (ctx.canCerts) jobs.push(ctx.api("listCertHome"));
-    if (ctx.isAdmin) jobs.push(ctx.api("getPastDueReport"));
-    const results = await Promise.all(jobs.map((job) => job.catch(() => null)));
-    paused = (results[0] && results[0].paused) || [];
-    todos = (results[1] && results[1].todos) || [];
-    let index = 2;
-    if (ctx.canCerts) {
-      certs = (results[index] && results[index].sessions) || [];
-      index += 1;
+    const jobs = [];
+    const order = [];
+    if (ctx.canAudits !== false) {
+      order.push("paused");
+      jobs.push(ctx.api("listPausedAudits", {}));
     }
-    if (ctx.isAdmin) pastDueReport = results[index];
+    if (ctx.canTodos !== false) {
+      order.push("todos");
+      jobs.push(ctx.api("listMyTodos"));
+    }
+    if (ctx.canCerts) {
+      order.push("certs");
+      jobs.push(ctx.api("listCertHome"));
+    }
+    if (ctx.isAdmin) {
+      order.push("past");
+      jobs.push(ctx.api("getPastDueReport"));
+    }
+    const results = await Promise.all(jobs.map((job) => job.catch(() => null)));
+    order.forEach((key, index) => {
+      const data = results[index];
+      if (key === "paused") paused = (data && data.paused) || [];
+      if (key === "todos") todos = (data && data.todos) || [];
+      if (key === "certs") certs = (data && data.sessions) || [];
+      if (key === "past") pastDueReport = data;
+    });
     if (ctx.narrow) {
       paused = filterToStores(paused, ctx.stores);
       todos = filterToStores(todos, ctx.stores);
@@ -441,6 +503,10 @@ export async function renderHome(root, ctx) {
     today: chicagoDateKey(),
     hour: chicagoHour(),
     canCerts: ctx.canCerts,
+    canAudits: ctx.canAudits,
+    canTodos: ctx.canTodos,
+    canSchedules: ctx.canSchedules,
+    canIssues: ctx.canIssues,
     scopeLabel: ctx.scopeLabel || "",
     canManageUsers: ctx.canManageUsers,
   });
