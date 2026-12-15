@@ -329,6 +329,19 @@ test("the header tear keeps the drawn proportions and the brand color", () => {
   assert.ok(shown >= 83, "desktop still shows the whole rip");
 });
 
+test("desktop header content has room above it and the tear stays tight below", () => {
+  const css = fs.readFileSync(new URL("../css/app.css", import.meta.url), "utf8");
+  const bar = css.match(/\.site-header-bar\s*\{([^}]+)\}/);
+  assert.match(bar[1], /padding:\s*10px 24px 4px/);
+  const desktop = [...css.matchAll(/@media \(min-width:\s*700px\)\s*\{([^]*?)\n\}/g)]
+    .map((match) => match[1])
+    .find((body) => body.includes(".site-header-bar"));
+  assert.ok(desktop);
+  assert.match(desktop, /padding-top:\s*16px/);
+  assert.doesNotMatch(desktop, /padding-bottom|padding:\s*\d/);
+  assert.match(css, /\.site-header-bar\s*\{\s*position:\s*relative;\s*padding:\s*8px 12px 2px;\s*\}/);
+});
+
 test("the Ziggi's header logo is the original dark wordmark", () => {
   const logo = fs.readFileSync(new URL("../assets/logo-ziggis.png", import.meta.url));
   assert.equal(logo.readUInt32BE(16), 400);
