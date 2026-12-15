@@ -83,6 +83,7 @@ test("people and certification access follow the level at each store", () => {
   assert.equal(isAdmin({ role: "admin" }), true);
   assert.equal(isAdmin({ admin: true, role: "manager" }), true);
   assert.equal(storeChoiceLabel({ code: "WPR", label: "Pizza Ranch Wentzville", role: "gm" }), "WPR — Pizza Ranch Wentzville · Senior Management");
+  assert.equal(roleLabel("gm"), "Senior Management");
   assert.equal(storeChoiceLabel({ code: "WPR", label: "Pizza Ranch Wentzville", role: "trainer" }), "WPR — Pizza Ranch Wentzville · Trainer");
   assert.equal(storeChoiceLabel({ code: "CPR", label: "Pizza Ranch Cottleville", role: "team" }), "CPR — Pizza Ranch Cottleville · Team Member");
   assert.equal(storeChoiceLabel({ code: "WZ", label: "Ziggi's Wentzville", role: "admin" }), "WZ — Ziggi's Wentzville");

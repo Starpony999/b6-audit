@@ -1,4 +1,13 @@
 import { SCRIPT_URL } from "./config.js";
+import {
+  VIEW_AS_BLOCKED_MESSAGE,
+  clearViewAs,
+  noteViewAsBlocked,
+  readViewAs,
+  shouldAttachViewAs,
+  viewAsBlocks,
+  viewAsPayload,
+} from "./view-as.js";
 
 const TOKEN_KEY = "b6audit.token";
 
@@ -12,6 +21,14 @@ export function activeScriptUrl() {
     }
   } catch (err) {}
   return configured;
+}
+
+function sessionStore() {
+  try { return typeof sessionStorage !== "undefined" ? sessionStorage : null; } catch (err) { return null; }
+}
+
+function activeViewAsPayload() {
+  return viewAsPayload(readViewAs(sessionStore(), getToken()));
 }
 
 export function scriptConfigured() {
@@ -31,7 +48,12 @@ export function clearToken() {
 }
 
 export function requestBody(action, payload) {
-  return JSON.stringify(Object.assign({ action: action, token: getToken() }, payload || {}));
+  const body = { action: action, token: getToken() };
+  if (shouldAttachViewAs(action)) {
+    const viewAs = activeViewAsPayload();
+    if (viewAs) body.viewAs = viewAs;
+  }
+  return JSON.stringify(Object.assign(body, payload || {}));
 }
 
 // Closing a tab can cancel a normal fetch. keepalive keeps the same POST
@@ -41,6 +63,7 @@ export function requestBody(action, payload) {
 export function sendKeepalive(action, payload) {
   const url = activeScriptUrl();
   if (!url) return false;
+  if (activeViewAsPayload() && viewAsBlocks(action)) return false;
   const body = requestBody(action, payload);
   if (body.length > 60000) return false;
   try {
@@ -64,6 +87,12 @@ export function sendKeepalive(action, payload) {
 }
 
 export async function api(action, payload, opts) {
+  if (activeViewAsPayload() && viewAsBlocks(action)) {
+    noteViewAsBlocked();
+    const blocked = new Error(VIEW_AS_BLOCKED_MESSAGE);
+    blocked.code = "view-as-readonly";
+    throw blocked;
+  }
   const url = activeScriptUrl();
   if (!url) {
     const err = new Error("This copy of the app does not have its Apps Script link yet. Add it in js/config.js.");
@@ -96,7 +125,10 @@ export async function api(action, payload, opts) {
   if (!data || data.ok === false) {
     const err = new Error((data && data.message) || "The request was not accepted.");
     err.code = (data && data.error) || "error";
-    if (err.code === "unauthorized" || err.code === "session-expired") clearToken();
+    if (err.code === "unauthorized" || err.code === "session-expired") {
+      clearToken();
+      clearViewAs(sessionStore());
+    }
     if (err.code === "needs-profile-photo" && typeof window !== "undefined" && typeof window.dispatchEvent === "function") {
       try { window.dispatchEvent(new CustomEvent("b6-needs-photo")); } catch (eventErr) {}
     }

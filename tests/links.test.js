@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
-import { isAppNavClick, renderUsefulLinks, USEFUL_LINKS } from "../js/links.js";
+import { isAppNavClick, renderUsefulLinks, USEFUL_LINKS, visibleUsefulLinks } from "../js/links.js";
 
 const FORM = "https://docs.google.com/forms/d/e/1FAIpQLSfTtLq1g46gHuJmjVOQACQf6borQ-U-Gmp5nxNovkAsyvf_iA/viewform?usp=sharing&ouid=105390389904437266502";
 const FUNZONE = "https://starpony999.github.io/funzone-inventory/";
@@ -9,7 +9,7 @@ const FUNZONE = "https://starpony999.github.io/funzone-inventory/";
 test("the Links page lists outside pages and stays open without a sign-in", () => {
   assert.deepEqual(USEFUL_LINKS, [
     { label: "Team Member Tuesday Form", href: FORM },
-    { label: "FunZone Inventory App", href: FUNZONE },
+    { label: "FunZone Inventory App", href: FUNZONE, brands: ["ranch"] },
   ]);
   const html = fs.readFileSync(new URL("../index.html", import.meta.url), "utf8");
   assert.match(html, /id="view-links"/);
@@ -17,9 +17,22 @@ test("the Links page lists outside pages and stays open without a sign-in", () =
   assert.equal(html.includes("Coming soon"), false);
   const routes = fs.readFileSync(new URL("../js/routes.js", import.meta.url), "utf8");
   assert.match(routes, /name === "login" \|\| name === "links"/);
+  const app = fs.readFileSync(new URL("../js/app.js", import.meta.url), "utf8");
+  assert.match(app, /renderUsefulLinks\(root, viewingStores\(\)\)/);
   const home = fs.readFileSync(new URL("../js/home.js", import.meta.url), "utf8");
   assert.equal(home.includes(FUNZONE), false);
   assert.equal(home.includes("Fun Zone"), false);
+});
+
+test("Pizza Ranch links stay hidden for a Ziggi's-only person", () => {
+  assert.deepEqual(visibleUsefulLinks([{ code: "WZ" }]).map((item) => item.label), [
+    "Team Member Tuesday Form",
+  ]);
+  assert.deepEqual(visibleUsefulLinks([{ code: "WPR" }]).map((item) => item.label), [
+    "Team Member Tuesday Form",
+    "FunZone Inventory App",
+  ]);
+  assert.equal(visibleUsefulLinks(null).length, USEFUL_LINKS.length);
 });
 
 test("an outside link is not treated as an in-app nav click", () => {

@@ -117,6 +117,7 @@
             <button type="button" class="menu-item" id="changePhotoBtn">Change profile picture</button>
             <a class="menu-item" href="#/settings?section=password" data-nav="settings" data-section="password">Change password</a>
             <a class="menu-item" href="#/settings" data-nav="settings">Settings</a>
+            <a class="menu-item" href="#/settings?section=view-as" data-nav="settings" data-section="view-as" id="viewAsMenu" hidden>View as</a>
             <div class="profile-drop-rule" role="separator"></div>
             <button type="button" class="menu-item profile-logout" id="profileLogoutBtn">Log out</button>
           </div>
@@ -126,6 +127,13 @@
     </div>
     <div class="header-edge" aria-hidden="true"></div>
   </header>
+  <div id="viewAsBanner" class="view-as-banner no-print" hidden role="region" aria-label="Viewing as someone else">
+    <div>
+      <p id="viewAsBannerText"></p>
+      <p id="viewAsBannerNote" class="view-as-note" hidden></p>
+    </div>
+    <button type="button" id="viewAsExit">Exit</button>
+  </div>
   <main id="app">
     <section id="view-login" class="view">
       <h1>B6 Management</h1>

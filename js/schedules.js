@@ -30,7 +30,7 @@ export async function renderSchedules(user) {
   const root = rootBox();
   if (!root) return;
   if (!hasCapability(user, "schedules")) {
-    root.innerHTML = "<h1>Schedules</h1><p class=\"muted\">Only a manager, gm, or admin can manage schedules.</p>";
+    root.innerHTML = "<h1>Schedules</h1><p class=\"muted\">Only a manager, Senior Management, or admin can manage schedules.</p>";
     return;
   }
   root.innerHTML = "<h1>Schedules</h1><p class=\"muted\">Loading…</p>";

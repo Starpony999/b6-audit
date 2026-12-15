@@ -50,7 +50,10 @@ export function routeFromHash(hash) {
   if (head === "login") return { name: "login" };
   if (head === "password") return { name: "password" };
   if (head === "photo") return { name: "photo" };
-  if (head === "settings") return { name: "settings", section: query.section === "password" ? "password" : "" };
+  if (head === "settings") {
+    const section = query.section === "password" || query.section === "view-as" ? query.section : "";
+    return { name: "settings", section: section };
+  }
   if (head === "audits") return { name: "templates", store: String(parts[1] || "").toUpperCase() };
   if (head === "audit" && parts[1]) {
     if ((parts[2] || "").toLowerCase() === "review") return { name: "todos", auditId: parts[1] };
@@ -165,7 +168,11 @@ export function hashForRoute(route) {
   if (name === "links") return "#/links";
   if (name === "password") return "#/password";
   if (name === "photo") return "#/photo";
-  if (name === "settings") return route.section === "password" ? "#/settings?section=password" : "#/settings";
+  if (name === "settings") {
+    if (route.section === "password") return "#/settings?section=password";
+    if (route.section === "view-as") return "#/settings?section=view-as";
+    return "#/settings";
+  }
   if (name === "templates") {
     const store = String(route.store || "").toUpperCase();
     return /^[A-Z0-9]+$/.test(store) ? "#/audits/" + store : "#/audits";
@@ -223,8 +230,12 @@ export function hashForRoute(route) {
 
 // Signed-out people can open Links. Everyone else needs a password change
 // first, then a profile photo, before any other screen.
-export function forcedSessionRoute(user, route) {
+export function forcedSessionRoute(user, route, viewing) {
   const name = (route && route.name) || "home";
+  if (viewing) {
+    if (name === "photo" || name === "password") return { name: "home", remember: false };
+    return null;
+  }
   if (!user) {
     if (name === "login" || name === "links") return null;
     return { name: "login", remember: true };

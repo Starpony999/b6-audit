@@ -20,6 +20,7 @@ https://audit.b6management.com/
 | `css/app.css` | The website. Colors, cards, and the two-column home screen. |
 | `js/config.js` | The website. The Apps Script `/exec` address is already in this file. |
 | `js/api.js` | The website. Sends each action to the script. Do not put secrets here. |
+| `js/view-as.js` | The website. The admin "View as" preview. |
 | `js/app.js` | The website. Login, audits, to-dos, users, past due, certifications. |
 | `js/logs.js` | The website. Food-safety checklists: today's list, filling a log, history, and the template editor. |
 | `js/log-rules.js` | The website. Safe temperature ranges, waste dollars, and due times. |
@@ -89,7 +90,7 @@ On **Users**, add:
 - `mustChangePassword` — TRUE when they still need to pick their own password.
 - `failedLoginCount` — wrong tries since the last good sign-in.
 - `lockedUntil` — if this is a time in the future, sign-in is paused.
-- `avatarDataUrl` — a small profile photo, saved as a short data URL. The page asks for one before someone can continue, if this cell is blank. This is not a Backblaze file.
+- `avatarDataUrl` — a small profile photo, saved as a short data URL. The page asks for one before someone can continue, if this cell is blank. This is not a Backblaze file. Looking at the app as someone else does not ask that person for a photo.
 - `store_roles` — optional. A blank cell keeps the older `role` and `store` columns. A filled cell is the level at each store, such as `{"WPR":"gm","CPR":"manager"}`. Levels stored in the sheet are `team` (Team Member), `trainer`, `manager`, and `gm` (shown in the app as Senior Management). The script adds this column. You do not have to fill it in, or change existing cells, for people who are already on the sheet.
 
 On **Templates**, add `appliesTo` if it is not there (ALL, RANCH, ZIGGIS, or a list like `WPR,SPZ`). Blank means all stores.
@@ -298,7 +299,7 @@ Store codes for one audit: **WPR, CPR, WZ, SPZ**.
 
 Access codes on a person or a checklist: **ALL**, **RANCH** (WPR + CPR), **ZIGGIS** (WZ + SPZ), or a list of store codes. ALL / RANCH / ZIGGIS are not a single audit location.
 
-Roles stored in the sheet: **admin**, **gm**, **manager**. The app shows `gm` as **Senior Management**. The same person can be Senior Management at one store and a Manager at another.
+Roles stored in the sheet: **admin**, **gm**, **manager**, **trainer**, and **team**. The app shows `gm` as **Senior Management** and `team` as **Team Member**. The same person can be Senior Management at one store and a Manager at another.
 
 - An admin can use Template builder, Past due, and Users, and can open every store on their store access (an admin saved from Users is ALL). Admin is not a per-store level.
 - Senior Management or a Manager can audit, certify, schedule, and handle issues and to-dos only at stores where they have that level. Senior Management can also open Users and set None, Manager, or Senior Management for those stores. They cannot make someone an admin, and they cannot change an admin.
@@ -311,6 +312,18 @@ Roles stored in the sheet: **admin**, **gm**, **manager**. The app shows `gm` as
 Point values and "which answer is full points" are not shown, and are not even sent to the phone, while the audit is in progress. The score appears on the to-do review after submit. Yes/No questions can be set so that **No** is the full-points answer. A to-do rule of **OFF** does not propose a task. A blank rule uses a default title.
 
 New to-dos default to **30 days** out. Reminders go out **7 days before**, **the day it is due**, and **each day it is overdue**, one email per person, skipping tasks already marked done. A task that got its assignment email today does not also get a reminder the same day.
+
+## Looking at the app as someone else
+
+An admin can open the account menu, or Settings, and choose **View as**. They can preview a level — Team Member, Trainer, Manager, or Senior Management — and, if they want, only some stores. They can also search for a person, such as Brian, and see that person's stores, menu, links, certifications, food-safety checklists, and scored audits. Pizza Ranch links, such as the Fun Zone inventory, show only when that person can open a Pizza Ranch store. A Team Member does not see Checklists. A Trainer sees today's checklists for their stores.
+
+A bar stays at the top, for example "Viewing as Brian (Trainer, WPR)", with **Exit**. Exit returns to the admin's own view. Refresh keeps the preview. Signing out clears it.
+
+While they are looking, saves, submits, uploads, and deletes are turned off, so nothing is stored under the other person's name. That includes saving a food-safety checklist, resolving a follow-up, and editing a checklist template. If they try, the page says so. The person they are viewing is not asked to add a photo or pick a new password.
+
+Only an admin can do this. Every request asks the script who is actually signed in.
+
+This change is in `apps-script/Code.gs`. After it is merged to `main`, the **Deploy Apps Script** workflow uploads that file. Nothing needs to be pasted by hand, and the Sheet does not change. The website itself updates from GitHub Pages when `main` changes.
 
 ## Help testing
 
@@ -375,7 +388,7 @@ node --test
 
 They use a fake spreadsheet, fake mail, and a fake Apps Script `Utilities` in Node. They do **not** call Google, Gmail, or Backblaze.
 
-They do check: password scrambling against a known PBKDF2 result, sessions stored only as a hash, lockout, logout, role and active re-read, forced password change, admin-only builder / past due / users, store and assignee filtering, scoring (including "No gets full points"), save-all refusing a bad row without writing, to-do creation, the 30-day default, reminder dates, past-due grouping, media rules, and the AWS sample signature for presigned URLs. They also check that every JavaScript file parses, that `js/config.js` points at this deployed `/exec` URL, and that pause/resume permissions, the 7-day discard, and save/restore work on a fake sheet. Auto-save checks that a repeated save does not add a second paused row, that an unchanged timer tick does not save, and that submit removes the paused row.
+They do check: password scrambling against a known PBKDF2 result, sessions stored only as a hash, lockout, logout, role and active re-read, forced password change, admin-only builder / past due / users, store and assignee filtering, scoring (including "No gets full points"), save-all refusing a bad row without writing, to-do creation, the 30-day default, reminder dates, past-due grouping, media rules, and the AWS sample signature for presigned URLs. They also check that every JavaScript file parses, that `js/config.js` points at this deployed `/exec` URL, and that pause/resume permissions, the 7-day discard, and save/restore work on a fake sheet. Auto-save checks that a repeated save does not add a second paused row, that an unchanged timer tick does not save, and that submit removes the paused row. View as checks that only an admin can preview someone, that the preview uses that person's level, and that a preview cannot save, upload, or delete.
 
 Not verified live: a real deploy, a real sign-in through Google's web app, a real MailApp delivery, a real Backblaze upload from a phone, or GitHub Pages itself.
 
