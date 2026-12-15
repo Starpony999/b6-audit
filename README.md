@@ -59,6 +59,10 @@ On an Android phone, that button can ask Chrome to install the app in one tap. O
 
 The name on the home screen is B6 Audits. The picture is the B6 branding iron. Android gets a copy with a little extra maroon around the iron so the round icon does not cut off the medallion. `sw.js` is only there so the phone offers the install. It does not keep a copy of the page or the icons, so the next publish shows up the next time someone opens it.
 
+## Profile photo
+
+The first time someone signs in, if their account has no profile photo yet, the page stops on **Add your profile photo**. There is no skip. On a phone they can take a photo or choose one they already have. On a computer they can choose a photo, and take one with the webcam when the computer allows it. They can drag and zoom the circle, then save. After that, the same photo shows in the circle at the top and on the Users page. People who already have a photo never see this step. Someone who removes their photo is asked for a new one before they can continue.
+
 ## One-time setup
 
 Do these in order. Skip a step only if it is already done.
@@ -83,7 +87,7 @@ On **Users**, add:
 - `mustChangePassword` — TRUE when they still need to pick their own password.
 - `failedLoginCount` — wrong tries since the last good sign-in.
 - `lockedUntil` — if this is a time in the future, sign-in is paused.
-- `avatarDataUrl` — a small profile photo, saved as a short data URL when someone uploads a picture in Settings. Blank means their initials show. This is not a Backblaze file.
+- `avatarDataUrl` — a small profile photo, saved as a short data URL. The page asks for one before someone can continue, if this cell is blank. This is not a Backblaze file.
 - `store_roles` — optional. A blank cell keeps the older `role` and `store` columns. A filled cell is the level at each store, such as `{"WPR":"gm","CPR":"manager"}`. Levels stored in the sheet are `team` (Team Member), `trainer`, `manager`, and `gm` (shown in the app as Senior Management). The script adds this column. You do not have to fill it in, or change existing cells, for people who are already on the sheet.
 
 On **Templates**, add `appliesTo` if it is not there (ALL, RANCH, ZIGGIS, or a list like `WPR,SPZ`). Blank means all stores.

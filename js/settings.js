@@ -99,7 +99,7 @@ function photoCard(user, ctx) {
   title.textContent = "Profile picture";
   const note = document.createElement("p");
   note.className = "muted";
-  note.textContent = "This picture shows in the circle at the top of the page. If you don't add one, your initials show instead.";
+  note.textContent = "This picture shows in the circle at the top of the page and on the Users page.";
   const actions = document.createElement("p");
   actions.className = "nav-row";
   const choose = document.createElement("button");

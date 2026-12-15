@@ -85,6 +85,9 @@ export async function api(action, payload, opts) {
     const err = new Error((data && data.message) || "The request was not accepted.");
     err.code = (data && data.error) || "error";
     if (err.code === "unauthorized" || err.code === "session-expired") clearToken();
+    if (err.code === "needs-profile-photo" && typeof window !== "undefined" && typeof window.dispatchEvent === "function") {
+      try { window.dispatchEvent(new CustomEvent("b6-needs-photo")); } catch (eventErr) {}
+    }
     throw err;
   }
   return data;

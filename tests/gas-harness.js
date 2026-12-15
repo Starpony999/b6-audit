@@ -274,9 +274,23 @@ export function createHarness() {
   vm.runInContext(code, context, { filename: 'Code.gs' });
   context.PASSWORD_ITERATIONS = 200;
 
-  function call(body) {
+  function raw(body) {
     const out = context.doPost({ postData: { contents: JSON.stringify(body || {}) } });
     return JSON.parse(out.getContent());
+  }
+
+  // People in the older tests sign in before they have a profile photo.
+  // The script now stops those calls. This adds a photo and tries once,
+  // so those tests can keep checking the thing they were written for.
+  // Tests about the photo rule itself use raw() and see the real refusal.
+  const TEST_AVATAR = 'data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQABAAD/2wCEAA==';
+  function call(body) {
+    const out = raw(body);
+    if (out && out.error === 'needs-profile-photo' && body && body.token) {
+      const stamped = raw({ action: 'setProfilePhoto', token: body.token, avatarDataUrl: TEST_AVATAR });
+      if (stamped && stamped.ok) return raw(body);
+    }
+    return out;
   }
 
   function resetSheets() {
@@ -298,7 +312,7 @@ export function createHarness() {
   props.BOOTSTRAP_SECRET = 'setup-phrase-for-tests-only';
   props.APP_URL = 'https://audit.b6management.com/';
 
-  return { context, sheets, props, emails, docs, cache, seed, call, resetSheets };
+  return { context, sheets, props, emails, docs, cache, seed, call, raw, resetSheets };
 }
 
 export function objectsFrom(sheet) {

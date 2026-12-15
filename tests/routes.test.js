@@ -16,6 +16,7 @@ const screens = [
   [{ name: "links" }, "#/links"],
   [{ name: "login" }, "#/login"],
   [{ name: "password" }, "#/password"],
+  [{ name: "photo" }, "#/photo"],
   [{ name: "settings" }, "#/settings"],
   [{ name: "settings", section: "password" }, "#/settings?section=password"],
   [{ name: "templates" }, "#/audits"],

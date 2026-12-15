@@ -15,8 +15,8 @@ test("the Links page lists outside pages and stays open without a sign-in", () =
   assert.match(html, /id="view-links"/);
   assert.match(html, /id="linkList"/);
   assert.equal(html.includes("Coming soon"), false);
-  const app = fs.readFileSync(new URL("../js/app.js", import.meta.url), "utf8");
-  assert.match(app, /name === "login" \|\| name === "links"/);
+  const routes = fs.readFileSync(new URL("../js/routes.js", import.meta.url), "utf8");
+  assert.match(routes, /name === "login" \|\| name === "links"/);
   const home = fs.readFileSync(new URL("../js/home.js", import.meta.url), "utf8");
   assert.equal(home.includes(FUNZONE), false);
   assert.equal(home.includes("Fun Zone"), false);

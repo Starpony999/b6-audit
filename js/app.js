@@ -47,23 +47,27 @@ import { bindAccountMenu, closeAccountMenu, paintAccountMenu } from "./account-m
 import {
   companyLabel,
   filterToStores,
+  needsProfilePhoto,
   readCompany,
   visibleStores,
   writeCompany,
 } from "./profile.js";
+import { detectPhotoEnvironment, mountRequiredPhoto } from "./profile-photo.js";
 import { bindPhotoModal, renderSettings } from "./settings.js";
 import {
   NEXT_KEY,
   clearDraft,
   draftForUser,
+  forcedSessionRoute,
   hashForRoute,
   routeFromHash,
   saveDraft,
 } from "./routes.js";
 
-const VIEWS = ["login", "password", "settings", "home", "links", "templates", "users", "audit", "todos", "mytodos", "pastdue", "schedules", "issues", "report", "start", "builder", "builder-detail", "certs", "cert-builder"];
+const VIEWS = ["login", "password", "photo", "settings", "home", "links", "templates", "users", "audit", "todos", "mytodos", "pastdue", "schedules", "issues", "report", "start", "builder", "builder-detail", "certs", "cert-builder"];
 
 let photoModal = { open() {}, close() {}, isOpen() { return false; } };
+let photoGate = null;
 
 const state = {
   user: null,
@@ -231,10 +235,6 @@ const autosave = createAutosaveController({
   },
 });
 
-function isOpenRoute(name) {
-  return name === "login" || name === "links";
-}
-
 function closeSiteNav() {
   const nav = document.getElementById("siteNav");
   const toggle = document.getElementById("navToggle");
@@ -246,14 +246,34 @@ function closeSiteNav() {
   if (adminBtn) adminBtn.setAttribute("aria-expanded", "false");
 }
 
+function rememberDestination(route) {
+  try { sessionStorage.setItem(NEXT_KEY, hashForRoute(route)); } catch (err) {}
+}
+
+function readDestination() {
+  let next = "";
+  try { next = sessionStorage.getItem(NEXT_KEY) || ""; } catch (err) { next = ""; }
+  return next;
+}
+
+function clearDestination() {
+  try { sessionStorage.removeItem(NEXT_KEY); } catch (err) {}
+}
+
+function holdDestination(next) {
+  if (next && next !== "#/login" && next !== "#/password" && next !== "#/photo") {
+    try { sessionStorage.setItem(NEXT_KEY, next); } catch (err) {}
+    return true;
+  }
+  return false;
+}
+
 function go(route, opts) {
   let next = route;
-  if (!state.user && !isOpenRoute(next.name)) {
-    try { sessionStorage.setItem(NEXT_KEY, hashForRoute(next)); } catch (err) {}
-    next = { name: "login" };
-  } else if (state.user && state.user.mustChangePassword && next.name !== "password" && next.name !== "login") {
-    try { sessionStorage.setItem(NEXT_KEY, hashForRoute(next)); } catch (err) {}
-    next = { name: "password" };
+  const forced = forcedSessionRoute(state.user, route);
+  if (forced) {
+    if (forced.remember) rememberDestination(route);
+    next = { name: forced.name };
   }
   const hash = hashForRoute(next);
   const current = location.hash || "#/home";
@@ -288,18 +308,12 @@ function activate(name) {
 function applyRoute(route) {
   state.focusedStore = "";
   state.storeFocusSet = false;
-  if (!state.user && !isOpenRoute(route.name)) {
-    try { sessionStorage.setItem(NEXT_KEY, hashForRoute(route)); } catch (err) {}
-    if ((location.hash || "") !== "#/login") {
-      history.replaceState(null, "", "#/login");
-    }
-    activate("login");
-    return;
-  }
-  if (state.user && state.user.mustChangePassword && route.name !== "password") {
-    try { sessionStorage.setItem(NEXT_KEY, hashForRoute(route)); } catch (err) {}
-    if ((location.hash || "") !== "#/password") history.replaceState(null, "", "#/password");
-    activate("password");
+  const forced = forcedSessionRoute(state.user, route);
+  if (forced) {
+    if (forced.remember) rememberDestination(route);
+    const hash = hashForRoute({ name: forced.name });
+    if ((location.hash || "") !== hash) history.replaceState(null, "", hash);
+    applyRoute(routeFromHash(hash));
     return;
   }
   if (state.user && !canOpenScreen(state.user, route.name)) {
@@ -319,6 +333,7 @@ function applyRoute(route) {
   }
   activate(route.name);
   if (route.name === "home") showHome();
+  if (route.name === "photo") renderPhotoGate();
   if (route.name === "settings") renderSettingsPage(route);
   if (route.name === "templates") {
     fillStores();
@@ -645,15 +660,49 @@ async function saveProfilePhoto(dataUrl) {
 }
 
 async function removeProfilePhoto() {
-  if (!state.user || !window.confirm("Remove your photo and show your initials instead?")) return;
+  if (!state.user || !window.confirm("Remove your photo? You'll need to add a new one before you can continue.")) return;
   try {
     await saveProfilePhoto("");
-    if (routeFromHash(location.hash || "").name === "settings") {
-      renderSettingsPage(routeFromHash(location.hash || ""));
+    if (photoGate) {
+      photoGate.destroy();
+      photoGate = null;
     }
+    go({ name: "photo" }, { replace: true });
   } catch (err) {
     window.alert(err.message || "Could not remove that photo.");
   }
+}
+
+function renderPhotoGate() {
+  const root = document.getElementById("photoGateRoot");
+  if (!root || !state.user) return;
+  const id = state.user.userId || state.user.email || "";
+  if (photoGate && photoGate.userId === id) return;
+  if (photoGate) photoGate.destroy();
+  photoGate = mountRequiredPhoto(root, {
+    user: state.user,
+    environment: detectPhotoEnvironment(window),
+    savePhoto: (dataUrl) => saveProfilePhoto(dataUrl),
+    onSaved: (user) => finishAfterPhoto(user),
+  });
+  photoGate.userId = id;
+}
+
+function finishAfterPhoto(user) {
+  state.user = user || state.user;
+  paintAccount();
+  if (photoGate) {
+    photoGate.destroy();
+    photoGate = null;
+  }
+  const next = readDestination();
+  clearDestination();
+  if (next && next !== "#/login" && next !== "#/password" && next !== "#/photo") {
+    history.replaceState(null, "", next);
+    applyRoute(routeFromHash(next));
+    return;
+  }
+  go({ name: "home" }, { replace: true });
 }
 
 function paintAccount() {
@@ -675,14 +724,19 @@ function acceptSession(data) {
   state.user = data.user;
   state.stores = data.stores || [];
   if (!draftForUser(localStorage, data.user.email)) clearDraft(localStorage);
-  let next = "";
-  try { next = sessionStorage.getItem(NEXT_KEY) || ""; } catch (err) { next = ""; }
-  try { sessionStorage.removeItem(NEXT_KEY); } catch (err) {}
-  if (data.mustChangePassword || data.user.mustChangePassword) {
+  const next = readDestination();
+  clearDestination();
+  const needsPassword = !!(data.mustChangePassword || (data.user && data.user.mustChangePassword));
+  if (needsPassword || needsProfilePhoto(data.user)) holdDestination(next);
+  if (needsPassword) {
     go({ name: "password" }, { replace: true });
     return;
   }
-  if (next && next !== "#/login" && next !== "#/password") {
+  if (needsProfilePhoto(data.user)) {
+    go({ name: "photo" }, { replace: true });
+    return;
+  }
+  if (next && next !== "#/login" && next !== "#/password" && next !== "#/photo") {
     history.replaceState(null, "", next);
     applyRoute(routeFromHash(next));
     return;
@@ -1813,10 +1867,14 @@ async function onPassword(event) {
     document.getElementById("currentPassword").value = "";
     document.getElementById("newPassword").value = "";
     document.getElementById("newPassword2").value = "";
-    let next = "";
-    try { next = sessionStorage.getItem(NEXT_KEY) || ""; } catch (err) { next = ""; }
-    try { sessionStorage.removeItem(NEXT_KEY); } catch (err) {}
-    if (next && next !== "#/login" && next !== "#/password") {
+    const next = readDestination();
+    clearDestination();
+    if (needsProfilePhoto(state.user)) {
+      holdDestination(next);
+      go({ name: "photo" }, { replace: true });
+      return;
+    }
+    if (next && next !== "#/login" && next !== "#/password" && next !== "#/photo") {
       history.replaceState(null, "", next);
       applyRoute(routeFromHash(next));
     } else {
@@ -1837,7 +1895,11 @@ async function logout() {
   try { await api("logout"); } catch (err) {}
   clearToken();
   clearDraft(localStorage);
-  try { sessionStorage.removeItem(NEXT_KEY); } catch (err) {}
+  clearDestination();
+  if (photoGate) {
+    photoGate.destroy();
+    photoGate = null;
+  }
   resetThemeMemory();
   state.user = null;
   state.focusedStore = "";
@@ -1889,6 +1951,18 @@ async function init() {
     if (!state.ready) return;
     applyRoute(routeFromHash(location.hash));
   });
+  window.addEventListener("b6-needs-photo", () => {
+    if (!state.ready || !state.user || state.user.mustChangePassword) return;
+    state.user = Object.assign({}, state.user, { avatarDataUrl: "" });
+    paintAccount();
+    if (photoGate) {
+      photoGate.destroy();
+      photoGate = null;
+    }
+    const current = routeFromHash(location.hash || "");
+    if (current.name === "photo") renderPhotoGate();
+    else go({ name: "photo" }, { replace: true });
+  });
   document.addEventListener("b6-store-focus", (event) => {
     const detail = event.detail || {};
     state.storeFocusSet = true;
@@ -1914,8 +1988,12 @@ async function init() {
   photoModal = bindPhotoModal({
     getUser: () => state.user,
     savePhoto: saveProfilePhoto,
-    onSaved: () => {
+    onSaved: (user) => {
       const route = routeFromHash(location.hash || "");
+      if (route.name === "photo") {
+        finishAfterPhoto(user);
+        return;
+      }
       if (route.name === "settings") renderSettingsPage(route);
     },
   });
@@ -1984,16 +2062,21 @@ async function init() {
     state.stores = me.stores || [];
     if (me.user.mustChangePassword) {
       const requested = routeFromHash(location.hash || "#/home");
-      if (requested.name !== "password" && requested.name !== "login") {
-        try { sessionStorage.setItem(NEXT_KEY, hashForRoute(requested)); } catch (err) {}
-      }
+      if (requested.name !== "password" && requested.name !== "login") rememberDestination(requested);
       go({ name: "password" }, { replace: true });
       return;
     }
-    let next = "";
-    try { next = sessionStorage.getItem(NEXT_KEY) || ""; } catch (err) { next = ""; }
+    if (needsProfilePhoto(me.user)) {
+      const requested = routeFromHash(location.hash || "#/home");
+      if (requested.name !== "photo" && requested.name !== "login" && requested.name !== "password") {
+        rememberDestination(requested);
+      }
+      go({ name: "photo" }, { replace: true });
+      return;
+    }
+    const next = readDestination();
     if (next) {
-      try { sessionStorage.removeItem(NEXT_KEY); } catch (err) {}
+      clearDestination();
       history.replaceState(null, "", next);
       applyRoute(routeFromHash(next));
       return;

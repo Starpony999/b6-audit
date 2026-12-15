@@ -183,51 +183,112 @@ export function isAvatarDataUrl(value) {
   return /^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/]+={0,2}$/.test(text);
 }
 
-export function fileToAvatarDataUrl(file) {
+export function needsProfilePhoto(user) {
+  if (!user) return false;
+  return !isAvatarDataUrl(user.avatarDataUrl);
+}
+
+export const PHOTO_ZOOM_MIN = 1;
+export const PHOTO_ZOOM_MAX = 3;
+
+export function clampPhotoZoom(zoom) {
+  const n = Number(zoom);
+  if (!Number.isFinite(n)) return PHOTO_ZOOM_MIN;
+  return Math.min(PHOTO_ZOOM_MAX, Math.max(PHOTO_ZOOM_MIN, n));
+}
+
+// Square crop that fills a frame. Zoom 1 is the center of the picture.
+// panX and panY move it in frame pixels: positive is right and down.
+export function cropSourceRect(imageWidth, imageHeight, frame, zoom, panX, panY) {
+  const iw = Math.max(0, Number(imageWidth) || 0);
+  const ih = Math.max(0, Number(imageHeight) || 0);
+  const edge = Math.max(1, Number(frame) || 1);
+  if (!iw || !ih) return { sx: 0, sy: 0, size: 1, left: 0, top: 0, scale: 1 };
+  const scale = Math.max(edge / iw, edge / ih) * clampPhotoZoom(zoom);
+  const displayW = iw * scale;
+  const displayH = ih * scale;
+  let left = (edge - displayW) / 2 + (Number(panX) || 0);
+  let top = (edge - displayH) / 2 + (Number(panY) || 0);
+  left = Math.min(0, Math.max(edge - displayW, left));
+  top = Math.min(0, Math.max(edge - displayH, top));
+  return {
+    sx: left === 0 ? 0 : -left / scale,
+    sy: top === 0 ? 0 : -top / scale,
+    size: edge / scale,
+    left: left === 0 ? 0 : left,
+    top: top === 0 ? 0 : top,
+    scale,
+  };
+}
+
+export function settledPan(imageWidth, imageHeight, frame, zoom, panX, panY) {
+  const iw = Math.max(0, Number(imageWidth) || 0);
+  const ih = Math.max(0, Number(imageHeight) || 0);
+  const edge = Math.max(1, Number(frame) || 1);
+  if (!iw || !ih) return { panX: 0, panY: 0 };
+  const rect = cropSourceRect(iw, ih, edge, zoom, panX, panY);
+  const scale = Math.max(edge / iw, edge / ih) * clampPhotoZoom(zoom);
+  return {
+    panX: rect.left - (edge - iw * scale) / 2,
+    panY: rect.top - (edge - ih * scale) / 2,
+  };
+}
+
+function jpegDataUrl(canvas) {
+  let quality = 0.72;
+  let dataUrl = canvas.toDataURL("image/jpeg", quality);
+  while (dataUrl.length > AVATAR_MAX_CHARS && quality > 0.4) {
+    quality = Math.round((quality - 0.1) * 10) / 10;
+    dataUrl = canvas.toDataURL("image/jpeg", quality);
+  }
+  if (!isAvatarDataUrl(dataUrl)) {
+    throw new Error("That photo is too large. Try a different picture.");
+  }
+  return dataUrl;
+}
+
+export function avatarDataUrlFromImage(img, crop) {
+  const edge = AVATAR_EDGE;
+  const width = img.naturalWidth || img.width || edge;
+  const height = img.naturalHeight || img.height || edge;
+  const frame = Math.max(1, Number(crop && crop.frame) || edge);
+  const rect = cropSourceRect(width, height, frame, crop && crop.zoom, crop && crop.panX, crop && crop.panY);
+  const canvas = document.createElement("canvas");
+  canvas.width = edge;
+  canvas.height = edge;
+  const ctx = canvas.getContext("2d");
+  if (!ctx) throw new Error("Could not read that photo.");
+  ctx.fillStyle = "#F0E5D1";
+  ctx.fillRect(0, 0, edge, edge);
+  ctx.drawImage(img, rect.sx, rect.sy, rect.size, rect.size, 0, 0, edge, edge);
+  return jpegDataUrl(canvas);
+}
+
+export function loadAvatarImage(file) {
   return new Promise((resolve, reject) => {
-    const type = String(file && file.type || "");
+    const type = String(file && file.type || "").toLowerCase();
     if (!type.startsWith("image/") || type === "image/svg+xml") {
       reject(new Error("Choose a photo."));
+      return;
+    }
+    if (type === "image/heic" || type === "image/heif") {
+      reject(new Error("That photo format isn't supported. Choose a JPEG or PNG."));
       return;
     }
     const url = URL.createObjectURL(file);
     const img = new Image();
     img.onload = () => {
-      try {
-        const edge = AVATAR_EDGE;
-        const canvas = document.createElement("canvas");
-        canvas.width = edge;
-        canvas.height = edge;
-        const ctx = canvas.getContext("2d");
-        const width = img.naturalWidth || img.width || edge;
-        const height = img.naturalHeight || img.height || edge;
-        const size = Math.max(1, Math.min(width, height));
-        const sx = Math.max(0, Math.floor((width - size) / 2));
-        const sy = Math.max(0, Math.floor((height - size) / 2));
-        ctx.fillStyle = "#F0E5D1";
-        ctx.fillRect(0, 0, edge, edge);
-        ctx.drawImage(img, sx, sy, size, size, 0, 0, edge, edge);
-        URL.revokeObjectURL(url);
-        let quality = 0.72;
-        let dataUrl = canvas.toDataURL("image/jpeg", quality);
-        while (dataUrl.length > AVATAR_MAX_CHARS && quality > 0.4) {
-          quality = Math.round((quality - 0.1) * 10) / 10;
-          dataUrl = canvas.toDataURL("image/jpeg", quality);
-        }
-        if (!isAvatarDataUrl(dataUrl)) {
-          reject(new Error("That photo is too large. Try a different picture."));
-          return;
-        }
-        resolve(dataUrl);
-      } catch (err) {
-        URL.revokeObjectURL(url);
-        reject(new Error("Could not read that photo."));
-      }
+      URL.revokeObjectURL(url);
+      resolve(img);
     };
     img.onerror = () => {
       URL.revokeObjectURL(url);
-      reject(new Error("Could not read that photo."));
+      reject(new Error("Could not read that photo. Try a JPEG or PNG."));
     };
     img.src = url;
   });
+}
+
+export function fileToAvatarDataUrl(file) {
+  return loadAvatarImage(file).then((img) => avatarDataUrlFromImage(img, { zoom: 1, frame: AVATAR_EDGE }));
 }
