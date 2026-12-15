@@ -1,6 +1,16 @@
 import { api } from "./api.js";
 import { escapeHtml } from "./audit-ui.js";
 import { parseCertUpload } from "./cert-import.js";
+import {
+  CERT_NOTES_REQUIRED_MESSAGE,
+  CERT_REPORT_REASONS,
+  answerKeyBlank,
+  certNotesLabel,
+  certReportFormError,
+  certifierNotesMissing,
+  firstCertNotesGap,
+  notesForCertQuestion,
+} from "./cert-score.js";
 import { scopeViewData } from "./profile.js";
 import { announceStoreFocus } from "./theme.js";
 import { canUseCerts, isAdmin, storeChoiceLabel } from "./roles.js";
@@ -221,6 +231,17 @@ async function renderStart(root, user) {
   }
 }
 
+function blankSavedAnswer() {
+  return { isCorrect: null, textResponse: "", notes: "", show: false };
+}
+
+function focusNotesField() {
+  const field = document.getElementById("certNotes");
+  if (!field) return;
+  if (field.scrollIntoView) field.scrollIntoView({ block: "center" });
+  field.focus();
+}
+
 async function renderRun(root, sessionId) {
   root.innerHTML = "<p class=\"muted\">Loading questions…</p>";
   try {
@@ -235,14 +256,24 @@ async function renderRun(root, sessionId) {
     const draw = () => {
       const index = Math.min(runState.index, questions.length - 1);
       const question = questions[index];
-      const saved = runState.answers[question.questionId] || { isCorrect: null, textResponse: "", show: false };
+      if (!runState.answers[question.questionId]) runState.answers[question.questionId] = blankSavedAnswer();
+      const saved = runState.answers[question.questionId];
+      const notesRequired = answerKeyBlank(question);
       root.innerHTML = "";
       const card = document.createElement("div");
       card.className = "card cert-card";
+      const top = document.createElement("div");
+      top.className = "cert-card-top";
       const progress = document.createElement("p");
       progress.className = "muted";
       progress.textContent = data.session.employeeFirst + " " + data.session.employeeLast + " · " + data.session.certName +
         " · Question " + (index + 1) + " of " + questions.length;
+      const report = document.createElement("button");
+      report.type = "button";
+      report.className = "secondary cert-report-btn";
+      report.textContent = "Report";
+      report.setAttribute("aria-label", "Report this question");
+      top.append(progress, report);
       const text = document.createElement("h2");
       text.textContent = question.question;
       const toggle = document.createElement("button");
@@ -251,12 +282,11 @@ async function renderRun(root, sessionId) {
       toggle.textContent = saved.show ? "Hide answer" : "Show answer";
       const answer = document.createElement("p");
       answer.className = "cert-answer";
-      answer.hidden = !saved.show || !question.answer;
-      answer.textContent = question.answer || "No answer key on this question.";
-      toggle.hidden = !question.answer;
+      answer.hidden = !saved.show || !String(question.answer || "").trim();
+      answer.textContent = String(question.answer || "").trim() || "No answer key on this question.";
+      toggle.hidden = !String(question.answer || "").trim();
       toggle.addEventListener("click", () => {
         saved.show = !saved.show;
-        runState.answers[question.questionId] = saved;
         draw();
       });
       const choices = document.createElement("div");
@@ -265,28 +295,53 @@ async function renderRun(root, sessionId) {
         const button = document.createElement("button");
         button.type = "button";
         button.className = label === "Incorrect" ? "secondary" : "";
-        if ((label === "Correct" && saved.isCorrect === true) || (label === "Incorrect" && saved.isCorrect === false)) {
-          button.classList.add("cert-picked");
-        }
+        button.dataset.mark = label === "Correct" ? "correct" : "incorrect";
         button.textContent = label;
         button.addEventListener("click", () => {
+          if (certifierNotesMissing(question, saved.notes)) {
+            paintControls();
+            focusNotesField();
+            return;
+          }
           saved.isCorrect = label === "Correct";
-          runState.answers[question.questionId] = saved;
           draw();
         });
         choices.appendChild(button);
       });
-      card.append(progress, text, toggle, answer, choices);
+      const notesLabel = document.createElement("label");
+      notesLabel.className = "cert-notes-label";
+      notesLabel.htmlFor = "certNotes";
+      notesLabel.appendChild(document.createTextNode("Certifier notes"));
+      if (notesRequired) {
+        const star = document.createElement("span");
+        star.className = "cert-required";
+        star.setAttribute("aria-hidden", "true");
+        star.textContent = "*";
+        const sr = document.createElement("span");
+        sr.className = "visually-hidden";
+        sr.textContent = " required";
+        notesLabel.append(star, sr);
+      }
+      const notes = document.createElement("textarea");
+      notes.id = "certNotes";
+      notes.className = "cert-text cert-notes";
+      notes.value = saved.notes || "";
+      notes.placeholder = notesRequired ? "" : "Optional";
+      if (notesRequired) notes.setAttribute("aria-required", "true");
+      const hint = document.createElement("p");
+      hint.className = "cert-notes-hint error";
+      hint.id = "certNotesHint";
+      hint.textContent = CERT_NOTES_REQUIRED_MESSAGE;
+      if (notesRequired) notes.setAttribute("aria-describedby", "certNotesHint");
+      let response = null;
       if (question.needsText) {
-        const area = document.createElement("textarea");
-        area.className = "cert-text";
-        area.placeholder = "Written response";
-        area.value = saved.textResponse || "";
-        area.addEventListener("input", () => {
-          saved.textResponse = area.value;
-          runState.answers[question.questionId] = saved;
+        response = document.createElement("textarea");
+        response.className = "cert-text";
+        response.placeholder = "Written response";
+        response.value = saved.textResponse || "";
+        response.addEventListener("input", () => {
+          saved.textResponse = response.value;
         });
-        card.appendChild(area);
       }
       const nav = document.createElement("div");
       nav.className = "nav-row";
@@ -301,15 +356,59 @@ async function renderRun(root, sessionId) {
       const next = document.createElement("button");
       next.type = "button";
       next.textContent = index === questions.length - 1 ? "Finish" : "Next →";
+      const paintControls = () => {
+        const blocked = certifierNotesMissing(question, saved.notes);
+        hint.hidden = !blocked;
+        if (blocked) {
+          saved.isCorrect = null;
+          notes.setAttribute("aria-invalid", "true");
+        } else notes.removeAttribute("aria-invalid");
+        choices.querySelectorAll("button").forEach((button) => {
+          button.disabled = blocked;
+          button.title = blocked ? CERT_NOTES_REQUIRED_MESSAGE : "";
+          const picked = !blocked && (
+            (button.dataset.mark === "correct" && saved.isCorrect === true) ||
+            (button.dataset.mark === "incorrect" && saved.isCorrect === false)
+          );
+          button.classList.toggle("cert-picked", picked);
+        });
+        next.disabled = blocked;
+        next.title = blocked ? CERT_NOTES_REQUIRED_MESSAGE : "";
+      };
+      notes.addEventListener("input", () => {
+        saved.notes = notes.value;
+        paintControls();
+      });
       next.addEventListener("click", async () => {
+        if (certifierNotesMissing(question, saved.notes)) {
+          paintControls();
+          focusNotesField();
+          return;
+        }
         if (saved.isCorrect == null) {
           window.alert("Mark the question Correct or Incorrect.");
           return;
         }
-        runState.answers[question.questionId] = saved;
         if (index < questions.length - 1) {
           runState.index += 1;
           draw();
+          return;
+        }
+        const gap = firstCertNotesGap(questions, runState.answers);
+        if (gap >= 0) {
+          runState.index = gap;
+          draw();
+          focusNotesField();
+          return;
+        }
+        const unmarked = questions.findIndex((item) => {
+          const entry = runState.answers[item.questionId];
+          return !entry || entry.isCorrect == null;
+        });
+        if (unmarked >= 0) {
+          runState.index = unmarked;
+          draw();
+          window.alert("Mark the question Correct or Incorrect.");
           return;
         }
         next.disabled = true;
@@ -321,6 +420,7 @@ async function renderRun(root, sessionId) {
               questionId: item.questionId,
               isCorrect: !!(runState.answers[item.questionId] && runState.answers[item.questionId].isCorrect),
               textResponse: (runState.answers[item.questionId] && runState.answers[item.questionId].textResponse) || "",
+              notes: (runState.answers[item.questionId] && runState.answers[item.questionId].notes) || "",
             })),
           });
           runState = { answers: {}, index: 0 };
@@ -332,13 +432,117 @@ async function renderRun(root, sessionId) {
         }
       });
       nav.appendChild(next);
-      card.appendChild(nav);
+      report.addEventListener("click", () => openReportForm(card, data.session, question, report));
+      card.append(top, text, toggle, answer);
+      if (response) card.appendChild(response);
+      card.append(notesLabel, notes, hint, choices, nav);
+      paintControls();
       root.appendChild(card);
     };
     draw();
   } catch (err) {
     root.innerHTML = "<p class=\"error\">" + escapeHtml(err.message) + "</p>";
   }
+}
+
+function openReportForm(card, session, question, opener) {
+  const existing = card.querySelector(".cert-report-form");
+  if (existing) {
+    existing.remove();
+    return;
+  }
+  const form = document.createElement("form");
+  form.className = "cert-report-form";
+  const title = document.createElement("strong");
+  title.textContent = "Report this question";
+  const reasonLabel = document.createElement("label");
+  reasonLabel.appendChild(document.createTextNode("Reason"));
+  const reasonStar = document.createElement("span");
+  reasonStar.className = "cert-required";
+  reasonStar.setAttribute("aria-hidden", "true");
+  reasonStar.textContent = "*";
+  reasonLabel.appendChild(reasonStar);
+  const reason = document.createElement("select");
+  reason.required = true;
+  const placeholder = document.createElement("option");
+  placeholder.value = "";
+  placeholder.textContent = "Choose a reason…";
+  reason.appendChild(placeholder);
+  CERT_REPORT_REASONS.forEach((item) => {
+    const option = document.createElement("option");
+    option.value = item.label;
+    option.textContent = item.label;
+    reason.appendChild(option);
+  });
+  reasonLabel.appendChild(reason);
+  const reasonError = document.createElement("p");
+  reasonError.className = "error cert-report-error";
+  reasonError.hidden = true;
+  const detailsLabel = document.createElement("label");
+  detailsLabel.appendChild(document.createTextNode("Details"));
+  const detailsStar = document.createElement("span");
+  detailsStar.className = "cert-required";
+  detailsStar.setAttribute("aria-hidden", "true");
+  detailsStar.textContent = "*";
+  detailsLabel.appendChild(detailsStar);
+  const details = document.createElement("textarea");
+  details.className = "cert-text";
+  details.required = true;
+  detailsLabel.appendChild(details);
+  const detailsError = document.createElement("p");
+  detailsError.className = "error cert-report-error";
+  detailsError.hidden = true;
+  const sent = document.createElement("p");
+  sent.className = "muted";
+  sent.hidden = true;
+  const actions = document.createElement("div");
+  actions.className = "nav-row";
+  const send = document.createElement("button");
+  send.type = "submit";
+  send.textContent = "Send report";
+  const cancel = document.createElement("button");
+  cancel.type = "button";
+  cancel.className = "secondary";
+  cancel.textContent = "Cancel";
+  cancel.addEventListener("click", () => form.remove());
+  actions.append(send, cancel);
+  form.append(title, reasonLabel, reasonError, detailsLabel, detailsError, actions, sent);
+  form.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const errors = certReportFormError(reason.value, details.value);
+    reasonError.hidden = !errors.reason;
+    detailsError.hidden = !errors.details;
+    reasonError.textContent = errors.reason || "";
+    detailsError.textContent = errors.details || "";
+    if (errors.reason || errors.details) {
+      (errors.reason ? reason : details).focus();
+      return;
+    }
+    send.disabled = true;
+    send.textContent = "Sending…";
+    try {
+      await api("reportCertQuestion", {
+        sessionId: session.sessionId,
+        questionId: question.questionId,
+        reason: reason.value,
+        details: details.value,
+      });
+      form.innerHTML = "";
+      sent.hidden = false;
+      sent.textContent = "Report sent. You can keep going.";
+      form.appendChild(sent);
+      if (opener) opener.textContent = "Reported";
+    } catch (err) {
+      send.disabled = false;
+      send.textContent = "Send report";
+      detailsError.hidden = false;
+      detailsError.textContent = err.message;
+    }
+  });
+  const anchor = card.querySelector("h2");
+  if (anchor && anchor.nextSibling) card.insertBefore(form, anchor.nextSibling);
+  else card.appendChild(form);
+  reason.focus();
 }
 
 async function renderResults(root, sessionId) {
@@ -363,15 +567,53 @@ async function renderResults(root, sessionId) {
     who.className = "muted";
     who.textContent = session.employeeFirst + " " + session.employeeLast + " · " + session.certName + " · " + session.store;
     card.append(score, detail, status, who);
+    const appendNotes = (parent, questionId) => {
+      const entries = notesForCertQuestion(data.attempts, questionId);
+      entries.forEach((entry) => {
+        const line = document.createElement("p");
+        line.className = "cert-note muted";
+        line.textContent = certNotesLabel(entry, entries.length) + ": " + entry.notes;
+        parent.appendChild(line);
+      });
+    };
     if ((data.missed || []).length) {
       const missed = document.createElement("div");
-      missed.innerHTML = "<strong>Missed questions</strong>";
+      missed.className = "cert-review";
+      const heading = document.createElement("strong");
+      heading.textContent = "Missed questions";
+      missed.appendChild(heading);
       data.missed.forEach((question) => {
+        const block = document.createElement("div");
+        block.className = "cert-review-item";
         const line = document.createElement("p");
         line.textContent = question.question;
-        missed.appendChild(line);
+        block.appendChild(line);
+        appendNotes(block, question.questionId);
+        missed.appendChild(block);
       });
       card.appendChild(missed);
+    }
+    const missedIds = {};
+    (data.missed || []).forEach((question) => { missedIds[question.questionId] = true; });
+    const noted = (data.questions || []).filter((question) => {
+      return !missedIds[question.questionId] && notesForCertQuestion(data.attempts, question.questionId).length;
+    });
+    if (noted.length) {
+      const extra = document.createElement("div");
+      extra.className = "cert-review";
+      const heading = document.createElement("strong");
+      heading.textContent = "Certifier notes";
+      extra.appendChild(heading);
+      noted.forEach((question) => {
+        const block = document.createElement("div");
+        block.className = "cert-review-item";
+        const line = document.createElement("p");
+        line.textContent = question.question;
+        block.appendChild(line);
+        appendNotes(block, question.questionId);
+        extra.appendChild(block);
+      });
+      card.appendChild(extra);
     }
     const row = document.createElement("div");
     row.className = "nav-row";
@@ -416,19 +658,19 @@ async function renderResults(root, sessionId) {
   }
 }
 
-export async function renderCertBuilder() {
+export async function renderCertBuilder(route) {
   const root = box("certBuilderBox");
   if (!root) return;
   root.innerHTML = "<h1>Manage certifications</h1><p class=\"muted\">Loading…</p>";
   try {
     const data = await api("listCertBuilder");
-    drawBuilder(root, data.templates || []);
+    drawBuilder(root, data.templates || [], route || {});
   } catch (err) {
     root.innerHTML = "<h1>Manage certifications</h1><p class=\"error\">" + escapeHtml(err.message) + "</p>";
   }
 }
 
-function drawBuilder(root, templates) {
+function drawBuilder(root, templates, focus) {
   root.innerHTML = "";
   const nav = document.createElement("p");
   nav.className = "nav-row";
@@ -453,7 +695,16 @@ function drawBuilder(root, templates) {
     }
   });
   root.append(heading, importBtn);
-  templates.forEach((template) => root.appendChild(templateEditor(template)));
+  templates.forEach((template) => root.appendChild(templateEditor(template, focus)));
+  const targetId = focus && focus.questionId;
+  if (targetId) {
+    const rows = root.querySelectorAll("[data-question-id]");
+    rows.forEach((row) => {
+      if (row.getAttribute("data-question-id") !== targetId) return;
+      row.classList.add("cert-report-focus");
+      if (row.scrollIntoView) row.scrollIntoView({ block: "center" });
+    });
+  }
   const create = document.createElement("form");
   create.className = "card";
   create.innerHTML = "<strong>New certification</strong><p><input id=\"newCertName\" type=\"text\" placeholder=\"Certification name\"></p>" +
@@ -473,7 +724,7 @@ function drawBuilder(root, templates) {
   root.appendChild(uploadCard(templates));
 }
 
-function templateEditor(template) {
+function templateEditor(template, focus) {
   const card = document.createElement("div");
   card.className = "card";
   const name = document.createElement("input");
@@ -497,6 +748,17 @@ function templateEditor(template) {
     }
   });
   card.append(name, active, save);
+  const openCount = Number(template.openReportCount) || 0;
+  if (openCount) {
+    const count = document.createElement("p");
+    count.className = "cert-report-count";
+    count.textContent = openCount + " open report" + (openCount === 1 ? "" : "s");
+    card.appendChild(count);
+  }
+  const hint = document.createElement("p");
+  hint.className = "muted";
+  hint.textContent = "Every question has a certifier notes box. Notes are required when the answer is blank.";
+  card.appendChild(hint);
   const questions = (template.questions || []).slice();
   const list = document.createElement("div");
   const drawQuestions = () => {
@@ -504,6 +766,8 @@ function templateEditor(template) {
     questions.forEach((question, index) => {
       const row = document.createElement("div");
       row.className = "past-due-item";
+      row.dataset.questionId = question.questionId || "";
+      if (focus && focus.questionId && focus.questionId === question.questionId) row.classList.add("cert-report-focus");
       const q = document.createElement("textarea");
       q.value = question.question || "";
       q.placeholder = "Question";
@@ -552,6 +816,13 @@ function templateEditor(template) {
       });
       controls.append(up, down, remove);
       row.append(q, a, needs, controls);
+      const openForQuestion = Number(question.openReportCount) || 0;
+      if (openForQuestion) {
+        const badge = document.createElement("span");
+        badge.className = "cert-report-badge";
+        badge.textContent = openForQuestion + (openForQuestion === 1 ? " open report" : " open reports");
+        row.appendChild(badge);
+      }
       list.appendChild(row);
     });
   };
@@ -575,8 +846,56 @@ function templateEditor(template) {
       window.alert(err.message);
     }
   });
-  card.append(list, add, document.createTextNode(" "), saveQs);
+  card.append(list, add, document.createTextNode(" "), saveQs, reportsPanel(template));
   return card;
+}
+
+function reportsPanel(template) {
+  const wrap = document.createElement("div");
+  wrap.className = "cert-reports";
+  const reports = template.reports || [];
+  if (!reports.length) return wrap;
+  const title = document.createElement("strong");
+  title.textContent = "Reported questions";
+  wrap.appendChild(title);
+  reports.forEach((report) => {
+    const item = document.createElement("div");
+    item.className = "cert-review-item" + (report.status === "resolved" ? " cert-report-resolved" : "");
+    item.dataset.questionId = report.questionId || "";
+    const heading = document.createElement("p");
+    heading.textContent = report.question || "Question";
+    const meta = document.createElement("p");
+    meta.className = "muted";
+    const who = report.reporterName || report.reporterEmail || "Someone";
+    meta.textContent = (report.status === "resolved" ? "Resolved" : "Open") +
+      " · " + (report.reason || "") +
+      " · " + who +
+      (report.store ? " · " + report.store : "") +
+      (report.createdAt ? " · " + report.createdAt : "");
+    const details = document.createElement("p");
+    details.className = "todo-details";
+    details.textContent = report.details || "";
+    item.append(heading, meta, details);
+    if (report.status !== "resolved") {
+      const resolve = document.createElement("button");
+      resolve.type = "button";
+      resolve.className = "secondary";
+      resolve.textContent = "Mark resolved";
+      resolve.addEventListener("click", async () => {
+        resolve.disabled = true;
+        try {
+          await api("resolveCertReport", { reportId: report.reportId });
+          renderCertBuilder();
+        } catch (err) {
+          resolve.disabled = false;
+          window.alert(err.message);
+        }
+      });
+      item.appendChild(resolve);
+    }
+    wrap.appendChild(item);
+  });
+  return wrap;
 }
 
 function uploadCard(templates) {
