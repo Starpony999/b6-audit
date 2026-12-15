@@ -1,5 +1,5 @@
 import { api } from "./api.js";
-import { STORE_CHOICES, canManagePeople, roleLabel, storeRoleParts } from "./roles.js";
+import { STORE_CHOICES, STORE_LEVELS, canManagePeople, roleLabel, storeRoleParts } from "./roles.js";
 
 function brandFor(code) {
   const found = STORE_CHOICES.find((store) => store.code === code);
@@ -8,7 +8,7 @@ function brandFor(code) {
 
 function roleChoices(selected) {
   const select = document.createElement("select");
-  [["", "None"], ["manager", "Manager"], ["gm", "GM"]].forEach(([value, text]) => {
+  [["", "None"]].concat(STORE_LEVELS.map((level) => [level.id, level.label])).forEach(([value, text]) => {
     const option = document.createElement("option");
     option.value = value;
     option.textContent = text;
@@ -111,8 +111,8 @@ function paint(box, data, reload) {
   const intro = document.createElement("p");
   intro.className = "muted";
   intro.textContent = editor.admin
-    ? "Pick None, Manager, or GM at each store. Admins can open every store."
-    : "You can give Manager or GM access at stores where you are the GM.";
+    ? "Pick None, Team Member, Trainer, Manager, or GM at each store. Admins can open every store."
+    : "You can set Team Member, Trainer, Manager, or GM at stores where you are the GM.";
   form.append(title, intro);
 
   const name = document.createElement("input");

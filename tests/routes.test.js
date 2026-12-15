@@ -77,6 +77,8 @@ test("admin addresses are marked so the page can refuse them", () => {
   assert.equal(canUseCerts("manager"), true);
   assert.equal(canUseCerts("gm"), true);
   assert.equal(canUseCerts("admin"), true);
+  assert.equal(canUseCerts("trainer"), true);
+  assert.equal(canUseCerts("team"), false);
   assert.equal(canUseCerts("employee"), false);
   assert.equal(isAdminScreen("home"), false);
   assert.equal(isAdminScreen("links"), false);

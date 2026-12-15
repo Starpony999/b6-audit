@@ -13,7 +13,7 @@ import {
 } from "./cert-score.js";
 import { scopeViewData } from "./profile.js";
 import { announceStoreFocus } from "./theme.js";
-import { canUseCerts, isAdmin, storeChoiceLabel } from "./roles.js";
+import { canUseCerts, hasCapability, isAdmin, storeChoiceLabel } from "./roles.js";
 
 export { canUseCerts };
 
@@ -36,13 +36,13 @@ export async function renderCerts(route, user) {
   const root = box("certsBox");
   if (!root) return;
   if (!canUseCerts(user)) {
-    root.innerHTML = "<h1>Certifications</h1><p class=\"muted\">Only a manager, gm, or admin can open certifications.</p>";
+    root.innerHTML = "<h1>Certifications</h1><p class=\"muted\">Only a trainer, manager, gm, or admin can open certifications.</p>";
     return;
   }
   const screen = route.certScreen || "list";
   if (screen === "start") return renderStart(root, user);
   if (screen === "run") return renderRun(root, route.sessionId);
-  if (screen === "results") return renderResults(root, route.sessionId);
+  if (screen === "results") return renderResults(root, route.sessionId, user);
   return renderList(root, user);
 }
 
@@ -110,7 +110,7 @@ async function renderList(root, user) {
           list.appendChild(empty);
           return;
         }
-        group.forEach((session) => list.appendChild(sessionCard(session)));
+        group.forEach((session) => list.appendChild(sessionCard(session, user)));
       });
     };
     filters.addEventListener("input", draw);
@@ -124,7 +124,7 @@ async function renderList(root, user) {
   }
 }
 
-function sessionCard(session) {
+function sessionCard(session, user) {
   const card = document.createElement("div");
   card.className = "card";
   const passed = session.status === "passed";
@@ -148,12 +148,15 @@ function sessionCard(session) {
   open.className = "secondary";
   open.textContent = "Results";
   open.addEventListener("click", () => goHash("#/certifications/session/" + encodeURIComponent(session.sessionId) + "/results"));
-  const exp = document.createElement("button");
-  exp.type = "button";
-  exp.className = "secondary";
-  exp.textContent = "Export to Google Doc";
-  exp.addEventListener("click", () => exportDoc(session.sessionId, card));
-  row.append(open, exp);
+  row.appendChild(open);
+  if (hasCapability(user, "certs.export")) {
+    const exp = document.createElement("button");
+    exp.type = "button";
+    exp.className = "secondary";
+    exp.textContent = "Export to Google Doc";
+    exp.addEventListener("click", () => exportDoc(session.sessionId, card));
+    row.appendChild(exp);
+  }
   card.appendChild(row);
   return card;
 }
@@ -545,7 +548,7 @@ function openReportForm(card, session, question, opener) {
   reason.focus();
 }
 
-async function renderResults(root, sessionId) {
+async function renderResults(root, sessionId, user) {
   root.innerHTML = "<p class=\"muted\">Loading results…</p>";
   try {
     const data = await api("getCertSession", { sessionId });
@@ -618,18 +621,21 @@ async function renderResults(root, sessionId) {
     const row = document.createElement("div");
     row.className = "nav-row";
     if (session.status !== "passed") {
-      const override = document.createElement("button");
-      override.type = "button";
-      override.textContent = "Pass anyway (override)";
-      override.addEventListener("click", async () => {
-        if (!window.confirm("Mark this certification Passed even though the score is under 100%?")) return;
-        try {
-          await api("overrideCertPass", { sessionId });
-          renderResults(root, sessionId);
-        } catch (err) {
-          window.alert(err.message);
-        }
-      });
+      if (hasCapability(user, "certs.override")) {
+        const override = document.createElement("button");
+        override.type = "button";
+        override.textContent = "Pass anyway (override)";
+        override.addEventListener("click", async () => {
+          if (!window.confirm("Mark this certification Passed even though the score is under 100%?")) return;
+          try {
+            await api("overrideCertPass", { sessionId });
+            renderResults(root, sessionId, user);
+          } catch (err) {
+            window.alert(err.message);
+          }
+        });
+        row.appendChild(override);
+      }
       const retake = document.createElement("button");
       retake.type = "button";
       retake.className = "secondary";
@@ -638,19 +644,22 @@ async function renderResults(root, sessionId) {
         runState = { answers: {}, index: 0 };
         goHash("#/certifications/session/" + encodeURIComponent(sessionId));
       });
-      row.append(override, retake);
+      row.appendChild(retake);
     }
-    const exp = document.createElement("button");
-    exp.type = "button";
-    exp.className = "secondary";
-    exp.textContent = "Export to Google Doc";
-    exp.addEventListener("click", () => exportDoc(sessionId, card));
+    if (hasCapability(user, "certs.export")) {
+      const exp = document.createElement("button");
+      exp.type = "button";
+      exp.className = "secondary";
+      exp.textContent = "Export to Google Doc";
+      exp.addEventListener("click", () => exportDoc(sessionId, card));
+      row.appendChild(exp);
+    }
     const list = document.createElement("a");
     list.className = "button secondary";
     list.href = "#/certifications";
     list.dataset.nav = "certs";
     list.textContent = "Back to list";
-    row.append(exp, list);
+    row.appendChild(list);
     card.appendChild(row);
     root.appendChild(card);
   } catch (err) {

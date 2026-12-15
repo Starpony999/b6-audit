@@ -10,7 +10,7 @@ const ADMIN_SCREENS = { users: true, builder: true, "builder-detail": true, past
 
 export function canUseCerts(role) {
   const name = String(role || "").toLowerCase();
-  return name === "admin" || name === "gm" || name === "manager";
+  return name === "admin" || name === "gm" || name === "manager" || name === "trainer";
 }
 
 export function isAdminScreen(name) {

@@ -2,8 +2,11 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   canManagePeople,
+  canOpenScreen,
   canUseCerts,
+  hasCapability,
   isAdmin,
+  roleLabel,
   storeChoiceLabel,
   storeRoleSummary,
 } from "../js/roles.js";
@@ -20,6 +23,12 @@ test("store role summary uses plain store and level labels", () => {
     storeRoles: { SPZ: "gm" },
   }), "Admin · SPZ: GM");
   assert.equal(storeRoleSummary({ role: "manager", storeRoles: { WZ: "manager" } }), "WZ: Manager");
+  assert.equal(storeRoleSummary({
+    role: "trainer",
+    storeRoles: { WPR: "trainer", CPR: "team" },
+  }), "WPR: Trainer · CPR: Team Member");
+  assert.equal(roleLabel("team"), "Team Member");
+  assert.equal(roleLabel("trainer"), "Trainer");
 });
 
 test("people and certification access follow the level at each store", () => {
@@ -36,8 +45,28 @@ test("people and certification access follow the level at each store", () => {
   assert.equal(canUseCerts(manager), true);
   assert.equal(canUseCerts({ role: "employee" }), false);
   assert.equal(canUseCerts({ role: "manager", storeRoles: {} }), false);
+  assert.equal(canUseCerts({ role: "trainer", storeRoles: { WPR: "trainer" } }), true);
+  assert.equal(canUseCerts({ role: "team", storeRoles: { WPR: "team" } }), false);
+  assert.equal(canUseCerts({ role: "trainer" }), true);
+  assert.equal(canManagePeople({ role: "trainer", storeRoles: { WPR: "trainer" } }), false);
+  assert.equal(canManagePeople({ role: "gm", storeRoles: { WPR: "gm", CPR: "team" } }), true);
+  assert.equal(hasCapability({ role: "team", storeRoles: { CPR: "team" } }, "links"), true);
+  assert.equal(hasCapability({ role: "team", storeRoles: { CPR: "team" } }, "audits"), false);
+  assert.equal(hasCapability({ role: "trainer", storeRoles: { WPR: "trainer" } }, "certs"), true);
+  assert.equal(hasCapability({ role: "trainer", storeRoles: { WPR: "trainer" } }, "certs.override"), false);
+  assert.equal(hasCapability({ role: "manager", storeRoles: { WPR: "manager" } }, "schedules"), true);
+  assert.equal(hasCapability({ admin: true, role: "admin" }, "builder"), true);
+  assert.equal(canOpenScreen({ role: "team", storeRoles: { WPR: "team" } }, "links"), true);
+  assert.equal(canOpenScreen({ role: "team", storeRoles: { WPR: "team" } }, "home"), true);
+  assert.equal(canOpenScreen({ role: "team", storeRoles: { WPR: "team" } }, "settings"), true);
+  assert.equal(canOpenScreen({ role: "team", storeRoles: { WPR: "team" } }, "templates"), false);
+  assert.equal(canOpenScreen({ role: "trainer", storeRoles: { WPR: "trainer" } }, "certs"), true);
+  assert.equal(canOpenScreen({ role: "trainer", storeRoles: { WPR: "trainer" } }, "schedules"), false);
+  assert.equal(canOpenScreen({ role: "trainer", storeRoles: { WPR: "trainer" } }, "issues"), false);
   assert.equal(isAdmin({ role: "admin" }), true);
   assert.equal(isAdmin({ admin: true, role: "manager" }), true);
   assert.equal(storeChoiceLabel({ code: "WPR", label: "Pizza Ranch Wentzville", role: "gm" }), "WPR — Pizza Ranch Wentzville · GM");
+  assert.equal(storeChoiceLabel({ code: "WPR", label: "Pizza Ranch Wentzville", role: "trainer" }), "WPR — Pizza Ranch Wentzville · Trainer");
+  assert.equal(storeChoiceLabel({ code: "CPR", label: "Pizza Ranch Cottleville", role: "team" }), "CPR — Pizza Ranch Cottleville · Team Member");
   assert.equal(storeChoiceLabel({ code: "WZ", label: "Ziggi's Wentzville", role: "admin" }), "WZ — Ziggi's Wentzville");
 });

@@ -1,6 +1,6 @@
 import { api } from "./api.js";
 import { escapeHtml } from "./audit-ui.js";
-import { canUseCerts } from "./certs.js";
+import { hasCapability } from "./roles.js";
 import { storesForScheduleEdit } from "./profile.js";
 import { storeChoiceLabel } from "./roles.js";
 
@@ -29,7 +29,7 @@ function option(value, text, selected) {
 export async function renderSchedules(user) {
   const root = rootBox();
   if (!root) return;
-  if (!canUseCerts(user)) {
+  if (!hasCapability(user, "schedules")) {
     root.innerHTML = "<h1>Schedules</h1><p class=\"muted\">Only a manager, gm, or admin can manage schedules.</p>";
     return;
   }
