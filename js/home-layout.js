@@ -152,7 +152,10 @@ export function settleHomeStore(storage, email, stores) {
 
 function firstName(user) {
   const name = String(user && user.name || "").trim();
-  return name ? name.split(/\s+/)[0] : "there";
+  if (!name) return "there";
+  // A level preview is not a person. Keep the whole label, such as Team Member.
+  if (user && user.userId === "view-as-role") return name;
+  return name.split(/\s+/)[0];
 }
 
 function todoFromMine(todo) {

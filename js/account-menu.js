@@ -12,7 +12,7 @@ export function closeAccountMenu() {
   if (button) button.setAttribute("aria-expanded", "false");
 }
 
-export function paintAccountMenu(user, stores, storage) {
+export function paintAccountMenu(user, stores, storage, extras) {
   const menu = byId("profileMenu");
   const login = byId("logoutBtn");
   const who = byId("whoami");
@@ -55,6 +55,8 @@ export function paintAccountMenu(user, stores, storage) {
   const email = byId("profileEmail");
   if (name) name.textContent = user.name || "Your account";
   if (email) email.textContent = user.email || "";
+  const viewAs = byId("viewAsMenu");
+  if (viewAs) viewAs.hidden = !(extras && extras.canViewAs);
   const companies = byId("profileCompanies");
   const choices = byId("profileCompanyChoices");
   const options = companyChoices(stores);

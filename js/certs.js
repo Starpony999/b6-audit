@@ -37,7 +37,7 @@ export async function renderCerts(route, user) {
   const root = box("certsBox");
   if (!root) return;
   if (!canUseCerts(user)) {
-    root.innerHTML = "<h1>Certifications</h1><p class=\"muted\">Only a trainer, manager, gm, or admin can open certifications.</p>";
+    root.innerHTML = "<h1>Certifications</h1><p class=\"muted\">Only a trainer, manager, Senior Management, or admin can open certifications.</p>";
     return;
   }
   const screen = route.certScreen || "list";

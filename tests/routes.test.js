@@ -71,6 +71,9 @@ test("every screen has a stable hash and parses back", () => {
     if (route.certId) assert.equal(parsed.certId, route.certId);
     if (route.questionId) assert.equal(parsed.questionId, route.questionId);
   });
+  assert.equal(hashForRoute({ name: "settings", section: "view-as" }), "#/settings?section=view-as");
+  assert.equal(routeFromHash("#/settings?section=view-as").section, "view-as");
+  assert.equal(routeFromHash("#/settings?section=other").section, "");
   assert.equal(routeFromHash("").name, "home");
   assert.equal(routeFromHash("#/nope").name, "home");
   assert.equal(routeFromHash("#/audit/audit-1").section, 0);

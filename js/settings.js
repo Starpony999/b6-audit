@@ -8,6 +8,7 @@ import {
   isAvatarDataUrl,
   readCompany,
 } from "./profile.js";
+import { renderViewAsCard } from "./view-as.js";
 
 function clear(node) {
   while (node.firstChild) node.removeChild(node.firstChild);
@@ -71,6 +72,10 @@ export function renderSettings(root, ctx) {
     return;
   }
 
+  if (ctx.canViewAs) {
+    const doc = root.ownerDocument || (typeof document !== "undefined" ? document : null);
+    if (doc) root.appendChild(renderViewAsCard(doc, ctx));
+  }
   root.appendChild(photoCard(user, ctx));
   const companies = companyChoices(stores);
   if (companies.length > 1) root.appendChild(companyCard(user, stores, companies, ctx));
@@ -86,6 +91,11 @@ export function renderSettings(root, ctx) {
   if (ctx.section === "password") {
     const card = root.querySelector("#settings-password");
     const field = root.querySelector("#settingsCurrentPassword");
+    if (card && card.scrollIntoView) card.scrollIntoView({ block: "start" });
+    if (field) field.focus();
+  } else if (ctx.section === "view-as") {
+    const card = root.querySelector("#settings-view-as");
+    const field = root.querySelector("#viewAsSearch");
     if (card && card.scrollIntoView) card.scrollIntoView({ block: "start" });
     if (field) field.focus();
   }

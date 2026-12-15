@@ -10,7 +10,7 @@ import {
 import { bindBuilderControls, loadBuilderHome, openBuilderTemplate, registerBuilder } from "./builder.js";
 import { canUseCerts, renderCertBuilder, renderCerts } from "./certs.js";
 import { renderUsers } from "./users.js";
-import { canManagePeople, canOpenScreen, hasCapability, isAdmin, storeChoiceLabel } from "./roles.js";
+import { STORE_CHOICES, STORE_LEVELS, canManagePeople, canOpenScreen, hasCapability, isAdmin, storeChoiceLabel } from "./roles.js";
 import { AUTOSAVE_INTERVAL_MS, buildPausePayload, createAutosaveController, shouldSaveAudit } from "./autosave.js";
 import {
   DEFAULT_PAST_DUE_FILTERS,
@@ -27,6 +27,14 @@ import {
   statusLabel,
 } from "./past-due-filters.js";
 import { isAppNavClick, renderUsefulLinks } from "./links.js";
+import {
+  bannerText,
+  clearViewAs,
+  readViewAs,
+  setViewAsBlockedHandler,
+  shouldForceLoginSteps,
+  writeViewAs,
+} from "./view-as.js";
 import { mediaPickerSpecs, uploadAuditFile } from "./media.js";
 import { renderHome } from "./home.js";
 import { renderLogs } from "./logs.js";
@@ -95,6 +103,8 @@ const state = {
   ready: false,
   focusedStore: "",
   storeFocusSet: false,
+  viewingAs: null,
+  actorAdmin: false,
 };
 
 registerBuilder({
@@ -279,7 +289,7 @@ function holdDestination(next) {
 
 function go(route, opts) {
   let next = route;
-  const forced = forcedSessionRoute(state.user, route);
+  const forced = forcedSessionRoute(state.user, route, state.viewingAs);
   if (forced) {
     if (forced.remember) rememberDestination(route);
     next = { name: forced.name };
@@ -323,7 +333,7 @@ function activate(name) {
 function applyRoute(route) {
   state.focusedStore = "";
   state.storeFocusSet = false;
-  const forced = forcedSessionRoute(state.user, route);
+  const forced = forcedSessionRoute(state.user, route, state.viewingAs);
   if (forced) {
     if (forced.remember) rememberDestination(route);
     const hash = hashForRoute({ name: forced.name });
@@ -640,8 +650,21 @@ function showHome() {
   });
 }
 
-function renderSettingsPage(route) {
+async function renderSettingsPage(route) {
   const root = document.getElementById("settingsRoot");
+  const canViewAs = state.actorAdmin && !state.viewingAs;
+  let people = [];
+  let peopleError = "";
+  if (canViewAs) {
+    try {
+      const listed = await api("listViewAsTargets");
+      const selfId = state.user && state.user.userId;
+      people = (listed.users || []).filter((person) => !selfId || String(person.userId) !== String(selfId));
+    } catch (err) {
+      peopleError = err.message || "People could not be loaded.";
+    }
+  }
+  if (!root || routeFromHash(location.hash || "").name !== "settings") return;
   renderSettings(root, {
     user: state.user,
     stores: accountStores(),
@@ -649,6 +672,13 @@ function renderSettingsPage(route) {
     api,
     section: route && route.section,
     theme: document.documentElement.getAttribute("data-theme") || "",
+    canViewAs,
+    people,
+    peopleError,
+    levels: STORE_LEVELS,
+    storeChoices: STORE_CHOICES,
+    onViewAsRole: (choice) => beginViewAs({ mode: "role", role: choice.role, stores: choice.stores }),
+    onViewAsUser: (person) => beginViewAs({ mode: "user", userId: person.userId }),
     onCompany: setCompany,
     onLayout: () => refreshTheme(),
     onLogout: () => logout(),
@@ -725,11 +755,96 @@ function finishAfterPhoto(user) {
 }
 
 function paintAccount() {
-  paintAccountMenu(state.user, accountStores(), localStorage);
+  paintAccountMenu(state.user, accountStores(), localStorage, {
+    canViewAs: state.actorAdmin && !state.viewingAs,
+  });
+}
+
+function paintViewAsBanner() {
+  const banner = document.getElementById("viewAsBanner");
+  const text = document.getElementById("viewAsBannerText");
+  const note = document.getElementById("viewAsBannerNote");
+  if (!banner) return;
+  if (!state.viewingAs || !state.user) {
+    banner.hidden = true;
+    if (text) text.textContent = "";
+    if (note) {
+      note.hidden = true;
+      note.textContent = "";
+    }
+    return;
+  }
+  banner.hidden = false;
+  if (text) text.textContent = bannerText(state.user, state.viewingAs);
+}
+
+function paintLinks() {
+  const root = document.getElementById("linkList");
+  if (!root) return;
+  if (!state.user) renderUsefulLinks(root);
+  else renderUsefulLinks(root, viewingStores());
+}
+
+function applyMe(data) {
+  state.user = data.user;
+  state.stores = data.stores || [];
+  state.viewingAs = data.viewingAs || null;
+  state.actorAdmin = !!(data.actorAdmin || (isAdmin(data.user) && !data.viewingAs));
+  if (!data.viewingAs) clearViewAs(sessionStorage);
+  paintViewAsBanner();
+  paintLinks();
+}
+
+function dropInProgressAudit() {
+  autosave.suspend();
+  state.audit = null;
+  state.answers = {};
+  state.media = {};
+  state.lastResult = null;
+  state.todosLocked = false;
+  state.submitting = false;
+}
+
+async function beginViewAs(spec) {
+  dropInProgressAudit();
+  if (!writeViewAs(sessionStorage, getToken(), spec)) {
+    autosave.resume();
+    throw new Error("That preview didn't start.");
+  }
+  try {
+    const me = await api("me");
+    if (!me.viewingAs) throw new Error("That preview didn't start.");
+    applyMe(me);
+    go({ name: "home" }, { replace: true });
+  } catch (err) {
+    clearViewAs(sessionStorage);
+    state.viewingAs = null;
+    autosave.resume();
+    paintViewAsBanner();
+    throw err;
+  }
+}
+
+async function exitViewAs() {
+  const previous = readViewAs(sessionStorage, getToken());
+  clearViewAs(sessionStorage);
+  dropInProgressAudit();
+  try {
+    const me = await api("me");
+    applyMe(me);
+    autosave.resume();
+    go({ name: "home" }, { replace: true });
+  } catch (err) {
+    if (previous) writeViewAs(sessionStorage, getToken(), previous);
+    autosave.resume();
+    throw err;
+  }
 }
 
 function paintHome() {
   syncTheme(routeFromHash(location.hash || "#/home"));
+  paintViewAsBanner();
+  paintLinks();
   paintAccount();
   const loggedOutHidden = { certs: true, schedules: true, people: true, builder: true, pastdue: true, "certs.edit": true, logs: true };
   document.querySelectorAll("[data-cap]").forEach((el) => {
@@ -739,9 +854,13 @@ function paintHome() {
 }
 
 function acceptSession(data) {
+  clearViewAs(sessionStorage);
   setToken(data.token);
+  state.viewingAs = null;
   state.user = data.user;
   state.stores = data.stores || [];
+  state.actorAdmin = !!(data.actorAdmin || isAdmin(data.user));
+  paintViewAsBanner();
   if (!draftForUser(localStorage, data.user.email)) clearDraft(localStorage);
   const next = readDestination();
   clearDestination();
@@ -1941,7 +2060,11 @@ async function onPassword(event) {
 }
 
 async function logout() {
-  if (shouldSaveAudit(state, auditViewIsActive())) {
+  const previewing = !!state.viewingAs;
+  clearViewAs(sessionStorage);
+  state.viewingAs = null;
+  if (previewing) dropInProgressAudit();
+  else if (shouldSaveAudit(state, auditViewIsActive())) {
     captureAuditDom();
     await autosave.flush();
   }
@@ -1956,6 +2079,9 @@ async function logout() {
   }
   resetThemeMemory();
   state.user = null;
+  state.viewingAs = null;
+  state.actorAdmin = false;
+  paintViewAsBanner();
   state.focusedStore = "";
   state.storeFocusSet = false;
   state.stores = [];
@@ -2006,7 +2132,7 @@ async function init() {
     applyRoute(routeFromHash(location.hash));
   });
   window.addEventListener("b6-needs-photo", () => {
-    if (!state.ready || !state.user || state.user.mustChangePassword) return;
+    if (!state.ready || !state.user || state.viewingAs || state.user.mustChangePassword) return;
     state.user = Object.assign({}, state.user, { avatarDataUrl: "" });
     paintAccount();
     if (photoGate) {
@@ -2087,6 +2213,23 @@ async function init() {
   document.getElementById("showBootstrap").addEventListener("click", () => {
     document.getElementById("bootstrapForm").hidden = false;
   });
+  const viewAsExit = document.getElementById("viewAsExit");
+  if (viewAsExit) {
+    viewAsExit.addEventListener("click", () => {
+      exitViewAs().catch((err) => {
+        const note = document.getElementById("viewAsBannerNote");
+        if (!note) return;
+        note.hidden = false;
+        note.textContent = err.message || "Couldn't leave that view.";
+      });
+    });
+  }
+  setViewAsBlockedHandler((message) => {
+    const note = document.getElementById("viewAsBannerNote");
+    if (!note) return;
+    note.hidden = false;
+    note.textContent = message;
+  });
   document.getElementById("auditStore").addEventListener("change", () => {
     go({ name: "templates", store: storeValue() });
   });
@@ -2099,6 +2242,7 @@ async function init() {
     return;
   }
   if (!getToken()) {
+    clearViewAs(sessionStorage);
     const requested = routeFromHash(location.hash || "#/home");
     if (requested.name === "links") {
       go({ name: "links" }, { replace: true });
@@ -2111,16 +2255,25 @@ async function init() {
     return;
   }
   try {
-    const me = await api("me");
-    state.user = me.user;
-    state.stores = me.stores || [];
-    if (me.user.mustChangePassword) {
+    let me;
+    try {
+      me = await api("me");
+    } catch (err) {
+      if (err.code === "forbidden" && readViewAs(sessionStorage, getToken())) {
+        clearViewAs(sessionStorage);
+        me = await api("me");
+      } else {
+        throw err;
+      }
+    }
+    applyMe(me);
+    if (shouldForceLoginSteps(me.user, me.viewingAs)) {
       const requested = routeFromHash(location.hash || "#/home");
       if (requested.name !== "password" && requested.name !== "login") rememberDestination(requested);
       go({ name: "password" }, { replace: true });
       return;
     }
-    if (needsProfilePhoto(me.user)) {
+    if (!me.viewingAs && needsProfilePhoto(me.user)) {
       const requested = routeFromHash(location.hash || "#/home");
       if (requested.name !== "photo" && requested.name !== "login" && requested.name !== "password") {
         rememberDestination(requested);
@@ -2142,6 +2295,7 @@ async function init() {
     openCurrentRoute();
   } catch (err) {
     clearToken();
+    clearViewAs(sessionStorage);
     resetThemeMemory();
     go({ name: "login" }, { replace: true });
     setStatus("loginStatus", err.message, true);

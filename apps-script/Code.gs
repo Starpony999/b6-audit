@@ -42,6 +42,34 @@ var MEDIA_GET_SECONDS = 900;
 var TODO_DEFAULT_DUE_DAYS = 30;
 var TODO_REMINDER_LEAD_DAYS = 7;
 var MAX_BODY_CHARS = 200000;
+var VIEW_AS_READONLY_MESSAGE_ = 'You\'re looking at the app as someone else, so this can\'t be saved. Tap Exit to go back to your own account.';
+// Reads a preview may make. Keep this identical to VIEW_AS_READ_ACTIONS
+// in js/view-as.js. tests/view-as.test.js fails if the two lists drift.
+var VIEW_AS_READ_ACTIONS_ = [
+  'me',
+  'listViewAsTargets',
+  'listTemplatesForStore',
+  'listPausedAudits',
+  'listMyTodos',
+  'listEligibleAssignees',
+  'signMediaRead',
+  'getBuilderHome',
+  'listBuilderQuestions',
+  'getPastDueReport',
+  'listUsers',
+  'listCertHome',
+  'getCertSession',
+  'listCertBuilder',
+  'listSchedules',
+  'listIssues',
+  'listEquipment',
+  'getEquipment',
+  'listLogsToday',
+  'getLogForm',
+  'openLog',
+  'listLogReport',
+  'listLogTemplates'
+];
 
 var PROP_APP_URL = 'APP_URL';
 var PROP_BOOTSTRAP = 'BOOTSTRAP_SECRET';
@@ -166,19 +194,26 @@ function dispatch_(body) {
     if (action === 'bootstrapAdmin') return bootstrapAdmin_(body);
     if (action === 'logout') return logout_(body);
 
-    var user = requireUser_(body);
-    if (action === 'me') {
-      return { ok: true, user: toPublicUser_(user), stores: listMyStores_(user) };
+    var realUser = requireUser_(body);
+    var viewAs = resolveViewAs_(body, realUser);
+    if (viewAs && viewAsReadActions_().indexOf(action) === -1) {
+      throw fail_(VIEW_AS_READONLY_MESSAGE_, 'view-as-readonly');
     }
-    if (action === 'changeOwnPassword') return changeOwnPassword_(body, user);
+    var user = viewAs ? viewAs.user : realUser;
+    if (action === 'me') return meFor_(realUser, user, viewAs);
+    if (action === 'changeOwnPassword') return changeOwnPassword_(body, realUser);
 
-    if (isTruthyActive_(user.mustChangePassword)) {
+    if (isTruthyActive_(realUser.mustChangePassword)) {
       throw fail_('Choose a new password before continuing.', 'must-change-password');
     }
 
+    if (action === 'listViewAsTargets') return listViewAsTargets_(realUser);
+
     if (action === 'setProfilePhoto') return setProfilePhoto_(body, user);
 
-    if (!hasProfilePhoto_(user)) {
+    // A preview uses the other person's permissions, but it does not make
+    // them add a photo or change a password. The signed-in admin already passed those steps.
+    if (!viewAs && !hasProfilePhoto_(realUser)) {
       throw fail_('Add your profile photo before continuing.', 'needs-profile-photo');
     }
 
@@ -772,6 +807,31 @@ var ADMIN_CAPABILITIES_ = [
 ];
 var STORE_LEVEL_RANK_ = { team: 1, trainer: 2, manager: 3, gm: 4 };
 
+function storeLevelLabels_() {
+  return {
+    team: 'Team Member',
+    trainer: 'Trainer',
+    manager: 'Manager',
+    gm: 'Senior Management'
+  };
+}
+
+function storeLevelLabel_(level) {
+  return storeLevelLabels_()[String(level || '').toLowerCase()] || '';
+}
+
+function storeLevelChoices_() {
+  return 'Team Member, Trainer, Manager, or Senior Management';
+}
+
+function viewAsReadActions_() {
+  return VIEW_AS_READ_ACTIONS_.slice();
+}
+
+function viewAsReadOnlyMessage_() {
+  return VIEW_AS_READONLY_MESSAGE_;
+}
+
 function levelCapabilityTable_() {
   return {
     levels: {
@@ -792,14 +852,14 @@ function levelHasCapability_(level, cap) {
 function normalizeRole_(role) {
   var r = String(role || '').toLowerCase().trim();
   if (r === 'admin' || STORE_LEVEL_RANK_[r]) return r;
-  throw fail_('Role must be admin, Senior Management, manager, trainer, or team member.', 'bad-role');
+  throw fail_('Role must be admin, ' + storeLevelChoices_() + '.', 'bad-role');
 }
 
 function normalizeStoreLevel_(role) {
   var r = String(role || '').toLowerCase().trim();
   if (!r || r === 'none') return '';
   if (STORE_LEVEL_RANK_[r]) return r;
-  throw fail_('Each store can be None, Team Member, Trainer, Manager, or Senior Management.', 'bad-role');
+  throw fail_('Each store can be None, ' + storeLevelChoices_() + '.', 'bad-role');
 }
 
 function isAdmin_(user) {
@@ -957,13 +1017,13 @@ function summaryRoleFromMap_(map) {
       best = level;
     }
   });
-  if (!best) throw fail_('Pick Team Member, Trainer, Manager, or Senior Management for at least one store.', 'bad-role');
+  if (!best) throw fail_('Pick ' + storeLevelChoices_() + ' for at least one store.', 'bad-role');
   return best;
 }
 
 function summaryStoreFromMap_(map) {
   var codes = PHYSICAL_STORE_CODES.filter(function (code) { return !!(map && map[code]); });
-  if (!codes.length) throw fail_('Pick Team Member, Trainer, Manager, or Senior Management for at least one store.', 'bad-role');
+  if (!codes.length) throw fail_('Pick ' + storeLevelChoices_() + ' for at least one store.', 'bad-role');
   return normalizeAppliesToValue_(codes.join(','));
 }
 
@@ -1261,6 +1321,121 @@ function requireUser_(body) {
     throw fail_('Your account is inactive.', 'unauthorized');
   }
   return user;
+}
+
+// Preview requests are ignored unless the real signed-in person is an admin.
+// The effective user then goes through the same capability checks as anyone else.
+function viewAsRequested_(body) {
+  var raw = body && body.viewAs;
+  if (raw == null || raw === '') return null;
+  if (typeof raw !== 'object' || Array.isArray(raw)) return raw;
+  var userId = String(raw.userId || '').trim();
+  var role = String(raw.role || '').trim();
+  var stores = raw.stores;
+  var hasStores = stores != null && !(Array.isArray(stores) && !stores.length);
+  if (!userId && !role && !hasStores) return null;
+  return raw;
+}
+
+function rolePreviewStoreCodes_(stores) {
+  if (stores == null || (Array.isArray(stores) && stores.length === 0)) return PHYSICAL_STORE_CODES.slice();
+  if (!Array.isArray(stores)) {
+    throw fail_('Choose stores from the list, or leave them blank for all stores.', 'bad-store');
+  }
+  var codes = [];
+  stores.forEach(function (item) {
+    var code = normalizePhysicalStore_(item);
+    if (PHYSICAL_STORE_CODES.indexOf(code) === -1) {
+      throw fail_('Unknown store: ' + item + '. Use WPR, CPR, WZ, or SPZ.', 'bad-store');
+    }
+    if (codes.indexOf(code) === -1) codes.push(code);
+  });
+  if (!codes.length) return PHYSICAL_STORE_CODES.slice();
+  return codes;
+}
+
+function rolePreviewUser_(role, stores) {
+  var level = normalizeStoreLevel_(role);
+  var picked = rolePreviewStoreCodes_(stores);
+  var map = {};
+  picked.forEach(function (code) { map[code] = level; });
+  return {
+    userId: 'view-as-role',
+    name: storeLevelLabel_(level) || level,
+    email: 'view-as@b6.invalid',
+    role: level,
+    store: summaryStoreFromMap_(map),
+    active: true,
+    store_roles: storeRolesJson_(map),
+    mustChangePassword: false,
+    avatarDataUrl: ''
+  };
+}
+
+function resolveViewAs_(body, realUser) {
+  var raw = viewAsRequested_(body);
+  if (!raw) return null;
+  if (!isAdmin_(realUser)) {
+    throw fail_('Only an admin can view the app as someone else.', 'forbidden');
+  }
+  if (typeof raw !== 'object' || Array.isArray(raw)) {
+    throw fail_('That preview could not be read.', 'bad-request');
+  }
+  var userId = String(raw.userId || '').trim();
+  var role = String(raw.role || '').trim();
+  if (userId && role) throw fail_('Pick a person or a level, not both.', 'bad-request');
+  if (userId) {
+    var found = findUserById_(userId);
+    if (!found) throw fail_('That person is not on the list.', 'not-found');
+    return {
+      mode: 'user',
+      user: found,
+      public: { mode: 'user', readOnly: true, userId: String(found.userId || ''), role: '', stores: [] }
+    };
+  }
+  if (!role) throw fail_('Pick a person or a level.', 'bad-request');
+  var allStores = raw.stores == null || (Array.isArray(raw.stores) && raw.stores.length === 0);
+  var preview = rolePreviewUser_(role, raw.stores);
+  var chosen = allStores ? [] : rolePreviewStoreCodes_(raw.stores);
+  return {
+    mode: 'role',
+    user: preview,
+    public: { mode: 'role', readOnly: true, userId: '', role: String(preview.role || ''), stores: chosen }
+  };
+}
+
+function meFor_(realUser, user, viewAs) {
+  var pub = toPublicUser_(user);
+  if (viewAs) pub.mustChangePassword = false;
+  var payload = {
+    ok: true,
+    user: pub,
+    stores: listMyStores_(user),
+    actorAdmin: isAdmin_(realUser)
+  };
+  if (viewAs) payload.viewingAs = viewAs.public;
+  return payload;
+}
+
+function listViewAsTargets_(realUser) {
+  if (!isAdmin_(realUser)) throw fail_('Only an admin can do that.', 'forbidden');
+  var users = listUsers().map(function (user) {
+    var pub = toPublicUser_(user);
+    return {
+      userId: pub.userId,
+      name: pub.name,
+      email: pub.email,
+      role: pub.role,
+      admin: pub.admin,
+      store: pub.store,
+      storeRoles: pub.storeRoles,
+      active: pub.active
+    };
+  });
+  users.sort(function (a, b) {
+    return String(a.name || '').localeCompare(String(b.name || ''));
+  });
+  return { ok: true, users: users };
 }
 
 function logout_(body) {
