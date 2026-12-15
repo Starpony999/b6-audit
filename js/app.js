@@ -52,6 +52,14 @@ import {
   visibleStores,
   writeCompany,
 } from "./profile.js";
+import {
+  applyTodoStoreFilter,
+  emptyTodoMessage,
+  paintTodoStoreFilter,
+  readTodoStoreFilter,
+  todoMarksRow,
+  writeTodoStoreFilter,
+} from "./todo-store-filter.js";
 import { detectPhotoEnvironment, mountRequiredPhoto } from "./profile-photo.js";
 import { bindPhotoModal, renderSettings } from "./settings.js";
 import {
@@ -1379,73 +1387,108 @@ async function loadUsers() {
   await renderUsers(document.getElementById("usersList"), state.user);
 }
 
+let myTodosRequest = 0;
+
 async function loadMyTodos() {
   const box = document.getElementById("myTodosList");
-  box.textContent = "Loading…";
+  const bar = document.getElementById("myTodosStore");
+  const request = ++myTodosRequest;
+  if (!(bar && bar.childElementCount)) box.textContent = "Loading…";
   try {
     const data = await api("listMyTodos");
-    const all = data.todos || [];
-    const company = currentCompany();
-    const todos = company === "all" ? all : filterToStores(all, viewingStores());
-    if (!todos.length) {
-      box.innerHTML = '<p class="muted">' + (all.length && company !== "all"
-        ? "No open to-dos for this company."
-        : "No open to-dos.") + "</p>";
-      return;
-    }
-    box.innerHTML = "";
-    todos.forEach((todo) => {
-      const card = document.createElement("div");
-      card.className = "card";
-      const stateLabel = todo.dueState === "past" ? "PAST DUE" : (todo.dueState === "today" ? "DUE TODAY" : "");
-      card.innerHTML =
-        "<strong>" + escapeHtml(todo.title) + "</strong>" +
-        (stateLabel ? ' <span class="muted">(' + stateLabel + ")</span>" : "") +
-        '<p class="muted todo-details">' + escapeHtml(todo.details || "") + "</p>" +
-        '<p class="muted">Store: ' + escapeHtml(todo.store || "") + " · Due: " + escapeHtml(todo.dueDate || "No due date") + "</p>" +
-        '<p><input type="date" id="due-' + todo.todoId + '" value="' + escapeHtml(todo.dueDate || "") + '"></p>' +
-        '<p id="status-' + todo.todoId + '" class="muted"></p>';
-      const dueBtn = document.createElement("button");
-      dueBtn.type = "button";
-      dueBtn.textContent = "Update due date";
-      dueBtn.addEventListener("click", () => saveDueDate(todo.todoId));
-      card.append(dueBtn, document.createTextNode(" "));
-      if (todo.kind === "audit" && todo.templateId) {
-        const start = document.createElement("button");
-        start.type = "button";
-        start.textContent = "Start audit";
-        start.addEventListener("click", () => startScheduledAudit(todo.templateId, todo.store));
-        card.append(start, document.createTextNode(" "));
-      }
-      if (todo.kind === "cert_report" && todo.builderLink) {
-        const openQuestion = document.createElement("a");
-        openQuestion.className = "button secondary";
-        openQuestion.href = todo.builderLink;
-        openQuestion.textContent = "Open question";
-        card.append(openQuestion, document.createTextNode(" "));
-      }
-      card.appendChild(statusMenu(todo, () => loadMyTodos()));
-      String(todo.mediaUrls || "").split("|").filter(Boolean).forEach((key) => {
-        const open = document.createElement("button");
-        open.type = "button";
-        open.className = "secondary";
-        open.textContent = "View file";
-        open.addEventListener("click", async () => {
-          try {
-            const signed = await api("signMediaRead", { keys: [key] });
-            const url = signed.files && signed.files[0] && signed.files[0].url;
-            if (url) window.open(url, "_blank", "noopener");
-          } catch (err) {
-            setStatus("status-" + todo.todoId, err.message, true);
-          }
-        });
-        card.append(document.createTextNode(" "), open);
-      });
-      box.appendChild(card);
-    });
+    if (request !== myTodosRequest) return;
+    renderMyTodos(data.todos || []);
   } catch (err) {
+    if (request !== myTodosRequest) return;
+    if (bar) bar.textContent = "";
     box.textContent = err.message;
   }
+}
+
+function renderMyTodos(all) {
+  const box = document.getElementById("myTodosList");
+  const bar = document.getElementById("myTodosStore");
+  if (!box) return;
+  const company = currentCompany();
+  const stores = viewingStores();
+  const scoped = company === "all" ? all : filterToStores(all, stores);
+  const email = state.user && state.user.email;
+  const choice = readTodoStoreFilter(localStorage, email, stores);
+  const view = applyTodoStoreFilter(scoped, stores, choice);
+  if (bar) {
+    paintTodoStoreFilter(bar, {
+      stores,
+      choice: view.choice,
+      counts: view.counts,
+      onChange(next) {
+        if (email) writeTodoStoreFilter(localStorage, email, next, stores);
+        renderMyTodos(all);
+        const button = bar.querySelector(".todo-store-btn");
+        if (button) button.focus();
+      },
+    });
+  }
+  const todos = view.todos;
+  if (!todos.length) {
+    box.innerHTML = '<p class="muted">' + escapeHtml(emptyTodoMessage({
+      allCount: all.length,
+      scopedCount: scoped.length,
+      companyNarrowed: company !== "all",
+      choice: view.choice,
+      label: view.label,
+    })) + "</p>";
+    return;
+  }
+  box.innerHTML = "";
+  todos.forEach((todo) => {
+    const card = document.createElement("div");
+    card.className = "card";
+    card.innerHTML =
+      "<strong>" + escapeHtml(todo.title) + "</strong>" +
+      '<p class="muted todo-details">' + escapeHtml(todo.details || "") + "</p>" +
+      '<p class="muted">Due: ' + escapeHtml(todo.dueDate || "No due date") + "</p>" +
+      '<p><input type="date" id="due-' + todo.todoId + '" value="' + escapeHtml(todo.dueDate || "") + '"></p>' +
+      '<p id="status-' + todo.todoId + '" class="muted"></p>';
+    const marks = todoMarksRow(todo);
+    if (marks) card.insertBefore(marks, card.firstChild);
+    const dueBtn = document.createElement("button");
+    dueBtn.type = "button";
+    dueBtn.textContent = "Update due date";
+    dueBtn.addEventListener("click", () => saveDueDate(todo.todoId));
+    card.append(dueBtn, document.createTextNode(" "));
+    if (todo.kind === "audit" && todo.templateId) {
+      const start = document.createElement("button");
+      start.type = "button";
+      start.textContent = "Start audit";
+      start.addEventListener("click", () => startScheduledAudit(todo.templateId, todo.store));
+      card.append(start, document.createTextNode(" "));
+    }
+    if (todo.kind === "cert_report" && todo.builderLink) {
+      const openQuestion = document.createElement("a");
+      openQuestion.className = "button secondary";
+      openQuestion.href = todo.builderLink;
+      openQuestion.textContent = "Open question";
+      card.append(openQuestion, document.createTextNode(" "));
+    }
+    card.appendChild(statusMenu(todo, () => loadMyTodos()));
+    String(todo.mediaUrls || "").split("|").filter(Boolean).forEach((key) => {
+      const open = document.createElement("button");
+      open.type = "button";
+      open.className = "secondary";
+      open.textContent = "View file";
+      open.addEventListener("click", async () => {
+        try {
+          const signed = await api("signMediaRead", { keys: [key] });
+          const url = signed.files && signed.files[0] && signed.files[0].url;
+          if (url) window.open(url, "_blank", "noopener");
+        } catch (err) {
+          setStatus("status-" + todo.todoId, err.message, true);
+        }
+      });
+      card.append(document.createTextNode(" "), open);
+    });
+    box.appendChild(card);
+  });
 }
 
 async function saveDueDate(todoId) {
