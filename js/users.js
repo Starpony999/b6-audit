@@ -1,4 +1,5 @@
 import { api } from "./api.js";
+import { initialsFor, isAvatarDataUrl } from "./profile.js";
 import { STORE_CHOICES, STORE_LEVELS, canManagePeople, roleLabel, storeRoleParts } from "./roles.js";
 
 function brandFor(code) {
@@ -190,6 +191,45 @@ function fieldWrap(input) {
   return wrap;
 }
 
+export function personAvatarModel(person) {
+  const photo = isAvatarDataUrl(person && person.avatarDataUrl) ? person.avatarDataUrl : "";
+  return { initials: initialsFor(person || {}), photo };
+}
+
+export function createPersonAvatar(person) {
+  const model = personAvatarModel(person);
+  const avatar = document.createElement("span");
+  avatar.className = "person-avatar";
+  avatar.setAttribute("aria-hidden", "true");
+  const initials = document.createElement("span");
+  initials.className = "person-initials";
+  initials.textContent = model.initials;
+  const img = document.createElement("img");
+  img.alt = "";
+  if (model.photo) {
+    img.src = model.photo;
+    initials.hidden = true;
+    img.addEventListener("error", () => {
+      img.hidden = true;
+      initials.hidden = false;
+    });
+  } else {
+    img.hidden = true;
+  }
+  avatar.append(initials, img);
+  return avatar;
+}
+
+function personIdentity(person, heading, email) {
+  const row = document.createElement("div");
+  row.className = "person-row";
+  const id = document.createElement("div");
+  id.className = "person-id";
+  id.append(heading, email);
+  row.append(createPersonAvatar(person), id);
+  return row;
+}
+
 function paintPerson(box, person, editor, reload) {
   const card = document.createElement("div");
   card.className = "card";
@@ -204,7 +244,7 @@ function paintPerson(box, person, editor, reload) {
     person.locked ? "Sign-in locked" : "",
   ].filter(Boolean).join(" · ");
   email.textContent = person.email + (flags ? " · " + flags : "");
-  card.append(heading, email, badgeRow(person));
+  card.append(personIdentity(person, heading, email), badgeRow(person));
 
   const actions = document.createElement("p");
   actions.className = "schedule-actions";

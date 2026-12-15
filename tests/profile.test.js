@@ -125,11 +125,14 @@ test("a profile photo is saved on that user and can be removed", () => {
   const me = h.call({ action: "me", token: admin.token });
   assert.equal(me.user.avatarDataUrl, PHOTO);
   const listed = h.call({ action: "listUsers", token: admin.token });
-  assert.equal(listed.users[0].avatarDataUrl, undefined);
+  assert.equal(listed.users[0].avatarDataUrl, PHOTO);
+  assert.equal(listed.users[0].passwordHash, undefined);
   const cleared = h.call({ action: "setProfilePhoto", token: admin.token, avatarDataUrl: "" });
   assert.equal(cleared.ok, true, cleared.message);
   assert.equal(cleared.user.avatarDataUrl, "");
   assert.equal(objectsFrom(h.sheets.Users)[0].avatarDataUrl, "");
+  const after = h.call({ action: "listUsers", token: admin.token });
+  assert.equal(after.users[0].avatarDataUrl, "");
 });
 
 test("a profile photo rejects junk and does not replace the password", () => {
@@ -157,4 +160,79 @@ test("a profile photo rejects junk and does not replace the password", () => {
   const blocked = h.call({ action: "setProfilePhoto", token: login.token, avatarDataUrl: PHOTO });
   assert.equal(blocked.error, "must-change-password");
   assert.equal(added.user.avatarDataUrl, undefined);
+});
+
+function setAvatarCell(h, email, value) {
+  const rows = h.sheets.Users._rows;
+  const headers = rows[0].map((cell) => String(cell));
+  const emailCol = headers.indexOf("email");
+  const col = headers.indexOf("avatarDataUrl");
+  assert.ok(col >= 0, "avatar column");
+  rows.forEach((row) => {
+    if (String(row[emailCol]).toLowerCase() === email) row[col] = value;
+  });
+}
+
+test("the people list includes a safe photo for each person that viewer can open", () => {
+  const h = createHarness();
+  const admin = boot(h);
+  const adminPhoto = h.call({ action: "setProfilePhoto", token: admin.token, avatarDataUrl: PHOTO });
+  assert.equal(adminPhoto.ok, true, adminPhoto.message);
+  const hired = h.call({
+    action: "addUser",
+    token: admin.token,
+    name: "Riley Nguyen",
+    email: "riley@example.com",
+    password: "riley-secret",
+    mustChangePassword: false,
+    storeRoles: { WPR: "gm" },
+  });
+  assert.equal(hired.ok, true, hired.message);
+  assert.equal(hired.user.avatarDataUrl, undefined);
+  const sam = h.call({
+    action: "addUser",
+    token: admin.token,
+    name: "Sam Ortiz",
+    email: "sam@example.com",
+    password: "sam-secret-1",
+    mustChangePassword: false,
+    storeRoles: { SPZ: "team" },
+  });
+  assert.equal(sam.ok, true, sam.message);
+  const samLogin = h.call({ action: "login", email: "sam@example.com", password: "sam-secret-1" });
+  assert.equal(samLogin.ok, true, samLogin.message);
+  const saved = h.call({ action: "setProfilePhoto", token: samLogin.token, avatarDataUrl: PHOTO });
+  assert.equal(saved.ok, true, saved.message);
+
+  const blocked = h.call({ action: "listUsers", token: samLogin.token });
+  assert.equal(blocked.error, "forbidden");
+  assert.equal(blocked.users, undefined);
+
+  const riley = h.call({ action: "login", email: "riley@example.com", password: "riley-secret" });
+  const listed = h.call({ action: "listUsers", token: riley.token });
+  assert.equal(listed.ok, true, listed.message);
+  const visibleSam = listed.users.find((person) => person.email === "sam@example.com");
+  const visibleAdmin = listed.users.find((person) => person.email === "cassidy@example.com");
+  const visibleRiley = listed.users.find((person) => person.email === "riley@example.com");
+  assert.equal(visibleSam.avatarDataUrl, PHOTO);
+  assert.equal(visibleAdmin.avatarDataUrl, PHOTO);
+  assert.equal(visibleRiley.avatarDataUrl, "");
+  listed.users.forEach((person) => {
+    assert.equal(person.passwordHash, undefined);
+    assert.equal(person.salt, undefined);
+  });
+
+  setAvatarCell(h, "sam@example.com", "javascript:alert(1)");
+  const cleaned = h.call({ action: "listUsers", token: riley.token });
+  assert.equal(cleaned.users.find((person) => person.email === "sam@example.com").avatarDataUrl, "");
+  assert.equal(cleaned.users.find((person) => person.email === "cassidy@example.com").avatarDataUrl, PHOTO);
+
+  const updated = h.call({
+    action: "updateUser",
+    token: admin.token,
+    userId: visibleSam.userId,
+    name: "Samantha Ortiz",
+  });
+  assert.equal(updated.ok, true, updated.message);
+  assert.equal(updated.user.avatarDataUrl, undefined);
 });
