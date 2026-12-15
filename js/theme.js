@@ -6,12 +6,10 @@
 // Header and nav are maroon, the page is cream, text is maroon or brown,
 // and yellow is only a hover or focus accent on maroon. The guide's body
 // font is Roboto Condensed; this app keeps its current fonts.
-// Ziggi's Coffee brand blue is #368091, the primary color
-// (--e-global-color-primary) in ziggiscoffee.com's homepage stylesheet
-// post-14.css. The page background is the B6 cream. White is only used for
-// text sitting on that blue, because the cream on #368091 is too light to read.
-// Header logos sit next to these colors. Ziggi's uses the light wordmark
-// because the dark-lettered logo disappears on the blue bar.
+// Ziggi's Coffee brand blue is #4B96AB. The page background is the B6 cream.
+// White and the cream both fail readable text on that blue, so text on the
+// blue (the header, buttons, and shortcut cards) uses the ink. The header
+// uses the original dark wordmark, which stays visible on this blue.
 
 export const THEME_COLORS = {
   b6: {
@@ -41,15 +39,15 @@ export const THEME_COLORS = {
     logoAlt: "Pizza Ranch",
   },
   ziggis: {
-    maroon: "#368091",
+    maroon: "#4B96AB",
     cream: "#F0E5D1",
     ink: "#2B2118",
     card: "#FFFDF8",
     line: "#E4D5BC",
-    onBrand: "#FFFFFF",
+    onBrand: "#2B2118",
     brandText: "#2B2118",
     accent: "#8A5A12",
-    logo: "assets/logo-ziggis-light.png",
+    logo: "assets/logo-ziggis.png",
     logoAlt: "Ziggi's Coffee",
   },
 };

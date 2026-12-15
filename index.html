@@ -33,7 +33,7 @@
         if (theme !== "pizza-ranch" && theme !== "ziggis") return;
         document.documentElement.setAttribute("data-theme", theme);
         var meta = document.querySelector('meta[name="theme-color"]');
-        if (meta) meta.setAttribute("content", theme === "pizza-ranch" ? "#AD1F2A" : "#368091");
+        if (meta) meta.setAttribute("content", theme === "pizza-ranch" ? "#AD1F2A" : "#4B96AB");
       } catch (err) {}
     })();
   </script>
@@ -75,7 +75,7 @@
             img.src = "assets/logo-pizza-ranch.png";
             img.alt = "Pizza Ranch";
           } else if (theme === "ziggis") {
-            img.src = "assets/logo-ziggis-light.png";
+            img.src = "assets/logo-ziggis.png";
             img.alt = "Ziggi's Coffee";
           }
         })();

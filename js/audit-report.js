@@ -20,10 +20,10 @@ export function brandForStore(store) {
     return {
       id: "ziggis",
       name: "Ziggi's Coffee",
-      logo: "assets/logo-ziggis-light.png",
+      logo: "assets/logo-ziggis.png",
       logoAlt: "Ziggi's Coffee",
-      color: "#368091",
-      onColor: "#FFFFFF",
+      color: "#4B96AB",
+      onColor: "#2B2118",
     };
   }
   return {

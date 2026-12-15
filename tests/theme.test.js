@@ -64,7 +64,7 @@ test("Pizza Ranch uses the Brand Standard Guide palette", () => {
 test("each theme points at its header logo and logout returns to B6", () => {
   assert.equal(THEME_COLORS.b6.logo, "assets/b6-logo.png");
   assert.equal(THEME_COLORS["pizza-ranch"].logo, "assets/logo-pizza-ranch.png");
-  assert.equal(THEME_COLORS.ziggis.logo, "assets/logo-ziggis-light.png");
+  assert.equal(THEME_COLORS.ziggis.logo, "assets/logo-ziggis.png");
   assert.equal(THEME_COLORS["pizza-ranch"].logoAlt, "Pizza Ranch");
   assert.equal(THEME_COLORS.ziggis.logoAlt, "Ziggi's Coffee");
   const el = { dataset: {}, style: { props: {}, setProperty(key, value) { this.props[key] = value; } } };
@@ -72,12 +72,16 @@ test("each theme points at its header logo and logout returns to B6", () => {
   assert.equal(applyBrandTheme("b6", el), "b6");
 });
 
-test("Ziggi's uses the public brand blue on the B6 cream", () => {
-  assert.equal(THEME_COLORS.ziggis.maroon, "#368091");
+test("Ziggi's uses brand blue #4B96AB, with ink text because white is too light", () => {
+  assert.equal(THEME_COLORS.ziggis.maroon, "#4B96AB");
   assert.equal(THEME_COLORS.ziggis.cream, THEME_COLORS.b6.cream);
   assert.equal(THEME_COLORS.ziggis.ink, THEME_COLORS.b6.ink);
-  assert.equal(THEME_COLORS.ziggis.onBrand, "#FFFFFF");
+  assert.equal(THEME_COLORS.ziggis.onBrand, "#2B2118");
+  assert.equal(THEME_COLORS.ziggis.brandText, "#2B2118");
   assert.equal(THEME_COLORS.ziggis.accent, "#8A5A12");
+  assert.ok(contrast("#FFFFFF", "#4B96AB") < 4.5);
+  assert.ok(contrast("#F0E5D1", "#4B96AB") < 4.5);
+  assert.ok(contrast("#2B2118", "#4B96AB") >= 4.5);
 });
 
 test("each theme keeps button, nav, and heading text at WCAG AA", () => {
@@ -234,8 +238,9 @@ test("the theme color and header logo follow the active brand", () => {
   assert.equal(page.logo.alt, "Pizza Ranch");
   assert.equal(applyBrandTheme("ziggis", null, page), "ziggis");
   assert.equal(page.meta.content, THEME_COLORS.ziggis.maroon);
-  assert.equal(page.root.style.props["--maroon"], "#368091");
-  assert.equal(page.logo.src, "assets/logo-ziggis-light.png");
+  assert.equal(page.root.style.props["--maroon"], "#4B96AB");
+  assert.equal(page.root.style.props["--on-brand"], "#2B2118");
+  assert.equal(page.logo.src, "assets/logo-ziggis.png");
   assert.equal(page.logo.alt, "Ziggi's Coffee");
   assert.equal(applyBrandTheme("b6", null, page), "b6");
   assert.equal(page.meta.content, "#451C1D");
@@ -273,7 +278,19 @@ test("the first paint uses the same brand colors as the theme module", () => {
   assert.ok(html.includes(THEME_COLORS["pizza-ranch"].maroon));
   assert.ok(html.includes(THEME_COLORS.ziggis.maroon));
   assert.ok(html.includes("assets/logo-pizza-ranch.png"));
-  assert.ok(html.includes("assets/logo-ziggis-light.png"));
+  assert.ok(html.includes("assets/logo-ziggis.png"));
+  assert.equal(html.includes("logo-ziggis-light"), false);
+  assert.equal(css.includes("#368091"), false);
+  const admin = css.match(/\.home-action\.admin\s*\{([^}]+)\}/);
+  assert.ok(admin);
+  assert.match(admin[1], /background:\s*var\(--maroon\)/);
+  assert.match(admin[1], /color:\s*var\(--on-brand\)/);
+  assert.doesNotMatch(admin[1], /#[0-9A-Fa-f]{3,8}/);
+  assert.match(css, /a\.link-card:hover,\s*a\.link-card:active\s*\{[^}]*color:\s*var\(--on-brand\)/);
+  assert.match(css, /\.store-badge\.ziggis[^{]*\{[^}]*background:\s*#4B96AB;\s*color:\s*#2B2118/);
+  assert.match(css, /\.qr-poster-band\.ziggis\s*\{[^}]*background:\s*#4B96AB/);
+  assert.equal(fs.existsSync(new URL("../assets/logo-ziggis.png", import.meta.url)), true);
+  assert.equal(fs.existsSync(new URL("../assets/logo-ziggis-light.png", import.meta.url)), false);
   assert.match(html, /setAttribute\("data-theme", theme\)/);
   const app = fs.readFileSync(new URL("../js/app.js", import.meta.url), "utf8");
   assert.match(app, /themeForAccount\(state\.user, viewingStores\(\), \{ company, store \}\)/);

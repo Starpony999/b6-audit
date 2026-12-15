@@ -43,7 +43,7 @@ export function posterLogo(store) {
     return { src: "assets/logo-pizza-ranch.png", alt: "Pizza Ranch", brand: "ranch" };
   }
   if (ZIGGIS[code]) {
-    return { src: "assets/logo-ziggis-light.png", alt: "Ziggi's Coffee", brand: "ziggis" };
+    return { src: "assets/logo-ziggis.png", alt: "Ziggi's Coffee", brand: "ziggis" };
   }
   return { src: "assets/b6-logo.png", alt: "B6 Management Group", brand: "b6" };
 }
