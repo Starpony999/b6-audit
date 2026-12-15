@@ -66,6 +66,11 @@ a { color: var(--brand-text); }
   padding: 10px 24px 4px;
   background: var(--maroon);
 }
+/* Desktop only. Room above the logo and nav. The bottom padding stays
+   small so the tear stays tight underneath. */
+@media (min-width: 700px) {
+  .site-header-bar { padding-top: 16px; }
+}
 .brand { display: flex; align-items: center; flex: 0 0 auto; line-height: 0; min-width: 0; }
 .brand img { height: 68px; width: auto; max-width: 100%; display: block; }
 [data-theme="ziggis"] .brand img { height: auto; max-height: 42px; }
