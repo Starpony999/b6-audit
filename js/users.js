@@ -131,8 +131,8 @@ function paint(box, data, reload) {
   const intro = document.createElement("p");
   intro.className = "muted";
   intro.textContent = editor.admin
-    ? "Pick None, Team Member, Trainer, Manager, or GM at each store. Admins can open every store."
-    : "You can set Team Member, Trainer, Manager, or GM at stores where you are the GM.";
+    ? "Pick None, Team Member, Trainer, Manager, or Senior Management at each store. Admins can open every store."
+    : "You can set Team Member, Trainer, Manager, or Senior Management at stores where you are Senior Management.";
   form.append(title, intro);
 
   const name = document.createElement("input");
@@ -298,7 +298,7 @@ function paintPerson(box, person, editor, reload) {
   help.className = "muted";
   help.textContent = editor.admin
     ? "Admin can open every store. Store levels stay on the account and apply if admin is turned off."
-    : "You can change the stores where you are the GM. Other stores stay as they are.";
+    : "You can change the stores where you are Senior Management. Other stores stay as they are.";
   panel.append(panelTitle, help);
 
   const nameInput = document.createElement("input");
@@ -455,7 +455,7 @@ function openDeleteDialog(person, reload) {
 export async function renderUsers(box, user) {
   if (!box) return;
   if (!canManagePeople(user)) {
-    box.innerHTML = "<p class=\"muted\">Only an admin, or a GM for their stores, can change people.</p>";
+    box.innerHTML = "<p class=\"muted\">Only an admin, or Senior Management for their stores, can change people.</p>";
     return;
   }
   box.textContent = "Loading people…";

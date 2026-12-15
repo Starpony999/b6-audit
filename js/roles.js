@@ -10,7 +10,7 @@ export const STORE_LEVELS = [
   { id: "team", label: "Team Member" },
   { id: "trainer", label: "Trainer" },
   { id: "manager", label: "Manager" },
-  { id: "gm", label: "GM" },
+  { id: "gm", label: "Senior Management" },
 ];
 
 // What each store level can do. Admin can do everything in ADMIN_CAPABILITIES.

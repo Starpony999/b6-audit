@@ -1,6 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import fs from "node:fs";
 import {
+  STORE_LEVELS,
   canManagePeople,
   canOpenScreen,
   canUseCerts,
@@ -15,13 +17,13 @@ test("store role summary uses plain store and level labels", () => {
   assert.equal(storeRoleSummary({
     role: "gm",
     storeRoles: { WPR: "gm", CPR: "manager" },
-  }), "WPR: GM · CPR: Manager");
+  }), "WPR: Senior Management · CPR: Manager");
   assert.equal(storeRoleSummary({ role: "admin", admin: true, storeRoles: {} }), "Admin");
   assert.equal(storeRoleSummary({
     role: "admin",
     admin: true,
     storeRoles: { SPZ: "gm" },
-  }), "Admin · SPZ: GM");
+  }), "Admin · SPZ: Senior Management");
   assert.equal(storeRoleSummary({ role: "manager", storeRoles: { WZ: "manager" } }), "WZ: Manager");
   assert.equal(storeRoleSummary({
     role: "trainer",
@@ -29,6 +31,10 @@ test("store role summary uses plain store and level labels", () => {
   }), "WPR: Trainer · CPR: Team Member");
   assert.equal(roleLabel("team"), "Team Member");
   assert.equal(roleLabel("trainer"), "Trainer");
+  assert.equal(roleLabel("gm"), "Senior Management");
+  const senior = STORE_LEVELS.find((level) => level.id === "gm");
+  assert.equal(senior.id, "gm");
+  assert.equal(senior.label, "Senior Management");
 });
 
 test("people and certification access follow the level at each store", () => {
@@ -65,8 +71,16 @@ test("people and certification access follow the level at each store", () => {
   assert.equal(canOpenScreen({ role: "trainer", storeRoles: { WPR: "trainer" } }, "issues"), false);
   assert.equal(isAdmin({ role: "admin" }), true);
   assert.equal(isAdmin({ admin: true, role: "manager" }), true);
-  assert.equal(storeChoiceLabel({ code: "WPR", label: "Pizza Ranch Wentzville", role: "gm" }), "WPR — Pizza Ranch Wentzville · GM");
+  assert.equal(storeChoiceLabel({ code: "WPR", label: "Pizza Ranch Wentzville", role: "gm" }), "WPR — Pizza Ranch Wentzville · Senior Management");
   assert.equal(storeChoiceLabel({ code: "WPR", label: "Pizza Ranch Wentzville", role: "trainer" }), "WPR — Pizza Ranch Wentzville · Trainer");
   assert.equal(storeChoiceLabel({ code: "CPR", label: "Pizza Ranch Cottleville", role: "team" }), "CPR — Pizza Ranch Cottleville · Team Member");
   assert.equal(storeChoiceLabel({ code: "WZ", label: "Ziggi's Wentzville", role: "admin" }), "WZ — Ziggi's Wentzville");
+});
+
+test("the people screen shows Senior Management and still saves the level id", () => {
+  const source = fs.readFileSync(new URL("../js/users.js", import.meta.url), "utf8");
+  assert.match(source, /STORE_LEVELS\.map\(\(level\) => \[level\.id, level\.label\]\)/);
+  assert.match(source, /Senior Management/);
+  assert.doesNotMatch(source, /\bGM\b/);
+  assert.doesNotMatch(source, /General Manager/);
 });

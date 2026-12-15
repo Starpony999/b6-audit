@@ -774,14 +774,14 @@ function levelHasCapability_(level, cap) {
 function normalizeRole_(role) {
   var r = String(role || '').toLowerCase().trim();
   if (r === 'admin' || STORE_LEVEL_RANK_[r]) return r;
-  throw fail_('Role must be admin, GM, manager, trainer, or team member.', 'bad-role');
+  throw fail_('Role must be admin, Senior Management, manager, trainer, or team member.', 'bad-role');
 }
 
 function normalizeStoreLevel_(role) {
   var r = String(role || '').toLowerCase().trim();
   if (!r || r === 'none') return '';
   if (STORE_LEVEL_RANK_[r]) return r;
-  throw fail_('Each store can be None, Team Member, Trainer, Manager, or GM.', 'bad-role');
+  throw fail_('Each store can be None, Team Member, Trainer, Manager, or Senior Management.', 'bad-role');
 }
 
 function isAdmin_(user) {
@@ -939,13 +939,13 @@ function summaryRoleFromMap_(map) {
       best = level;
     }
   });
-  if (!best) throw fail_('Pick Team Member, Trainer, Manager, or GM for at least one store.', 'bad-role');
+  if (!best) throw fail_('Pick Team Member, Trainer, Manager, or Senior Management for at least one store.', 'bad-role');
   return best;
 }
 
 function summaryStoreFromMap_(map) {
   var codes = PHYSICAL_STORE_CODES.filter(function (code) { return !!(map && map[code]); });
-  if (!codes.length) throw fail_('Pick Team Member, Trainer, Manager, or GM for at least one store.', 'bad-role');
+  if (!codes.length) throw fail_('Pick Team Member, Trainer, Manager, or Senior Management for at least one store.', 'bad-role');
   return normalizeAppliesToValue_(codes.join(','));
 }
 
@@ -965,7 +965,7 @@ function mergeStoreRoleEdits_(actor, current, incoming) {
     var had = current && current[code] ? current[code] : '';
     if (!actorCanAssignStore_(actor, code)) {
       if (desired && desired !== had) {
-        throw fail_('You can only set a level at stores where you are the GM.', 'forbidden');
+        throw fail_('You can only set a level at stores where you are Senior Management.', 'forbidden');
       }
       return;
     }
@@ -1463,7 +1463,7 @@ function addUserAction_(body, actor) {
 
 function requireUserEditor_(user) {
   if (userHasCapability_(user, 'people')) return user;
-  throw fail_('Only an admin, or a GM for their stores, can change people.', 'forbidden');
+  throw fail_('Only an admin, or Senior Management for their stores, can change people.', 'forbidden');
 }
 
 function editorPayload_(actor) {
