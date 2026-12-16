@@ -70,8 +70,11 @@ export function createHarness() {
             while (line.length < c1) line.push('');
             line[c1 - 1] = value;
           },
+          setDataValidation() {},
+          setNumberFormat() {},
         };
       },
+      getMaxRows() { return Math.max(rows.length, 100); },
       getDataRange() {
         return sheet.getRange(1, 1, Math.max(rows.length, 1), lastCol(rows));
       },
@@ -131,7 +134,16 @@ export function createHarness() {
   const context = {
     console,
     B6_TEST_NOW: null,
-    SpreadsheetApp: { getActiveSpreadsheet: () => ss },
+    SpreadsheetApp: {
+      getActiveSpreadsheet: () => ss,
+      newDataValidation() {
+        const builder = {
+          requireCheckbox() { return builder; },
+          build() { return { checkbox: true }; },
+        };
+        return builder;
+      },
+    },
     PropertiesService: {
       getScriptProperties: () => ({
         getProperty: (key) => (Object.prototype.hasOwnProperty.call(props, key) ? props[key] : null),
