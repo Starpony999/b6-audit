@@ -85,6 +85,7 @@ test("a company filter hides the other brand without changing a single-company a
     stores: BOTH,
     issues: [{ store: "WPR" }, { store: "SPZ" }, { store: "" }],
     schedules: [{ stores: ["WPR", "CPR"] }, { stores: ["WZ"] }, { stores: ["WPR", "SPZ"] }],
+    equipment: [{ equipmentId: "oven", store: "WPR" }, { equipmentId: "espresso", store: "SPZ" }],
   };
   const scoped = scopeViewData(storage, { email: "sam@example.com", store: "ALL" }, data, { accessStores: BOTH });
   assert.deepEqual(scoped.issues.map((item) => item.store), ["SPZ", ""]);
@@ -97,6 +98,7 @@ test("a company filter hides the other brand without changing a single-company a
     pinStore: "WPR",
   });
   assert.deepEqual(pinned.stores.map((store) => store.code), ["WZ", "SPZ", "WPR"]);
+  assert.deepEqual(pinned.equipment.map((item) => item.equipmentId), ["oven", "espresso"]);
   const editing = storesForScheduleEdit(storage, { email: "sam@example.com", store: "ALL" }, data, { stores: ["WPR", "WZ"] });
   assert.deepEqual(editing.stores.map((store) => store.code), ["WZ", "SPZ", "WPR"]);
   assert.deepEqual(filterToStores(data.issues, visibleStores(storage, "sam@example.com", BOTH)).map((item) => item.store), ["SPZ", ""]);

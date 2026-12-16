@@ -49,6 +49,7 @@ var VIEW_AS_READONLY_MESSAGE_ = 'You\'re looking at the app as someone else, so 
 // in js/view-as.js. tests/view-as.test.js fails if the two lists drift.
 var VIEW_AS_READ_ACTIONS_ = [
   'me',
+  'getHome',
   'listViewAsTargets',
   'listTemplatesForStore',
   'listPausedAudits',
@@ -204,6 +205,7 @@ function dispatch_(body) {
     }
     var user = viewAs ? viewAs.user : realUser;
     if (action === 'me') return meFor_(realUser, user, viewAs);
+    if (action === 'getHome') return getHome_(user);
     if (action === 'changeOwnPassword') return changeOwnPassword_(body, realUser);
 
     if (isTruthyActive_(realUser.mustChangePassword)) {
@@ -348,6 +350,22 @@ function ensureSessionsSheet_() {
   return { created: true, added: ['Sessions tab'] };
 }
 
+// Date-only columns. Sheets will turn "2026-12-15" into a Date and the next
+// read slips a day. Plain text keeps the calendar day.
+var CALENDAR_TEXT_COLUMNS_ = {
+  dueDate: true,
+  start_date: true,
+  next_run_date: true,
+  last_generated_date: true,
+  latest_date: true,
+  initial_date: true
+};
+
+function writeCalendarText_(range, value) {
+  if (range && range.setNumberFormat) range.setNumberFormat('@');
+  range.setValue(value);
+}
+
 function appendRowByHeaders_(sheet, valuesByHeader) {
   var lastCol = Math.max(sheet.getLastColumn(), 1);
   var headers = trimHeaders_(sheet.getRange(1, 1, 1, lastCol).getValues()[0]);
@@ -362,6 +380,11 @@ function appendRowByHeaders_(sheet, valuesByHeader) {
     return v === undefined || v === null ? '' : v;
   });
   sheet.appendRow(row);
+  var rowNumber = sheet.getLastRow();
+  headers.forEach(function (h, i) {
+    if (!h || !CALENDAR_TEXT_COLUMNS_[h]) return;
+    writeCalendarText_(sheet.getRange(rowNumber, i + 1), row[i]);
+  });
 }
 
 function sheetIndex_(sheet) {
@@ -376,22 +399,46 @@ function sheetIndex_(sheet) {
 function writeCell_(info, rowIndex0, headerName, value) {
   var col = info.map[headerName];
   if (col == null) throw fail_('Missing column ' + headerName + ' on ' + info.sheet.getName() + '.', 'schema');
-  info.sheet.getRange(rowIndex0 + 1, col + 1).setValue(value);
+  var cell = info.sheet.getRange(rowIndex0 + 1, col + 1);
+  if (CALENDAR_TEXT_COLUMNS_[headerName]) writeCalendarText_(cell, value);
+  else cell.setValue(value);
   if (!info.data[rowIndex0]) info.data[rowIndex0] = [];
   info.data[rowIndex0][col] = value;
 }
 
+function isDateValue_(value) {
+  if (!value || typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean') return false;
+  if (Object.prototype.toString.call(value) === '[object Date]') return true;
+  return typeof value.getTime === 'function';
+}
+
+function spreadsheetTimeZone_() {
+  try {
+    var ss = SpreadsheetApp.getActiveSpreadsheet();
+    if (ss && ss.getSpreadsheetTimeZone) {
+      var tz = ss.getSpreadsheetTimeZone();
+      if (tz) return tz;
+    }
+  } catch (err) {}
+  return getScriptTimeZone_();
+}
+
+// Sheet date cells come back as Date objects. A calendar day (midnight in the
+// spreadsheet's own zone) must stay yyyy-MM-dd. toISOString() would turn
+// Central midnight into the previous evening, or UTC midnight into the
+// previous Central day.
 function serializeValue_(value) {
-  if (value instanceof Date || Object.prototype.toString.call(value) === '[object Date]') {
-    try { return value.toISOString(); } catch (err) { return String(value); }
+  if (!isDateValue_(value)) return value;
+  try {
+    var ms = value.getTime();
+    if (typeof ms !== 'number' || !isFinite(ms)) return String(value);
+    var date = new Date(ms);
+    var stamp = Utilities.formatDate(date, spreadsheetTimeZone_(), 'yyyy-MM-dd HH:mm:ss');
+    if (/\s00:00:00$/.test(stamp)) return stamp.substring(0, 10);
+    return date.toISOString();
+  } catch (err) {
+    return String(value);
   }
-  if (value && typeof value === 'object' && typeof value.getTime === 'function') {
-    try {
-      var ms = value.getTime();
-      if (typeof ms === 'number' && isFinite(ms)) return new Date(ms).toISOString();
-    } catch (err2) {}
-  }
-  return value;
 }
 
 function rowsToObjects_(sheet) {
@@ -466,8 +513,22 @@ function parseDueCalendarDay_(value) {
     if (!y || !mo || !d) return null;
     return { y: y, m: mo, d: d, key: s, tz: getScriptTimeZone_() };
   }
-  var stamped = /^(\d{4})-(\d{2})-(\d{2})[T\s]/.exec(s);
+  var stamped = /^(\d{4})-(\d{2})-(\d{2})[T\s](.*)$/.exec(s);
   if (stamped) {
+    var ymd = stamped[1] + '-' + stamped[2] + '-' + stamped[3];
+    var rest = String(stamped[4] || '');
+    var day = {
+      y: Number(stamped[1]),
+      m: Number(stamped[2]),
+      d: Number(stamped[3]),
+      key: ymd,
+      tz: getScriptTimeZone_()
+    };
+    // UTC midnight is how a date-only cell is stored when the sheet zone is UTC.
+    // That is the calendar day in the text, not the previous Central evening.
+    if (/^00:00:00(?:\.0+)?Z$/.test(rest)) return day;
+    // Wall time with no zone. The date part is already the calendar day.
+    if (/^\d{2}:\d{2}:\d{2}$/.test(rest)) return day;
     var parsedIso = new Date(s);
     if (!isNaN(parsedIso.getTime())) return calendarDayPartsFromDate_(parsedIso);
     return null;
@@ -492,10 +553,6 @@ function daysFromToCalendar_(fromParts, toParts) {
   return Math.round((b - a) / 86400000);
 }
 
-function dateFromCalendarParts_(parts) {
-  return new Date(parts.y, parts.m - 1, parts.d);
-}
-
 function addCalendarDaysKey_(parts, days) {
   var dt = new Date(Date.UTC(parts.y, parts.m - 1, parts.d));
   dt.setUTCDate(dt.getUTCDate() + days);
@@ -513,7 +570,10 @@ function defaultTodoDueDateParts_() {
 
 function formatDueLabel_(parts) {
   if (!parts) return '(no due date)';
-  return Utilities.formatDate(dateFromCalendarParts_(parts), getScriptTimeZone_(), 'MMM d, yyyy');
+  var months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+  var month = months[Number(parts.m) - 1];
+  if (!month || !parts.y || !parts.d) return parts.key || '(no due date)';
+  return month + ' ' + Number(parts.d) + ', ' + parts.y;
 }
 
 function resolveTodoDueKey_(rawDue) {
@@ -2764,6 +2824,23 @@ function todoStatusLabel_(raw) {
   return 'To do';
 }
 
+function getHome_(user) {
+  var home = { paused: [], todos: [], sessions: [], logs: [], pastDue: null };
+  function take(cap, fn, fallback) {
+    if (!userHasCapability_(user, cap)) return fallback;
+    try { return fn(); } catch (err) { return fallback; }
+  }
+  home.paused = take('audits', function () { return listPausedAudits_({}, user).paused || []; }, []);
+  home.todos = take('todos', function () { return listMyTodos_(user) || []; }, []);
+  home.sessions = take('certs', function () { return listCertHome_(user).sessions || []; }, []);
+  home.logs = take('logs', function () {
+    ensureLogSheets_();
+    return (logTodayPayload_({}, user).items) || [];
+  }, []);
+  home.pastDue = take('pastdue', function () { return pastDue_(user); }, null);
+  return { ok: true, home: home };
+}
+
 function listMyTodos_(user) {
   var email = normalizeEmailKey_(user.email);
   var today = calendarTodayParts_();
@@ -4321,7 +4398,17 @@ function exportCertDoc_(body, user) {
   docBody.appendTable(table);
   var url = doc.getUrl();
   writeCertSessionFields_(session.sessionId, { doc_url: url, doc_id: doc.getId() });
-  return { ok: true, docUrl: url, docId: doc.getId(), note: '', title: title, folderId: folderId, reused: opened.reused };
+  var note = opened.unfiled ? certExportUnfiledNote_(folderId) : '';
+  return {
+    ok: true,
+    docUrl: url,
+    docId: doc.getId(),
+    note: note,
+    title: title,
+    folderId: folderId,
+    reused: opened.reused,
+    unfiled: !!opened.unfiled
+  };
 }
 
 function openOrCreateCertDoc_(session, title, folderId) {
@@ -4330,18 +4417,30 @@ function openOrCreateCertDoc_(session, title, folderId) {
     try {
       var existing = DocumentApp.openById(existingId);
       if (existing.setName) existing.setName(title);
-      return { doc: existing, reused: true };
+      return { doc: existing, reused: true, unfiled: false };
     } catch (err) {}
   }
-  var folder = certExportFolder_(folderId);
+  // The web app runs as the script owner (Execute as: Me), not as the person
+  // who clicked Export. Creating the doc here uses that account. Filing it in
+  // the shared folder still needs that account to be an Editor of the folder.
   var created = DocumentApp.create(title);
   try {
+    var folder = certExportFolder_(folderId);
     DriveApp.getFileById(created.getId()).moveTo(folder);
+    return { doc: created, reused: false, unfiled: false };
   } catch (err) {
-    try { DriveApp.getFileById(created.getId()).setTrashed(true); } catch (ignore) {}
-    throw certExportAccessError_(folderId);
+    shareCertDocForLink_(created.getId());
+    return { doc: created, reused: false, unfiled: true };
   }
-  return { doc: created, reused: false };
+}
+
+function shareCertDocForLink_(fileId) {
+  try {
+    var file = DriveApp.getFileById(fileId);
+    if (file.setSharing && DriveApp.Access && DriveApp.Permission) {
+      file.setSharing(DriveApp.Access.ANYONE_WITH_LINK, DriveApp.Permission.VIEW);
+    }
+  } catch (err) {}
 }
 
 function certExportFolderId_() {
@@ -4349,12 +4448,15 @@ function certExportFolderId_() {
   return custom || DEFAULT_CERT_EXPORT_FOLDER_ID;
 }
 
+function certExportUnfiledNote_(folderId) {
+  return 'The Google Doc was created on the script account, and anyone with the link can view it. ' +
+    'It is not in the certification folder yet. Share https://drive.google.com/drive/folders/' + folderId +
+    ' with the Google account that owns this script as an Editor (this deployment uses noreply.b6ranch@gmail.com). ' +
+    'That is one share for the script, not a share for each admin.';
+}
+
 function certExportAccessError_(folderId) {
-  return fail_(
-    'noreply.b6ranch@gmail.com cannot save into the certification Drive folder. Share https://drive.google.com/drive/folders/' +
-      folderId + ' with noreply.b6ranch@gmail.com as an Editor, then try Export again.',
-    'forbidden'
-  );
+  return fail_(certExportUnfiledNote_(folderId), 'forbidden');
 }
 
 function certExportFolder_(folderId) {
@@ -4847,6 +4949,12 @@ function ordinalDay_(n) {
   return v + 'th';
 }
 
+function scheduleIsComplete_(row) {
+  return String(row.frequency || '') === 'once' &&
+    !isTruthyActive_(row.active) &&
+    !!parseDueCalendarDay_(row.last_generated_date);
+}
+
 function scheduleSummary_(row) {
   var frequency = String(row.frequency || '');
   var when = 'One-time';
@@ -4857,7 +4965,8 @@ function scheduleSummary_(row) {
   } else if (frequency === 'monthly') {
     when = String(row.month_day) === 'last' ? 'Monthly on the last day' : ('Monthly on the ' + ordinalDay_(row.month_day));
   }
-  if (!isTruthyActive_(row.active)) when = 'Paused · ' + when;
+  if (scheduleIsComplete_(row)) when = 'Complete · ' + when;
+  else if (!isTruthyActive_(row.active)) when = 'Paused · ' + when;
   var next = parseDueCalendarDay_(row.next_run_date);
   return when + ' · ' + String(row.stores || '') + (next ? (' · Next: ' + formatDueLabel_(next)) : '');
 }
@@ -4877,6 +4986,7 @@ function publicSchedule_(row) {
     monthDay: String(row.month_day || ''),
     dueInDays: Number(row.due_in_days) || 0,
     active: isTruthyActive_(row.active),
+    completed: scheduleIsComplete_(row),
     startDate: String(row.start_date || ''),
     nextRunDate: String(row.next_run_date || ''),
     lastGeneratedDate: String(row.last_generated_date || ''),
@@ -4988,7 +5098,10 @@ function saveSchedule_(body, user) {
     var existing = requireScheduleAccess_(findSchedule_(scheduleId), user);
     var last = parseDueCalendarDay_(existing.last_generated_date);
     if (last && next.key <= last.key) next = advanceRun_(spec, last) || next;
-    writeScheduleFields_(scheduleId, {
+    var wasComplete = scheduleIsComplete_(existing);
+    var sameStart = String(existing.start_date || '') === start.key;
+    var keepComplete = wasComplete && spec.frequency === 'once' && sameStart;
+    var fields = {
       kind: spec.kind,
       title: spec.title,
       details: spec.details,
@@ -4999,11 +5112,13 @@ function saveSchedule_(body, user) {
       weekday: spec.weekday,
       month_day: spec.monthDay,
       due_in_days: spec.dueInDays,
-      active: spec.active ? 'true' : 'false',
+      active: keepComplete ? 'false' : (wasComplete ? 'true' : (spec.active ? 'true' : 'false')),
       start_date: start.key,
-      next_run_date: spec.frequency === 'once' && last ? existing.next_run_date : next.key,
+      next_run_date: keepComplete ? (existing.next_run_date || next.key) : next.key,
       updated_at: nowIso
-    });
+    };
+    if (wasComplete && !keepComplete) fields.last_generated_date = '';
+    writeScheduleFields_(scheduleId, fields);
   }
   return listSchedules_(user);
 }
@@ -5088,6 +5203,7 @@ function generateDueSchedules_(user, onlyId) {
   var skipped = 0;
   var wanted = String(onlyId || '').trim();
   var matched = false;
+  var alreadyDone = false;
   var rows = rowsToObjects_(getSheet_('Schedules'));
   rows.forEach(function (row) {
     if (wanted && String(row.schedule_id) !== wanted) return;
@@ -5096,7 +5212,10 @@ function generateDueSchedules_(user, onlyId) {
       if (wanted) throw fail_('That schedule is outside your stores.', 'forbidden');
       return;
     }
-    if (!isTruthyActive_(row.active)) return;
+    if (!isTruthyActive_(row.active)) {
+      if (wanted && scheduleIsComplete_(row)) alreadyDone = true;
+      return;
+    }
     var spec = {
       frequency: String(row.frequency || ''),
       weekday: row.weekday,
@@ -5132,6 +5251,7 @@ function generateDueSchedules_(user, onlyId) {
       if (spec.frequency === 'once') {
         fields.active = 'false';
         writeScheduleFields_(row.schedule_id, fields);
+        if (wanted) alreadyDone = true;
         break;
       }
       next = advanceRun_(spec, next);
@@ -5142,7 +5262,7 @@ function generateDueSchedules_(user, onlyId) {
     }
   });
   if (wanted && !matched) throw fail_('That schedule was not found.', 'not-found');
-  return { ok: true, created: created.length, skipped: skipped, today: today.key };
+  return { ok: true, created: created.length, skipped: skipped, today: today.key, alreadyDone: alreadyDone && !created.length };
 }
 
 function generateSchedules_(body, user) {
@@ -5300,7 +5420,10 @@ function linkedTodoSummary_(todoId) {
       todoId: id,
       title: String(rows[i].title || ''),
       assignedTo: String(rows[i].assignedTo || ''),
-      dueDate: String(rows[i].dueDate || ''),
+      dueDate: (function () {
+        var due = parseDueCalendarDay_(rows[i].dueDate);
+        return due ? due.key : '';
+      })(),
       status: canonicalTodoStatus_(rows[i].status) || 'todo'
     };
   }

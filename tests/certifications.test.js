@@ -342,18 +342,31 @@ test('managers can run a certification and a non-manager cannot, while only an a
     certId: cert.certId,
   });
   const denied = h.call({ action: 'exportCertDoc', token: brian.token, sessionId: fresh.session.sessionId });
-  assert.equal(denied.ok, false);
-  assert.match(denied.message, /noreply\.b6ranch@gmail\.com/);
-  assert.match(denied.message, /Editor/);
-  assert.match(denied.message, /missing-folder/);
-  assert.equal(h.docs.length, before);
+  assert.equal(denied.ok, true, denied.message);
+  assert.equal(denied.unfiled, true);
+  assert.match(denied.note, /noreply\.b6ranch@gmail\.com/);
+  assert.match(denied.note, /Editor/);
+  assert.match(denied.note, /missing-folder/);
+  assert.equal(h.docs.length, before + 1);
+  assert.equal(h.docs[h.docs.length - 1]._trashed, undefined);
+  assert.equal(h.docs[h.docs.length - 1]._sharing.access, 'ANYONE_WITH_LINK');
 
   h.props.CERT_EXPORT_FOLDER_ID = 'no-edit';
-  const noEdit = h.call({ action: 'exportCertDoc', token: brian.token, sessionId: fresh.session.sessionId });
-  assert.equal(noEdit.ok, false);
-  assert.match(noEdit.message, /noreply\.b6ranch@gmail\.com cannot save/);
-  assert.equal(h.docs[h.docs.length - 1]._trashed, true);
-  assert.equal(objectsFrom(h.sheets.CertSessions).find((row) => row.session_id === fresh.session.sessionId).doc_url, '');
+  const unfiled = h.call({
+    action: 'startCertSession',
+    token: brian.token,
+    employeeFirst: 'Pat',
+    employeeLast: 'Noe',
+    store: 'WPR',
+    certId: cert.certId,
+  });
+  const noEdit = h.call({ action: 'exportCertDoc', token: brian.token, sessionId: unfiled.session.sessionId });
+  assert.equal(noEdit.ok, true, noEdit.message);
+  assert.equal(noEdit.unfiled, true);
+  assert.match(noEdit.note, /noreply\.b6ranch@gmail\.com/);
+  assert.notEqual(h.docs[h.docs.length - 1]._trashed, true);
+  assert.equal(h.docs[h.docs.length - 1]._folder || '', '');
+  assert.equal(objectsFrom(h.sheets.CertSessions).find((row) => row.session_id === unfiled.session.sessionId).doc_url, noEdit.docUrl);
   assert.equal(objectsFrom(h.sheets.CertSessions).find((row) => row.session_id === started.session.sessionId).doc_id, doc.docId);
 });
 

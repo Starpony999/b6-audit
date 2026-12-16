@@ -1,4 +1,5 @@
 import { api, clearToken, getToken, scriptConfigured, sendKeepalive, setToken } from "./api.js";
+import { dateInputValue, formatCalendarDay, formatChicagoWhen } from "./dates.js";
 import {
   auditQuestionHtml,
   defaultDueDate,
@@ -52,6 +53,7 @@ import {
   saveThemeMemory,
   screenStore,
   themeForAccount,
+  themeStoreCode,
 } from "./theme.js";
 import { bindAccountMenu, closeAccountMenu, paintAccountMenu } from "./account-menu.js";
 import {
@@ -160,10 +162,11 @@ function storeForTheme(route) {
     focusSet: state.storeFocusSet,
     focus: state.focusedStore,
   });
-  if (!code) return "";
-  const visible = viewingStores().map((store) => String(store.code || "").toUpperCase());
-  if (visible.length && visible.indexOf(code) === -1) return "";
-  return code;
+  return themeStoreCode(code, {
+    routeName: name,
+    visible: viewingStores(),
+    account: accountStores(),
+  });
 }
 
 function syncTheme(route) {
@@ -317,6 +320,15 @@ function viewIdFor(name) {
 
 function builderFamily(viewName) {
   return viewName === "builder" || viewName === "builder-detail" || viewName === "cert-builder" || viewName === "builder-checklists";
+}
+
+function showShell(name) {
+  const viewName = viewIdFor(name);
+  VIEWS.forEach((view) => {
+    const el = document.getElementById("view-" + view);
+    if (el) el.classList.toggle("active", view === viewName);
+  });
+  document.documentElement.classList.remove("is-guest");
 }
 
 function activate(name) {
@@ -508,9 +520,7 @@ async function restoreAudit(route) {
 }
 
 function formatPausedWhen(iso) {
-  const date = new Date(iso);
-  if (isNaN(date.getTime())) return "";
-  return date.toLocaleString();
+  return formatChicagoWhen(iso);
 }
 
 function renderPausedList(container, items, emptyText) {
@@ -1597,8 +1607,8 @@ function renderMyTodos(all) {
     card.innerHTML =
       "<strong>" + escapeHtml(todo.title) + "</strong>" +
       '<p class="muted todo-details">' + escapeHtml(todo.details || "") + "</p>" +
-      '<p class="muted">Due: ' + escapeHtml(todo.dueDate || "No due date") + "</p>" +
-      '<p><input type="date" id="due-' + todo.todoId + '" value="' + escapeHtml(todo.dueDate || "") + '"></p>' +
+      '<p class="muted">Due: ' + escapeHtml(formatCalendarDay(todo.dueDate) || "No due date") + "</p>" +
+      '<p><input type="date" id="due-' + todo.todoId + '" value="' + escapeHtml(dateInputValue(todo.dueDate)) + '"></p>' +
       '<p id="status-' + todo.todoId + '" class="muted"></p>';
     const marks = todoMarksRow(todo);
     if (marks) card.insertBefore(marks, card.firstChild);
@@ -1823,8 +1833,8 @@ function renderPastDuePage() {
       meta.className = "muted";
       const when = item.daysFromToday < 0
         ? (item.daysOverdue + " day" + (item.daysOverdue === 1 ? "" : "s") + " overdue")
-        : (item.dueLabel || item.dueDate || "No due date");
-      meta.textContent = "Store: " + (item.store || "—") + " · Due: " + (item.dueLabel || item.dueDate || "No due date") + " · " + when;
+        : (formatCalendarDay(item.dueDate) || item.dueLabel || "No due date");
+      meta.textContent = "Store: " + (item.store || "—") + " · Due: " + (formatCalendarDay(item.dueDate) || item.dueLabel || "No due date") + " · " + when;
       row.append(title, meta);
       if (item.details) {
         const details = document.createElement("p");
@@ -2266,13 +2276,14 @@ async function init() {
   });
   document.getElementById("refreshPastDue").addEventListener("click", loadPastDue);
   bindBuilderControls();
-  state.ready = true;
   if (!scriptConfigured()) {
+    state.ready = true;
     go({ name: "login" }, { replace: true });
     setStatus("loginStatus", "This copy of the app does not have its Apps Script link yet. Paste the /exec URL into js/config.js, then commit that change so GitHub Pages picks it up.", true);
     return;
   }
   if (!getToken()) {
+    state.ready = true;
     clearViewAs(sessionStorage);
     const requested = routeFromHash(location.hash || "#/home");
     if (requested.name === "links") {
@@ -2285,19 +2296,22 @@ async function init() {
     go({ name: "login" }, { replace: true });
     return;
   }
+  const requested = routeFromHash(location.hash || "#/home");
+  showShell(requested.name === "login" ? "home" : requested.name);
   try {
     let me;
     try {
-      me = await api("me");
+      me = await loadSession();
     } catch (err) {
       if (err.code === "forbidden" && readViewAs(sessionStorage, getToken())) {
         clearViewAs(sessionStorage);
-        me = await api("me");
+        me = await loadSession();
       } else {
         throw err;
       }
     }
     applyMe(me);
+    state.ready = true;
     if (shouldForceLoginSteps(me.user, me.viewingAs)) {
       const requested = routeFromHash(location.hash || "#/home");
       if (requested.name !== "password" && requested.name !== "login") rememberDestination(requested);
@@ -2325,11 +2339,30 @@ async function init() {
     }
     openCurrentRoute();
   } catch (err) {
-    clearToken();
-    clearViewAs(sessionStorage);
-    resetThemeMemory();
-    go({ name: "login" }, { replace: true });
-    setStatus("loginStatus", err.message, true);
+    state.ready = true;
+    const expired = err.code === "unauthorized" || err.code === "session-expired";
+    if (expired) {
+      clearToken();
+      clearViewAs(sessionStorage);
+      resetThemeMemory();
+      go({ name: "login" }, { replace: true });
+      setStatus("loginStatus", err.message, true);
+      return;
+    }
+    const root = document.getElementById("homeRoot");
+    if (root && (requested.name === "home" || requested.name === "login" || !location.hash)) {
+      root.innerHTML = "<p class=\"error\">" + escapeHtml(err.message || "Couldn't open home.") + "</p>";
+    }
+  }
+}
+
+async function loadSession() {
+  try {
+    return await api("me");
+  } catch (err) {
+    if (err.code !== "busy" && err.code !== "offline") throw err;
+    await new Promise((resolve) => setTimeout(resolve, 700));
+    return api("me");
   }
 }
 

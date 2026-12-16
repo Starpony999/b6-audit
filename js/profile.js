@@ -128,11 +128,12 @@ export function scopeViewData(storage, user, data, options) {
       if (found) next.stores = next.stores.concat([found]);
     }
   }
+  const pin = String(opts.pinStore || "").toUpperCase();
   ["issues", "sessions", "todos", "items", "paused", "equipment"].forEach((key) => {
     if (!Array.isArray(data[key])) return;
     next[key] = data[key].filter((item) => {
       const code = String(item && item.store || "").toUpperCase();
-      return !code || allowed.has(code);
+      return !code || allowed.has(code) || (key === "equipment" && pin && code === pin);
     });
   });
   if (Array.isArray(data.schedules)) {

@@ -1,4 +1,5 @@
 import { escapeHtml } from "./audit-ui.js";
+import { formatCalendarDay } from "./dates.js";
 import {
   HOME_LAYOUTS,
   buildHomeModel,
@@ -109,7 +110,7 @@ function todoRow(item, model, ctx) {
   const row = el("div", "home-row");
   const copy = el("div", "");
   copy.append(el("strong", "", item.title));
-  const bits = [storeName(model, item.store), item.due].filter(Boolean).join(" · ");
+  const bits = [storeName(model, item.store), formatCalendarDay(item.due)].filter(Boolean).join(" · ");
   copy.append(el("p", "muted", bits));
   if (item.kind === "audit" && item.templateId && ctx && ctx.startAudit) {
     const button = el("button", "", "Start");
@@ -487,6 +488,49 @@ export function paintHome(root, model, ctx) {
   root.appendChild(page);
 }
 
+async function loadHomeBundle(ctx) {
+  if (ctx.bundle) return ctx.bundle;
+  try {
+    const packed = await ctx.api("getHome");
+    if (packed && packed.home) return packed.home;
+  } catch (err) {
+    if (err.code !== "unknown-action") throw err;
+  }
+  const jobs = [];
+  const order = [];
+  if (ctx.canAudits !== false) {
+    order.push("paused");
+    jobs.push(ctx.api("listPausedAudits", {}));
+  }
+  if (ctx.canTodos !== false) {
+    order.push("todos");
+    jobs.push(ctx.api("listMyTodos"));
+  }
+  if (ctx.canCerts) {
+    order.push("certs");
+    jobs.push(ctx.api("listCertHome"));
+  }
+  if (ctx.canLogs) {
+    order.push("logs");
+    jobs.push(ctx.api("listLogsToday", {}));
+  }
+  if (ctx.isAdmin) {
+    order.push("past");
+    jobs.push(ctx.api("getPastDueReport"));
+  }
+  const results = await Promise.all(jobs.map((job) => job.catch(() => null)));
+  const bundle = { paused: [], todos: [], sessions: [], logs: [], pastDue: null };
+  order.forEach((key, index) => {
+    const data = results[index];
+    if (key === "paused") bundle.paused = (data && data.paused) || [];
+    if (key === "todos") bundle.todos = (data && data.todos) || [];
+    if (key === "certs") bundle.sessions = (data && data.sessions) || [];
+    if (key === "past") bundle.pastDue = data;
+    if (key === "logs") bundle.logs = (data && data.items) || [];
+  });
+  return bundle;
+}
+
 export async function renderHome(root, ctx) {
   if (!root) return;
   root.innerHTML = "<p class=\"muted\">Loading home…</p>";
@@ -497,37 +541,12 @@ export async function renderHome(root, ctx) {
   let pastDueReport = null;
   let logs = [];
   try {
-    const jobs = [];
-    const order = [];
-    if (ctx.canAudits !== false) {
-      order.push("paused");
-      jobs.push(ctx.api("listPausedAudits", {}));
-    }
-    if (ctx.canTodos !== false) {
-      order.push("todos");
-      jobs.push(ctx.api("listMyTodos"));
-    }
-    if (ctx.canCerts) {
-      order.push("certs");
-      jobs.push(ctx.api("listCertHome"));
-    }
-    if (ctx.canLogs) {
-      order.push("logs");
-      jobs.push(ctx.api("listLogsToday", {}));
-    }
-    if (ctx.isAdmin) {
-      order.push("past");
-      jobs.push(ctx.api("getPastDueReport"));
-    }
-    const results = await Promise.all(jobs.map((job) => job.catch(() => null)));
-    order.forEach((key, index) => {
-      const data = results[index];
-      if (key === "paused") paused = (data && data.paused) || [];
-      if (key === "todos") todos = (data && data.todos) || [];
-      if (key === "certs") certs = (data && data.sessions) || [];
-      if (key === "past") pastDueReport = data;
-      if (key === "logs") logs = (data && data.items) || [];
-    });
+    const bundle = await loadHomeBundle(ctx);
+    paused = bundle.paused || [];
+    todos = bundle.todos || [];
+    certs = bundle.sessions || [];
+    pastDueReport = bundle.pastDue || null;
+    logs = bundle.logs || [];
     if (ctx.narrow) {
       paused = filterToStores(paused, ctx.stores);
       todos = filterToStores(todos, ctx.stores);

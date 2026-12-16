@@ -97,6 +97,8 @@ export function createHarness() {
   }
 
   const ss = {
+    timeZone: 'America/Chicago',
+    getSpreadsheetTimeZone() { return ss.timeZone || 'America/Chicago'; },
     getSheetByName(name) { return sheets[name] || null; },
     insertSheet(name) {
       if (sheets[name]) throw new Error('sheet exists: ' + name);
@@ -125,6 +127,10 @@ export function createHarness() {
     if (fmt === 'yyyy|M|d') return y + '|' + mNum + '|' + dNum;
     if (fmt === 'yyyy-MM-dd') {
       return y + '-' + String(mNum).padStart(2, '0') + '-' + String(dNum).padStart(2, '0');
+    }
+    if (fmt === 'yyyy-MM-dd HH:mm:ss') {
+      return y + '-' + String(mNum).padStart(2, '0') + '-' + String(dNum).padStart(2, '0') +
+        ' ' + String(bag.hour).padStart(2, '0') + ':' + String(bag.minute).padStart(2, '0') + ':' + String(bag.second).padStart(2, '0');
     }
     if (fmt === 'MMM d, yyyy') return monthName + ' ' + dNum + ', ' + y;
     if (fmt === 'H|m') return String(Number(bag.hour)) + '|' + String(Number(bag.minute));
@@ -224,6 +230,8 @@ export function createHarness() {
       },
     },
     DriveApp: {
+      Access: { ANYONE_WITH_LINK: 'ANYONE_WITH_LINK' },
+      Permission: { VIEW: 'VIEW' },
       getFolderById(id) {
         if (!id || id === 'missing-folder') throw new Error('folder not found');
         return { _id: id };
@@ -238,6 +246,10 @@ export function createHarness() {
           setTrashed(trashed) {
             const doc = docs.find((item) => item.getId() === id);
             if (doc) doc._trashed = !!trashed;
+          },
+          setSharing(access, permission) {
+            const doc = docs.find((item) => item.getId() === id);
+            if (doc) doc._sharing = { access, permission };
           },
         };
       },

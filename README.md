@@ -132,7 +132,7 @@ Save.
 | `B2_BUCKET` | Bucket name, lowercase, no spaces, no dots. Example: `b6-audit-media` |
 | `B2_ENDPOINT` | Example: `s3.us-west-004.backblazeb2.com` (use the region Chad created) |
 | `B2_REGION` | Example: `us-west-004` (the same region as the endpoint) |
-| `CERT_EXPORT_FOLDER_ID` | Optional. Leave this blank. Exported certification documents go to [the certifications folder](https://drive.google.com/drive/folders/1EuV1XUXXlrhv2o7MzumQXARJOXrVGz37). Set this only to send them to a different Drive folder. |
+| `CERT_EXPORT_FOLDER_ID` | Optional. Leave this blank. Exported certification documents go to [the certifications folder](https://drive.google.com/drive/folders/1EuV1XUXXlrhv2o7MzumQXARJOXrVGz37). Set this only to send them to a different Drive folder. The web app runs as the script owner, so admins do not each need access to that folder. Share the folder with the script owner (`noreply.b6ranch@gmail.com`) as Editor if you want the file filed there. If that share is missing, Export still creates the doc and anyone with the link can open it. |
 
 The app runs without the five `B2_` properties. Photo and video buttons then say **Media storage is not configured.** Audits and to-dos still work.
 

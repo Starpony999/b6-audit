@@ -68,7 +68,7 @@ test("an in-progress report does not invent pass or fail", () => {
     },
     media: { q1: [{ objectKey: "k1", mimeType: "image/jpeg", previewUrl: "blob:preview" }] },
   });
-  assert.equal(report.status, "In progress");
+  assert.equal(report.status, "In progress - not submitted");
   assert.equal(report.scored, false);
   assert.equal(report.counts.answered, 1);
   assert.equal(report.counts.unanswered, 2);
@@ -77,6 +77,8 @@ test("an in-progress report does not invent pass or fail", () => {
   assert.equal(report.brand.color, "#4B96AB");
   assert.equal(report.brand.onColor, "#FFFFFF");
   const html = renderAuditReportHtml(report);
+  assert.match(html, /In progress - not submitted/);
+  assert.doesNotMatch(html, /Submitted/);
   assert.match(html, /Not scored/);
   assert.match(html, /Answered 1/);
   assert.doesNotMatch(html, /Items needing attention/);
