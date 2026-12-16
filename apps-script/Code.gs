@@ -3885,6 +3885,63 @@ function ensureCertSheets_() {
   ensureCertSheet_('CertSessions', CERT_SESSION_HEADERS);
   ensureCertSheet_('CertAnswers', CERT_ANSWER_HEADERS);
   ensureCertSheet_('CertReports', CERT_REPORT_HEADERS);
+  repairCertQuestionContent_();
+}
+
+// Fixes known wording on the live CertQuestions rows. Safe to run every time:
+// it only rewrites a row that still has the old text, and it will not insert
+// the split question twice.
+function repairCertQuestionContent_() {
+  var templates = rowsToObjects_(getSheet_('CertTemplates'));
+  templates.forEach(function (template) {
+    var name = String(template.name || '').trim();
+    if (name === 'Chicken/Salad Buffet') splitJoinedBuffetGreeting_(template.cert_id);
+    if (name === 'Pizza Buffet') repairPizzaBuffetWording_(template.cert_id);
+  });
+}
+
+function splitJoinedBuffetGreeting_(certId) {
+  var joined = 'All guests should be greeted with a what? - What is the 10/4 rule?';
+  var questions = certQuestions_(certId);
+  var target = null;
+  questions.forEach(function (row) {
+    if (String(row.question || '').trim() === joined) target = row;
+  });
+  if (!target) return;
+  var order = Number(target.sort_order) || 0;
+  var halves = String(target.answer || '').split(' - ');
+  var smile = (halves[0] || '').trim() || 'A smile';
+  var rule = halves.length > 1
+    ? halves.slice(1).join(' - ').trim()
+    : 'If within 10ft of a guest, make eye contact & smile; at 4ft, give a friendly hello.';
+  writeSheetFields_('CertQuestions', 'question_id', target.question_id, {
+    question: 'All guests should be greeted with a what?',
+    answer: smile
+  });
+  questions.forEach(function (row) {
+    var n = Number(row.sort_order) || 0;
+    if (String(row.question_id) === String(target.question_id)) return;
+    if (n > order) writeSheetFields_('CertQuestions', 'question_id', row.question_id, { sort_order: n + 1 });
+  });
+  appendRowByHeaders_(getSheet_('CertQuestions'), {
+    question_id: Utilities.getUuid(),
+    cert_id: certId,
+    sort_order: order + 1,
+    question: 'What is the 10/4 rule?',
+    answer: rule,
+    needs_text: 'false'
+  });
+}
+
+function repairPizzaBuffetWording_(certId) {
+  certQuestions_(certId).forEach(function (row) {
+    var question = String(row.question || '');
+    var answer = String(row.answer || '');
+    var fields = {};
+    if (question.indexOf('speciality') !== -1) fields.question = question.replace(/speciality/g, 'specialty');
+    if (/\bDeserts\b/.test(answer)) fields.answer = answer.replace(/\bDeserts\b/g, 'Desserts');
+    if (Object.keys(fields).length) writeSheetFields_('CertQuestions', 'question_id', row.question_id, fields);
+  });
 }
 
 function certBool_(value) {
