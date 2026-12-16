@@ -37,7 +37,7 @@ import {
 } from "./view-as.js";
 import { mediaPickerSpecs, uploadAuditFile } from "./media.js";
 import { renderHome } from "./home.js";
-import { renderLogs } from "./logs.js";
+import { renderBuilderChecklists, renderLogs } from "./logs.js";
 import { readHomeLayout, settleHomeStore } from "./home-layout.js";
 import { renderSchedules } from "./schedules.js";
 import { renderIssues, renderReport } from "./issues.js";
@@ -82,7 +82,7 @@ import {
   saveDraft,
 } from "./routes.js";
 
-const VIEWS = ["login", "password", "photo", "settings", "home", "links", "templates", "users", "audit", "todos", "mytodos", "pastdue", "schedules", "issues", "report", "start", "builder", "builder-detail", "certs", "cert-builder", "logs"];
+const VIEWS = ["login", "password", "photo", "settings", "home", "links", "templates", "users", "audit", "todos", "mytodos", "pastdue", "schedules", "issues", "report", "start", "builder", "builder-detail", "builder-checklists", "certs", "cert-builder", "logs"];
 
 let photoModal = { open() {}, close() {}, isOpen() { return false; } };
 let photoGate = null;
@@ -311,7 +311,12 @@ function go(route, opts) {
 
 function viewIdFor(name) {
   if (String(name || "").indexOf("logs") === 0) return "logs";
+  if (name === "builder-checklist") return "builder-checklists";
   return name;
+}
+
+function builderFamily(viewName) {
+  return viewName === "builder" || viewName === "builder-detail" || viewName === "cert-builder" || viewName === "builder-checklists";
 }
 
 function activate(name) {
@@ -322,7 +327,7 @@ function activate(name) {
     if (el) el.classList.toggle("active", view === viewName);
   });
   document.querySelectorAll("#siteNav a[data-nav]").forEach((link) => {
-    const on = link.dataset.nav === viewName;
+    const on = link.dataset.nav === viewName || (link.dataset.nav === "builder" && builderFamily(viewName));
     link.classList.toggle("is-current", on);
     if (on) link.setAttribute("aria-current", "page");
     else link.removeAttribute("aria-current");
@@ -391,6 +396,9 @@ function applyRoute(route) {
   });
   if (route.name === "builder") loadBuilderHome();
   if (route.name === "builder-detail") openBuilderTemplate(route.templateId);
+  if (route.name === "builder-checklists" || route.name === "builder-checklist") {
+    renderBuilderChecklists(route, state.user, { stores: viewingStores(), storage: localStorage });
+  }
   if (route.name === "certs") renderCerts(route, state.user);
   if (route.name === "cert-builder") {
     if (!isAdmin(state.user)) {
@@ -849,11 +857,21 @@ function paintHome() {
   paintViewAsBanner();
   paintLinks();
   paintAccount();
-  const loggedOutHidden = { certs: true, schedules: true, people: true, builder: true, pastdue: true, "certs.edit": true, logs: true };
+  const loggedOutHidden = { certs: true, schedules: true, people: true, builder: true, pastdue: true, "certs.edit": true, logs: true, "logs.edit": true };
   document.querySelectorAll("[data-cap]").forEach((el) => {
     const cap = el.dataset.cap;
     el.hidden = state.user ? !hasCapability(state.user, cap) : !!loggedOutHidden[cap];
   });
+  const builderLink = document.querySelector('#siteNav a[data-nav="builder"]');
+  if (builderLink && state.user) {
+    const canBuild = hasCapability(state.user, "builder");
+    const canEditLogs = hasCapability(state.user, "logs.edit");
+    if (canBuild) builderLink.setAttribute("href", "#/builder");
+    else if (canEditLogs) {
+      builderLink.hidden = false;
+      builderLink.setAttribute("href", "#/builder/checklists");
+    }
+  }
 }
 
 function acceptSession(data) {

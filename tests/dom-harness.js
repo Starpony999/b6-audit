@@ -100,6 +100,25 @@ class Element {
     });
   }
 
+  get dataset() {
+    if (this._dataset) return this._dataset;
+    const el = this;
+    this._dataset = new Proxy({}, {
+      get(_target, key) {
+        if (typeof key !== "string") return undefined;
+        const name = "data-" + key.replace(/[A-Z]/g, (letter) => "-" + letter.toLowerCase());
+        return el.getAttribute(name) || "";
+      },
+      set(_target, key, value) {
+        const name = "data-" + String(key).replace(/[A-Z]/g, (letter) => "-" + letter.toLowerCase());
+        if (value == null) el.removeAttribute(name);
+        else el.setAttribute(name, String(value));
+        return true;
+      },
+    });
+    return this._dataset;
+  }
+
   appendChild(child) {
     if (!child || child.nodeType === 3) return child;
     if (child.parentElement) child.parentElement.removeChild(child);
@@ -108,6 +127,22 @@ class Element {
     this.children.push(child);
     this._text = "";
     return child;
+  }
+
+  insertBefore(child, before) {
+    if (!child || child.nodeType === 3) return child;
+    if (child.parentElement) child.parentElement.removeChild(child);
+    child.parentElement = this;
+    child.ownerDocument = this.ownerDocument;
+    const index = before ? this.children.indexOf(before) : -1;
+    if (index === -1) this.children.push(child);
+    else this.children.splice(index, 0, child);
+    this._text = "";
+    return child;
+  }
+
+  remove() {
+    if (this.parentElement) this.parentElement.removeChild(this);
   }
 
   append() {
@@ -225,6 +260,9 @@ export function installDom() {
       const el = new Element(tag);
       el.ownerDocument = document;
       return el;
+    },
+    createTextNode(text) {
+      return { nodeType: 3, textContent: text == null ? "" : String(text), parentElement: null };
     },
     getElementById(id) {
       return documentElement.querySelector("#" + id);

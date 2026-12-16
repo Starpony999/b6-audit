@@ -26,6 +26,9 @@ const screens = [
   [{ name: "mytodos" }, "#/my-todos"],
   [{ name: "builder" }, "#/builder"],
   [{ name: "builder-detail", templateId: "tpl-9" }, "#/builder/tpl-9"],
+  [{ name: "builder-checklists" }, "#/builder/checklists"],
+  [{ name: "builder-checklist", templateId: "tpl-9" }, "#/builder/checklists/tpl-9"],
+  [{ name: "builder-checklist", templateId: "new" }, "#/builder/checklists/new"],
   [{ name: "users" }, "#/users"],
   [{ name: "pastdue" }, "#/past-due"],
   [{ name: "schedules" }, "#/schedules"],
@@ -77,6 +80,10 @@ test("every screen has a stable hash and parses back", () => {
   assert.equal(routeFromHash("").name, "home");
   assert.equal(routeFromHash("#/nope").name, "home");
   assert.equal(routeFromHash("#/audit/audit-1").section, 0);
+  assert.equal(routeFromHash("#/builder/Checklists").name, "builder-checklists");
+  assert.equal(routeFromHash("#/builder/tpl-9").name, "builder-detail");
+  assert.equal(isAdminScreen("builder-checklists"), false);
+  assert.equal(isAdminScreen("builder-checklist"), false);
 });
 
 test("admin addresses are marked so the page can refuse them", () => {

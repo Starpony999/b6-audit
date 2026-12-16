@@ -372,12 +372,13 @@
 
     <section id="view-builder" class="view">
       <p><a class="button" href="#/home" data-nav="home">← Home</a></p>
-      <p class="nav-row">
-        <a class="button" href="#/builder" data-nav="builder">Audits</a>
-        <a class="button secondary" href="#/builder/certifications" data-nav="cert-builder">Certifications</a>
+      <p id="builderAreaNav" class="nav-row builder-area-nav" aria-label="Builder">
+        <a class="button" href="#/builder" data-nav="builder" data-cap="builder">Audits</a>
+        <a class="button secondary" href="#/builder/certifications" data-nav="cert-builder" data-cap="certs.edit">Certifications</a>
+        <a class="button secondary" href="#/builder/checklists" data-nav="builder-checklists" data-cap="logs.edit">Checklists</a>
       </p>
       <h1>Template builder</h1>
-      <p class="muted">Admins only. Edit checklists, store targeting, answer choices, and to-do rules.</p>
+      <p class="muted">Admins only. Edit scored audit templates, store targeting, answer choices, and to-do rules. Daily food-safety checklists are on the Checklists tab.</p>
       <p id="builderAuth" class="muted">Checking access…</p>
       <div id="builderSchema" class="card" hidden>
         <strong>Sheet columns</strong>
@@ -410,6 +411,11 @@
 
     <section id="view-builder-detail" class="view">
       <p><a class="button" href="#/builder" data-nav="builder">← Templates</a></p>
+      <p id="builderDetailAreaNav" class="nav-row builder-area-nav" aria-label="Builder">
+        <a class="button" href="#/builder" data-nav="builder" data-cap="builder">Audits</a>
+        <a class="button secondary" href="#/builder/certifications" data-nav="cert-builder" data-cap="certs.edit">Certifications</a>
+        <a class="button secondary" href="#/builder/checklists" data-nav="builder-checklists" data-cap="logs.edit">Checklists</a>
+      </p>
       <h1 id="builderDetailTitle">Edit template</h1>
       <div id="builderRename" class="card">
         <strong>Checklist settings</strong>
@@ -460,6 +466,10 @@
       </div>
       <h2>Questions</h2>
       <div id="builderQuestions">Loading…</div>
+    </section>
+
+    <section id="view-builder-checklists" class="view">
+      <div id="builderChecklistsRoot"></div>
     </section>
   </main>
   <div id="photoModal" class="modal" hidden>
