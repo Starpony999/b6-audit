@@ -4,6 +4,8 @@
  * Paste this whole file into the Apps Script editor as Code.gs.
  * The spreadsheet it is bound to is the database (tabs Users, Templates,
  * Questions, Audits, Answers, Todos, and Sessions created on first login).
+ * The logged-out home page reads HomeTips. That tab is created the first
+ * time someone opens the page. It has no private columns in the response.
  * Food-safety checklists are separate from scored audits. The first time
  * someone opens Checklists, the script adds LogTemplates, LogItems,
  * LogEntries, LogAnswers, and LogDigests. New columns go at the end.
@@ -193,6 +195,7 @@ function dispatch_(body) {
     if (action === 'login') return login_(body);
     if (action === 'bootstrapAdmin') return bootstrapAdmin_(body);
     if (action === 'logout') return logout_(body);
+    if (action === 'listHomeTips') return listHomeTips_();
 
     var realUser = requireUser_(body);
     var viewAs = resolveViewAs_(body, realUser);
@@ -3704,6 +3707,99 @@ function ensureCertSheet_(name, headers) {
   }
   headers.forEach(function (header) { ensureColumn_(sheet, header); });
   return sheet;
+}
+
+var HOME_TIP_HEADERS = ['Brand', 'Tip', 'Active', 'Notes', 'Label', 'Show From', 'Show Until'];
+var HOME_TIP_SEEDS = [
+  ['Pizza Ranch', 'To give every guest a legendary experience', true, '', 'Our mission', '', ''],
+  ["Ziggi's", 'Not only provide a superior cup of coffee, but also superior service customers can rely on.', true, '', 'Our mission', '', ''],
+  ['Both', 'Example reminder: set Show From and Show Until, then check Active. This sample is off and its dates have passed.', false, 'Example only. Leave Active unchecked until you want it, or set the dates. A blank Label on a dated row shows as Reminder.', 'Reminder', homeTipDate_('2020-01-01'), homeTipDate_('2020-01-02')]
+];
+
+function homeTipDate_(iso) {
+  var p = String(iso).split('-');
+  return new Date(Date.UTC(Number(p[0]), Number(p[1]) - 1, Number(p[2]), 18, 0, 0));
+}
+
+function ensureHomeTipsSheet_() {
+  var sheet = ensureCertSheet_('HomeTips', HOME_TIP_HEADERS);
+  if (sheet.getLastRow() < 2) {
+    HOME_TIP_SEEDS.forEach(function (row) { sheet.appendRow(row); });
+  }
+  styleHomeTipColumns_(sheet);
+  return sheet;
+}
+
+function styleHomeTipColumns_(sheet) {
+  var lastCol = Math.max(sheet.getLastColumn(), 1);
+  var headers = trimHeaders_(sheet.getRange(1, 1, 1, lastCol).getValues()[0]);
+  var activeCol = headers.indexOf('Active') + 1;
+  var fromCol = headers.indexOf('Show From') + 1;
+  var untilCol = headers.indexOf('Show Until') + 1;
+  var height = 80;
+  if (activeCol > 0) {
+    var activeRange = sheet.getRange(2, activeCol, height, 1);
+    if (typeof SpreadsheetApp.newDataValidation === 'function' && activeRange.setDataValidation) {
+      activeRange.setDataValidation(SpreadsheetApp.newDataValidation().requireCheckbox().build());
+    }
+    var header = sheet.getRange(1, activeCol);
+    if (header.setNote) header.setNote('Blank counts as on. Uncheck the box to hide a tip.');
+  }
+  [fromCol, untilCol].forEach(function (col) {
+    if (col <= 0) return;
+    var range = sheet.getRange(2, col, height, 1);
+    if (range.setNumberFormat) range.setNumberFormat('yyyy-mm-dd');
+  });
+}
+
+function canonicalHomeTipBrand_(value) {
+  var raw = String(value || '').trim().toLowerCase().replace(/\u2019/g, "'");
+  if (raw === 'pizza ranch') return 'Pizza Ranch';
+  if (raw === "ziggi's" || raw === 'ziggis') return "Ziggi's";
+  if (raw === 'both') return 'Both';
+  return '';
+}
+
+function homeTipActive_(value) {
+  if (value === false || value === 0) return false;
+  var text = String(value == null ? '' : value).trim().toLowerCase();
+  if (!text) return true;
+  if (text === 'false' || text === 'no' || text === '0') return false;
+  return isTruthyActive_(value);
+}
+
+function homeTipDateOut_(value) {
+  if (value == null || value === '') return '';
+  if (Object.prototype.toString.call(value) === '[object Date]' ||
+      (value && typeof value.getTime === 'function' && !(value instanceof String))) {
+    try {
+      var ms = value.getTime();
+      if (typeof ms === 'number' && isFinite(ms)) {
+        return Utilities.formatDate(new Date(ms), 'America/Chicago', 'yyyy-MM-dd');
+      }
+    } catch (err) {}
+  }
+  var match = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(value).trim());
+  return match ? (match[1] + '-' + match[2] + '-' + match[3]) : '';
+}
+
+function listHomeTips_() {
+  ensureHomeTipsSheet_();
+  var tips = [];
+  rowsToObjects_(getSheet_('HomeTips')).forEach(function (row) {
+    if (!homeTipActive_(row.Active)) return;
+    var brand = canonicalHomeTipBrand_(row.Brand);
+    var text = String(row.Tip || '').trim();
+    if (!brand || !text) return;
+    tips.push({
+      brand: brand,
+      text: text,
+      label: String(row.Label || '').trim(),
+      showFrom: homeTipDateOut_(row['Show From']),
+      showUntil: homeTipDateOut_(row['Show Until'])
+    });
+  });
+  return { ok: true, tips: tips };
 }
 
 function ensureCertSheets_() {
