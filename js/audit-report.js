@@ -161,7 +161,7 @@ export function buildAuditReport(input) {
     store,
     storeLabel: String(audit.storeLabel || store),
     auditorName: String(input.auditorName || (result && result.auditorEmail) || ""),
-    status: result ? "Submitted" : "In progress",
+    status: result && Array.isArray(result.reportLines) ? "Submitted" : "In progress - not submitted",
     scored: detailed || (score != null && maxScore != null),
     detailed,
     score,

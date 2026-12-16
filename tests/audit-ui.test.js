@@ -50,7 +50,8 @@ test('next and back keep answers and notes', () => {
 });
 
 test('default due date is 30 calendar days and applies-to needs a store', () => {
-  assert.equal(defaultDueDate(new Date(2026, 3, 1)), '2026-05-01');
+  assert.equal(defaultDueDate(new Date('2026-04-01T15:00:00.000Z')), '2026-05-01');
+  assert.equal(defaultDueDate(new Date('2026-12-16T03:30:00.000Z')), '2027-01-14');
   assert.equal(appliesValue('RANCH', []), 'RANCH');
   assert.equal(appliesValue('SELECTED', ['WPR', 'SPZ']), 'WPR,SPZ');
   assert.throws(() => appliesValue('SELECTED', []), /at least one store/);

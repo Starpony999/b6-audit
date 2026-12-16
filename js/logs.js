@@ -1,4 +1,5 @@
 import { api } from "./api.js";
+import { formatChicagoWhen } from "./dates.js";
 import { fillBuilderAreaNav } from "./builder.js";
 import { openChecklistPoster } from "./checklist-qr.js";
 import { readHomeStore, writeHomeStore } from "./home-layout.js";
@@ -33,16 +34,7 @@ function go(route) {
 }
 
 function whenLabel(iso) {
-  if (!iso) return "";
-  const date = new Date(iso);
-  if (Number.isNaN(date.getTime())) return "";
-  return new Intl.DateTimeFormat("en-US", {
-    timeZone: "America/Chicago",
-    month: "short",
-    day: "numeric",
-    hour: "numeric",
-    minute: "2-digit",
-  }).format(date);
+  return formatChicagoWhen(iso);
 }
 
 function pageStores(extras) {

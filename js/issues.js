@@ -6,6 +6,7 @@ import { hashForRoute } from "./routes.js";
 import { qrSvg, reportLink } from "./qr.js";
 import { hasCapability } from "./roles.js";
 import { scopeViewData } from "./profile.js";
+import { formatCalendarDay, formatChicagoWhen } from "./dates.js";
 import { announceStoreFocus } from "./theme.js";
 
 const CATEGORIES = ["Equipment", "Maintenance", "Safety", "Cleanliness", "Other"];
@@ -21,9 +22,7 @@ function goHash(hash) {
 }
 
 function when(iso) {
-  const date = new Date(iso);
-  if (!iso || Number.isNaN(date.getTime())) return "";
-  return date.toLocaleString();
+  return formatChicagoWhen(iso);
 }
 
 function statusLabel(status) {
@@ -369,7 +368,7 @@ function paintDetail(root, data, issueId, user) {
   if (issue.linkedTodoId) {
     const linked = document.createElement("p");
     const todo = issue.linkedTodo || {};
-    linked.textContent = "Already a to-do" + (todo.assignedTo ? " for " + todo.assignedTo : "") + (todo.dueDate ? " · due " + todo.dueDate : "") + ".";
+    linked.textContent = "Already a to-do" + (todo.assignedTo ? " for " + todo.assignedTo : "") + (todo.dueDate ? " · due " + (formatCalendarDay(todo.dueDate) || todo.dueDate) : "") + ".";
     const todoLink = document.createElement("a");
     todoLink.href = "#/my-todos";
     todoLink.dataset.nav = "mytodos";

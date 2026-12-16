@@ -1,5 +1,6 @@
 import { api } from "./api.js";
 import { escapeHtml } from "./audit-ui.js";
+import { formatChicagoWhen } from "./dates.js";
 import { parseCertUpload } from "./cert-import.js";
 import {
   CERT_NOTES_REQUIRED_MESSAGE,
@@ -135,7 +136,7 @@ function sessionCard(session, user) {
     '<p class="muted">' + escapeHtml(session.certName) + " · " + escapeHtml(session.store) +
     " · " + (passed ? (session.passedOverride ? "Passed with override" : "Passed") : "Needs retake") +
     " · " + escapeHtml(String(session.scorePct)) + "%</p>" +
-    '<p class="muted">Latest: ' + escapeHtml(session.latestCertifierName || "") + " · " + escapeHtml(session.latestDate || "") + "</p>";
+    '<p class="muted">Latest: ' + escapeHtml(session.latestCertifierName || "") + " · " + escapeHtml(formatChicagoWhen(session.latestDate) || session.latestDate || "") + "</p>";
   const row = document.createElement("div");
   row.className = "nav-row";
   if (!passed) {
@@ -1294,7 +1295,7 @@ function reportsPanel(template) {
       " · " + (report.reason || "") +
       " · " + who +
       (report.store ? " · " + report.store : "") +
-      (report.createdAt ? " · " + report.createdAt : "");
+      (report.createdAt ? " · " + (formatChicagoWhen(report.createdAt) || report.createdAt) : "");
     const details = document.createElement("p");
     details.className = "todo-details";
     details.textContent = report.details || "";
@@ -1305,16 +1306,22 @@ function reportsPanel(template) {
       resolve.className = "secondary";
       resolve.textContent = "Mark resolved";
       resolve.addEventListener("click", async () => {
+        if (!confirmDiscard()) return;
+        editorIsDirty = () => false;
+        const previous = meta.textContent;
+        report.status = "resolved";
+        item.classList.add("cert-report-resolved");
+        meta.textContent = previous.replace(/^Open/, "Resolved");
         resolve.disabled = true;
+        resolve.hidden = true;
         try {
-          if (!confirmDiscard()) {
-            resolve.disabled = false;
-            return;
-          }
-          editorIsDirty = () => false;
           await api("resolveCertReport", { reportId: report.reportId });
           stayOnCert(template.certId, editorQuestionId);
         } catch (err) {
+          report.status = "open";
+          item.classList.remove("cert-report-resolved");
+          meta.textContent = previous;
+          resolve.hidden = false;
           resolve.disabled = false;
           window.alert(err.message);
         }

@@ -203,3 +203,60 @@ test('only managers and admins can change schedules, and only inside their store
   assert.equal(removed.ok, true, removed.message);
   assert.equal(removed.schedules.length, 0);
 });
+
+test('a blank first date on Dec 15 Central is due that day, and a finished one-time schedule is complete', () => {
+  const { h, admin } = setup();
+  h.context.B6_TEST_NOW = '2026-12-16T03:30:00.000Z';
+  const fresh = h.call({ action: 'login', email: 'cassidy@example.com', password: 'correct-horse' });
+  admin.token = fresh.token;
+  assert.equal(h.context.calendarTodayParts_().key, '2026-12-15');
+  assert.equal(h.context.formatDueLabel_(h.context.parseDueCalendarDay_('2026-12-15')), 'Dec 15, 2026');
+  assert.equal(h.context.parseDueCalendarDay_('2026-12-15T00:00:00.000Z').key, '2026-12-15');
+  const saved = h.call({
+    action: 'saveSchedule',
+    token: admin.token,
+    kind: 'task',
+    title: 'TEST Karak',
+    stores: ['WZ'],
+    frequency: 'once',
+    startDate: '',
+    dueInDays: 0,
+  });
+  assert.equal(saved.ok, true, saved.message);
+  const row = saved.schedules[0];
+  assert.equal(row.startDate, '2026-12-15');
+  assert.equal(row.nextRunDate, '2026-12-15');
+  assert.match(row.summary, /Next: Dec 15, 2026/);
+  assert.doesNotMatch(row.summary, /Dec 14/);
+  h.context.SpreadsheetApp.getActiveSpreadsheet().timeZone = 'UTC';
+  const sheet = h.sheets.Schedules;
+  const headers = sheet._rows[0];
+  sheet._rows[1][headers.indexOf('next_run_date')] = new Date(Date.UTC(2026, 11, 15));
+  sheet._rows[1][headers.indexOf('start_date')] = new Date(Date.UTC(2026, 11, 15));
+  const made = h.call({ action: 'generateSchedules', token: admin.token, scheduleId: row.scheduleId });
+  assert.equal(made.created, 1, made.message);
+  assert.equal(made.today, '2026-12-15');
+  const todo = objectsFrom(h.sheets.Todos)[0];
+  assert.equal(todo.dueDate, '2026-12-15');
+  const listed = h.call({ action: 'listSchedules', token: admin.token });
+  const done = listed.schedules.find((item) => item.title === 'TEST Karak');
+  assert.equal(done.completed, true);
+  assert.equal(done.active, false);
+  assert.match(done.summary, /^Complete · One-time/);
+  assert.doesNotMatch(done.summary, /Paused/);
+  const again = h.call({ action: 'generateSchedules', token: admin.token, scheduleId: row.scheduleId });
+  assert.equal(again.created, 0);
+  assert.equal(again.alreadyDone, true);
+  assert.equal(objectsFrom(h.sheets.Todos).length, 1);
+});
+
+test('home loads from one request', () => {
+  const { h, admin } = setup();
+  const home = h.call({ action: 'getHome', token: admin.token });
+  assert.equal(home.ok, true, home.message);
+  assert.ok(Array.isArray(home.home.todos));
+  assert.ok(Array.isArray(home.home.paused));
+  assert.ok(Array.isArray(home.home.sessions));
+  assert.ok(Array.isArray(home.home.logs));
+  assert.ok(home.home.pastDue);
+});

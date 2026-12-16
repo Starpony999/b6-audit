@@ -14,6 +14,7 @@ import {
   themeForAccount,
   themeForCompany,
   themeForStore,
+  themeStoreCode,
 } from "../js/theme.js";
 
 function channel(hex, index) {
@@ -202,6 +203,8 @@ test("the screen store is the audit, the store picker, or one home store", () =>
   assert.equal(screenStore({ name: "templates", routeStore: "WPR", focusSet: true, focus: "SPZ" }), "SPZ");
   assert.equal(screenStore({ name: "templates", routeStore: "WPR", focusSet: true, focus: "" }), "");
   assert.equal(screenStore({ name: "issues", focusSet: true, focus: "CPR" }), "CPR");
+  assert.equal(themeStoreCode("WZ", { routeName: "report", visible: [{ code: "WPR" }], account: [{ code: "WPR" }, { code: "WZ" }] }), "WZ");
+  assert.equal(themeStoreCode("WZ", { routeName: "home", visible: [{ code: "WPR" }], account: [{ code: "WZ" }] }), "");
 });
 
 test("a reload keeps the company, the open store, or the account color", () => {
@@ -212,6 +215,8 @@ test("a reload keeps the company, the open store, or the account color", () => {
   assert.equal(storage.getItem(THEME_KEY), "pizza-ranch");
   assert.equal(previewTheme(storage, "#/users"), "pizza-ranch");
   assert.equal(previewTheme(storage, "#/audits/SPZ"), "pizza-ranch");
+  assert.equal(previewTheme(storage, "#/report?store=WZ&equipment=oven"), "ziggis");
+  assert.equal(previewTheme(storage, "#/report?store=SPZ"), "ziggis");
   saveThemeMemory(storage, { company: "ziggis", theme: "ziggis" });
   assert.equal(previewTheme(storage, "#/home"), "ziggis");
   saveThemeMemory(storage, { company: "all", theme: "b6", layout: "scorecard", homeStore: "" });
@@ -291,6 +296,7 @@ test("the first paint uses the same brand colors as the theme module", () => {
   assert.ok(html.includes("assets/logo-ziggis.png"));
   assert.equal(html.includes("logo-ziggis-light.png"), false);
   assert.match(html, /setAttribute\("data-theme", theme\)/);
+  assert.ok(html.indexOf("#\\/report") !== -1 && html.indexOf("#\\/report") < html.indexOf('company === "ranch"'));
   const app = fs.readFileSync(new URL("../js/app.js", import.meta.url), "utf8");
   assert.match(app, /themeForAccount\(state\.user, viewingStores\(\), \{ company, store \}\)/);
   assert.match(app, /b6-store-focus/);

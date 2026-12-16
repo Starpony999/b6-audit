@@ -25,6 +25,7 @@ export function noteViewAsBlocked() {
 // if the two lists drift. Anything not listed is refused while previewing.
 export const VIEW_AS_READ_ACTIONS = [
   "me",
+  "getHome",
   "listViewAsTargets",
   "listTemplatesForStore",
   "listPausedAudits",

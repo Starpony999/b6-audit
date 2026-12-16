@@ -11,10 +11,18 @@
       try {
         var company = localStorage.getItem("b6audit.activeCompany") || "";
         var theme = "";
-        if (company === "ranch") theme = "pizza-ranch";
-        else if (company === "ziggis") theme = "ziggis";
         var hash = location.hash || "";
+        var report = /^#\/report(?:\?|$)/i.test(hash);
         var store = "";
+        if (report) {
+          var reportStore = hash.match(/[?&]store=([A-Za-z0-9]+)/i);
+          store = reportStore ? reportStore[1] : "";
+          store = String(store || "").toUpperCase();
+          if (store === "WPR" || store === "CPR") theme = "pizza-ranch";
+          else if (store === "WZ" || store === "SPZ") theme = "ziggis";
+        }
+        if (!theme && company === "ranch") theme = "pizza-ranch";
+        else if (!theme && company === "ziggis") theme = "ziggis";
         if (!theme) {
           var auditPath = hash.match(/^#\/audits\/([A-Za-z0-9]+)/i);
           var query = hash.match(/[?&]store=([A-Za-z0-9]+)/i);
