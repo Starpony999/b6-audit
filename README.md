@@ -10,7 +10,7 @@ Nothing in this repository is a password or a Backblaze key. Those stay in Apps 
 
 The website files live in the **root of this repo** (the same folder as this README), not in a `docs` folder. The address is:
 
-https://audit.b6management.com/
+https://app.b6management.com/
 
 ## Where each file goes
 
@@ -46,7 +46,7 @@ https://audit.b6management.com/
 | `assets/logo-pizza-ranch-original.png` | The website. Full-size original of that wordmark. The page uses the smaller file above. |
 | `assets/header-edge.svg` | The website. The torn bottom edge of the header. |
 | `.nojekyll` | The website. Tells GitHub Pages not to ignore files. Leave it empty. |
-| `CNAME` | The website. Contains `audit.b6management.com` so the custom domain stays when the site is published. |
+| `CNAME` | The website. Contains `app.b6management.com` so the custom domain stays when the site is published. |
 | `.github/workflows/pages.yml` | GitHub Actions. Publishes the site when `main` changes. Do not paste this into Apps Script. |
 | `apps-script/Code.gs` | **Apps Script only.** Extensions → Apps Script on the audit spreadsheet → select all of `Code.gs` → paste this whole file. |
 | `apps-script/appsscript.json` | **Apps Script only.** The manifest (timezone, "run as me", "anyone"). |
@@ -125,7 +125,7 @@ Save.
 
 | Property | What to put |
 | --- | --- |
-| `APP_URL` | `https://audit.b6management.com/` |
+| `APP_URL` | `https://app.b6management.com/` |
 | `BOOTSTRAP_SECRET` | A long phrase only you know. You will delete this after the first admin exists. |
 | `B2_KEY_ID` | Backblaze application key id (Chad). Leave blank until the bucket exists. |
 | `B2_APPLICATION_KEY` | Backblaze application key (the secret). Shown once. |
@@ -136,7 +136,7 @@ Save.
 
 The app runs without the five `B2_` properties. Photo and video buttons then say **Media storage is not configured.** Audits and to-dos still work.
 
-`APP_URL` is the link in assignment and reminder emails. It must be exactly `https://audit.b6management.com/` (the custom domain, with no `/b6-audit/` on the end). If this property still says `https://starpony999.github.io/b6-audit/`, change that existing property. The emails read this property, not the website files. If it is missing, or if it is a `script.google.com` link, the email tells the person to open the B6 app and does not include the old Apps Script address.
+`APP_URL` is the link in assignment and reminder emails. It must be exactly `https://app.b6management.com/` (the custom domain, with no `/b6-audit/` on the end). If this property still says `https://starpony999.github.io/b6-audit/`, change that existing property. The emails read this property, not the website files. If it is missing, or if it is a `script.google.com` link, the email tells the person to open the B6 app and does not include the old Apps Script address.
 
 ### 5. Deploy the web app
 
@@ -193,7 +193,7 @@ The workflow cannot turn Pages on by itself.
 
 The workflow runs the tests first. It publishes only from `main`. Pull requests do not change the live site.
 
-The live address is **https://audit.b6management.com/** . The site sits at the root of that domain, so a screen is `https://audit.b6management.com/#/home`, not `…/b6-audit/#/home`. The `CNAME` file in this repo keeps that domain when GitHub publishes the site. The old GitHub Pages address may still open the same files.
+The live address is **https://app.b6management.com/** . The site sits at the root of that domain, so a screen is `https://app.b6management.com/#/home`, not `…/b6-audit/#/home`. The `CNAME` file in this repo keeps that domain when GitHub publishes the site. The old GitHub Pages address may still open the same files.
 
 To look at the page on your computer before that:
 
@@ -227,7 +227,7 @@ The bucket stays **private**. The phone never sees the application key. The scri
   {
     "corsRuleName": "b6AuditSite",
     "allowedOrigins": [
-      "https://audit.b6management.com",
+      "https://app.b6management.com",
       "https://starpony999.github.io"
     ],
     "allowedOperations": [
@@ -258,7 +258,7 @@ Use a bucket name with only lowercase letters, numbers, and dashes. Dots in the 
 
 ## Screen addresses
 
-Each screen has its own address after the `#`. The host cannot route paths like `/past-due` (that would 404), so the address lives in the hash and the same `index.html` stays loaded. On the custom domain that is `https://audit.b6management.com/#/past-due`. Refresh stays on that screen. The browser Back and Forward buttons move between screens. You can bookmark one.
+Each screen has its own address after the `#`. The host cannot route paths like `/past-due` (that would 404), so the address lives in the hash and the same `index.html` stays loaded. On the custom domain that is `https://app.b6management.com/#/past-due`. Refresh stays on that screen. The browser Back and Forward buttons move between screens. You can bookmark one.
 
 | Screen | Address |
 | --- | --- |
