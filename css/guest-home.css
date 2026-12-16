@@ -1,0 +1,522 @@
+/* Logged-out home only. Signed-in screens keep css/app.css. */
+
+html.is-guest,
+html.is-guest body {
+  background: #451C1D;
+  overflow-x: hidden;
+}
+html.is-guest .site-header,
+html.is-guest #viewAsBanner {
+  display: none !important;
+}
+html.is-guest main#app {
+  max-width: none;
+  width: 100%;
+  margin: 0;
+  padding: 0;
+}
+html.is-guest #view-login.view {
+  display: block;
+}
+
+#view-login {
+  --gh-maroon: #451C1D;
+  --gh-maroon-dark: #2f1112;
+  --gh-cream: #F0E5D1;
+  --gh-ink: #2B2118;
+  --gh-card: #FFFDF8;
+  --gh-line: #E4D5BC;
+  --gh-gold: #ECA83A;
+  --gh-pr: #AD1F2A;
+  --gh-teal: #4B96AB;
+  --gh-muted: #6b5a48;
+  margin: 0;
+  padding: 0;
+  background: #451C1D;
+  color: var(--gh-ink);
+  font-family: Inter, Arial, Helvetica, sans-serif;
+  font-weight: 400;
+  line-height: 1.45;
+  -webkit-font-smoothing: antialiased;
+}
+#view-login *,
+#view-login *::before,
+#view-login *::after { box-sizing: border-box; }
+#view-login h1,
+#view-login h2,
+#view-login h3,
+#view-login p { margin: 0; }
+#view-login h1,
+#view-login h2,
+#view-login .gh-mission {
+  font-family: Bevan, Georgia, serif;
+  font-weight: 400;
+}
+#view-login a { color: inherit; }
+
+.gh-wrap {
+  max-width: 1200px;
+  margin: 0 auto;
+  padding: 0 20px;
+}
+.gh-top { background: var(--gh-cream); color: var(--gh-ink); position: relative; z-index: 1; }
+.gh-bar { height: 68px; display: flex; align-items: center; }
+.gh-bar .gh-wrap {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+}
+.gh-logo { height: 58px; width: auto; display: block; }
+#view-login button.gh-login {
+  background: var(--gh-maroon);
+  color: var(--gh-cream);
+  font-family: Inter, Arial, Helvetica, sans-serif;
+  font-weight: 800;
+  font-size: 15px;
+  height: 40px;
+  min-height: 40px;
+  padding: 0 22px;
+  border: 0;
+  border-radius: 999px;
+  box-shadow: 0 3px 0 var(--gh-maroon-dark);
+  cursor: pointer;
+}
+#view-login button.gh-login:hover,
+#view-login button.gh-login:focus-visible {
+  box-shadow: 0 3px 0 var(--gh-maroon-dark);
+}
+
+.gh-hero { padding: 22px 0 28px; }
+.gh-hero-grid { display: grid; gap: 26px; }
+.gh-eyebrow {
+  font-size: 12px;
+  font-weight: 800;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: #8A5A12;
+  margin-bottom: 12px;
+}
+#view-login .gh-hero h1 {
+  font-size: 42px;
+  line-height: 1.05;
+  color: var(--gh-maroon);
+  text-shadow: 3px 3px 0 #dcc9a8;
+  text-wrap: balance;
+}
+.gh-lead {
+  margin-top: 16px;
+  font-size: 16.5px;
+  line-height: 1.55;
+  color: #4a3a2c;
+  max-width: 520px;
+}
+.gh-fine {
+  display: none;
+  margin-top: 20px;
+  font-size: 13px;
+  color: var(--gh-muted);
+  align-items: center;
+  gap: 8px;
+}
+.gh-fine svg { width: 16px; height: 16px; flex: none; }
+
+#view-login form.gh-signin {
+  background: var(--gh-card);
+  color: var(--gh-ink);
+  border: 3px solid var(--gh-maroon-dark);
+  border-radius: 20px;
+  padding: 22px 20px 20px;
+  margin: 0;
+  box-shadow: 6px 6px 0 var(--gh-maroon-dark);
+}
+#view-login .gh-signin h2 {
+  font-size: 26px;
+  color: var(--gh-maroon);
+  text-align: left;
+  line-height: 1.1;
+}
+#view-login .gh-signin .note {
+  font-size: 14px;
+  line-height: 1.5;
+  color: var(--gh-muted);
+  margin-top: 8px;
+}
+#view-login .gh-signin .install-hint {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin: 12px 0 0;
+  font-size: 13.5px;
+  color: var(--gh-ink);
+}
+#view-login .gh-signin .install-hint svg {
+  width: 18px;
+  height: 18px;
+  color: #8A5A12;
+  flex: none;
+  margin-top: 2px;
+}
+#view-login .gh-signin .gh-a2hs {
+  display: block;
+  line-height: 1.45;
+}
+#view-login button.install-text {
+  display: inline;
+  background: transparent;
+  color: var(--gh-maroon);
+  border: 0;
+  border-radius: 0;
+  padding: 0;
+  min-height: 0;
+  font-family: inherit;
+  font-size: inherit;
+  font-weight: 800;
+  text-decoration: underline;
+  text-decoration-thickness: 2px;
+  text-underline-offset: 3px;
+  box-shadow: none;
+  cursor: pointer;
+}
+#view-login .gh-signin .install-hint .muted {
+  color: var(--gh-ink);
+  font-size: inherit;
+}
+#view-login .gh-signin label {
+  display: block;
+  font-size: 13px;
+  font-weight: 700;
+  margin: 16px 0 6px;
+  color: var(--gh-ink);
+}
+#view-login .gh-signin input[type="email"],
+#view-login .gh-signin input[type="password"] {
+  display: block;
+  width: 100%;
+  height: 48px;
+  margin: 0;
+  padding: 0 14px;
+  border-radius: 10px;
+  border: 1.5px solid var(--gh-line);
+  background: #fff;
+  color: var(--gh-ink);
+  font-size: 16px;
+  font-family: inherit;
+}
+#view-login .gh-signin button[type="submit"] {
+  width: 100%;
+  margin-top: 20px;
+  background: var(--gh-maroon);
+  color: var(--gh-cream);
+  font-family: Inter, Arial, Helvetica, sans-serif;
+  font-weight: 800;
+  font-size: 17px;
+  height: 52px;
+  min-height: 52px;
+  border: 0;
+  border-radius: 12px;
+  box-shadow: 0 3px 0 var(--gh-maroon-dark);
+  cursor: pointer;
+}
+#view-login .gh-signin button[type="submit"]:hover,
+#view-login .gh-signin button[type="submit"]:focus-visible {
+  box-shadow: 0 3px 0 var(--gh-maroon-dark);
+}
+#view-login #loginStatus { margin-top: 10px; min-height: 0; }
+#view-login #loginStatus:empty { display: none; }
+#view-login .gh-boot { margin: 12px 0 0; text-align: center; }
+#view-login button#showBootstrap {
+  background: transparent;
+  color: var(--gh-muted);
+  border: 0;
+  border-radius: 0;
+  min-height: 0;
+  padding: 4px;
+  font-family: inherit;
+  font-size: 13px;
+  font-weight: 700;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  box-shadow: none;
+  cursor: pointer;
+}
+#view-login form.gh-bootstrap {
+  margin-top: 16px;
+  background: var(--gh-card);
+  border: 2px solid var(--gh-maroon);
+  border-radius: 16px;
+  padding: 16px;
+}
+#view-login .gh-bootstrap label { display: block; margin-top: 10px; font-weight: 700; }
+#view-login .gh-bootstrap input {
+  width: 100%;
+  margin-top: 4px;
+  min-height: 44px;
+}
+#view-login .gh-bootstrap button[type="submit"] { margin-top: 14px; }
+
+.gh-seam { line-height: 0; margin: -1px 0; position: relative; z-index: 2; }
+.gh-seam img { width: 100%; height: auto; display: block; }
+
+.gh-brands {
+  background: var(--gh-maroon);
+  color: var(--gh-cream);
+  padding: 36px 0 8px;
+}
+.gh-kick {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  margin: 0 auto 16px;
+  color: #e6b867;
+}
+.gh-kick i {
+  display: block;
+  height: 6px;
+  width: 70px;
+  background: repeating-linear-gradient(90deg, #e6b867 0 8px, transparent 8px 12px);
+  border-radius: 3px;
+}
+.gh-kick svg { width: 30px; height: 30px; }
+#view-login .gh-brands h2,
+#view-login .gh-band h2 {
+  font-family: Bevan, Georgia, serif;
+  font-weight: 400;
+  font-size: 30px;
+  line-height: 1.1;
+  text-align: center;
+  text-wrap: balance;
+}
+#view-login .gh-brands h2 { color: var(--gh-cream); }
+.gh-sub {
+  text-align: center;
+  font-size: 15px;
+  line-height: 1.5;
+  margin: 10px auto 0;
+  max-width: 540px;
+}
+.gh-brands .gh-sub { color: #d6c2a6; }
+.gh-brand-grid {
+  margin-top: 26px;
+  display: grid;
+  gap: 16px;
+}
+.gh-brand {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  border-radius: 20px;
+  padding: 30px 24px 28px;
+  box-shadow: 0 4px 0 rgba(0, 0, 0, 0.4), 0 0 0 2px rgba(240, 229, 209, 0.22);
+}
+.gh-brand-pr { background: #AD1F2A; color: #fff; }
+.gh-brand-zg { background: #4B96AB; color: #fff; }
+.gh-brand-logo {
+  height: 96px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+}
+.gh-logo-pr { height: 84px; width: auto; max-width: 100%; display: block; object-fit: contain; }
+.gh-logo-zg { height: 52px; width: auto; max-width: 100%; display: block; object-fit: contain; }
+.gh-mission-label {
+  margin-top: 22px;
+  font-size: 11.5px;
+  font-weight: 800;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: #fff;
+}
+.gh-brand-zg .gh-mission-label,
+.gh-brand-zg .gh-mission,
+.gh-brand-zg .gh-stores span { text-shadow: 0 1px 1px rgba(15, 47, 56, 0.35); }
+#view-login .gh-mission {
+  font-size: 19px;
+  line-height: 1.35;
+  margin-top: 10px;
+  max-width: 30ch;
+  color: #fff;
+  text-wrap: balance;
+}
+.gh-stores {
+  display: flex;
+  gap: 10px;
+  margin-top: auto;
+  padding-top: 26px;
+  justify-content: center;
+  flex-wrap: wrap;
+}
+.gh-stores span {
+  font-size: 14px;
+  font-weight: 700;
+  border-radius: 999px;
+  padding: 8px 16px;
+  background: rgba(255, 255, 255, 0.2);
+  color: #fff;
+}
+
+.gh-band {
+  background: var(--gh-cream);
+  color: var(--gh-ink);
+  padding: 44px 0 50px;
+}
+#view-login .gh-band h2 { color: var(--gh-maroon); }
+.gh-band .gh-sub { color: var(--gh-muted); }
+.gh-feats {
+  margin-top: 26px;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+}
+.gh-feat {
+  background: var(--gh-card);
+  color: var(--gh-ink);
+  border-radius: 16px;
+  padding: 16px;
+  border: 2px solid var(--gh-maroon);
+  box-shadow: 0 4px 0 var(--gh-maroon);
+}
+.gh-feat-icon {
+  width: 44px;
+  height: 44px;
+  border-radius: 12px;
+  background: var(--gh-maroon);
+  color: var(--gh-cream);
+  padding: 11px;
+  margin-bottom: 12px;
+}
+.gh-feat-icon svg { width: 100%; height: 100%; display: block; }
+.gh-feat h3 {
+  font-family: Inter, Arial, Helvetica, sans-serif;
+  font-size: 16px;
+  font-weight: 800;
+  color: var(--gh-maroon);
+  line-height: 1.2;
+}
+.gh-feat p {
+  font-size: 13.5px;
+  line-height: 1.45;
+  color: var(--gh-muted);
+  margin-top: 6px;
+}
+
+.gh-help {
+  background: var(--gh-maroon);
+  padding: 34px 0 44px;
+}
+.gh-help-card {
+  background: var(--gh-gold);
+  border: 3px solid var(--gh-cream);
+  border-radius: 20px;
+  padding: 24px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  box-shadow: 5px 5px 0 var(--gh-maroon-dark);
+  color: #4C2310;
+}
+.gh-help-icon {
+  width: 52px;
+  height: 52px;
+  border-radius: 50%;
+  background: var(--gh-maroon);
+  color: var(--gh-gold);
+  padding: 13px;
+  flex: none;
+}
+.gh-help-icon svg { width: 100%; height: 100%; display: block; }
+#view-login .gh-help h2 {
+  font-family: Bevan, Georgia, serif;
+  font-weight: 400;
+  font-size: 25px;
+  line-height: 1.1;
+  color: var(--gh-maroon);
+  text-align: left;
+}
+.gh-help p { font-size: 15.5px; line-height: 1.5; margin-top: 6px; color: #4C2310; }
+
+.gh-foot {
+  position: relative;
+  background: var(--gh-cream);
+  color: #4a3a2c;
+  padding: 34px 0;
+  font-size: 13px;
+  line-height: 1.6;
+  border-top: 5px solid var(--gh-gold);
+}
+.gh-foot::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: -14px;
+  height: 2px;
+  background: var(--gh-gold);
+}
+.gh-foot-logo { height: 60px; width: auto; display: block; }
+.gh-foot-small { margin-top: 14px; }
+.gh-foot-copy { margin-top: 14px; color: var(--gh-muted); }
+#view-login a.gh-faq {
+  display: inline-block;
+  margin: 6px 0 2px;
+  color: var(--gh-maroon);
+  font-weight: 700;
+  font-size: 14px;
+  text-decoration: underline;
+  text-decoration-thickness: 2px;
+  text-underline-offset: 3px;
+}
+
+@media (min-width: 900px) {
+  .gh-wrap { padding: 0 56px; }
+  .gh-bar { height: 84px; }
+  .gh-logo { height: 72px; }
+  #view-login button.gh-login { height: 44px; min-height: 44px; font-size: 16px; padding: 0 26px; }
+  .gh-hero { padding: 50px 0 44px; }
+  .gh-hero-grid { grid-template-columns: 1.1fr 0.9fr; gap: 70px; align-items: center; }
+  #view-login .gh-hero h1 { font-size: 74px; }
+  .gh-lead { font-size: 20px; max-width: 560px; }
+  .gh-fine { display: flex; }
+  #view-login form.gh-signin { padding: 32px 30px 28px; box-shadow: 8px 8px 0 var(--gh-maroon-dark); }
+  #view-login .gh-signin h2 { font-size: 32px; }
+  #view-login .gh-signin .note { font-size: 15px; }
+  #view-login .gh-signin input[type="email"],
+  #view-login .gh-signin input[type="password"] { height: 52px; }
+  .gh-brands { padding: 50px 0 16px; }
+  #view-login .gh-brands h2,
+  #view-login .gh-band h2 { font-size: 46px; }
+  .gh-sub { font-size: 18px; max-width: 700px; }
+  .gh-brand-grid { grid-template-columns: 1fr 1fr; gap: 28px; margin-top: 40px; }
+  .gh-brand { padding: 40px 36px 36px; }
+  .gh-brand-logo { height: 120px; }
+  .gh-logo-pr { height: 110px; }
+  .gh-logo-zg { height: 68px; }
+  .gh-mission-label { margin-top: 26px; font-size: 12.5px; }
+  #view-login .gh-mission { font-size: 24px; max-width: 28ch; }
+  .gh-stores span { font-size: 15px; padding: 9px 20px; }
+  .gh-band { padding: 70px 0 80px; }
+  .gh-feats { grid-template-columns: repeat(3, 1fr); gap: 22px; margin-top: 44px; }
+  .gh-feat { padding: 26px; }
+  .gh-feat-icon { width: 56px; height: 56px; padding: 14px; margin-bottom: 16px; }
+  .gh-feat h3 { font-size: 22px; }
+  .gh-feat p { font-size: 16px; }
+  .gh-help { padding: 60px 0 70px; }
+  .gh-help-card {
+    flex-direction: row;
+    align-items: center;
+    gap: 32px;
+    padding: 36px 44px;
+  }
+  .gh-help-icon { width: 84px; height: 84px; padding: 21px; }
+  #view-login .gh-help h2 { font-size: 36px; }
+  .gh-help .gh-help-copy { flex: 1; }
+  .gh-help p { font-size: 18px; }
+  .gh-foot { padding: 46px 0 44px; }
+  .gh-foot .gh-wrap { display: flex; justify-content: space-between; align-items: flex-end; }
+  .gh-foot-logo { height: 72px; }
+  .gh-foot-copy { margin-top: 0; text-align: right; }
+  #view-login a.gh-faq { font-size: 15px; }
+}

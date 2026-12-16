@@ -49,7 +49,7 @@ export const VIEW_AS_READ_ACTIONS = [
   "listLogTemplates",
 ];
 
-const OPEN_ACTIONS = { login: true, logout: true, bootstrapAdmin: true, ping: true };
+const OPEN_ACTIONS = { login: true, logout: true, bootstrapAdmin: true, ping: true, listHomeTips: true };
 
 export function isViewAsRead(action) {
   return VIEW_AS_READ_ACTIONS.indexOf(String(action || "")) !== -1;

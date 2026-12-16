@@ -46,6 +46,7 @@ import { buildAuditReport, renderAuditReportHtml } from "./audit-report.js";
 import { printAuditReport } from "./audit-report-print.js";
 import { openChecklistLink } from "./start-audit.js";
 import { startInstallOffer } from "./install.js";
+import { loadGuestTips } from "./home-tips.js";
 import {
   applyBrandTheme,
   saveThemeMemory,
@@ -327,6 +328,8 @@ function activate(name) {
     else link.removeAttribute("aria-current");
   });
   paintHome();
+  document.documentElement.classList.toggle("is-guest", viewName === "login");
+  if (viewName === "login") loadGuestTips(document, { api });
   window.scrollTo(0, 0);
 }
 
@@ -2129,6 +2132,7 @@ async function init() {
   });
   window.addEventListener("hashchange", () => {
     if (!state.ready) return;
+    if ((location.hash || "") === "#faq") return;
     applyRoute(routeFromHash(location.hash));
   });
   window.addEventListener("b6-needs-photo", () => {
@@ -2190,6 +2194,15 @@ async function init() {
       return false;
     },
   });
+  const guestLogin = document.getElementById("guestLogin");
+  if (guestLogin) {
+    guestLogin.addEventListener("click", () => {
+      const form = document.getElementById("loginForm");
+      const email = document.getElementById("loginEmail");
+      if (form && form.scrollIntoView) form.scrollIntoView({ behavior: "smooth", block: "center" });
+      if (email) window.setTimeout(() => email.focus({ preventScroll: true }), 280);
+    });
+  }
   document.getElementById("logoutBtn").addEventListener("click", () => {
     closeSiteNav();
     closeAccountMenu();
