@@ -1,6 +1,38 @@
 import { api } from "./api.js";
 import { appliesValue, escapeHtml } from "./audit-ui.js";
 import { openChecklistPoster } from "./checklist-qr.js";
+import { hasCapability } from "./roles.js";
+
+const BUILDER_AREA_TABS = [
+  { href: "#/builder", nav: "builder", label: "Audits", cap: "builder" },
+  { href: "#/builder/certifications", nav: "cert-builder", label: "Certifications", cap: "certs.edit" },
+  { href: "#/builder/checklists", nav: "builder-checklists", label: "Checklists", cap: "logs.edit" },
+];
+
+export function fillBuilderAreaNav(slot, current, user) {
+  if (!slot) return;
+  slot.textContent = "";
+  slot.classList.add("nav-row");
+  slot.classList.add("builder-area-nav");
+  if (!slot.getAttribute("aria-label")) slot.setAttribute("aria-label", "Builder");
+  BUILDER_AREA_TABS.forEach((tab) => {
+    if (user && !hasCapability(user, tab.cap)) return;
+    const link = document.createElement("a");
+    const on = tab.nav === current;
+    link.className = on ? "button" : "button secondary";
+    link.setAttribute("href", tab.href);
+    link.setAttribute("data-nav", tab.nav);
+    link.dataset.cap = tab.cap;
+    link.textContent = tab.label;
+    if (on) link.setAttribute("aria-current", "page");
+    slot.appendChild(link);
+  });
+}
+
+function paintBuilderArea(slotId, current) {
+  const user = deps && deps.state ? deps.state.user : null;
+  fillBuilderAreaNav(document.getElementById(slotId), current, user);
+}
 
 let deps = null;
 
@@ -74,6 +106,7 @@ function newQuestionDirty() {
 }
 
 export async function loadBuilderHome() {
+  paintBuilderArea("builderAreaNav", "builder");
   const auth = document.getElementById("builderAuth");
   const createBox = document.getElementById("builderCreate");
   const list = document.getElementById("builderList");
@@ -160,6 +193,7 @@ export async function submitNewTemplate() {
 }
 
 export async function openBuilderTemplate(templateId) {
+  paintBuilderArea("builderDetailAreaNav", "builder");
   deps.state.builderTemplateId = templateId;
   document.getElementById("builderDetailTitle").textContent = "Edit template";
   document.getElementById("builderQuestions").textContent = "Loading…";

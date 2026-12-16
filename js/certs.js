@@ -14,6 +14,7 @@ import {
 } from "./cert-score.js";
 import { scopeViewData } from "./profile.js";
 import { announceStoreFocus } from "./theme.js";
+import { fillBuilderAreaNav } from "./builder.js";
 import { canUseCerts, hasCapability, isAdmin, storeChoiceLabel } from "./roles.js";
 
 export { canUseCerts };
@@ -837,15 +838,6 @@ export async function renderCertBuilder(route) {
   }
 }
 
-function navButton(href, navName, text, current) {
-  const link = document.createElement("a");
-  link.className = current ? "button" : "button secondary";
-  link.href = href;
-  link.setAttribute("data-nav", navName);
-  link.textContent = text;
-  return link;
-}
-
 export function drawCertBuilder(root, templates, focus) {
   const selected = String((focus && focus.certId) || "");
   const questionId = String((focus && focus.questionId) || "");
@@ -855,11 +847,9 @@ export function drawCertBuilder(root, templates, focus) {
   clearNode(root);
 
   const nav = document.createElement("p");
-  nav.className = "nav-row";
-  nav.append(
-    navButton("#/builder", "builder", "Audits", false),
-    navButton("#/builder/certifications", "cert-builder", "Certifications", true),
-  );
+  nav.className = "nav-row builder-area-nav";
+  nav.setAttribute("aria-label", "Builder");
+  fillBuilderAreaNav(nav, "cert-builder");
   const heading = document.createElement("h1");
   heading.textContent = "Manage certifications";
   const importBtn = document.createElement("button");

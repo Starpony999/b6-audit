@@ -50,6 +50,8 @@ export const SCREEN_CAPABILITIES = {
   "logs-history": "logs.report",
   "logs-templates": "logs.edit",
   "logs-template": "logs.edit",
+  "builder-checklists": "logs.edit",
+  "builder-checklist": "logs.edit",
   schedules: "schedules",
   issues: "issues",
   report: "issues",

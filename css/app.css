@@ -1613,6 +1613,26 @@ dialog.install-dialog.install-dialog-fallback .install-dialog-card {
 .log-summary-card p { margin: 4px 0; }
 .log-filters { align-items: end; }
 .log-edit-item input[hidden] { display: none; }
+.log-edit-tools {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 8px;
+}
+.log-edit-tools button { margin: 0; }
+.builder-area-nav { align-items: stretch; }
+@media (max-width: 699px) {
+  .builder-area-nav .button {
+    flex: 1 1 140px;
+    text-align: center;
+  }
+  .log-edit-tools button { flex: 1 1 calc(50% - 8px); }
+  .log-editor .log-toolbar button,
+  .log-editor .log-toolbar .button {
+    flex: 1 1 140px;
+    text-align: center;
+  }
+}
 .log-home-row { text-decoration: none; color: inherit; }
 @media (max-width: 699px) {
   .log-card { flex-wrap: wrap; align-items: flex-start; }

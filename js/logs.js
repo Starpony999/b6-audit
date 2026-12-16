@@ -1,4 +1,5 @@
 import { api } from "./api.js";
+import { fillBuilderAreaNav } from "./builder.js";
 import { openChecklistPoster } from "./checklist-qr.js";
 import { readHomeStore, writeHomeStore } from "./home-layout.js";
 import { uploadLogPhoto } from "./media.js";
@@ -124,12 +125,29 @@ export async function renderLogs(route, user, extras) {
     else if (name === "logs-fill") await paintFill(root, route, user, token);
     else if (name === "logs-history") await paintHistory(root, route, user, extras, token);
     else if (name === "logs-template") await paintEditor(root, route, user, extras, token);
-    else if (name === "logs-templates") await paintTemplateList(root, user, extras, token);
+    else if (name === "logs-templates") await paintTemplateList(root, route, user, extras, token);
     else await paintToday(root, route, user, extras, token);
   } catch (err) {
     if (token !== renderToken) return;
     root.innerHTML = "";
     root.append(el("h1", "", "Checklists"), el("p", "error", err.message || "Checklists could not be opened."));
+  }
+}
+
+export async function renderBuilderChecklists(route, user, extras) {
+  const root = document.getElementById("builderChecklistsRoot");
+  if (!root) return;
+  const token = ++renderToken;
+  const name = route && route.name;
+  root.innerHTML = "";
+  root.appendChild(el("p", "muted", "Loading checklists…"));
+  try {
+    if (name === "builder-checklist") await paintEditor(root, route, user, extras, token);
+    else await paintTemplateList(root, route, user, extras, token);
+  } catch (err) {
+    if (token !== renderToken) return;
+    root.innerHTML = "";
+    root.append(el("h1", "", "Checklist templates"), el("p", "error", err.message || "Checklists could not be opened."));
   }
 }
 
@@ -598,17 +616,58 @@ function dateInput(name, value) {
   return input;
 }
 
-async function paintTemplateList(root, user, extras, token) {
+function templatePlace(route) {
+  const name = route && route.name;
+  if (name === "builder-checklists" || name === "builder-checklist") {
+    return {
+      builder: true,
+      listRoute: { name: "builder-checklists" },
+      editorRoute(templateId, store) {
+        return { name: "builder-checklist", templateId: templateId || "new", store: store || "" };
+      },
+      backFromList: { href: "#/home", text: "← Home" },
+    };
+  }
+  return {
+    builder: false,
+    listRoute: { name: "logs-templates" },
+    editorRoute(templateId, store) {
+      return { name: "logs-template", templateId: templateId || "new", store: store || "" };
+    },
+    backFromList: { href: "#/logs", text: "← Checklists" },
+  };
+}
+
+function appendTemplateChrome(root, route, user) {
+  const place = templatePlace(route);
+  if (place.builder) {
+    const nav = el("p", "nav-row builder-area-nav");
+    nav.setAttribute("aria-label", "Builder");
+    fillBuilderAreaNav(nav, "builder-checklists", user);
+    root.appendChild(nav);
+  }
+  const listing = route && (route.name === "logs-templates" || route.name === "builder-checklists");
+  if (listing) root.appendChild(back(place.backFromList.href, place.backFromList.text));
+  else root.appendChild(back(hashForRoute(place.listRoute), "← Templates"));
+  return place;
+}
+
+async function paintTemplateList(root, route, user, extras, token) {
   const data = await api("listLogTemplates");
   if (token !== renderToken) return;
+  drawLogTemplateList(root, data.templates || [], user, extras, route || { name: "logs-templates" });
+}
+
+export function drawLogTemplateList(root, templates, user, extras, route) {
+  const place = templatePlace(route);
   root.innerHTML = "";
-  root.appendChild(back("#/logs", "← Checklists"));
+  appendTemplateChrome(root, route, user);
   root.appendChild(el("h1", "", "Checklist templates"));
   root.appendChild(el("p", "muted", "Senior Management and admins build these. Starter lists are already here for Pizza Ranch and Ziggi's. Change the lines, the stores, or the times, then print a QR code for the line."));
   const create = el("a", "button", "New checklist");
-  create.href = "#/logs/templates/new";
+  create.href = hashForRoute(place.editorRoute("new"));
   root.appendChild(create);
-  (data.templates || []).forEach((template) => {
+  (templates || []).forEach((template) => {
     const card = el("article", "log-card log-card-static");
     const copy = el("div", "");
     copy.append(el("strong", "", template.name));
@@ -618,7 +677,7 @@ async function paintTemplateList(root, user, extras, token) {
     copy.append(el("p", "muted", [logTypeLabel(template), appliesLabel(template.appliesTo), schedule, template.active ? "" : "Off"].filter(Boolean).join(" · ")));
     const actions = el("div", "log-toolbar");
     const edit = el("a", "button secondary", template.canEdit ? "Edit" : "View");
-    edit.href = hashForRoute({ name: "logs-template", templateId: template.templateId, store: themeStore(template) });
+    edit.href = hashForRoute(place.editorRoute(template.templateId, themeStore(template)));
     const qr = el("button", "secondary", "QR code");
     qr.type = "button";
     qr.addEventListener("click", () => openChecklistPoster(template, posterStores(template, extras), {
@@ -671,13 +730,14 @@ async function paintEditor(root, route, user, extras, token) {
   const existing = id ? (data.templates || []).find((item) => item.templateId === id) : null;
   if (id && !existing) {
     root.innerHTML = "";
+    appendTemplateChrome(root, route, user);
     root.append(el("h1", "", "Checklist templates"), el("p", "error", "That checklist was not found."));
     return;
   }
-  drawEditor(root, existing, user, extras);
+  drawLogTemplateEditor(root, existing, user, extras, route);
 }
 
-function drawEditor(root, existing, user, extras) {
+export function drawLogTemplateEditor(root, existing, user, extras, route) {
   const template = existing || {
     name: "",
     kind: "opening",
@@ -692,9 +752,13 @@ function drawEditor(root, existing, user, extras) {
     items: [{ label: "" }],
   };
   const locked = existing && existing.canEdit === false;
+  const place = templatePlace(route);
   root.innerHTML = "";
-  root.appendChild(back("#/logs/templates", "← Templates"));
+  appendTemplateChrome(root, route, user);
   root.appendChild(el("h1", "", existing ? template.name : "New checklist"));
+  if (existing && template.active === false) {
+    root.appendChild(el("p", "muted", "Archived. Check In use and save to put it back on today's list."));
+  }
   if (locked) {
     root.appendChild(el("p", "muted", "This checklist is shared with a store where you are not Senior Management. An admin, or Senior Management at every store it covers, can change it. You can still print the QR code."));
   }
@@ -707,6 +771,7 @@ function drawEditor(root, existing, user, extras) {
   name.placeholder = "Checklist name";
   const kind = document.createElement("select");
   LOG_TYPES.forEach((item) => kind.appendChild(new Option(item.label, item.id, false, item.id === (template.kind || "opening"))));
+  kind.value = template.kind || "opening";
   const applies = document.createElement("select");
   [["ALL", "All stores"], ["RANCH", "Pizza Ranch only (WPR + CPR)"], ["ZIGGIS", "Ziggi's only (WZ + SPZ)"], ["SELECTED", "Selected stores…"]].forEach(([value, text]) => {
     applies.appendChild(new Option(text, value));
@@ -746,10 +811,22 @@ function drawEditor(root, existing, user, extras) {
   const activeLabel = el("label", "choice");
   activeLabel.append(active, document.createTextNode(" In use"));
   const items = el("div", "log-edit-items");
-  (template.items && template.items.length ? template.items : [{ label: "" }]).forEach((item) => items.appendChild(itemRow(item)));
+  function refreshMoves() {
+    const rows = Array.from(items.children).filter((child) => child.classList && child.classList.contains("log-edit-item"));
+    rows.forEach((row, index) => {
+      const up = row.querySelector("[data-move=up]");
+      const down = row.querySelector("[data-move=down]");
+      if (up) up.disabled = !!locked || index === 0;
+      if (down) down.disabled = !!locked || index === rows.length - 1;
+    });
+  }
+  (template.items && template.items.length ? template.items : [{ label: "" }]).forEach((item) => items.appendChild(itemRow(item, refreshMoves)));
   const add = el("button", "secondary", "Add a line");
   add.type = "button";
-  add.addEventListener("click", () => items.appendChild(itemRow({ label: "" })));
+  add.addEventListener("click", () => {
+    items.appendChild(itemRow({ label: "" }, refreshMoves));
+    sync();
+  });
   const preview = el("p", "muted", "");
   const status = el("p", "muted", "");
   status.setAttribute("role", "status");
@@ -771,6 +848,7 @@ function drawEditor(root, existing, user, extras) {
     preview.textContent = slots.length
       ? slots.map((slot) => slot.label).join(", ")
       : "Enter a start, an end, and how many hours apart.";
+    refreshMoves();
   }
   kind.addEventListener("change", sync);
   schedule.addEventListener("change", sync);
@@ -778,6 +856,12 @@ function drawEditor(root, existing, user, extras) {
   [due, every, from, to].forEach((input) => input.addEventListener("input", sync));
   const save = el("button", "", existing ? "Save checklist" : "Create checklist");
   save.type = "submit";
+  let archive = null;
+  if (existing && template.active !== false) {
+    archive = el("button", "secondary", "Archive");
+    archive.type = "button";
+    archive.setAttribute("data-action", "archive");
+  }
   const qr = el("button", "secondary", "QR code");
   qr.type = "button";
   qr.hidden = !existing;
@@ -786,7 +870,9 @@ function drawEditor(root, existing, user, extras) {
     help: "Scan with your phone camera to open this checklist",
   }));
   if (locked) {
-    [name, kind, applies, schedule, due, every, from, to, active, add, save].forEach((node) => { node.disabled = true; });
+    [name, kind, applies, schedule, due, every, from, to, active, add, save, archive].forEach((node) => {
+      if (node) node.disabled = true;
+    });
     items.querySelectorAll("input, button").forEach((node) => { node.disabled = true; });
   }
   form.append(
@@ -804,19 +890,24 @@ function drawEditor(root, existing, user, extras) {
     el("h2", "", "Lines"),
     items,
     add,
+    el("p", "muted", existing
+      ? "Move up and Move down set the line order. Remove deletes a line. Archive keeps the checklist and takes it off today's list."
+      : "Move up and Move down set the line order. Remove deletes a line."),
     status,
   );
   const actions = el("div", "log-toolbar");
-  actions.append(save, qr);
+  actions.append(save);
+  if (archive) actions.appendChild(archive);
+  actions.appendChild(qr);
   form.appendChild(actions);
-  form.addEventListener("submit", async (event) => {
-    event.preventDefault();
+  async function persist(nextActive) {
     if (locked) return;
     const appliesTo = applies.value === "SELECTED"
       ? Array.from(storePick.querySelectorAll("input:checked")).map((box) => box.value).join(",")
       : applies.value;
     const body = readEditor(items, kind.value);
     save.disabled = true;
+    if (archive) archive.disabled = true;
     status.textContent = "Saving…";
     try {
       const saved = await api("saveLogTemplate", {
@@ -829,21 +920,50 @@ function drawEditor(root, existing, user, extras) {
         windowEveryHours: every.value,
         windowFrom: from.value,
         windowTo: to.value,
-        active: active.checked,
+        active: nextActive,
         items: body,
       });
-      status.textContent = "Saved.";
-      go({ name: "logs-template", templateId: saved.template.templateId, store: themeStore(saved.template) });
+      status.textContent = nextActive ? "Saved." : "Archived.";
+      active.checked = !!nextActive;
+      go(place.editorRoute(saved.template.templateId, themeStore(saved.template)));
     } catch (err) {
       status.textContent = err.message || "Could not save.";
-      save.disabled = false;
+      active.checked = template.active !== false;
+      save.disabled = !!locked;
+      if (archive) archive.disabled = !!locked;
     }
+  }
+  form.addEventListener("submit", (event) => {
+    event.preventDefault();
+    persist(active.checked);
   });
+  if (archive) {
+    archive.addEventListener("click", () => {
+      if (archive.disabled) return;
+      active.checked = false;
+      persist(false);
+    });
+  }
   root.appendChild(form);
   sync();
 }
 
-function itemRow(item) {
+function moveItem(row, direction) {
+  const parent = row.parentElement;
+  if (!parent) return;
+  const rows = Array.from(parent.children).filter((child) => child.classList && child.classList.contains("log-edit-item"));
+  const index = rows.indexOf(row);
+  const target = index + direction;
+  if (index < 0 || target < 0 || target >= rows.length) return;
+  if (direction < 0) parent.insertBefore(row, rows[target]);
+  else {
+    const after = rows[target + 1];
+    if (after) parent.insertBefore(row, after);
+    else parent.appendChild(row);
+  }
+}
+
+function itemRow(item, refresh) {
   const row = el("div", "log-edit-item card");
   if (item.itemId) row.dataset.id = item.itemId;
   const label = document.createElement("input");
@@ -875,10 +995,32 @@ function itemRow(item) {
   cost.dataset.field = "cost";
   cost.placeholder = "Cost per unit";
   if (item.costPerUnit != null) cost.value = String(item.costPerUnit);
+  const tools = el("div", "log-edit-tools");
+  const up = el("button", "secondary", "Move up");
+  up.type = "button";
+  up.dataset.move = "up";
+  up.addEventListener("click", () => {
+    if (up.disabled) return;
+    moveItem(row, -1);
+    if (refresh) refresh();
+  });
+  const down = el("button", "secondary", "Move down");
+  down.type = "button";
+  down.dataset.move = "down";
+  down.addEventListener("click", () => {
+    if (down.disabled) return;
+    moveItem(row, 1);
+    if (refresh) refresh();
+  });
   const remove = el("button", "secondary", "Remove");
   remove.type = "button";
-  remove.addEventListener("click", () => row.remove());
-  row.append(label, min, max, unit, cost, remove);
+  remove.addEventListener("click", () => {
+    if (remove.disabled) return;
+    row.remove();
+    if (refresh) refresh();
+  });
+  tools.append(up, down, remove);
+  row.append(label, min, max, unit, cost, tools);
   return row;
 }
 

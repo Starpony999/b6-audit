@@ -72,6 +72,10 @@ export function routeFromHash(hash) {
       questionId: String(query.question || ""),
     };
   }
+  if (head === "builder" && String(parts[1] || "").toLowerCase() === "checklists") {
+    if (parts[2]) return { name: "builder-checklist", templateId: parts[2] };
+    return { name: "builder-checklists" };
+  }
   if (head === "builder" && parts[1]) return { name: "builder-detail", templateId: parts[1] };
   if (head === "builder") return { name: "builder" };
   if (head === "certifications") {
@@ -186,6 +190,10 @@ export function hashForRoute(route) {
   if (name === "mytodos") return "#/my-todos";
   if (name === "builder-detail") return "#/builder/" + encodeURIComponent(route.templateId || "missing");
   if (name === "builder") return "#/builder";
+  if (name === "builder-checklists") return "#/builder/checklists";
+  if (name === "builder-checklist") {
+    return "#/builder/checklists/" + encodeURIComponent(route.templateId || "new");
+  }
   if (name === "cert-builder") {
     const params = [];
     if (route.certId) params.push("cert=" + encodeURIComponent(route.certId));

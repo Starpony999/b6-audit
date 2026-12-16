@@ -277,6 +277,7 @@ Each screen has its own address after the `#`. The host cannot route paths like 
 | Fill a checklist | `#/logs/fill?template=…&store=WPR&day=2026-12-15&slot=daily` |
 | Checklist history | `#/logs/history` |
 | Checklist templates | `#/logs/templates` |
+| Checklist templates in Builder | `#/builder/checklists` |
 | Open a checklist from a QR code | `#/logs/open?template=…&store=WPR` |
 
 Fun Zone Inventory is a separate site, `https://starpony999.github.io/funzone-inventory/`. Photo and video view links are short-lived Backblaze addresses opened in a new tab. They expire, so they are not bookmarks.
@@ -285,7 +286,7 @@ The sign-in token stays in this phone's local storage until you log out or the s
 
 Answers, notes, and attached file names for the audit you are in are saved on the phone as you go, including the section you are on. A refresh keeps them. Photo previews may disappear after a refresh; the file is still attached if the upload finished. That saved copy is removed when the to-dos are created, or when you log out. It is not removed at "Save answers & continue", because that is the copy the phone needs for Fix answers and for refreshing the review screen. The sheet does not send those in-progress answers back.
 
-A manager who opens `#/builder`, `#/builder/<id>`, or `#/past-due` sees "Only an admin can do that." The server does not send the checklist or the past-due rows. Someone set to Senior Management can open `#/users` and set Manager or Senior Management for the stores where they have that level. A manager cannot.
+A manager who opens `#/builder`, `#/builder/<id>`, or `#/past-due` sees "Only an admin can do that." The server does not send the checklist or the past-due rows. Someone set to Senior Management can open `#/users` and set Manager or Senior Management for the stores where they have that level. A manager cannot. Senior Management can open `#/builder/checklists` to edit food-safety checklist templates.
 
 ## How sign-in and passwords work
 
@@ -306,7 +307,7 @@ Roles stored in the sheet: **admin**, **gm**, **manager**, **trainer**, and **te
 - An admin can use Template builder, Past due, and Users, and can open every store on their store access (an admin saved from Users is ALL). Admin is not a per-store level.
 - Senior Management or a Manager can audit, certify, schedule, and handle issues and to-dos only at stores where they have that level. Senior Management can also open Users and set None, Manager, or Senior Management for those stores. They cannot make someone an admin, and they cannot change an admin.
 - If `store_roles` is blank, the older `role` and `store` columns still decide access. A manager with RANCH is a Manager at WPR and CPR. Nothing has to be retyped for people already on the sheet.
-- The server rejects the template builder and Past due for anyone who is not an admin, even if a button were visible.
+- The server rejects the audit template builder (`#/builder`) and Past due for anyone who is not an admin, even if a button were visible. Senior Management can open the Builder Checklists tab (`#/builder/checklists`). That uses the same permission as Checklists → Edit templates.
 - To-do assignees must be active people who can open the audited store. Leaving a to-do unassigned is allowed. Unassigned to-dos do not send email.
 - A person can update or finish their own to-do. An admin can too. Another person cannot finish someone else's to-do.
 - An unassigned to-do can be updated by an admin or by someone whose access covers that store.
@@ -331,7 +332,7 @@ This change is in `apps-script/Code.gs`. After it is merged to `main`, the **Dep
 
 Do these two with a real manager (or Senior Management, stored as `gm`) login and a real admin login. The automatic tests cover the same rules with a fake sheet. They are not a substitute for this check on the live script.
 
-1. A non-admin cannot open the Template builder, and cannot create or edit a checklist, question, or "Add missing columns." The server refuses the request.
+1. A non-admin cannot open the audit template builder (`#/builder`), and cannot create or edit a scored checklist, question, or "Add missing columns." The server refuses the request. Senior Management can open `#/builder/checklists`.
 2. A non-admin cannot open the Past due page or load its list. The server refuses the request.
 
 ### Other checks
@@ -398,7 +399,7 @@ Not verified live: a real deploy, a real sign-in through Google's web app, a rea
 
 Checklists are daily logs. They are not scored audits. The Audit button still opens the scored checklists. The Checklists button opens opening, closing, cleaning, temperature, and food waste logs.
 
-Trainer and above at that store can see and complete them. Team Members do not see the section. Managers and up can open History. Senior Management and admins can edit the templates.
+Trainer and above at that store can see and complete them. Team Members do not see the section. Managers and up can open History. Senior Management and admins can edit the templates. The same editor is on the Builder page, on the Checklists tab next to Audits and Certifications (`#/builder/checklists`). Checklists → Edit templates still opens it.
 
 The first time someone opens Checklists, the script adds five tabs if they are missing. Nothing already on the sheet is rewritten. New columns, if a later update needs them, go at the end of the row.
 
