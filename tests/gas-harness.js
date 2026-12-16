@@ -311,7 +311,7 @@ export function createHarness() {
 
   resetSheets();
   props.BOOTSTRAP_SECRET = 'setup-phrase-for-tests-only';
-  props.APP_URL = 'https://app.b6management.com/';
+  props.APP_URL = 'https://audit.b6management.com/';
 
   return { context, sheets, props, emails, docs, cache, seed, call, raw, resetSheets };
 }

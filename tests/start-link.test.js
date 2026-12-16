@@ -38,22 +38,22 @@ test("a checklist link keeps the template and store through login", () => {
   assert.equal(open.store, "");
   assert.equal(hashForRoute(open), "#/start?template=tpl-open");
   assert.equal(
-    checklistUrl("tpl-open", "CPR", "https://app.b6management.com"),
-    "https://app.b6management.com/#/start?template=tpl-open&store=CPR",
+    checklistUrl("tpl-open", "CPR", "https://audit.b6management.com"),
+    "https://audit.b6management.com/#/start?template=tpl-open&store=CPR",
   );
   assert.equal(
     checklistUrl("tpl-open", "", "https://preview.example/app/"),
     "https://preview.example/app/#/start?template=tpl-open",
   );
   assert.equal(
-    logOpenUrl("log-1", "WPR", "https://app.b6management.com/"),
-    "https://app.b6management.com/#/logs/open?template=log-1&store=WPR",
+    logOpenUrl("log-1", "WPR", "https://audit.b6management.com/"),
+    "https://audit.b6management.com/#/logs/open?template=log-1&store=WPR",
   );
 });
 
 test("the poster QR changes with the store and uses the store logo", () => {
-  const any = checklistUrl("tpl-open", "", "https://app.b6management.com/");
-  const wpr = checklistUrl("tpl-open", "WPR", "https://app.b6management.com/");
+  const any = checklistUrl("tpl-open", "", "https://audit.b6management.com/");
+  const wpr = checklistUrl("tpl-open", "WPR", "https://audit.b6management.com/");
   assert.notDeepEqual(qrMatrix(any), qrMatrix(wpr));
   assert.equal(posterLogo("").brand, "b6");
   assert.equal(posterLogo("CPR").src, "assets/logo-pizza-ranch.png");
