@@ -1,7 +1,7 @@
 import { qrcode } from "./vendor/qrcode-generator.js";
 import { hashForRoute } from "./routes.js";
 
-const ORIGIN = "https://audit.b6management.com/";
+const ORIGIN = "https://app.b6management.com/";
 
 export function reportLink(store, equipmentId) {
   return ORIGIN + hashForRoute({

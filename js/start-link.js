@@ -21,7 +21,7 @@ export function appBase(base) {
     const dir = path.endsWith("/") ? path : path.slice(0, path.lastIndexOf("/") + 1);
     return location.origin + (dir || "/");
   }
-  return "https://audit.b6management.com/";
+  return "https://app.b6management.com/";
 }
 
 export function checklistHash(templateId, store) {
