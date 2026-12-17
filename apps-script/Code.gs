@@ -9,6 +9,9 @@
  * Food-safety checklists are separate from scored audits. The first time
  * someone opens Checklists, the script adds LogTemplates, LogItems,
  * LogEntries, LogAnswers, and LogDigests. New columns go at the end.
+ * Incomplete-checklist emails stay off until an admin turns them on from
+ * Builder → Checklists. That switch is an AppSettings row. A missing row
+ * means off, so a deploy stops those emails without a sheet edit.
  *
  * Deploy as a web app: Execute as me, Who has access: Anyone.
  * The phone page is the GitHub Pages site. This script only answers JSON.
@@ -292,6 +295,7 @@ function dispatch_(body) {
     if (action === 'listLogReport') return listLogReport_(body, requireCapability_(user, 'logs.report'));
     if (action === 'resolveLogFollowUp') return resolveLogFollowUp_(body, requireCapability_(user, 'logs.report'));
     if (action === 'listLogTemplates') return listLogTemplates_(requireCapability_(user, 'logs.edit'));
+    if (action === 'setIncompleteChecklistEmails') return setIncompleteChecklistEmails_(body, requireAdmin_(user));
     if (action === 'saveLogTemplate') return saveLogTemplate_(body, requireCapability_(user, 'logs.edit'));
     if (action === 'signLogPhoto') return signLogPhoto_(body, requireCapability_(user, 'logs'));
 
@@ -5812,6 +5816,8 @@ var LOG_ANSWER_HEADERS = [
   'resolvedByName', 'resolvedAt', 'resolvedNote'
 ];
 var LOG_DIGEST_HEADERS = ['digestKey', 'email', 'dayKey', 'sentAt'];
+var APP_SETTINGS_HEADERS = ['key', 'value', 'updatedAt', 'updatedBy'];
+var INCOMPLETE_CHECKLIST_EMAIL_KEY_ = 'incompleteChecklistEmails';
 
 var LOG_STARTERS_ = [
   {
@@ -6367,6 +6373,7 @@ function listLogTemplates_(user) {
   templates.sort(function (a, b) { return String(a.name).localeCompare(String(b.name)); });
   return {
     ok: true,
+    incompleteChecklistEmails: incompleteChecklistEmailsOn_(),
     templates: templates.map(function (row) {
       return publicLogTemplate_(row, logItemsFor_(row.templateId), user);
     })
@@ -7156,8 +7163,50 @@ function logDigestKey_(email, dayKey) {
   return normalizeEmailKey_(email) + '|' + dayKey + '|summary';
 }
 
+function findAppSettingRow_(key) {
+  var sheet = SpreadsheetApp.getActiveSpreadsheet().getSheetByName('AppSettings');
+  if (!sheet) return null;
+  var wanted = String(key || '');
+  var rows = rowsToObjects_(sheet);
+  for (var i = 0; i < rows.length; i++) {
+    if (String(rows[i].key) === wanted) return rows[i];
+  }
+  return null;
+}
+
+// Missing row, a blank value, or a read error all mean off. A deploy therefore
+// stops incomplete-checklist emails before anyone opens the switch.
+function incompleteChecklistEmailsOn_() {
+  try {
+    var row = findAppSettingRow_(INCOMPLETE_CHECKLIST_EMAIL_KEY_);
+    if (!row) return false;
+    return isTruthyActive_(row.value);
+  } catch (err) {
+    return false;
+  }
+}
+
+function setIncompleteChecklistEmails_(body, user) {
+  requireAdmin_(user);
+  var enabled = !!(body && (body.enabled === true || String(body.enabled).toLowerCase() === 'true'));
+  ensureLogSheet_('AppSettings', APP_SETTINGS_HEADERS);
+  var fields = {
+    value: enabled ? 'true' : 'false',
+    updatedAt: now_().toISOString(),
+    updatedBy: user && user.email ? String(user.email) : ''
+  };
+  if (findAppSettingRow_(INCOMPLETE_CHECKLIST_EMAIL_KEY_)) {
+    writeSheetFields_('AppSettings', 'key', INCOMPLETE_CHECKLIST_EMAIL_KEY_, fields);
+  } else {
+    fields.key = INCOMPLETE_CHECKLIST_EMAIL_KEY_;
+    appendRowByHeaders_(getSheet_('AppSettings'), fields);
+  }
+  return { ok: true, incompleteChecklistEmails: incompleteChecklistEmailsOn_() };
+}
+
 function checklistReminders_(opts) {
-  var wantSummary = !!(opts && opts.summary);
+  var emailIncomplete = incompleteChecklistEmailsOn_();
+  var wantSummary = !!(opts && opts.summary) && emailIncomplete;
   ensureLogSheets_();
   var clock = chicagoNowClock_();
   var yesterdayKey = addCalendarDaysKey_(clock, -1).key;
@@ -7232,7 +7281,10 @@ function checklistReminders_(opts) {
       bundle[bucket].push(payload);
     });
   }
-  overdue.forEach(function (item) { addForStore(item.store, 'overdue', item); });
+  overdue.forEach(function (item) {
+    if (!emailIncomplete) return;
+    addForStore(item.store, 'overdue', item);
+  });
   followUps.forEach(function (item) { addForStore(String(item.entry.store), 'followUps', item); });
   if (wantSummary) {
     listUsers().forEach(function (person) {
@@ -7254,6 +7306,10 @@ function checklistReminders_(opts) {
     var bundle = recipients[email];
     var digestKey = logDigestKey_(email, clock.key);
     var sendSummary = wantSummary && !digests[digestKey] && Object.keys(bundle.stores).length > 0;
+    if (!emailIncomplete) {
+      bundle.overdue = [];
+      sendSummary = false;
+    }
     if (!bundle.overdue.length && !bundle.followUps.length && !sendSummary) return;
     var lines = [];
     if (bundle.overdue.length) {

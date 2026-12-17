@@ -16,7 +16,7 @@ import {
   statusLabel,
   wasteDollars,
 } from "./log-rules.js";
-import { hasCapability, hasCapabilityAtStore } from "./roles.js";
+import { hasCapability, hasCapabilityAtStore, isAdmin } from "./roles.js";
 import { hashForRoute } from "./routes.js";
 import { logOpenUrl, storeLabel } from "./start-link.js";
 
@@ -647,7 +647,50 @@ function appendTemplateChrome(root, route, user) {
 async function paintTemplateList(root, route, user, extras, token) {
   const data = await api("listLogTemplates");
   if (token !== renderToken) return;
-  drawLogTemplateList(root, data.templates || [], user, extras, route || { name: "logs-templates" });
+  const nextExtras = Object.assign({}, extras || {}, {
+    incompleteChecklistEmails: data.incompleteChecklistEmails === true,
+  });
+  drawLogTemplateList(root, data.templates || [], user, nextExtras, route || { name: "logs-templates" });
+}
+
+function incompleteEmailCard(user, extras) {
+  if (!isAdmin(user)) return null;
+  const card = el("section", "card");
+  card.id = "incomplete-checklist-emails";
+  const title = el("h2", "", "Incomplete checklist emails");
+  const note = el("p", "muted", "This starts off while the app is still being tested. When it is off, nobody gets an email about a checklist that was not finished. That includes the overdue checklist email and the morning note about what was missed yesterday. A temperature outside the safe range still sends an email. Turn this on later when you want those incomplete-checklist emails again.");
+  const on = !!(extras && extras.incompleteChecklistEmails);
+  const label = el("label", "choice");
+  const box = document.createElement("input");
+  box.type = "checkbox";
+  box.id = "incompleteChecklistEmails";
+  box.setAttribute("role", "switch");
+  label.append(box, document.createTextNode(" Send emails when a checklist is incomplete"));
+  const status = el("p", "muted", "");
+  status.id = "incompleteChecklistEmailStatus";
+  function paint(enabled, extra) {
+    box.checked = !!enabled;
+    box.setAttribute("aria-checked", enabled ? "true" : "false");
+    status.textContent = (enabled
+      ? "On. Managers are emailed when a checklist is not finished."
+      : "Off. Nobody is emailed about an unfinished checklist.") + (extra ? " " + extra : "");
+  }
+  paint(on);
+  box.addEventListener("change", async () => {
+    const next = box.checked;
+    box.disabled = true;
+    status.textContent = "Saving…";
+    try {
+      const result = await api("setIncompleteChecklistEmails", { enabled: next });
+      paint(result.incompleteChecklistEmails === true, "Saved.");
+    } catch (err) {
+      paint(!next, err.message || "Could not save that.");
+    } finally {
+      box.disabled = false;
+    }
+  });
+  card.append(title, note, label, status);
+  return card;
 }
 
 export function drawLogTemplateList(root, templates, user, extras, route) {
@@ -656,6 +699,10 @@ export function drawLogTemplateList(root, templates, user, extras, route) {
   appendTemplateChrome(root, route, user);
   root.appendChild(el("h1", "", "Checklist templates"));
   root.appendChild(el("p", "muted", "Senior Management and admins build these. Starter lists are already here for Pizza Ranch and Ziggi's. Change the lines, the stores, or the times, then print a QR code for the line."));
+  if (place.builder) {
+    const emailCard = incompleteEmailCard(user, extras);
+    if (emailCard) root.appendChild(emailCard);
+  }
   const create = el("a", "button", "New checklist");
   create.href = hashForRoute(place.editorRoute("new"));
   root.appendChild(create);

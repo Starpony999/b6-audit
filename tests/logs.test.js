@@ -239,6 +239,20 @@ test("an out-of-range temperature needs a corrective action and a recheck", () =
   const rows = objectsFrom(h.sheets.LogEntries).filter((row) => row.templateId === temps.templateId && row.store === "WPR" && row.slotKey === opened.occurrence.slotKey);
   assert.equal(rows.length, 1);
 
+  const answers = h.sheets.LogAnswers;
+  const answerHeaders = answers._rows[0];
+  const followCol = answerHeaders.indexOf("followUp");
+  const notifiedCol = answerHeaders.indexOf("followUpNotifiedOn");
+  answers._rows.forEach((line, index) => {
+    if (index > 0 && line[followCol] === "open") line[notifiedCol] = "";
+  });
+  h.emails.length = 0;
+  const stillOpen = h.call({ action: "listLogsToday", token: riley.token, store: "WPR" });
+  assert.equal(stillOpen.ok, true, stillOpen.message);
+  assert.equal(h.emails.some((mail) => /follow-up/i.test(mail.body)), true);
+  assert.equal(h.emails.some((mail) => /Overdue checklists/.test(mail.body)), false);
+  assert.equal(h.emails.some((mail) => /overdue logs/.test(mail.subject)), false);
+
   const morgan = login(h, "morgan@example.com");
   const report = h.call({
     action: "listLogReport",
@@ -318,10 +332,50 @@ test("food waste uses the template cost and shows up in the daily total", () => 
   assert.match(needsReason.message, /reason/i);
 });
 
+test("incomplete checklist emails stay off until an admin turns them on", () => {
+  const h = createHarness();
+  at(h, MORNING);
+  const admin = bootAdmin(h);
+  addUser(h, admin.token, { name: "Morgan", email: "morgan@example.com", storeRoles: { WPR: "manager" } });
+  addUser(h, admin.token, { name: "Avery", email: "avery@example.com", storeRoles: { WPR: "gm" } });
+  const listed = h.call({ action: "listLogTemplates", token: admin.token });
+  assert.equal(listed.incompleteChecklistEmails, false);
+  assert.equal(h.sheets.AppSettings, undefined);
+  const avery = login(h, "avery@example.com");
+  const blocked = h.call({ action: "setIncompleteChecklistEmails", token: avery.token, enabled: true });
+  assert.equal(blocked.error, "forbidden");
+  at(h, LATE);
+  h.emails.length = 0;
+  const today = h.call({ action: "listLogsToday", token: admin.token, store: "WPR" });
+  assert.equal(today.ok, true, today.message);
+  const opening = today.items.find((item) => item.name === "Pizza Ranch Opening");
+  assert.equal(opening.status, "overdue");
+  assert.equal(h.emails.filter((mail) => /overdue logs|yesterday/.test(mail.subject)).length, 0);
+  const reminded = h.context.sendTodoReminders();
+  assert.equal(reminded.checklists.summaries, 0);
+  assert.equal(h.emails.filter((mail) => /Checklists/.test(mail.subject)).length, 0);
+  const turnedOn = h.call({ action: "setIncompleteChecklistEmails", token: admin.token, enabled: true });
+  assert.equal(turnedOn.ok, true, turnedOn.message);
+  assert.equal(turnedOn.incompleteChecklistEmails, true);
+  assert.equal(objectsFrom(h.sheets.AppSettings).find((row) => row.key === "incompleteChecklistEmails").value, "true");
+  h.emails.length = 0;
+  h.call({ action: "listLogsToday", token: admin.token, store: "WPR" });
+  const overdueMail = h.emails.filter((mail) => /overdue logs/.test(mail.subject));
+  assert.equal(overdueMail.length >= 1, true);
+  assert.match(overdueMail.map((mail) => mail.to).join(" "), /morgan@example.com/);
+  assert.match(overdueMail.map((mail) => mail.to).join(" "), /cassidy@example.com/);
+  const turnedOff = h.call({ action: "setIncompleteChecklistEmails", token: admin.token, enabled: false });
+  assert.equal(turnedOff.incompleteChecklistEmails, false);
+  assert.equal(h.call({ action: "listLogTemplates", token: admin.token }).incompleteChecklistEmails, false);
+  assert.equal(objectsFrom(h.sheets.AppSettings).find((row) => row.key === "incompleteChecklistEmails").value, "false");
+});
+
 test("overdue logs email managers once, and the morning note includes yesterday", () => {
   const h = createHarness();
   at(h, MORNING);
   const admin = bootAdmin(h);
+  const setting = h.call({ action: "setIncompleteChecklistEmails", token: admin.token, enabled: true });
+  assert.equal(setting.ok, true, setting.message);
   addUser(h, admin.token, { name: "Morgan", email: "morgan@example.com", storeRoles: { WPR: "manager" } });
   h.call({ action: "listLogsToday", token: admin.token, store: "WPR" });
   assert.equal(h.emails.length, 0);
