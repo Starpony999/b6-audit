@@ -234,7 +234,7 @@ test("store social URLs live in one list, and a person's stores are first", () =
     "https://www.instagram.com/cottlevillepizzaranch/",
     "https://t.mtrbio.com/cottleville-pizza-ranch",
   ]);
-  assert.deepEqual(byCode.WZ, []);
+  assert.deepEqual(byCode.WZ, ["https://www.facebook.com/ZiggisCoffee168"]);
   assert.deepEqual(byCode.SPZ, ["https://www.facebook.com/ZiggisCoffee92/"]);
   const socialSource = fs.readFileSync(new URL("../js/links.js", import.meta.url), "utf8");
   assert.equal(socialSource.includes("t.mtrbio.com/STLPR"), false);
@@ -277,11 +277,23 @@ test("store social URLs live in one list, and a person's stores are first", () =
   assert.equal(shown[0].yours, true);
   assert.equal(shown[0].name, "Ziggi's Coffee St. Peters");
   assert.deepEqual(shown[0].hrefs, ["https://www.facebook.com/ZiggisCoffee92/"]);
-  assert.equal(shown.find((group) => group.code === "WZ").empty, true);
+  const ziggisWentzville = shown.find((group) => group.code === "WZ");
+  assert.equal(ziggisWentzville.empty, false);
+  assert.equal(ziggisWentzville.name, "Ziggi's Coffee Wentzville");
+  assert.deepEqual(ziggisWentzville.hrefs, ["https://www.facebook.com/ZiggisCoffee168"]);
   const icon = page.footer.children[1].children[0].children.find((child) => child.className === "link-social-links").children[0];
   assert.equal(icon.attrs["aria-label"], "Ziggi's Coffee St. Peters on Facebook");
   assert.equal(icon.target, "_blank");
   assert.match(icon.innerHTML, /<svg/);
+  const wzIcon = page.footer.children[1].children
+    .find((section) => section.attrs["data-store"] === "WZ")
+    .children.find((child) => child.className === "link-social-links").children[0];
+  assert.equal(wzIcon.className, "social-icon social-icon-facebook");
+  assert.equal(wzIcon.href, "https://www.facebook.com/ZiggisCoffee168");
+  assert.equal(wzIcon.attrs["aria-label"], "Ziggi's Coffee Wentzville on Facebook");
+  assert.equal(wzIcon.target, "_blank");
+  assert.equal(wzIcon.rel, "noopener");
+  assert.match(wzIcon.innerHTML, /<svg/);
 
   const ranchPage = paint({ role: "gm", store: "WPR" }, [{ code: "WPR" }]);
   const wentzville = groups(ranchPage.footer).find((group) => group.code === "WPR");
