@@ -6,6 +6,8 @@
 // Header and nav are maroon, the page is cream, text is maroon or brown,
 // and yellow is only a hover or focus accent on maroon. The guide's body
 // font is Roboto Condensed; this app keeps its current fonts.
+// The Pizza Ranch logo is a white wordmark. It is drawn on the red header,
+// the red checklist poster, and the red audit report banner.
 // Ziggi's Coffee brand blue is #4B96AB. Text on that blue is white.
 // Text on the cream page is #441F20. Pizza Ranch and B6 keep their own text.
 // The header uses the original dark-brown wordmark, which reads on this blue.
@@ -81,6 +83,19 @@ function canonicalStore(code) {
   return "";
 }
 
+// A page opened for one store keeps that store's color even when the company
+// filter is the other brand. The equipment report is the case that matters:
+// #/report?store=WZ should be Ziggi's, not the Pizza Ranch header.
+export function themeStoreCode(code, options) {
+  const name = canonicalStore(code);
+  if (!name) return "";
+  const opts = options || {};
+  const visible = storeCodes(opts.visible);
+  if (!visible.length || visible.indexOf(name) !== -1) return name;
+  if (opts.routeName === "report" && storeCodes(opts.account).indexOf(name) !== -1) return name;
+  return "";
+}
+
 export function themeForStore(code) {
   const name = canonicalStore(code);
   if (!name) return "";
@@ -122,7 +137,9 @@ export function screenStore(screen) {
   if (data.focusSet) return canonicalStore(data.focus);
   const name = String(data.name || "");
   if (name === "audit" || name === "todos") return canonicalStore(data.auditStore);
-  if (name === "templates" || name === "report" || name === "start") return canonicalStore(data.routeStore);
+  if (name === "templates" || name === "report" || name === "start" || name === "logs" || name === "logs-fill" || name === "logs-open" || name === "logs-history" || name === "logs-template" || name === "logs-templates") {
+    return canonicalStore(data.routeStore);
+  }
   if (name === "home" && String(data.homeLayout || "") !== "scorecard") return canonicalStore(data.homeStore);
   return "";
 }
@@ -202,10 +219,16 @@ export function isHomeHash(hash) {
 
 // First paint and reload. A chosen company wins over the address. A store in
 // the address, or the home store filter, wins over the last account color.
+function isReportHash(hash) {
+  const path = String(hash || "").replace(/^#/, "").split("?")[0].replace(/\/+$/, "");
+  return path.toLowerCase() === "report" || path.toLowerCase() === "/report";
+}
+
 export function previewTheme(storage, hash) {
+  const routed = themeForStore(storeCodeFromHash(hash));
+  if (routed && isReportHash(hash)) return routed;
   const companyTheme = themeForCompany(readActiveCompany(storage));
   if (companyTheme) return companyTheme;
-  const routed = themeForStore(storeCodeFromHash(hash));
   if (routed) return routed;
   if (isHomeHash(hash) && readActiveLayout(storage) !== "scorecard") {
     const home = themeForStore(readActiveStore(storage));

@@ -1,0 +1,78 @@
+<!DOCTYPE html>
+<html lang="en" class="is-installed" data-theme="b6">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Layout preview</title>
+  <script>
+    (function () {
+      var theme = new URLSearchParams(location.search).get("theme") || "b6";
+      if (theme === "pizza-ranch" || theme === "ziggis" || theme === "b6") {
+        document.documentElement.setAttribute("data-theme", theme);
+      }
+    })();
+  </script>
+  <link rel="stylesheet" href="../css/app.css">
+  <style>
+    /* Capture only. Keeps every shot the same 16:10 desktop crop. */
+    main { min-height: 563px; }
+  </style>
+</head>
+<body>
+  <main>
+    <div id="homeRoot"></div>
+  </main>
+  <script type="module">
+    import { paintHome } from "../js/home.js";
+    import { buildHomeModel } from "../js/home-layout.js";
+    import { applyBrandTheme } from "../js/theme.js";
+
+    const params = new URLSearchParams(location.search);
+    const theme = params.get("theme") || "b6";
+    const layout = params.get("layout") || "today";
+    applyBrandTheme(theme === "pizza-ranch" || theme === "ziggis" ? theme : "b6");
+
+    const stores = [
+      { code: "WPR", label: "Pizza Ranch Wentzville" },
+      { code: "CPR", label: "Pizza Ranch Cottleville" },
+      { code: "WZ", label: "Ziggi's Coffee Wentzville" },
+      { code: "SPZ", label: "Ziggi's Coffee St. Peters" },
+    ];
+    const model = buildHomeModel({
+      user: { name: "Abbey Stone", role: "admin", email: "abbey@example.com" },
+      stores,
+      today: "2026-12-10",
+      hour: 9,
+      canCerts: true,
+      canManageUsers: true,
+      scopeLabel: "All stores",
+      todos: [
+        { todoId: "t1", title: "Restroom Check", store: "WPR", dueDate: "2026-12-08", dueState: "past" },
+        { todoId: "t2", title: "Buffet Temp Log", store: "CPR", dueDate: "2026-12-10", dueState: "today", kind: "audit", templateId: "tpl-buffet" },
+        { todoId: "t3", title: "Opening Checklist", store: "WZ", dueDate: "2026-12-10", dueState: "today", kind: "audit", templateId: "tpl-open" },
+        { todoId: "t4", title: "Fun Zone Walk", store: "WPR", dueDate: "2026-12-12", dueState: "upcoming" },
+        { todoId: "t5", title: "Espresso Station", store: "SPZ", dueDate: "2026-12-07", dueState: "past" },
+      ],
+      paused: [
+        { auditId: "a1", templateName: "Opening Checklist", store: "WPR", storeLabel: "Pizza Ranch Wentzville", updatedAt: "2026-12-10T15:00:00.000Z", auditorName: "Maya Lee" },
+      ],
+      certs: [
+        { sessionId: "c1", employeeFirst: "Maya", employeeLast: "Lee", certName: "Chicken Buffet", store: "WPR", status: "passed", scorePct: 100, latestDate: "2026-12-10" },
+        { sessionId: "c2", employeeFirst: "Jordan", employeeLast: "Kay", certName: "Chicken Buffet", store: "WZ", status: "needs_retake", scorePct: 50, latestDate: "2026-12-09" },
+        { sessionId: "c3", employeeFirst: "Sam", employeeLast: "Ortiz", certName: "Barista", store: "SPZ", status: "passed", scorePct: 92, latestDate: "2026-12-08" },
+        { sessionId: "c4", employeeFirst: "Chris", employeeLast: "Ng", certName: "Barista", store: "CPR", status: "passed", scorePct: 88, latestDate: "2026-12-11" },
+      ],
+    });
+    paintHome(document.getElementById("homeRoot"), model, {
+      user: { email: "abbey@example.com", name: "Abbey Stone", role: "admin" },
+      storage: localStorage,
+      layout,
+      resume() {},
+      startAudit() {},
+      canCerts: true,
+      onStore() {},
+    });
+    document.documentElement.dataset.ready = "1";
+  </script>
+</body>
+</html>

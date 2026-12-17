@@ -11,10 +11,18 @@
       try {
         var company = localStorage.getItem("b6audit.activeCompany") || "";
         var theme = "";
-        if (company === "ranch") theme = "pizza-ranch";
-        else if (company === "ziggis") theme = "ziggis";
         var hash = location.hash || "";
+        var report = /^#\/report(?:\?|$)/i.test(hash);
         var store = "";
+        if (report) {
+          var reportStore = hash.match(/[?&]store=([A-Za-z0-9]+)/i);
+          store = reportStore ? reportStore[1] : "";
+          store = String(store || "").toUpperCase();
+          if (store === "WPR" || store === "CPR") theme = "pizza-ranch";
+          else if (store === "WZ" || store === "SPZ") theme = "ziggis";
+        }
+        if (!theme && company === "ranch") theme = "pizza-ranch";
+        else if (!theme && company === "ziggis") theme = "ziggis";
         if (!theme) {
           var auditPath = hash.match(/^#\/audits\/([A-Za-z0-9]+)/i);
           var query = hash.match(/[?&]store=([A-Za-z0-9]+)/i);
@@ -37,6 +45,17 @@
       } catch (err) {}
     })();
   </script>
+  <script>
+    (function () {
+      try {
+        var token = localStorage.getItem("b6audit.token") || "";
+        var hash = location.hash || "";
+        if (!token && !/^#\/links(?:[/?]|$)/i.test(hash)) {
+          document.documentElement.classList.add("is-guest");
+        }
+      } catch (err) {}
+    })();
+  </script>
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-title" content="B6 Audits">
@@ -47,6 +66,8 @@
   <link rel="apple-touch-icon" href="assets/apple-touch-icon.png">
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="stylesheet" href="css/app.css">
+  <link rel="stylesheet" href="assets/home/fonts.css">
+  <link rel="stylesheet" href="css/guest-home.css">
   <script>
     (function () {
       var installed = false;
@@ -84,6 +105,7 @@
       <nav id="siteNav" class="site-nav" aria-label="Main">
         <a href="#/links" data-nav="links">Links</a>
         <a href="#/audits" data-nav="templates" data-cap="audits">Audit</a>
+        <a href="#/logs" data-nav="logs" data-cap="logs" hidden>Checklists</a>
         <a href="#/certifications" data-nav="certs" data-cap="certs" hidden>Certifications</a>
         <a href="#/schedules" data-nav="schedules" data-cap="schedules" hidden>Schedules</a>
         <a href="#/users" data-nav="users" data-cap="people" hidden>Users</a>
@@ -116,6 +138,7 @@
             <button type="button" class="menu-item" id="changePhotoBtn">Change profile picture</button>
             <a class="menu-item" href="#/settings?section=password" data-nav="settings" data-section="password">Change password</a>
             <a class="menu-item" href="#/settings" data-nav="settings">Settings</a>
+            <a class="menu-item" href="#/settings?section=view-as" data-nav="settings" data-section="view-as" id="viewAsMenu" hidden>View as</a>
             <div class="profile-drop-rule" role="separator"></div>
             <button type="button" class="menu-item profile-logout" id="profileLogoutBtn">Log out</button>
           </div>
@@ -125,45 +148,136 @@
     </div>
     <div class="header-edge" aria-hidden="true"></div>
   </header>
+  <div id="viewAsBanner" class="view-as-banner no-print" hidden role="region" aria-label="Viewing as someone else">
+    <div>
+      <p id="viewAsBannerText"></p>
+      <p id="viewAsBannerNote" class="view-as-note" hidden></p>
+    </div>
+    <button type="button" id="viewAsExit">Exit</button>
+  </div>
   <main id="app">
     <section id="view-login" class="view">
-      <h1>B6 Management</h1>
-      <p class="muted">Sign in with the email and password an admin gave you. This is not a Google sign-in.</p>
-      <div class="install-hint" data-install>
-        <button type="button" class="install-text" data-install-trigger>Add to Home Screen</button>
-        <span class="muted">so it opens like an app.</span>
+      <div class="gh-top">
+        <header class="gh-bar">
+          <div class="gh-wrap">
+            <img class="gh-logo" src="assets/home/b6-logo-clean.png" alt="B6 Management Group">
+            <button type="button" class="gh-login" id="guestLogin">Login</button>
+          </div>
+        </header>
+        <div class="gh-hero">
+          <div class="gh-wrap gh-hero-grid">
+            <div>
+              <p class="gh-eyebrow">B6 Management</p>
+              <h1>Welcome to the B6 Team</h1>
+              <p class="gh-lead">One place for the checklists, to-dos and links you use at Pizza Ranch and Ziggi's Coffee. Sign in to get started.</p>
+              <p class="gh-fine"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="9" cy="8" r="4"/><path d="M2 21c0-4 3-6 7-6s7 2 7 6"/><path d="M19 8v6M16 11h6"/></svg> Team members only. Your admin sets up your login.</p>
+            </div>
+            <div>
+              <form id="loginForm" class="card gh-signin">
+                <h2>B6 Management</h2>
+                <p class="note">Sign in with the email and password an admin gave you. This is not a Google sign-in.</p>
+                <div class="install-hint" data-install>
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 15V3M8 7l4-4 4 4"/><path d="M5 12v8h14v-8"/></svg>
+                  <span class="gh-a2hs"><button type="button" class="install-text" data-install-trigger>Add to Home Screen</button> <span class="muted">so it opens like an app.</span></span>
+                </div>
+                <label for="loginEmail">Email</label>
+                <input id="loginEmail" type="email" autocomplete="username" required>
+                <label for="loginPassword">Password</label>
+                <input id="loginPassword" type="password" autocomplete="current-password" required>
+                <button type="submit">Sign in</button>
+                <p id="loginStatus" class="muted" role="status"></p>
+              </form>
+              <p class="gh-boot"><button type="button" id="showBootstrap" class="secondary">First admin setup</button></p>
+              <form id="bootstrapForm" class="card gh-bootstrap" hidden>
+                <strong>Create the first admin</strong>
+                <p class="muted">Use this once, after BOOTSTRAP_SECRET is set on the script. It will not replace a password that already exists.</p>
+                <label for="bootName">Name</label>
+                <input id="bootName" type="text" autocomplete="name">
+                <label for="bootEmail">Email</label>
+                <input id="bootEmail" type="email" autocomplete="username">
+                <label for="bootPassword">Password (at least 10 characters)</label>
+                <input id="bootPassword" type="password" autocomplete="new-password">
+                <label for="bootPassword2">Type the password again</label>
+                <input id="bootPassword2" type="password" autocomplete="new-password">
+                <label for="bootSecret">Setup phrase</label>
+                <input id="bootSecret" type="password" autocomplete="off">
+                <button type="submit">Create admin and sign in</button>
+                <p id="bootStatus" class="muted" role="status"></p>
+              </form>
+            </div>
+          </div>
+        </div>
       </div>
-      <form id="loginForm" class="card">
-        <label for="loginEmail">Email</label>
-        <input id="loginEmail" type="email" autocomplete="username" required>
-        <label for="loginPassword">Password</label>
-        <input id="loginPassword" type="password" autocomplete="current-password" required>
-        <button type="submit">Sign in</button>
-        <p id="loginStatus" class="muted" role="status"></p>
-      </form>
-      <p><button type="button" id="showBootstrap" class="secondary">First admin setup</button></p>
-      <form id="bootstrapForm" class="card" hidden>
-        <strong>Create the first admin</strong>
-        <p class="muted">Use this once, after BOOTSTRAP_SECRET is set on the script. It will not replace a password that already exists.</p>
-        <label for="bootName">Name</label>
-        <input id="bootName" type="text" autocomplete="name">
-        <label for="bootEmail">Email</label>
-        <input id="bootEmail" type="email" autocomplete="username">
-        <label for="bootPassword">Password (at least 10 characters)</label>
-        <input id="bootPassword" type="password" autocomplete="new-password">
-        <label for="bootPassword2">Type the password again</label>
-        <input id="bootPassword2" type="password" autocomplete="new-password">
-        <label for="bootSecret">Setup phrase</label>
-        <input id="bootSecret" type="password" autocomplete="off">
-        <button type="submit">Create admin and sign in</button>
-        <p id="bootStatus" class="muted" role="status"></p>
-      </form>
+      <div class="gh-seam" aria-hidden="true"><picture><source media="(min-width: 900px)" srcset="assets/home/seams/c1x_d.svg"><img src="assets/home/seams/c1x_p.svg" alt=""></picture></div>
+      <section class="gh-brands" aria-labelledby="gh-brands-title">
+        <div class="gh-wrap">
+          <div class="gh-kick" aria-hidden="true"><i></i><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M6 21V12a6 6 0 0112 0v9"/><path d="M6 17h2M16 17h2"/></svg><i></i></div>
+          <h2 id="gh-brands-title">Two Brands. One Team.</h2>
+          <p class="gh-sub">Whichever store you work at, you're part of the B6 family.</p>
+          <div class="gh-brand-grid">
+            <article class="gh-brand gh-brand-pr" data-tip-brand="Pizza Ranch">
+              <div class="gh-brand-logo"><img class="gh-logo-pr" src="assets/home/pr-logo-white.png" alt="Pizza Ranch"></div>
+              <p class="gh-mission-label" data-tip-label>Our mission</p>
+              <p class="gh-mission" data-tip-text>“To give every guest a legendary experience”</p>
+              <div class="gh-stores"><span>Cottleville</span><span>Wentzville</span></div>
+            </article>
+            <article class="gh-brand gh-brand-zg" data-tip-brand="Ziggi's">
+              <div class="gh-brand-logo"><img class="gh-logo-zg" src="assets/logo-ziggis.png" alt="Ziggi's Coffee"></div>
+              <p class="gh-mission-label" data-tip-label>Our mission</p>
+              <p class="gh-mission" data-tip-text>“Not only provide a superior cup of coffee, but also superior service customers can rely on.”</p>
+              <div class="gh-stores"><span>St. Peters</span><span>Wentzville</span></div>
+            </article>
+          </div>
+        </div>
+      </section>
+      <div class="gh-seam" aria-hidden="true"><picture><source media="(min-width: 900px)" srcset="assets/home/seams/t2x_d.svg"><img src="assets/home/seams/t2x_p.svg" alt=""></picture></div>
+      <section class="gh-band" aria-labelledby="gh-tools-title">
+        <div class="gh-wrap">
+          <h2 id="gh-tools-title">Everything Your Shift Needs</h2>
+          <p class="gh-sub">Sign in to find the tools your store uses every day.</p>
+          <div class="gh-feats">
+            <article class="gh-feat"><div class="gh-feat-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="4" width="14" height="17" rx="2"/><path d="M9 4h6v3H9z"/><path d="M8.5 14l2.5 2.5 4.5-5"/></svg></div><h3>Audits</h3><p>Store checklists, done right on your phone.</p></article>
+            <article class="gh-feat"><div class="gh-feat-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3.5l10 17.5H2z"/><path d="M12 10v5M12 18h.01"/></svg></div><h3>Issues</h3><p>Report a problem or an equipment issue.</p></article>
+            <article class="gh-feat"><div class="gh-feat-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="4" width="16" height="16" rx="3"/><path d="M8 12l3 3 5-6"/></svg></div><h3>My to-dos</h3><p>Your tasks in one simple list.</p></article>
+            <article class="gh-feat"><div class="gh-feat-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="9" r="5.5"/><path d="M8.5 13.5L7 21l5-2.5 5 2.5-1.5-7.5"/></svg></div><h3>Certifications</h3><p>See what you're certified in and what's next.</p></article>
+            <article class="gh-feat"><div class="gh-feat-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/></svg></div><h3>Schedules</h3><p>Repeating work, set up once and shown when it's due.</p></article>
+            <article class="gh-feat"><div class="gh-feat-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10 14a4 4 0 005.7 0l3-3a4 4 0 00-5.7-5.7l-1 1"/><path d="M14 10a4 4 0 00-5.7 0l-3 3a4 4 0 005.7 5.7l1-1"/></svg></div><h3>Links</h3><p>Team forms and links, like the Team Member Tuesday Form.</p></article>
+          </div>
+        </div>
+      </section>
+      <div class="gh-seam" aria-hidden="true"><picture><source media="(min-width: 900px)" srcset="assets/home/seams/t3x_d.svg"><img src="assets/home/seams/t3x_p.svg" alt=""></picture></div>
+      <section class="gh-help">
+        <div class="gh-wrap">
+          <div class="gh-help-card">
+            <div class="gh-help-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="9" cy="8" r="4"/><path d="M2 21c0-4 3-6 7-6s7 2 7 6"/><path d="M19 8v6M16 11h6"/></svg></div>
+            <div class="gh-help-copy">
+              <h2>New team member?</h2>
+              <p>Ask your manager or an admin for your login. They'll set up your email and password.</p>
+            </div>
+          </div>
+        </div>
+      </section>
+      <footer class="gh-foot" id="faq">
+        <div class="gh-wrap">
+          <div>
+            <img class="gh-foot-logo" src="assets/home/b6-logo-clean.png" alt="B6 Management Group">
+            <div class="gh-foot-small">For B6 team members.<br>Pizza Ranch: Cottleville, Wentzville<br>Ziggi's Coffee: St. Peters, Wentzville</div>
+          </div>
+          <div class="gh-foot-copy">Need help? Ask your manager or an admin.<br><a class="gh-faq" href="#faq">FAQ</a><br>© 2026 B6 Management</div>
+        </div>
+      </footer>
     </section>
 
     <section id="view-settings" class="view">
       <p><a class="button" href="#/home" data-nav="home">← Home</a></p>
       <h1>Settings</h1>
       <div id="settingsRoot"></div>
+    </section>
+
+    <section id="view-photo" class="view">
+      <h1>Add your profile photo</h1>
+      <p class="muted">Take a photo or choose one you already have. It shows next to your name, and you only need to do this once.</p>
+      <div id="photoGateRoot" class="card"></div>
     </section>
 
     <section id="view-password" class="view">
@@ -185,6 +299,10 @@
       <h1>Links</h1>
       <div id="linkList" class="link-list"></div>
       <footer id="linkSocials" class="link-socials"></footer>
+    </section>
+
+    <section id="view-logs" class="view">
+      <div id="logsRoot"></div>
     </section>
 
     <section id="view-schedules" class="view">
@@ -219,6 +337,7 @@
       </div>
       <p class="muted">Then choose a checklist to start.</p>
       <div id="pausedForStore"></div>
+      <div id="savedAudits"></div>
       <div id="templates">Select a store to see checklists…</div>
     </section>
 
@@ -239,6 +358,7 @@
     <section id="view-mytodos" class="view">
       <p><a class="button" href="#/home" data-nav="home">← Home</a></p>
       <h1>My to-dos</h1>
+      <div id="myTodosStore" class="todo-store-bar"></div>
       <div id="myTodosList">Loading…</div>
     </section>
 
@@ -262,12 +382,13 @@
 
     <section id="view-builder" class="view">
       <p><a class="button" href="#/home" data-nav="home">← Home</a></p>
-      <p class="nav-row">
-        <a class="button" href="#/builder" data-nav="builder">Audits</a>
-        <a class="button secondary" href="#/builder/certifications" data-nav="cert-builder">Certifications</a>
+      <p id="builderAreaNav" class="nav-row builder-area-nav" aria-label="Builder">
+        <a class="button" href="#/builder" data-nav="builder" data-cap="builder">Audits</a>
+        <a class="button secondary" href="#/builder/certifications" data-nav="cert-builder" data-cap="certs.edit">Certifications</a>
+        <a class="button secondary" href="#/builder/checklists" data-nav="builder-checklists" data-cap="logs.edit">Checklists</a>
       </p>
       <h1>Template builder</h1>
-      <p class="muted">Admins only. Edit checklists, store targeting, answer choices, and to-do rules.</p>
+      <p class="muted">Admins only. Edit scored audit templates, store targeting, answer choices, and to-do rules. Daily food-safety checklists are on the Checklists tab.</p>
       <p id="builderAuth" class="muted">Checking access…</p>
       <div id="builderSchema" class="card" hidden>
         <strong>Sheet columns</strong>
@@ -300,6 +421,11 @@
 
     <section id="view-builder-detail" class="view">
       <p><a class="button" href="#/builder" data-nav="builder">← Templates</a></p>
+      <p id="builderDetailAreaNav" class="nav-row builder-area-nav" aria-label="Builder">
+        <a class="button" href="#/builder" data-nav="builder" data-cap="builder">Audits</a>
+        <a class="button secondary" href="#/builder/certifications" data-nav="cert-builder" data-cap="certs.edit">Certifications</a>
+        <a class="button secondary" href="#/builder/checklists" data-nav="builder-checklists" data-cap="logs.edit">Checklists</a>
+      </p>
       <h1 id="builderDetailTitle">Edit template</h1>
       <div id="builderRename" class="card">
         <strong>Checklist settings</strong>
@@ -350,6 +476,10 @@
       </div>
       <h2>Questions</h2>
       <div id="builderQuestions">Loading…</div>
+    </section>
+
+    <section id="view-builder-checklists" class="view">
+      <div id="builderChecklistsRoot"></div>
     </section>
   </main>
   <div id="photoModal" class="modal" hidden>

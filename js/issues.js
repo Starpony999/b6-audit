@@ -4,8 +4,10 @@ import { storeBrand } from "./home-layout.js";
 import { uploadIssuePhoto } from "./media.js";
 import { hashForRoute } from "./routes.js";
 import { qrSvg, reportLink } from "./qr.js";
+import { appendRecordDelete } from "./record-delete.js";
 import { hasCapability } from "./roles.js";
 import { scopeViewData } from "./profile.js";
+import { formatCalendarDay, formatChicagoWhen } from "./dates.js";
 import { announceStoreFocus } from "./theme.js";
 
 const CATEGORIES = ["Equipment", "Maintenance", "Safety", "Cleanliness", "Other"];
@@ -21,9 +23,7 @@ function goHash(hash) {
 }
 
 function when(iso) {
-  const date = new Date(iso);
-  if (!iso || Number.isNaN(date.getTime())) return "";
-  return date.toLocaleString();
+  return formatChicagoWhen(iso);
 }
 
 function statusLabel(status) {
@@ -366,10 +366,19 @@ function paintDetail(root, data, issueId, user) {
   const reporter = String(issue.reportedBy || "").toLowerCase() === String(user.email || "").toLowerCase();
   const canUpdate = manager || (reporter && issue.status === "open");
   if (canUpdate) card.appendChild(statusForm(issue, data, user));
+  const remove = document.createElement("div");
+  remove.className = "nav-row no-print";
+  appendRecordDelete(remove, user, {
+    kind: "issue",
+    label: issue.title || "this report",
+    action: "deleteIssue",
+    payload: { issueId: issue.issueId },
+  }, () => { location.hash = "#/issues"; });
+  if (remove.childElementCount) card.appendChild(remove);
   if (issue.linkedTodoId) {
     const linked = document.createElement("p");
     const todo = issue.linkedTodo || {};
-    linked.textContent = "Already a to-do" + (todo.assignedTo ? " for " + todo.assignedTo : "") + (todo.dueDate ? " · due " + todo.dueDate : "") + ".";
+    linked.textContent = "Already a to-do" + (todo.assignedTo ? " for " + todo.assignedTo : "") + (todo.dueDate ? " · due " + (formatCalendarDay(todo.dueDate) || todo.dueDate) : "") + ".";
     const todoLink = document.createElement("a");
     todoLink.href = "#/my-todos";
     todoLink.dataset.nav = "mytodos";
@@ -547,6 +556,12 @@ function paintEquipment(root, data, user) {
       paintEquipment(root, saved, user);
     });
     actions.append(history, qr, toggle);
+    appendRecordDelete(actions, user, {
+      kind: "equipment",
+      label: item.name || "this equipment",
+      action: "deleteEquipment",
+      payload: { equipmentId: item.equipmentId },
+    }, (saved) => paintEquipment(root, saved, user));
     card.append(heading, meta, actions);
     list.appendChild(card);
   });

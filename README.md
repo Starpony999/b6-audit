@@ -10,7 +10,7 @@ Nothing in this repository is a password or a Backblaze key. Those stay in Apps 
 
 The website files live in the **root of this repo** (the same folder as this README), not in a `docs` folder. The address is:
 
-https://audit.b6management.com/
+https://app.b6management.com/
 
 ## Where each file goes
 
@@ -20,10 +20,14 @@ https://audit.b6management.com/
 | `css/app.css` | The website. Colors, cards, and the two-column home screen. |
 | `js/config.js` | The website. The Apps Script `/exec` address is already in this file. |
 | `js/api.js` | The website. Sends each action to the script. Do not put secrets here. |
+| `js/view-as.js` | The website. The admin "View as" preview. |
 | `js/app.js` | The website. Login, audits, to-dos, users, past due, certifications. |
+| `js/logs.js` | The website. Food-safety checklists: today's list, filling a log, history, and the template editor. |
+| `js/log-rules.js` | The website. Safe temperature ranges, waste dollars, and due times. |
 | `js/install.js` | The website. The Add to Home Screen button and the short instructions. |
 | `js/builder.js` | The website. Template builder (admins). |
 | `js/certs.js` | The website. Certification list, questions, results, and the admin editor. |
+| `js/record-delete.js` | The website. Admin Delete buttons and the confirmation text. |
 | `js/cert-score.js` | The website. Pass, retake, and override scoring. |
 | `js/cert-import.js` | The website. Reads a Word, CSV, or text file into questions before anything is saved. |
 | `js/audit-ui.js` | The website. Section order, due dates, and hiding point values during an audit. |
@@ -39,9 +43,11 @@ https://audit.b6management.com/
 | `assets/icon-maskable-512.png` | The website. Larger Android home screen icon, with the same extra maroon. |
 | `assets/apple-touch-icon.png` | The website. iPhone and iPad home screen icon. |
 | `assets/b6-logo.png` | The website. Logo in the header. Do not recolor it. |
+| `assets/logo-pizza-ranch.png` | The website. White Pizza Ranch wordmark on the red header, the checklist poster, and the printed audit report. |
+| `assets/logo-pizza-ranch-original.png` | The website. Full-size original of that wordmark. The page uses the smaller file above. |
 | `assets/header-edge.svg` | The website. The torn bottom edge of the header. |
 | `.nojekyll` | The website. Tells GitHub Pages not to ignore files. Leave it empty. |
-| `CNAME` | The website. Contains `audit.b6management.com` so the custom domain stays when the site is published. |
+| `CNAME` | The website. Contains `app.b6management.com` so the custom domain stays when the site is published. |
 | `.github/workflows/pages.yml` | GitHub Actions. Publishes the site when `main` changes. Do not paste this into Apps Script. |
 | `apps-script/Code.gs` | **Apps Script only.** Extensions → Apps Script on the audit spreadsheet → select all of `Code.gs` → paste this whole file. |
 | `apps-script/appsscript.json` | **Apps Script only.** The manifest (timezone, "run as me", "anyone"). |
@@ -58,6 +64,10 @@ On the sign-in page and on the Links page, there is an **Add to Home Screen** li
 On an Android phone, that button can ask Chrome to install the app in one tap. On an iPhone, it shows the three taps in Safari: Share, Add to Home Screen, Add. If the link was opened from Messages, WhatsApp, or Mail, the note says to tap the Safari icon first.
 
 The name on the home screen is B6 Audits. The picture is the B6 branding iron. Android gets a copy with a little extra maroon around the iron so the round icon does not cut off the medallion. `sw.js` is only there so the phone offers the install. It does not keep a copy of the page or the icons, so the next publish shows up the next time someone opens it.
+
+## Profile photo
+
+The first time someone signs in, if their account has no profile photo yet, the page stops on **Add your profile photo**. There is no skip. On a phone they can take a photo or choose one they already have. On a computer they can choose a photo, and take one with the webcam when the computer allows it. They can drag and zoom the circle, then save. After that, the same photo shows in the circle at the top and on the Users page. People who already have a photo never see this step. Someone who removes their photo is asked for a new one before they can continue.
 
 ## One-time setup
 
@@ -83,8 +93,8 @@ On **Users**, add:
 - `mustChangePassword` — TRUE when they still need to pick their own password.
 - `failedLoginCount` — wrong tries since the last good sign-in.
 - `lockedUntil` — if this is a time in the future, sign-in is paused.
-- `avatarDataUrl` — a small profile photo, saved as a short data URL when someone uploads a picture in Settings. Blank means their initials show. This is not a Backblaze file.
-- `store_roles` — optional. A blank cell keeps the older `role` and `store` columns. A filled cell is the level at each store, such as `{"WPR":"gm","CPR":"manager"}`. Levels are `team` (Team Member), `trainer`, `manager`, and `gm`. The script adds this column. You do not have to fill it in, or change existing cells, for people who are already on the sheet.
+- `avatarDataUrl` — a small profile photo, saved as a short data URL. The page asks for one before someone can continue, if this cell is blank. This is not a Backblaze file. Looking at the app as someone else does not ask that person for a photo.
+- `store_roles` — optional. A blank cell keeps the older `role` and `store` columns. A filled cell is the level at each store, such as `{"WPR":"gm","CPR":"manager"}`. Levels stored in the sheet are `team` (Team Member), `trainer`, `manager`, and `gm` (shown in the app as Senior Management). The script adds this column. You do not have to fill it in, or change existing cells, for people who are already on the sheet.
 
 On **Templates**, add `appliesTo` if it is not there (ALL, RANCH, ZIGGIS, or a list like `WPR,SPZ`). Blank means all stores.
 
@@ -116,18 +126,18 @@ Save.
 
 | Property | What to put |
 | --- | --- |
-| `APP_URL` | `https://audit.b6management.com/` |
+| `APP_URL` | `https://app.b6management.com/` |
 | `BOOTSTRAP_SECRET` | A long phrase only you know. You will delete this after the first admin exists. |
 | `B2_KEY_ID` | Backblaze application key id (Chad). Leave blank until the bucket exists. |
 | `B2_APPLICATION_KEY` | Backblaze application key (the secret). Shown once. |
 | `B2_BUCKET` | Bucket name, lowercase, no spaces, no dots. Example: `b6-audit-media` |
 | `B2_ENDPOINT` | Example: `s3.us-west-004.backblazeb2.com` (use the region Chad created) |
 | `B2_REGION` | Example: `us-west-004` (the same region as the endpoint) |
-| `CERT_EXPORT_FOLDER_ID` | Optional. Leave this blank. Exported certification documents go to [the certifications folder](https://drive.google.com/drive/folders/1EuV1XUXXlrhv2o7MzumQXARJOXrVGz37). Set this only to send them to a different Drive folder. |
+| `CERT_EXPORT_FOLDER_ID` | Optional. Leave this blank. Exported certification documents go to [the certifications folder](https://drive.google.com/drive/folders/1EuV1XUXXlrhv2o7MzumQXARJOXrVGz37). Set this only to send them to a different Drive folder. The web app runs as the script owner, so admins do not each need access to that folder. Share the folder with the script owner (`noreply.b6ranch@gmail.com`) as Editor if you want the file filed there. If that share is missing, Export still creates the doc and anyone with the link can open it. |
 
 The app runs without the five `B2_` properties. Photo and video buttons then say **Media storage is not configured.** Audits and to-dos still work.
 
-`APP_URL` is the link in assignment and reminder emails. It must be exactly `https://audit.b6management.com/` (the custom domain, with no `/b6-audit/` on the end). If this property still says `https://starpony999.github.io/b6-audit/`, change that existing property. The emails read this property, not the website files. If it is missing, or if it is a `script.google.com` link, the email tells the person to open the B6 app and does not include the old Apps Script address.
+`APP_URL` is the link in assignment and reminder emails. It must be exactly `https://app.b6management.com/` (the custom domain, with no `/b6-audit/` on the end). If this property still says `https://starpony999.github.io/b6-audit/`, change that existing property. The emails read this property, not the website files. If it is missing, or if it is a `script.google.com` link, the email tells the person to open the B6 app and does not include the old Apps Script address.
 
 ### 5. Deploy the web app
 
@@ -184,7 +194,7 @@ The workflow cannot turn Pages on by itself.
 
 The workflow runs the tests first. It publishes only from `main`. Pull requests do not change the live site.
 
-The live address is **https://audit.b6management.com/** . The site sits at the root of that domain, so a screen is `https://audit.b6management.com/#/home`, not `…/b6-audit/#/home`. The `CNAME` file in this repo keeps that domain when GitHub publishes the site. The old GitHub Pages address may still open the same files.
+The live address is **https://app.b6management.com/** . The site sits at the root of that domain, so a screen is `https://app.b6management.com/#/home`, not `…/b6-audit/#/home`. The `CNAME` file in this repo keeps that domain when GitHub publishes the site. The old GitHub Pages address may still open the same files.
 
 To look at the page on your computer before that:
 
@@ -218,7 +228,7 @@ The bucket stays **private**. The phone never sees the application key. The scri
   {
     "corsRuleName": "b6AuditSite",
     "allowedOrigins": [
-      "https://audit.b6management.com",
+      "https://app.b6management.com",
       "https://starpony999.github.io"
     ],
     "allowedOperations": [
@@ -249,7 +259,7 @@ Use a bucket name with only lowercase letters, numbers, and dashes. Dots in the 
 
 ## Screen addresses
 
-Each screen has its own address after the `#`. The host cannot route paths like `/past-due` (that would 404), so the address lives in the hash and the same `index.html` stays loaded. On the custom domain that is `https://audit.b6management.com/#/past-due`. Refresh stays on that screen. The browser Back and Forward buttons move between screens. You can bookmark one.
+Each screen has its own address after the `#`. The host cannot route paths like `/past-due` (that would 404), so the address lives in the hash and the same `index.html` stays loaded. On the custom domain that is `https://app.b6management.com/#/past-due`. Refresh stays on that screen. The browser Back and Forward buttons move between screens. You can bookmark one.
 
 | Screen | Address |
 | --- | --- |
@@ -264,6 +274,12 @@ Each screen has its own address after the `#`. The host cannot route paths like 
 | Checklist editor | `#/builder/<checklist id>` |
 | Users | `#/users` |
 | Past due | `#/past-due` |
+| Checklists | `#/logs` |
+| Fill a checklist | `#/logs/fill?template=…&store=WPR&day=2026-12-15&slot=daily` |
+| Checklist history | `#/logs/history` |
+| Checklist templates | `#/logs/templates` |
+| Checklist templates in Builder | `#/builder/checklists` |
+| Open a checklist from a QR code | `#/logs/open?template=…&store=WPR` |
 
 Fun Zone Inventory is a separate site, `https://starpony999.github.io/funzone-inventory/`. Photo and video view links are short-lived Backblaze addresses opened in a new tab. They expire, so they are not bookmarks.
 
@@ -271,7 +287,7 @@ The sign-in token stays in this phone's local storage until you log out or the s
 
 Answers, notes, and attached file names for the audit you are in are saved on the phone as you go, including the section you are on. A refresh keeps them. Photo previews may disappear after a refresh; the file is still attached if the upload finished. That saved copy is removed when the to-dos are created, or when you log out. It is not removed at "Save answers & continue", because that is the copy the phone needs for Fix answers and for refreshing the review screen. The sheet does not send those in-progress answers back.
 
-A manager who opens `#/builder`, `#/builder/<id>`, or `#/past-due` sees "Only an admin can do that." The server does not send the checklist or the past-due rows. A GM can open `#/users` and set Manager or GM for the stores where they are the GM. A manager cannot.
+A manager who opens `#/builder`, `#/builder/<id>`, or `#/past-due` sees "Only an admin can do that." The server does not send the checklist or the past-due rows. Someone set to Senior Management can open `#/users` and set Manager or Senior Management for the stores where they have that level. A manager cannot. Senior Management can open `#/builder/checklists` to edit food-safety checklist templates.
 
 ## How sign-in and passwords work
 
@@ -279,7 +295,7 @@ Apps Script cannot run bcrypt or a dedicated password service. This script uses 
 
 The sheet stores `salt`, `passwordHash`, and `passwordIterations`. It never stores the password. A reset shows a temporary password **once** on the admin's screen and stores only the scramble. The person must choose a new password before they can do anything else.
 
-A sign-in returns a random session token. The sheet stores only the SHA-256 hash of that token, plus an expiry (12 hours), on the Sessions tab. Every request checks the token and then **re-reads** that person's role, active flag, store access, and per-store levels from Users. Changing someone from GM at one store to Manager, or unchecking Active, takes effect on their next click. Log out revokes that token.
+A sign-in returns a random session token. The sheet stores only the SHA-256 hash of that token, plus an expiry (12 hours), on the Sessions tab. Every request checks the token and then **re-reads** that person's role, active flag, store access, and per-store levels from Users. Changing someone from Senior Management at one store to Manager, or unchecking Active, takes effect on their next click. Log out revokes that token.
 
 ## Who can do what
 
@@ -287,12 +303,12 @@ Store codes for one audit: **WPR, CPR, WZ, SPZ**.
 
 Access codes on a person or a checklist: **ALL**, **RANCH** (WPR + CPR), **ZIGGIS** (WZ + SPZ), or a list of store codes. ALL / RANCH / ZIGGIS are not a single audit location.
 
-Roles: **admin**, **gm**, **manager**. The same person can be a GM at one store and a Manager at another.
+Roles stored in the sheet: **admin**, **gm**, **manager**, **trainer**, and **team**. The app shows `gm` as **Senior Management** and `team` as **Team Member**. The same person can be Senior Management at one store and a Manager at another.
 
 - An admin can use Template builder, Past due, and Users, and can open every store on their store access (an admin saved from Users is ALL). Admin is not a per-store level.
-- A GM or Manager can audit, certify, schedule, and handle issues and to-dos only at stores where they have that level. A GM can also open Users and set None, Manager, or GM for those stores. They cannot make someone an admin, and they cannot change an admin.
+- Senior Management or a Manager can audit, certify, schedule, and handle issues and to-dos only at stores where they have that level. Senior Management can also open Users and set None, Manager, or Senior Management for those stores. They cannot make someone an admin, and they cannot change an admin.
 - If `store_roles` is blank, the older `role` and `store` columns still decide access. A manager with RANCH is a Manager at WPR and CPR. Nothing has to be retyped for people already on the sheet.
-- The server rejects the template builder and Past due for anyone who is not an admin, even if a button were visible.
+- The server rejects the audit template builder (`#/builder`) and Past due for anyone who is not an admin, even if a button were visible. Senior Management can open the Builder Checklists tab (`#/builder/checklists`). That uses the same permission as Checklists → Edit templates.
 - To-do assignees must be active people who can open the audited store. Leaving a to-do unassigned is allowed. Unassigned to-dos do not send email.
 - A person can update or finish their own to-do. An admin can too. Another person cannot finish someone else's to-do.
 - An unassigned to-do can be updated by an admin or by someone whose access covers that store.
@@ -301,11 +317,23 @@ Point values and "which answer is full points" are not shown, and are not even s
 
 New to-dos default to **30 days** out. Reminders go out **7 days before**, **the day it is due**, and **each day it is overdue**, one email per person, skipping tasks already marked done. A task that got its assignment email today does not also get a reminder the same day.
 
+## Looking at the app as someone else
+
+An admin can open the account menu, or Settings, and choose **View as**. They can preview a level — Team Member, Trainer, Manager, or Senior Management — and, if they want, only some stores. They can also search for a person, such as Brian, and see that person's stores, menu, links, certifications, food-safety checklists, and scored audits. Pizza Ranch links, such as the Fun Zone inventory, show only when that person can open a Pizza Ranch store. A Team Member does not see Checklists. A Trainer sees today's checklists for their stores.
+
+A bar stays at the top, for example "Viewing as Brian (Trainer, WPR)", with **Exit**. Exit returns to the admin's own view. Refresh keeps the preview. Signing out clears it.
+
+While they are looking, saves, submits, uploads, and deletes are turned off, so nothing is stored under the other person's name. That includes saving a food-safety checklist, resolving a follow-up, and editing a checklist template. If they try, the page says so. The person they are viewing is not asked to add a photo or pick a new password.
+
+Only an admin can do this. Every request asks the script who is actually signed in.
+
+This change is in `apps-script/Code.gs`. After it is merged to `main`, the **Deploy Apps Script** workflow uploads that file. Nothing needs to be pasted by hand, and the Sheet does not change. The website itself updates from GitHub Pages when `main` changes.
+
 ## Help testing
 
-Do these two with a real manager (or gm) login and a real admin login. The automatic tests cover the same rules with a fake sheet. They are not a substitute for this check on the live script.
+Do these two with a real manager (or Senior Management, stored as `gm`) login and a real admin login. The automatic tests cover the same rules with a fake sheet. They are not a substitute for this check on the live script.
 
-1. A non-admin cannot open the Template builder, and cannot create or edit a checklist, question, or "Add missing columns." The server refuses the request.
+1. A non-admin cannot open the audit template builder (`#/builder`), and cannot create or edit a scored checklist, question, or "Add missing columns." The server refuses the request. Senior Management can open `#/builder/checklists`.
 2. A non-admin cannot open the Past due page or load its list. The server refuses the request.
 
 ### Other checks
@@ -344,6 +372,22 @@ One answer or note cannot be longer than about 50,000 characters, which is a Goo
 
 Submitting the audit removes the paused row and finishes the audit the usual way.
 
+## Deleting a test record
+
+Only an admin sees **Delete** on a saved record, and the button asks for confirmation before anything is removed. The script checks admin again, so a manager, Senior Management, or an admin who is using View as cannot delete. These are the records that did not already have a way to remove a test entry:
+
+- **Certifications** (`#/certifications`, on each person's card, and again on that person's results page). Delete removes that certification and every saved answer. The certification template and its questions stay. An exported Google Doc, if there is one, stays in Drive.
+- **Saved audits** (`#/audits`, after a store is picked, under Saved audits, and on the review screen after submit). Delete removes that audit, its answers, a pause of the same audit, and to-dos created from it.
+- **Checklist runs** (Checklists → History, on each completed log, and on a checklist that has already been saved). Delete removes that run and its line answers. Other saved runs that were started but not finished are listed there for an admin too.
+- **Equipment** (Issues → Equipment, on each piece). Delete removes the equipment. Reported problems stay on the Issues list.
+- **Issues and maintenance reports** (open the issue). Delete removes the report and a to-do that was created from it.
+- **To-dos** (My to-dos, and each task on Past due). Delete removes that task. A task that came from a reported certification question also removes that report.
+- **Reported certification questions** (Manage certifications, under Reported questions). Delete removes the report and its admin to-do.
+
+Paused audits, schedules, and user accounts already had Delete. The Alert Feed on the home screen is a layout of those same tasks, issues, and certifications. It is not a separate list. Deleting the record takes it off the feed.
+
+This change is in `apps-script/Code.gs`. After it is on `main`, the Deploy Apps Script workflow uploads that file. Until that deploy, Delete says the action is unknown. The website updates from GitHub Pages when `main` changes.
+
 `apps-script/Code.gs` does **not** change for auto-save. It uses the pause action that is already deployed. Do not paste the script again, and do not deploy a new version, for this update. The website updates from GitHub Pages when `main` changes. If Pause on the live site still says the action is unknown, that earlier pause update was never deployed: paste `apps-script/Code.gs` and deploy **Manage deployments → pencil → New version** once. Auto-save needs that version, but this change does not add another one.
 
 ## To-do statuses and Past due filters
@@ -364,9 +408,41 @@ node --test
 
 They use a fake spreadsheet, fake mail, and a fake Apps Script `Utilities` in Node. They do **not** call Google, Gmail, or Backblaze.
 
-They do check: password scrambling against a known PBKDF2 result, sessions stored only as a hash, lockout, logout, role and active re-read, forced password change, admin-only builder / past due / users, store and assignee filtering, scoring (including "No gets full points"), save-all refusing a bad row without writing, to-do creation, the 30-day default, reminder dates, past-due grouping, media rules, and the AWS sample signature for presigned URLs. They also check that every JavaScript file parses, that `js/config.js` points at this deployed `/exec` URL, and that pause/resume permissions, the 7-day discard, and save/restore work on a fake sheet. Auto-save checks that a repeated save does not add a second paused row, that an unchanged timer tick does not save, and that submit removes the paused row.
+They do check: password scrambling against a known PBKDF2 result, sessions stored only as a hash, lockout, logout, role and active re-read, forced password change, admin-only builder / past due / users, store and assignee filtering, scoring (including "No gets full points"), save-all refusing a bad row without writing, to-do creation, the 30-day default, reminder dates, past-due grouping, media rules, and the AWS sample signature for presigned URLs. They also check that an admin can delete a certification, audit, checklist run, equipment row, issue, to-do, or reported question, that linked answer rows go with them, and that a manager cannot. They also check that every JavaScript file parses, that `js/config.js` points at this deployed `/exec` URL, and that pause/resume permissions, the 7-day discard, and save/restore work on a fake sheet. Auto-save checks that a repeated save does not add a second paused row, that an unchanged timer tick does not save, and that submit removes the paused row. View as checks that only an admin can preview someone, that the preview uses that person's level, and that a preview cannot save, upload, or delete.
 
 Not verified live: a real deploy, a real sign-in through Google's web app, a real MailApp delivery, a real Backblaze upload from a phone, or GitHub Pages itself.
+
+## Food safety checklists
+
+Checklists are daily logs. They are not scored audits. The Audit button still opens the scored checklists. The Checklists button opens opening, closing, cleaning, temperature, and food waste logs.
+
+Trainer and above at that store can see and complete them. Team Members do not see the section. Managers and up can open History. Senior Management and admins can edit the templates. The same editor is on the Builder page, on the Checklists tab next to Audits and Certifications (`#/builder/checklists`). Checklists → Edit templates still opens it.
+
+The first time someone opens Checklists, the script adds five tabs if they are missing. Nothing already on the sheet is rewritten. New columns, if a later update needs them, go at the end of the row.
+
+| Tab | What it stores |
+| --- | --- |
+| LogTemplates | Name, type, which stores, and the schedule (due by a time, or every few hours). |
+| LogItems | The lines. Temperatures store the safe range in °F. Waste lines store the unit and the cost per unit. |
+| LogEntries | One saved log: store, day, time window, who finished it, and when. |
+| LogAnswers | Each line on that log, including a temperature, a corrective action, a recheck, or a waste quantity. |
+| LogDigests | A marker so the morning summary email goes out once per person per day. |
+
+Starter templates are added once, and only if that starter is not already there. Admins can rename them, change the lines, or turn them off. They are not replaced on the next visit.
+
+Pizza Ranch (WPR and CPR): Opening due by 10:00 AM, Closing due by 10:00 PM, Buffet / Line Temps every 2 hours from 10:00 AM to 8:00 PM, and Food Waste due by 9:00 PM.
+
+Ziggi's (WZ and SPZ): Opening due by 6:00 AM, Closing due by 9:00 PM, Fridge Temps every 4 hours from 6:00 AM to 6:00 PM, and Food Waste due by 8:00 PM.
+
+Hot food is safe at 135°F or higher. Cold food is safe at 41°F or lower. A number outside that range turns red. The person has to write what they did and take the temperature again. A photo is optional. If the recheck is still outside the range, it stays on a follow-up list until a manager marks it resolved.
+
+Waste dollars are quantity times the cost on the template. Today's total and this week's total show on the Checklists page. History can filter by store, dates, and checklist.
+
+A missed log can email managers and Senior Management at that store, using the same mail the to-do reminders use. That mail is off until an admin turns it on. The switch is on Builder → Checklists, in the card Incomplete checklist emails, labeled "Send emails when a checklist is incomplete." It covers the overdue checklist email and the morning note about what was missed yesterday. It is saved on the AppSettings tab the first time an admin changes it. If that row is missing, or it does not say true, those emails stay off, including right after this script is deployed. Nothing has to be typed into the sheet, and the daily reminder trigger can stay where it is. An out-of-range temperature still emails them right away. When the switch is on, the morning reminder also sends a short note about yesterday at each store: how many logs were done, how many were missed, how many temperatures were out of range, and the waste total. Opening Checklists does not send a "you missed yesterday" email for a template that did not exist yet that morning.
+
+The template editor has the same QR poster as audits. The code opens that checklist instead of a scored audit. Scan it with the phone camera.
+
+To click through Checklists on a computer before the Apps Script deploy, from this folder run `node scripts/checklist-preview.mjs` and open http://127.0.0.1:4173/#/login . Sign in as `preview@b6.example` with password `preview-pass`. That preview uses a pretend sheet on your computer. It does not change the live Google Sheet.
 
 ## Known limits
 

@@ -1,3 +1,5 @@
+import { chicagoDueInDays } from "./dates.js";
+
 export function escapeHtml(value) {
   return String(value == null ? "" : value)
     .replace(/&/g, "&amp;")
@@ -30,10 +32,7 @@ export function groupQuestionsBySection(questions) {
 }
 
 export function defaultDueDate(now = new Date()) {
-  const d = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 30);
-  const m = d.getMonth() + 1;
-  const day = d.getDate();
-  return d.getFullYear() + "-" + (m < 10 ? "0" : "") + m + "-" + (day < 10 ? "0" : "") + day;
+  return chicagoDueInDays(30, now);
 }
 
 export function appliesValue(mode, picked) {

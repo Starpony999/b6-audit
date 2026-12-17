@@ -1,4 +1,5 @@
 import { api, clearToken, getToken, scriptConfigured, sendKeepalive, setToken } from "./api.js";
+import { dateInputValue, formatCalendarDay, formatChicagoWhen } from "./dates.js";
 import {
   auditQuestionHtml,
   defaultDueDate,
@@ -9,8 +10,9 @@ import {
 } from "./audit-ui.js";
 import { bindBuilderControls, loadBuilderHome, openBuilderTemplate, registerBuilder } from "./builder.js";
 import { canUseCerts, renderCertBuilder, renderCerts } from "./certs.js";
+import { appendRecordDelete, savedAuditList } from "./record-delete.js";
 import { renderUsers } from "./users.js";
-import { canManagePeople, canOpenScreen, hasCapability, isAdmin, storeChoiceLabel } from "./roles.js";
+import { STORE_CHOICES, STORE_LEVELS, canManagePeople, canOpenScreen, hasCapability, isAdmin, storeChoiceLabel } from "./roles.js";
 import { AUTOSAVE_INTERVAL_MS, buildPausePayload, createAutosaveController, shouldSaveAudit } from "./autosave.js";
 import {
   DEFAULT_PAST_DUE_FILTERS,
@@ -27,8 +29,17 @@ import {
   statusLabel,
 } from "./past-due-filters.js";
 import { isAppNavClick, renderUsefulLinks } from "./links.js";
+import {
+  bannerText,
+  clearViewAs,
+  readViewAs,
+  setViewAsBlockedHandler,
+  shouldForceLoginSteps,
+  writeViewAs,
+} from "./view-as.js";
 import { mediaPickerSpecs, uploadAuditFile } from "./media.js";
 import { renderHome } from "./home.js";
+import { renderBuilderChecklists, renderLogs } from "./logs.js";
 import { readHomeLayout, settleHomeStore } from "./home-layout.js";
 import { renderSchedules } from "./schedules.js";
 import { renderIssues, renderReport } from "./issues.js";
@@ -37,33 +48,47 @@ import { buildAuditReport, renderAuditReportHtml } from "./audit-report.js";
 import { printAuditReport } from "./audit-report-print.js";
 import { openChecklistLink } from "./start-audit.js";
 import { startInstallOffer } from "./install.js";
+import { loadGuestTips } from "./home-tips.js";
 import {
   applyBrandTheme,
   saveThemeMemory,
   screenStore,
   themeForAccount,
+  themeStoreCode,
 } from "./theme.js";
 import { bindAccountMenu, closeAccountMenu, paintAccountMenu } from "./account-menu.js";
 import {
   companyLabel,
   filterToStores,
+  needsProfilePhoto,
   readCompany,
   visibleStores,
   writeCompany,
 } from "./profile.js";
+import {
+  applyTodoStoreFilter,
+  emptyTodoMessage,
+  paintTodoStoreFilter,
+  readTodoStoreFilter,
+  todoMarksRow,
+  writeTodoStoreFilter,
+} from "./todo-store-filter.js";
+import { detectPhotoEnvironment, mountRequiredPhoto } from "./profile-photo.js";
 import { bindPhotoModal, renderSettings } from "./settings.js";
 import {
   NEXT_KEY,
   clearDraft,
   draftForUser,
+  forcedSessionRoute,
   hashForRoute,
   routeFromHash,
   saveDraft,
 } from "./routes.js";
 
-const VIEWS = ["login", "password", "settings", "home", "links", "templates", "users", "audit", "todos", "mytodos", "pastdue", "schedules", "issues", "report", "start", "builder", "builder-detail", "certs", "cert-builder"];
+const VIEWS = ["login", "password", "photo", "settings", "home", "links", "templates", "users", "audit", "todos", "mytodos", "pastdue", "schedules", "issues", "report", "start", "builder", "builder-detail", "builder-checklists", "certs", "cert-builder", "logs"];
 
 let photoModal = { open() {}, close() {}, isOpen() { return false; } };
+let photoGate = null;
 
 const state = {
   user: null,
@@ -82,6 +107,8 @@ const state = {
   ready: false,
   focusedStore: "",
   storeFocusSet: false,
+  viewingAs: null,
+  actorAdmin: false,
 };
 
 registerBuilder({
@@ -136,10 +163,11 @@ function storeForTheme(route) {
     focusSet: state.storeFocusSet,
     focus: state.focusedStore,
   });
-  if (!code) return "";
-  const visible = viewingStores().map((store) => String(store.code || "").toUpperCase());
-  if (visible.length && visible.indexOf(code) === -1) return "";
-  return code;
+  return themeStoreCode(code, {
+    routeName: name,
+    visible: viewingStores(),
+    account: accountStores(),
+  });
 }
 
 function syncTheme(route) {
@@ -231,10 +259,6 @@ const autosave = createAutosaveController({
   },
 });
 
-function isOpenRoute(name) {
-  return name === "login" || name === "links";
-}
-
 function closeSiteNav() {
   const nav = document.getElementById("siteNav");
   const toggle = document.getElementById("navToggle");
@@ -246,14 +270,34 @@ function closeSiteNav() {
   if (adminBtn) adminBtn.setAttribute("aria-expanded", "false");
 }
 
+function rememberDestination(route) {
+  try { sessionStorage.setItem(NEXT_KEY, hashForRoute(route)); } catch (err) {}
+}
+
+function readDestination() {
+  let next = "";
+  try { next = sessionStorage.getItem(NEXT_KEY) || ""; } catch (err) { next = ""; }
+  return next;
+}
+
+function clearDestination() {
+  try { sessionStorage.removeItem(NEXT_KEY); } catch (err) {}
+}
+
+function holdDestination(next) {
+  if (next && next !== "#/login" && next !== "#/password" && next !== "#/photo") {
+    try { sessionStorage.setItem(NEXT_KEY, next); } catch (err) {}
+    return true;
+  }
+  return false;
+}
+
 function go(route, opts) {
   let next = route;
-  if (!state.user && !isOpenRoute(next.name)) {
-    try { sessionStorage.setItem(NEXT_KEY, hashForRoute(next)); } catch (err) {}
-    next = { name: "login" };
-  } else if (state.user && state.user.mustChangePassword && next.name !== "password" && next.name !== "login") {
-    try { sessionStorage.setItem(NEXT_KEY, hashForRoute(next)); } catch (err) {}
-    next = { name: "password" };
+  const forced = forcedSessionRoute(state.user, route, state.viewingAs);
+  if (forced) {
+    if (forced.remember) rememberDestination(route);
+    next = { name: forced.name };
   }
   const hash = hashForRoute(next);
   const current = location.hash || "#/home";
@@ -269,37 +313,53 @@ function go(route, opts) {
   location.hash = hash;
 }
 
-function activate(name) {
-  closeAccountMenu();
+function viewIdFor(name) {
+  if (String(name || "").indexOf("logs") === 0) return "logs";
+  if (name === "builder-checklist") return "builder-checklists";
+  return name;
+}
+
+function builderFamily(viewName) {
+  return viewName === "builder" || viewName === "builder-detail" || viewName === "cert-builder" || viewName === "builder-checklists";
+}
+
+function showShell(name) {
+  const viewName = viewIdFor(name);
   VIEWS.forEach((view) => {
     const el = document.getElementById("view-" + view);
-    if (el) el.classList.toggle("active", view === name);
+    if (el) el.classList.toggle("active", view === viewName);
+  });
+  document.documentElement.classList.remove("is-guest");
+}
+
+function activate(name) {
+  closeAccountMenu();
+  const viewName = viewIdFor(name);
+  VIEWS.forEach((view) => {
+    const el = document.getElementById("view-" + view);
+    if (el) el.classList.toggle("active", view === viewName);
   });
   document.querySelectorAll("#siteNav a[data-nav]").forEach((link) => {
-    const on = link.dataset.nav === name;
+    const on = link.dataset.nav === viewName || (link.dataset.nav === "builder" && builderFamily(viewName));
     link.classList.toggle("is-current", on);
     if (on) link.setAttribute("aria-current", "page");
     else link.removeAttribute("aria-current");
   });
   paintHome();
+  document.documentElement.classList.toggle("is-guest", viewName === "login");
+  if (viewName === "login") loadGuestTips(document, { api });
   window.scrollTo(0, 0);
 }
 
 function applyRoute(route) {
   state.focusedStore = "";
   state.storeFocusSet = false;
-  if (!state.user && !isOpenRoute(route.name)) {
-    try { sessionStorage.setItem(NEXT_KEY, hashForRoute(route)); } catch (err) {}
-    if ((location.hash || "") !== "#/login") {
-      history.replaceState(null, "", "#/login");
-    }
-    activate("login");
-    return;
-  }
-  if (state.user && state.user.mustChangePassword && route.name !== "password") {
-    try { sessionStorage.setItem(NEXT_KEY, hashForRoute(route)); } catch (err) {}
-    if ((location.hash || "") !== "#/password") history.replaceState(null, "", "#/password");
-    activate("password");
+  const forced = forcedSessionRoute(state.user, route, state.viewingAs);
+  if (forced) {
+    if (forced.remember) rememberDestination(route);
+    const hash = hashForRoute({ name: forced.name });
+    if ((location.hash || "") !== hash) history.replaceState(null, "", hash);
+    applyRoute(routeFromHash(hash));
     return;
   }
   if (state.user && !canOpenScreen(state.user, route.name)) {
@@ -319,6 +379,7 @@ function applyRoute(route) {
   }
   activate(route.name);
   if (route.name === "home") showHome();
+  if (route.name === "photo") renderPhotoGate();
   if (route.name === "settings") renderSettingsPage(route);
   if (route.name === "templates") {
     fillStores();
@@ -335,6 +396,9 @@ function applyRoute(route) {
   if (route.name === "pastdue") loadPastDue();
   if (route.name === "schedules") renderSchedules(state.user);
   if (route.name === "issues") renderIssues(route, state.user);
+  if (String(route.name || "").indexOf("logs") === 0) {
+    renderLogs(route, state.user, { stores: viewingStores(), storage: localStorage });
+  }
   if (route.name === "report") renderReport(route, state.user);
   if (route.name === "start") openChecklistLink(route, {
     api,
@@ -345,6 +409,9 @@ function applyRoute(route) {
   });
   if (route.name === "builder") loadBuilderHome();
   if (route.name === "builder-detail") openBuilderTemplate(route.templateId);
+  if (route.name === "builder-checklists" || route.name === "builder-checklist") {
+    renderBuilderChecklists(route, state.user, { stores: viewingStores(), storage: localStorage });
+  }
   if (route.name === "certs") renderCerts(route, state.user);
   if (route.name === "cert-builder") {
     if (!isAdmin(state.user)) {
@@ -352,7 +419,7 @@ function applyRoute(route) {
       if (root) root.innerHTML = "<h1>Manage certifications</h1><p class=\"muted\">Only an admin can edit certification templates.</p>";
       return;
     }
-    renderCertBuilder(route);
+    renderCertBuilder(route, state.user);
   }
 }
 
@@ -454,9 +521,7 @@ async function restoreAudit(route) {
 }
 
 function formatPausedWhen(iso) {
-  const date = new Date(iso);
-  if (isNaN(date.getTime())) return "";
-  return date.toLocaleString();
+  return formatChicagoWhen(iso);
 }
 
 function renderPausedList(container, items, emptyText) {
@@ -600,20 +665,42 @@ function showHome() {
     canTodos: hasCapability(state.user, "todos"),
     canSchedules: hasCapability(state.user, "schedules"),
     canIssues: hasCapability(state.user, "issues"),
+    canLogs: hasCapability(state.user, "logs"),
     resume: resumePaused,
     startAudit: startScheduledAudit,
     onStore: () => refreshTheme(),
   });
 }
 
-function renderSettingsPage(route) {
+async function renderSettingsPage(route) {
   const root = document.getElementById("settingsRoot");
+  const canViewAs = state.actorAdmin && !state.viewingAs;
+  let people = [];
+  let peopleError = "";
+  if (canViewAs) {
+    try {
+      const listed = await api("listViewAsTargets");
+      const selfId = state.user && state.user.userId;
+      people = (listed.users || []).filter((person) => !selfId || String(person.userId) !== String(selfId));
+    } catch (err) {
+      peopleError = err.message || "People could not be loaded.";
+    }
+  }
+  if (!root || routeFromHash(location.hash || "").name !== "settings") return;
   renderSettings(root, {
     user: state.user,
     stores: accountStores(),
     storage: localStorage,
     api,
     section: route && route.section,
+    theme: document.documentElement.getAttribute("data-theme") || "",
+    canViewAs,
+    people,
+    peopleError,
+    levels: STORE_LEVELS,
+    storeChoices: STORE_CHOICES,
+    onViewAsRole: (choice) => beginViewAs({ mode: "role", role: choice.role, stores: choice.stores }),
+    onViewAsUser: (person) => beginViewAs({ mode: "user", userId: person.userId }),
     onCompany: setCompany,
     onLayout: () => refreshTheme(),
     onLogout: () => logout(),
@@ -644,53 +731,186 @@ async function saveProfilePhoto(dataUrl) {
 }
 
 async function removeProfilePhoto() {
-  if (!state.user || !window.confirm("Remove your photo and show your initials instead?")) return;
+  if (!state.user || !window.confirm("Remove your photo? You'll need to add a new one before you can continue.")) return;
   try {
     await saveProfilePhoto("");
-    if (routeFromHash(location.hash || "").name === "settings") {
-      renderSettingsPage(routeFromHash(location.hash || ""));
+    if (photoGate) {
+      photoGate.destroy();
+      photoGate = null;
     }
+    go({ name: "photo" }, { replace: true });
   } catch (err) {
     window.alert(err.message || "Could not remove that photo.");
   }
 }
 
-function paintAccount() {
-  paintAccountMenu(state.user, accountStores(), localStorage);
+function renderPhotoGate() {
+  const root = document.getElementById("photoGateRoot");
+  if (!root || !state.user) return;
+  const id = state.user.userId || state.user.email || "";
+  if (photoGate && photoGate.userId === id) return;
+  if (photoGate) photoGate.destroy();
+  photoGate = mountRequiredPhoto(root, {
+    user: state.user,
+    environment: detectPhotoEnvironment(window),
+    savePhoto: (dataUrl) => saveProfilePhoto(dataUrl),
+    onSaved: (user) => finishAfterPhoto(user),
+  });
+  photoGate.userId = id;
 }
 
-function paintHome() {
-  syncTheme(routeFromHash(location.hash || "#/home"));
+function finishAfterPhoto(user) {
+  state.user = user || state.user;
   paintAccount();
-  const loggedOutHidden = { certs: true, schedules: true, people: true, builder: true, pastdue: true, "certs.edit": true };
-  document.querySelectorAll("[data-cap]").forEach((el) => {
-    const cap = el.dataset.cap;
-    el.hidden = state.user ? !hasCapability(state.user, cap) : !!loggedOutHidden[cap];
+  if (photoGate) {
+    photoGate.destroy();
+    photoGate = null;
+  }
+  const next = readDestination();
+  clearDestination();
+  if (next && next !== "#/login" && next !== "#/password" && next !== "#/photo") {
+    history.replaceState(null, "", next);
+    applyRoute(routeFromHash(next));
+    return;
+  }
+  go({ name: "home" }, { replace: true });
+}
+
+function paintAccount() {
+  paintAccountMenu(state.user, accountStores(), localStorage, {
+    canViewAs: state.actorAdmin && !state.viewingAs,
   });
 }
 
+function paintViewAsBanner() {
+  const banner = document.getElementById("viewAsBanner");
+  const text = document.getElementById("viewAsBannerText");
+  const note = document.getElementById("viewAsBannerNote");
+  if (!banner) return;
+  if (!state.viewingAs || !state.user) {
+    banner.hidden = true;
+    if (text) text.textContent = "";
+    if (note) {
+      note.hidden = true;
+      note.textContent = "";
+    }
+    return;
+  }
+  banner.hidden = false;
+  if (text) text.textContent = bannerText(state.user, state.viewingAs);
+}
+
 function paintLinks() {
-  renderUsefulLinks(document.getElementById("linkList"), {
+  const root = document.getElementById("linkList");
+  if (!root) return;
+  renderUsefulLinks(root, {
     user: state.user,
-    stores: state.stores,
+    stores: state.user ? viewingStores() : [],
     footer: document.getElementById("linkSocials"),
   });
 }
 
-function acceptSession(data) {
-  setToken(data.token);
+function applyMe(data) {
   state.user = data.user;
   state.stores = data.stores || [];
+  state.viewingAs = data.viewingAs || null;
+  state.actorAdmin = !!(data.actorAdmin || (isAdmin(data.user) && !data.viewingAs));
+  if (!data.viewingAs) clearViewAs(sessionStorage);
+  paintViewAsBanner();
+  paintLinks();
+}
+
+function dropInProgressAudit() {
+  autosave.suspend();
+  state.audit = null;
+  state.answers = {};
+  state.media = {};
+  state.lastResult = null;
+  state.todosLocked = false;
+  state.submitting = false;
+}
+
+async function beginViewAs(spec) {
+  dropInProgressAudit();
+  if (!writeViewAs(sessionStorage, getToken(), spec)) {
+    autosave.resume();
+    throw new Error("That preview didn't start.");
+  }
+  try {
+    const me = await api("me");
+    if (!me.viewingAs) throw new Error("That preview didn't start.");
+    applyMe(me);
+    go({ name: "home" }, { replace: true });
+  } catch (err) {
+    clearViewAs(sessionStorage);
+    state.viewingAs = null;
+    autosave.resume();
+    paintViewAsBanner();
+    throw err;
+  }
+}
+
+async function exitViewAs() {
+  const previous = readViewAs(sessionStorage, getToken());
+  clearViewAs(sessionStorage);
+  dropInProgressAudit();
+  try {
+    const me = await api("me");
+    applyMe(me);
+    autosave.resume();
+    go({ name: "home" }, { replace: true });
+  } catch (err) {
+    if (previous) writeViewAs(sessionStorage, getToken(), previous);
+    autosave.resume();
+    throw err;
+  }
+}
+
+function paintHome() {
+  syncTheme(routeFromHash(location.hash || "#/home"));
+  paintViewAsBanner();
+  paintLinks();
+  paintAccount();
+  const loggedOutHidden = { certs: true, schedules: true, people: true, builder: true, pastdue: true, "certs.edit": true, logs: true, "logs.edit": true };
+  document.querySelectorAll("[data-cap]").forEach((el) => {
+    const cap = el.dataset.cap;
+    el.hidden = state.user ? !hasCapability(state.user, cap) : !!loggedOutHidden[cap];
+  });
+  const builderLink = document.querySelector('#siteNav a[data-nav="builder"]');
+  if (builderLink && state.user) {
+    const canBuild = hasCapability(state.user, "builder");
+    const canEditLogs = hasCapability(state.user, "logs.edit");
+    if (canBuild) builderLink.setAttribute("href", "#/builder");
+    else if (canEditLogs) {
+      builderLink.hidden = false;
+      builderLink.setAttribute("href", "#/builder/checklists");
+    }
+  }
+}
+
+function acceptSession(data) {
+  clearViewAs(sessionStorage);
+  setToken(data.token);
+  state.viewingAs = null;
+  state.user = data.user;
+  state.stores = data.stores || [];
+  state.actorAdmin = !!(data.actorAdmin || isAdmin(data.user));
+  paintViewAsBanner();
   paintLinks();
   if (!draftForUser(localStorage, data.user.email)) clearDraft(localStorage);
-  let next = "";
-  try { next = sessionStorage.getItem(NEXT_KEY) || ""; } catch (err) { next = ""; }
-  try { sessionStorage.removeItem(NEXT_KEY); } catch (err) {}
-  if (data.mustChangePassword || data.user.mustChangePassword) {
+  const next = readDestination();
+  clearDestination();
+  const needsPassword = !!(data.mustChangePassword || (data.user && data.user.mustChangePassword));
+  if (needsPassword || needsProfilePhoto(data.user)) holdDestination(next);
+  if (needsPassword) {
     go({ name: "password" }, { replace: true });
     return;
   }
-  if (next && next !== "#/login" && next !== "#/password") {
+  if (needsProfilePhoto(data.user)) {
+    go({ name: "photo" }, { replace: true });
+    return;
+  }
+  if (next && next !== "#/login" && next !== "#/password" && next !== "#/photo") {
     history.replaceState(null, "", next);
     applyRoute(routeFromHash(next));
     return;
@@ -713,12 +933,27 @@ function fillStores() {
   else if (stores.length === 1) select.value = stores[0].code;
 }
 
+async function loadSavedAudits(store) {
+  const host = document.getElementById("savedAudits");
+  if (!host) return;
+  host.innerHTML = "";
+  if (!store || !isAdmin(state.user)) return;
+  try {
+    const data = await api("listSavedAudits", { store });
+    host.appendChild(savedAuditList(data.audits || [], state.user, () => loadTemplates()));
+  } catch (err) {
+    host.textContent = err.message;
+  }
+}
+
 async function loadTemplates() {
   const box = document.getElementById("templates");
   const store = document.getElementById("auditStore").value.trim();
   if (!store) {
     const pausedBox = document.getElementById("pausedForStore");
     if (pausedBox) pausedBox.innerHTML = "";
+    const savedBox = document.getElementById("savedAudits");
+    if (savedBox) savedBox.innerHTML = "";
     const stores = viewingStores();
     box.textContent = stores.length
       ? "Select a store to see checklists…"
@@ -730,6 +965,7 @@ async function loadTemplates() {
   box.textContent = "Loading checklists for " + store + "…";
   const pausedBox = document.getElementById("pausedForStore");
   if (pausedBox) pausedBox.innerHTML = "";
+  const savedAudits = loadSavedAudits(store);
   try {
     const paused = await api("listPausedAudits", { store });
     if (pausedBox) renderPausedList(pausedBox, paused.paused || [], "");
@@ -741,6 +977,7 @@ async function loadTemplates() {
     const templates = data.templates || [];
     if (!templates.length) {
       box.textContent = "No checklists apply to " + store + ". Ask an admin to set Applies to.";
+      await savedAudits;
       return;
     }
     box.innerHTML = "";
@@ -769,6 +1006,7 @@ async function loadTemplates() {
   } catch (err) {
     box.textContent = err.message;
   }
+  await savedAudits;
 }
 
 async function openStartedAudit(payload, opts) {
@@ -1201,6 +1439,7 @@ async function showTodoReview(result) {
     const pdf = document.getElementById("downloadPdf");
     if (pdf) pdf.addEventListener("click", () => downloadAuditPdf());
     document.getElementById("doneHome").addEventListener("click", () => showView("home"));
+    mountCurrentAuditDelete(result);
     return;
   }
   html += '<p class="muted">Edit each to-do, pick who owns it, then create them. Leaving one unassigned is OK.</p><div id="todoCards"></div>';
@@ -1220,6 +1459,35 @@ async function showTodoReview(result) {
     setStatus("todoStatus", err.message, true);
     await renderTodoCards(candidates, [], result.store);
   }
+  mountCurrentAuditDelete(result);
+}
+
+function mountCurrentAuditDelete(result) {
+  const box = document.getElementById("todosBox");
+  if (!box || !result || !result.auditId || box.querySelector("[data-delete-audit]")) return;
+  const host = document.createElement("p");
+  host.className = "nav-row";
+  host.setAttribute("data-delete-audit", "1");
+  const name = (state.audit && state.audit.templateName) || "this audit";
+  const store = result.store || (state.audit && state.audit.store) || "";
+  appendRecordDelete(host, state.user, {
+    kind: "audit",
+    label: store ? name + " at " + store : name,
+    action: "deleteAudit",
+    payload: { auditId: result.auditId },
+  }, async () => {
+    if (state.audit && state.audit.auditId === result.auditId) {
+      state.audit = null;
+      state.answers = {};
+      state.media = {};
+      state.lastResult = null;
+      state.todosLocked = false;
+      state.submitting = false;
+    }
+    clearDraft(localStorage);
+    showView("home");
+  });
+  if (host.childElementCount) box.appendChild(host);
 }
 
 function backToAudit() {
@@ -1333,73 +1601,115 @@ async function loadUsers() {
   await renderUsers(document.getElementById("usersList"), state.user);
 }
 
+let myTodosRequest = 0;
+
 async function loadMyTodos() {
   const box = document.getElementById("myTodosList");
-  box.textContent = "Loading…";
+  const bar = document.getElementById("myTodosStore");
+  const request = ++myTodosRequest;
+  if (!(bar && bar.childElementCount)) box.textContent = "Loading…";
   try {
     const data = await api("listMyTodos");
-    const all = data.todos || [];
-    const company = currentCompany();
-    const todos = company === "all" ? all : filterToStores(all, viewingStores());
-    if (!todos.length) {
-      box.innerHTML = '<p class="muted">' + (all.length && company !== "all"
-        ? "No open to-dos for this company."
-        : "No open to-dos.") + "</p>";
-      return;
-    }
-    box.innerHTML = "";
-    todos.forEach((todo) => {
-      const card = document.createElement("div");
-      card.className = "card";
-      const stateLabel = todo.dueState === "past" ? "PAST DUE" : (todo.dueState === "today" ? "DUE TODAY" : "");
-      card.innerHTML =
-        "<strong>" + escapeHtml(todo.title) + "</strong>" +
-        (stateLabel ? ' <span class="muted">(' + stateLabel + ")</span>" : "") +
-        '<p class="muted todo-details">' + escapeHtml(todo.details || "") + "</p>" +
-        '<p class="muted">Store: ' + escapeHtml(todo.store || "") + " · Due: " + escapeHtml(todo.dueDate || "No due date") + "</p>" +
-        '<p><input type="date" id="due-' + todo.todoId + '" value="' + escapeHtml(todo.dueDate || "") + '"></p>' +
-        '<p id="status-' + todo.todoId + '" class="muted"></p>';
-      const dueBtn = document.createElement("button");
-      dueBtn.type = "button";
-      dueBtn.textContent = "Update due date";
-      dueBtn.addEventListener("click", () => saveDueDate(todo.todoId));
-      card.append(dueBtn, document.createTextNode(" "));
-      if (todo.kind === "audit" && todo.templateId) {
-        const start = document.createElement("button");
-        start.type = "button";
-        start.textContent = "Start audit";
-        start.addEventListener("click", () => startScheduledAudit(todo.templateId, todo.store));
-        card.append(start, document.createTextNode(" "));
-      }
-      if (todo.kind === "cert_report" && todo.builderLink) {
-        const openQuestion = document.createElement("a");
-        openQuestion.className = "button secondary";
-        openQuestion.href = todo.builderLink;
-        openQuestion.textContent = "Open question";
-        card.append(openQuestion, document.createTextNode(" "));
-      }
-      card.appendChild(statusMenu(todo, () => loadMyTodos()));
-      String(todo.mediaUrls || "").split("|").filter(Boolean).forEach((key) => {
-        const open = document.createElement("button");
-        open.type = "button";
-        open.className = "secondary";
-        open.textContent = "View file";
-        open.addEventListener("click", async () => {
-          try {
-            const signed = await api("signMediaRead", { keys: [key] });
-            const url = signed.files && signed.files[0] && signed.files[0].url;
-            if (url) window.open(url, "_blank", "noopener");
-          } catch (err) {
-            setStatus("status-" + todo.todoId, err.message, true);
-          }
-        });
-        card.append(document.createTextNode(" "), open);
-      });
-      box.appendChild(card);
-    });
+    if (request !== myTodosRequest) return;
+    renderMyTodos(data.todos || []);
   } catch (err) {
+    if (request !== myTodosRequest) return;
+    if (bar) bar.textContent = "";
     box.textContent = err.message;
   }
+}
+
+function renderMyTodos(all) {
+  const box = document.getElementById("myTodosList");
+  const bar = document.getElementById("myTodosStore");
+  if (!box) return;
+  const company = currentCompany();
+  const stores = viewingStores();
+  const scoped = company === "all" ? all : filterToStores(all, stores);
+  const email = state.user && state.user.email;
+  const choice = readTodoStoreFilter(localStorage, email, stores);
+  const view = applyTodoStoreFilter(scoped, stores, choice);
+  if (bar) {
+    paintTodoStoreFilter(bar, {
+      stores,
+      choice: view.choice,
+      counts: view.counts,
+      onChange(next) {
+        if (email) writeTodoStoreFilter(localStorage, email, next, stores);
+        renderMyTodos(all);
+        const button = bar.querySelector(".todo-store-btn");
+        if (button) button.focus();
+      },
+    });
+  }
+  const todos = view.todos;
+  if (!todos.length) {
+    box.innerHTML = '<p class="muted">' + escapeHtml(emptyTodoMessage({
+      allCount: all.length,
+      scopedCount: scoped.length,
+      companyNarrowed: company !== "all",
+      choice: view.choice,
+      label: view.label,
+    })) + "</p>";
+    return;
+  }
+  box.innerHTML = "";
+  todos.forEach((todo) => {
+    const card = document.createElement("div");
+    card.className = "card";
+    card.innerHTML =
+      "<strong>" + escapeHtml(todo.title) + "</strong>" +
+      '<p class="muted todo-details">' + escapeHtml(todo.details || "") + "</p>" +
+      '<p class="muted">Due: ' + escapeHtml(formatCalendarDay(todo.dueDate) || "No due date") + "</p>" +
+      '<p><input type="date" id="due-' + todo.todoId + '" value="' + escapeHtml(dateInputValue(todo.dueDate)) + '"></p>' +
+      '<p id="status-' + todo.todoId + '" class="muted"></p>';
+    const marks = todoMarksRow(todo);
+    if (marks) card.insertBefore(marks, card.firstChild);
+    const dueBtn = document.createElement("button");
+    dueBtn.type = "button";
+    dueBtn.textContent = "Update due date";
+    dueBtn.addEventListener("click", () => saveDueDate(todo.todoId));
+    card.append(dueBtn, document.createTextNode(" "));
+    if (todo.kind === "audit" && todo.templateId) {
+      const start = document.createElement("button");
+      start.type = "button";
+      start.textContent = "Start audit";
+      start.addEventListener("click", () => startScheduledAudit(todo.templateId, todo.store));
+      card.append(start, document.createTextNode(" "));
+    }
+    if (todo.kind === "cert_report" && todo.builderLink) {
+      const openQuestion = document.createElement("a");
+      openQuestion.className = "button secondary";
+      openQuestion.href = todo.builderLink;
+      openQuestion.textContent = "Open question";
+      card.append(openQuestion, document.createTextNode(" "));
+    }
+    card.appendChild(statusMenu(todo, () => loadMyTodos()));
+    appendRecordDelete(card, state.user, {
+      kind: "todo",
+      label: todo.title || "this task",
+      alsoReport: todo.kind === "cert_report",
+      action: "deleteTodo",
+      payload: { todoId: todo.todoId },
+    }, () => loadMyTodos());
+    String(todo.mediaUrls || "").split("|").filter(Boolean).forEach((key) => {
+      const open = document.createElement("button");
+      open.type = "button";
+      open.className = "secondary";
+      open.textContent = "View file";
+      open.addEventListener("click", async () => {
+        try {
+          const signed = await api("signMediaRead", { keys: [key] });
+          const url = signed.files && signed.files[0] && signed.files[0].url;
+          if (url) window.open(url, "_blank", "noopener");
+        } catch (err) {
+          setStatus("status-" + todo.todoId, err.message, true);
+        }
+      });
+      card.append(document.createTextNode(" "), open);
+    });
+    box.appendChild(card);
+  });
 }
 
 async function saveDueDate(todoId) {
@@ -1583,8 +1893,8 @@ function renderPastDuePage() {
       meta.className = "muted";
       const when = item.daysFromToday < 0
         ? (item.daysOverdue + " day" + (item.daysOverdue === 1 ? "" : "s") + " overdue")
-        : (item.dueLabel || item.dueDate || "No due date");
-      meta.textContent = "Store: " + (item.store || "—") + " · Due: " + (item.dueLabel || item.dueDate || "No due date") + " · " + when;
+        : (formatCalendarDay(item.dueDate) || item.dueLabel || "No due date");
+      meta.textContent = "Store: " + (item.store || "—") + " · Due: " + (formatCalendarDay(item.dueDate) || item.dueLabel || "No due date") + " · " + when;
       row.append(title, meta);
       if (item.details) {
         const details = document.createElement("p");
@@ -1607,6 +1917,15 @@ function renderPastDuePage() {
         row.appendChild(openQuestion);
       }
       row.appendChild(statusMenu(item, loadPastDue));
+      if (item.todoId) {
+        appendRecordDelete(row, state.user, {
+          kind: "todo",
+          label: item.title || "this task",
+          alsoReport: item.kind === "cert_report",
+          action: "deleteTodo",
+          payload: { todoId: item.todoId },
+        }, () => loadPastDue());
+      }
       card.appendChild(row);
     });
     box.appendChild(card);
@@ -1821,10 +2140,14 @@ async function onPassword(event) {
     document.getElementById("currentPassword").value = "";
     document.getElementById("newPassword").value = "";
     document.getElementById("newPassword2").value = "";
-    let next = "";
-    try { next = sessionStorage.getItem(NEXT_KEY) || ""; } catch (err) { next = ""; }
-    try { sessionStorage.removeItem(NEXT_KEY); } catch (err) {}
-    if (next && next !== "#/login" && next !== "#/password") {
+    const next = readDestination();
+    clearDestination();
+    if (needsProfilePhoto(state.user)) {
+      holdDestination(next);
+      go({ name: "photo" }, { replace: true });
+      return;
+    }
+    if (next && next !== "#/login" && next !== "#/password" && next !== "#/photo") {
       history.replaceState(null, "", next);
       applyRoute(routeFromHash(next));
     } else {
@@ -1837,7 +2160,11 @@ async function onPassword(event) {
 }
 
 async function logout() {
-  if (shouldSaveAudit(state, auditViewIsActive())) {
+  const previewing = !!state.viewingAs;
+  clearViewAs(sessionStorage);
+  state.viewingAs = null;
+  if (previewing) dropInProgressAudit();
+  else if (shouldSaveAudit(state, auditViewIsActive())) {
     captureAuditDom();
     await autosave.flush();
   }
@@ -1845,9 +2172,16 @@ async function logout() {
   try { await api("logout"); } catch (err) {}
   clearToken();
   clearDraft(localStorage);
-  try { sessionStorage.removeItem(NEXT_KEY); } catch (err) {}
+  clearDestination();
+  if (photoGate) {
+    photoGate.destroy();
+    photoGate = null;
+  }
   resetThemeMemory();
   state.user = null;
+  state.viewingAs = null;
+  state.actorAdmin = false;
+  paintViewAsBanner();
   state.focusedStore = "";
   state.storeFocusSet = false;
   state.stores = [];
@@ -1896,7 +2230,20 @@ async function init() {
   });
   window.addEventListener("hashchange", () => {
     if (!state.ready) return;
+    if ((location.hash || "") === "#faq") return;
     applyRoute(routeFromHash(location.hash));
+  });
+  window.addEventListener("b6-needs-photo", () => {
+    if (!state.ready || !state.user || state.viewingAs || state.user.mustChangePassword) return;
+    state.user = Object.assign({}, state.user, { avatarDataUrl: "" });
+    paintAccount();
+    if (photoGate) {
+      photoGate.destroy();
+      photoGate = null;
+    }
+    const current = routeFromHash(location.hash || "");
+    if (current.name === "photo") renderPhotoGate();
+    else go({ name: "photo" }, { replace: true });
   });
   document.addEventListener("b6-store-focus", (event) => {
     const detail = event.detail || {};
@@ -1923,8 +2270,12 @@ async function init() {
   photoModal = bindPhotoModal({
     getUser: () => state.user,
     savePhoto: saveProfilePhoto,
-    onSaved: () => {
+    onSaved: (user) => {
       const route = routeFromHash(location.hash || "");
+      if (route.name === "photo") {
+        finishAfterPhoto(user);
+        return;
+      }
       if (route.name === "settings") renderSettingsPage(route);
     },
   });
@@ -1941,6 +2292,15 @@ async function init() {
       return false;
     },
   });
+  const guestLogin = document.getElementById("guestLogin");
+  if (guestLogin) {
+    guestLogin.addEventListener("click", () => {
+      const form = document.getElementById("loginForm");
+      const email = document.getElementById("loginEmail");
+      if (form && form.scrollIntoView) form.scrollIntoView({ behavior: "smooth", block: "center" });
+      if (email) window.setTimeout(() => email.focus({ preventScroll: true }), 280);
+    });
+  }
   document.getElementById("logoutBtn").addEventListener("click", () => {
     closeSiteNav();
     closeAccountMenu();
@@ -1964,18 +2324,37 @@ async function init() {
   document.getElementById("showBootstrap").addEventListener("click", () => {
     document.getElementById("bootstrapForm").hidden = false;
   });
+  const viewAsExit = document.getElementById("viewAsExit");
+  if (viewAsExit) {
+    viewAsExit.addEventListener("click", () => {
+      exitViewAs().catch((err) => {
+        const note = document.getElementById("viewAsBannerNote");
+        if (!note) return;
+        note.hidden = false;
+        note.textContent = err.message || "Couldn't leave that view.";
+      });
+    });
+  }
+  setViewAsBlockedHandler((message) => {
+    const note = document.getElementById("viewAsBannerNote");
+    if (!note) return;
+    note.hidden = false;
+    note.textContent = message;
+  });
   document.getElementById("auditStore").addEventListener("change", () => {
     go({ name: "templates", store: storeValue() });
   });
   document.getElementById("refreshPastDue").addEventListener("click", loadPastDue);
   bindBuilderControls();
-  state.ready = true;
   if (!scriptConfigured()) {
+    state.ready = true;
     go({ name: "login" }, { replace: true });
     setStatus("loginStatus", "This copy of the app does not have its Apps Script link yet. Paste the /exec URL into js/config.js, then commit that change so GitHub Pages picks it up.", true);
     return;
   }
   if (!getToken()) {
+    state.ready = true;
+    clearViewAs(sessionStorage);
     const requested = routeFromHash(location.hash || "#/home");
     if (requested.name === "links") {
       go({ name: "links" }, { replace: true });
@@ -1987,23 +2366,39 @@ async function init() {
     go({ name: "login" }, { replace: true });
     return;
   }
+  const requested = routeFromHash(location.hash || "#/home");
+  showShell(requested.name === "login" ? "home" : requested.name);
   try {
-    const me = await api("me");
-    state.user = me.user;
-    state.stores = me.stores || [];
-    paintLinks();
-    if (me.user.mustChangePassword) {
-      const requested = routeFromHash(location.hash || "#/home");
-      if (requested.name !== "password" && requested.name !== "login") {
-        try { sessionStorage.setItem(NEXT_KEY, hashForRoute(requested)); } catch (err) {}
+    let me;
+    try {
+      me = await loadSession();
+    } catch (err) {
+      if (err.code === "forbidden" && readViewAs(sessionStorage, getToken())) {
+        clearViewAs(sessionStorage);
+        me = await loadSession();
+      } else {
+        throw err;
       }
+    }
+    applyMe(me);
+    state.ready = true;
+    if (shouldForceLoginSteps(me.user, me.viewingAs)) {
+      const requested = routeFromHash(location.hash || "#/home");
+      if (requested.name !== "password" && requested.name !== "login") rememberDestination(requested);
       go({ name: "password" }, { replace: true });
       return;
     }
-    let next = "";
-    try { next = sessionStorage.getItem(NEXT_KEY) || ""; } catch (err) { next = ""; }
+    if (!me.viewingAs && needsProfilePhoto(me.user)) {
+      const requested = routeFromHash(location.hash || "#/home");
+      if (requested.name !== "photo" && requested.name !== "login" && requested.name !== "password") {
+        rememberDestination(requested);
+      }
+      go({ name: "photo" }, { replace: true });
+      return;
+    }
+    const next = readDestination();
     if (next) {
-      try { sessionStorage.removeItem(NEXT_KEY); } catch (err) {}
+      clearDestination();
       history.replaceState(null, "", next);
       applyRoute(routeFromHash(next));
       return;
@@ -2014,13 +2409,33 @@ async function init() {
     }
     openCurrentRoute();
   } catch (err) {
-    clearToken();
-    resetThemeMemory();
-    state.user = null;
-    state.stores = [];
-    paintLinks();
-    go({ name: "login" }, { replace: true });
-    setStatus("loginStatus", err.message, true);
+    state.ready = true;
+    const expired = err.code === "unauthorized" || err.code === "session-expired";
+    if (expired) {
+      clearToken();
+      clearViewAs(sessionStorage);
+      resetThemeMemory();
+      state.user = null;
+      state.stores = [];
+      paintLinks();
+      go({ name: "login" }, { replace: true });
+      setStatus("loginStatus", err.message, true);
+      return;
+    }
+    const root = document.getElementById("homeRoot");
+    if (root && (requested.name === "home" || requested.name === "login" || !location.hash)) {
+      root.innerHTML = "<p class=\"error\">" + escapeHtml(err.message || "Couldn't open home.") + "</p>";
+    }
+  }
+}
+
+async function loadSession() {
+  try {
+    return await api("me");
+  } catch (err) {
+    if (err.code !== "busy" && err.code !== "offline") throw err;
+    await new Promise((resolve) => setTimeout(resolve, 700));
+    return api("me");
   }
 }
 

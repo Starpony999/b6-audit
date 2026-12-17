@@ -123,10 +123,12 @@ test("the Links page stays open without a sign-in and the new cards have the rig
   assert.match(html, /id="linkList"/);
   assert.match(html, /id="linkSocials"/);
   assert.equal(html.includes("Coming soon"), false);
+  const routes = fs.readFileSync(new URL("../js/routes.js", import.meta.url), "utf8");
+  assert.match(routes, /name === "login" \|\| name === "links"/);
   const app = fs.readFileSync(new URL("../js/app.js", import.meta.url), "utf8");
-  assert.match(app, /name === "login" \|\| name === "links"/);
   assert.match(app, /function paintLinks/);
   assert.match(app, /user: state\.user/);
+  assert.match(app, /viewingStores\(\)/);
   const home = fs.readFileSync(new URL("../js/home.js", import.meta.url), "utf8");
   assert.equal(home.includes(FUNZONE), false);
   assert.equal(home.includes("Fun Zone"), false);

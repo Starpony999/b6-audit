@@ -11,7 +11,7 @@ test("a report link keeps the store and equipment through login", () => {
   assert.equal(route.equipmentId, "eq-1");
   assert.equal(hashForRoute(route), "#/report?store=WPR&equipment=eq-1");
   const url = reportLink("WPR", "equip-1");
-  assert.equal(url, "https://audit.b6management.com/#/report?store=WPR&equipment=equip-1");
+  assert.equal(url, "https://app.b6management.com/#/report?store=WPR&equipment=equip-1");
   const again = routeFromHash(url.slice(url.indexOf("#")));
   assert.equal(again.store, "WPR");
   assert.equal(again.equipmentId, "equip-1");

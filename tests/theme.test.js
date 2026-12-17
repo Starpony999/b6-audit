@@ -14,6 +14,7 @@ import {
   themeForAccount,
   themeForCompany,
   themeForStore,
+  themeStoreCode,
 } from "../js/theme.js";
 
 function channel(hex, index) {
@@ -190,6 +191,8 @@ test("the screen store is the audit, the store picker, or one home store", () =>
   assert.equal(screenStore({ name: "templates", routeStore: "WPR" }), "WPR");
   assert.equal(screenStore({ name: "report", routeStore: "SPZ" }), "SPZ");
   assert.equal(screenStore({ name: "start", routeStore: "CPR" }), "CPR");
+  assert.equal(screenStore({ name: "logs", routeStore: "WPR" }), "WPR");
+  assert.equal(screenStore({ name: "logs-fill", routeStore: "wz" }), "WZ");
   assert.equal(screenStore({ name: "home", homeLayout: "feed", homeStore: "WPR" }), "WPR");
   assert.equal(screenStore({ name: "home", homeLayout: "today", homeStore: "SPZ" }), "SPZ");
   assert.equal(screenStore({ name: "home", homeLayout: "launcher", homeStore: "WZ" }), "WZ");
@@ -200,6 +203,8 @@ test("the screen store is the audit, the store picker, or one home store", () =>
   assert.equal(screenStore({ name: "templates", routeStore: "WPR", focusSet: true, focus: "SPZ" }), "SPZ");
   assert.equal(screenStore({ name: "templates", routeStore: "WPR", focusSet: true, focus: "" }), "");
   assert.equal(screenStore({ name: "issues", focusSet: true, focus: "CPR" }), "CPR");
+  assert.equal(themeStoreCode("WZ", { routeName: "report", visible: [{ code: "WPR" }], account: [{ code: "WPR" }, { code: "WZ" }] }), "WZ");
+  assert.equal(themeStoreCode("WZ", { routeName: "home", visible: [{ code: "WPR" }], account: [{ code: "WZ" }] }), "");
 });
 
 test("a reload keeps the company, the open store, or the account color", () => {
@@ -210,6 +215,8 @@ test("a reload keeps the company, the open store, or the account color", () => {
   assert.equal(storage.getItem(THEME_KEY), "pizza-ranch");
   assert.equal(previewTheme(storage, "#/users"), "pizza-ranch");
   assert.equal(previewTheme(storage, "#/audits/SPZ"), "pizza-ranch");
+  assert.equal(previewTheme(storage, "#/report?store=WZ&equipment=oven"), "ziggis");
+  assert.equal(previewTheme(storage, "#/report?store=SPZ"), "ziggis");
   saveThemeMemory(storage, { company: "ziggis", theme: "ziggis" });
   assert.equal(previewTheme(storage, "#/home"), "ziggis");
   saveThemeMemory(storage, { company: "all", theme: "b6", layout: "scorecard", homeStore: "" });
@@ -289,6 +296,7 @@ test("the first paint uses the same brand colors as the theme module", () => {
   assert.ok(html.includes("assets/logo-ziggis.png"));
   assert.equal(html.includes("logo-ziggis-light.png"), false);
   assert.match(html, /setAttribute\("data-theme", theme\)/);
+  assert.ok(html.indexOf("#\\/report") !== -1 && html.indexOf("#\\/report") < html.indexOf('company === "ranch"'));
   const app = fs.readFileSync(new URL("../js/app.js", import.meta.url), "utf8");
   assert.match(app, /themeForAccount\(state\.user, viewingStores\(\), \{ company, store \}\)/);
   assert.match(app, /b6-store-focus/);
@@ -371,4 +379,18 @@ test("the Ziggi's header logo is the original dark wordmark", () => {
   assert.equal(logo.readUInt32BE(16), 400);
   assert.equal(logo.readUInt32BE(20), 74);
   assert.equal(fs.existsSync(new URL("../assets/logo-ziggis-light.png", import.meta.url)), false);
+});
+
+test("the Pizza Ranch logo is the white wordmark, with the full original kept", () => {
+  const logo = fs.readFileSync(new URL("../assets/logo-pizza-ranch.png", import.meta.url));
+  assert.equal(logo.readUInt32BE(16), 600);
+  assert.equal(logo.readUInt32BE(20), 224);
+  assert.equal(logo[25], 6);
+  const original = fs.readFileSync(new URL("../assets/logo-pizza-ranch-original.png", import.meta.url));
+  assert.equal(original.readUInt32BE(16), 1875);
+  assert.equal(original.readUInt32BE(20), 700);
+  assert.equal(original[25], 6);
+  const css = fs.readFileSync(new URL("../css/app.css", import.meta.url), "utf8");
+  assert.match(css, /\[data-theme="pizza-ranch"\] \.brand img \{[^}]*object-fit:\s*contain/);
+  assert.match(css, /\[data-theme="pizza-ranch"\] \.brand img \{[^}]*max-height:\s*48px/);
 });

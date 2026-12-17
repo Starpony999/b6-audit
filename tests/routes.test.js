@@ -16,6 +16,7 @@ const screens = [
   [{ name: "links" }, "#/links"],
   [{ name: "login" }, "#/login"],
   [{ name: "password" }, "#/password"],
+  [{ name: "photo" }, "#/photo"],
   [{ name: "settings" }, "#/settings"],
   [{ name: "settings", section: "password" }, "#/settings?section=password"],
   [{ name: "templates" }, "#/audits"],
@@ -25,6 +26,9 @@ const screens = [
   [{ name: "mytodos" }, "#/my-todos"],
   [{ name: "builder" }, "#/builder"],
   [{ name: "builder-detail", templateId: "tpl-9" }, "#/builder/tpl-9"],
+  [{ name: "builder-checklists" }, "#/builder/checklists"],
+  [{ name: "builder-checklist", templateId: "tpl-9" }, "#/builder/checklists/tpl-9"],
+  [{ name: "builder-checklist", templateId: "new" }, "#/builder/checklists/new"],
   [{ name: "users" }, "#/users"],
   [{ name: "pastdue" }, "#/past-due"],
   [{ name: "schedules" }, "#/schedules"],
@@ -34,11 +38,19 @@ const screens = [
   [{ name: "report", store: "wpr", equipmentId: "eq-1" }, "#/report?store=WPR&equipment=eq-1"],
   [{ name: "start", templateId: "tpl-9" }, "#/start?template=tpl-9"],
   [{ name: "start", templateId: "tpl-9", store: "wpr" }, "#/start?template=tpl-9&store=WPR"],
+  [{ name: "logs" }, "#/logs"],
+  [{ name: "logs", store: "wpr" }, "#/logs?store=WPR"],
+  [{ name: "logs-fill", templateId: "tpl-1", store: "WPR", dayKey: "2026-12-15", slotKey: "daily" }, "#/logs/fill?store=WPR&template=tpl-1&day=2026-12-15&slot=daily"],
+  [{ name: "logs-history", store: "WZ", templateId: "tpl-1", from: "2026-12-01", to: "2026-12-15" }, "#/logs/history?store=WZ&template=tpl-1&from=2026-12-01&to=2026-12-15"],
+  [{ name: "logs-templates" }, "#/logs/templates"],
+  [{ name: "logs-template", templateId: "tpl-9" }, "#/logs/templates/tpl-9"],
+  [{ name: "logs-open", templateId: "tpl-9", store: "cpr" }, "#/logs/open?store=CPR&template=tpl-9"],
   [{ name: "certs" }, "#/certifications"],
   [{ name: "certs", certScreen: "start" }, "#/certifications/start"],
   [{ name: "certs", sessionId: "sess-1", certScreen: "run" }, "#/certifications/session/sess-1"],
   [{ name: "certs", sessionId: "sess-1", certScreen: "results" }, "#/certifications/session/sess-1/results"],
   [{ name: "cert-builder" }, "#/builder/certifications"],
+  [{ name: "cert-builder", certId: "new" }, "#/builder/certifications?cert=new"],
   [{ name: "cert-builder", certId: "cert-1", questionId: "q-1" }, "#/builder/certifications?cert=cert-1&question=q-1"],
 ];
 
@@ -51,6 +63,10 @@ test("every screen has a stable hash and parses back", () => {
     if (route.auditId) assert.equal(parsed.auditId, route.auditId);
     if (route.section != null) assert.equal(parsed.section, route.section);
     if (route.templateId) assert.equal(parsed.templateId, route.templateId);
+    if (route.dayKey) assert.equal(parsed.dayKey, route.dayKey);
+    if (route.slotKey) assert.equal(parsed.slotKey, route.slotKey);
+    if (route.from) assert.equal(parsed.from, route.from);
+    if (route.to) assert.equal(parsed.to, route.to);
     if (route.issueId) assert.equal(parsed.issueId, route.issueId);
     if (route.equipmentId) assert.equal(parsed.equipmentId, route.equipmentId);
     if (route.sessionId) assert.equal(parsed.sessionId, route.sessionId);
@@ -58,9 +74,16 @@ test("every screen has a stable hash and parses back", () => {
     if (route.certId) assert.equal(parsed.certId, route.certId);
     if (route.questionId) assert.equal(parsed.questionId, route.questionId);
   });
+  assert.equal(hashForRoute({ name: "settings", section: "view-as" }), "#/settings?section=view-as");
+  assert.equal(routeFromHash("#/settings?section=view-as").section, "view-as");
+  assert.equal(routeFromHash("#/settings?section=other").section, "");
   assert.equal(routeFromHash("").name, "home");
   assert.equal(routeFromHash("#/nope").name, "home");
   assert.equal(routeFromHash("#/audit/audit-1").section, 0);
+  assert.equal(routeFromHash("#/builder/Checklists").name, "builder-checklists");
+  assert.equal(routeFromHash("#/builder/tpl-9").name, "builder-detail");
+  assert.equal(isAdminScreen("builder-checklists"), false);
+  assert.equal(isAdminScreen("builder-checklist"), false);
 });
 
 test("admin addresses are marked so the page can refuse them", () => {

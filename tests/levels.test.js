@@ -308,7 +308,7 @@ test("a trainer-only account cannot schedule, audit, or override, and a legacy r
   assert.equal(h.call({ action: "me", token: sam.token }).ok, true);
 });
 
-test("a GM can assign team member and trainer only at stores where they are GM", () => {
+test("Senior Management can assign team member and trainer only at stores stored as gm", () => {
   const h = createHarness();
   const admin = bootAdmin(h);
   addUser(h, admin.token, {

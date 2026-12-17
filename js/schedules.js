@@ -30,7 +30,7 @@ export async function renderSchedules(user) {
   const root = rootBox();
   if (!root) return;
   if (!hasCapability(user, "schedules")) {
-    root.innerHTML = "<h1>Schedules</h1><p class=\"muted\">Only a manager, gm, or admin can manage schedules.</p>";
+    root.innerHTML = "<h1>Schedules</h1><p class=\"muted\">Only a manager, Senior Management, or admin can manage schedules.</p>";
     return;
   }
   root.innerHTML = "<h1>Schedules</h1><p class=\"muted\">Loading…</p>";
@@ -119,7 +119,9 @@ function buildForm(data, editing, source) {
     box.type = "checkbox";
     box.value = store.code;
     box.checked = !!(editing && (editing.stores || []).indexOf(store.code) !== -1);
-    label.append(box, document.createTextNode(" " + storeChoiceLabel(store)));
+    const words = document.createElement("span");
+    words.textContent = storeChoiceLabel(store);
+    label.append(box, words);
     stores.appendChild(label);
   });
   const status = document.createElement("p");
@@ -141,6 +143,13 @@ function buildForm(data, editing, source) {
   }
   kind.addEventListener("change", sync);
   frequency.addEventListener("change", sync);
+  if (editing) {
+    kind.value = editing.kind === "audit" ? "audit" : "task";
+    const freq = String(editing.frequency || "once");
+    frequency.value = freq === "one-time" || freq === "onetime" ? "once" : freq;
+    if (editing.weekday != null && editing.weekday !== "") weekday.value = String(editing.weekday);
+    if (editing.monthDay) monthDay.value = String(editing.monthDay);
+  }
 
   const actions = document.createElement("div");
   actions.className = "schedule-actions";
@@ -221,11 +230,11 @@ function buildList(data, editing, source) {
     list.appendChild(empty);
     return list;
   }
-  rows.forEach((row) => list.appendChild(scheduleCard(data, row, editing)));
+  rows.forEach((row) => list.appendChild(scheduleCard(data, row, editing, source)));
   return list;
 }
 
-function scheduleCard(data, row, editing) {
+function scheduleCard(data, row, editing, source) {
   const card = document.createElement("div");
   card.className = "card";
   const title = document.createElement("strong");
@@ -250,9 +259,16 @@ function scheduleCard(data, row, editing) {
   const note = document.createElement("p");
   note.className = "muted";
   note.setAttribute("role", "status");
+  if (row.completed) {
+    const done = document.createElement("span");
+    done.className = "muted";
+    done.textContent = "Complete";
+    actions.appendChild(done);
+  } else {
+    actions.appendChild(button(row.active ? "Pause" : "Resume", "secondary", () => run(note, () => api("setScheduleActive", { scheduleId: row.scheduleId, active: !row.active }))));
+  }
   actions.append(
-    button(row.active ? "Pause" : "Resume", "secondary", () => run(note, () => api("setScheduleActive", { scheduleId: row.scheduleId, active: !row.active }))),
-    button("Edit", "secondary", () => paint(rootBox(), source, row)),
+    button("Edit", "secondary", () => paint(rootBox(), source || data, row)),
     button("Delete", "secondary", () => {
       if (!window.confirm("Delete this schedule? Tasks already created stay in To-dos.")) return;
       run(note, () => api("deleteSchedule", { scheduleId: row.scheduleId }));
@@ -263,7 +279,7 @@ function scheduleCard(data, row, editing) {
       const count = result.created || 0;
       fresh.notice = count
         ? ("Created " + count + " item" + (count === 1 ? "" : "s") + ".")
-        : "Nothing was due yet.";
+        : (result.alreadyDone ? "This one-time schedule already created its task." : "Nothing was due yet.");
       return fresh;
     })),
   );

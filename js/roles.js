@@ -10,7 +10,7 @@ export const STORE_LEVELS = [
   { id: "team", label: "Team Member" },
   { id: "trainer", label: "Trainer" },
   { id: "manager", label: "Manager" },
-  { id: "gm", label: "GM" },
+  { id: "gm", label: "Senior Management" },
 ];
 
 // What each store level can do. Admin can do everything in ADMIN_CAPABILITIES.
@@ -24,15 +24,16 @@ export const STORE_LEVELS = [
 // Older sheet rows whose role is not one of these levels can still report.
 export const LEVEL_CAPABILITIES = {
   team: ["home", "links", "profile"],
-  trainer: ["home", "links", "profile", "certs"],
-  manager: ["home", "links", "profile", "certs", "certs.override", "certs.export", "audits", "todos", "schedules", "issues"],
-  gm: ["home", "links", "profile", "certs", "certs.override", "certs.export", "audits", "todos", "schedules", "issues", "people"],
+  trainer: ["home", "links", "profile", "certs", "logs"],
+  manager: ["home", "links", "profile", "certs", "certs.override", "certs.export", "audits", "todos", "schedules", "issues", "logs", "logs.report"],
+  gm: ["home", "links", "profile", "certs", "certs.override", "certs.export", "audits", "todos", "schedules", "issues", "people", "logs", "logs.report", "logs.edit"],
 };
 
 export const ADMIN_CAPABILITIES = [
   "home", "links", "profile", "certs", "certs.override", "certs.export",
   "audits", "todos", "schedules", "issues", "people",
   "builder", "pastdue", "certs.edit",
+  "logs", "logs.report", "logs.edit",
 ];
 
 // Screens that need a capability. Home, Links, Settings, and password
@@ -43,6 +44,14 @@ export const SCREEN_CAPABILITIES = {
   todos: "audits",
   start: "audits",
   mytodos: "todos",
+  logs: "logs",
+  "logs-fill": "logs",
+  "logs-open": "logs",
+  "logs-history": "logs.report",
+  "logs-templates": "logs.edit",
+  "logs-template": "logs.edit",
+  "builder-checklists": "logs.edit",
+  "builder-checklist": "logs.edit",
   schedules: "schedules",
   issues: "issues",
   report: "issues",
@@ -98,6 +107,15 @@ export function hasCapability(user, cap) {
   if (levelsHeld(user).some((level) => (LEVEL_CAPABILITIES[level] || []).indexOf(cap) !== -1)) return true;
   if (cap === "issues" && legacyIssueReporter(user)) return true;
   return false;
+}
+
+export function hasCapabilityAtStore(user, store, cap) {
+  if (!user) return false;
+  if (isAdmin(user)) return ADMIN_CAPABILITIES.indexOf(cap) !== -1;
+  const code = String(store || "").toUpperCase();
+  const roles = user.storeRoles && typeof user.storeRoles === "object" ? user.storeRoles : {};
+  const level = String(roles[code] || "").toLowerCase();
+  return (LEVEL_CAPABILITIES[level] || []).indexOf(cap) !== -1;
 }
 
 export function canOpenScreen(user, name) {

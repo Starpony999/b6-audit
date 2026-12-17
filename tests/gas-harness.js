@@ -70,8 +70,11 @@ export function createHarness() {
             while (line.length < c1) line.push('');
             line[c1 - 1] = value;
           },
+          setDataValidation() {},
+          setNumberFormat() {},
         };
       },
+      getMaxRows() { return Math.max(rows.length, 100); },
       getDataRange() {
         return sheet.getRange(1, 1, Math.max(rows.length, 1), lastCol(rows));
       },
@@ -94,6 +97,8 @@ export function createHarness() {
   }
 
   const ss = {
+    timeZone: 'America/Chicago',
+    getSpreadsheetTimeZone() { return ss.timeZone || 'America/Chicago'; },
     getSheetByName(name) { return sheets[name] || null; },
     insertSheet(name) {
       if (sheets[name]) throw new Error('sheet exists: ' + name);
@@ -123,14 +128,28 @@ export function createHarness() {
     if (fmt === 'yyyy-MM-dd') {
       return y + '-' + String(mNum).padStart(2, '0') + '-' + String(dNum).padStart(2, '0');
     }
+    if (fmt === 'yyyy-MM-dd HH:mm:ss') {
+      return y + '-' + String(mNum).padStart(2, '0') + '-' + String(dNum).padStart(2, '0') +
+        ' ' + String(bag.hour).padStart(2, '0') + ':' + String(bag.minute).padStart(2, '0') + ':' + String(bag.second).padStart(2, '0');
+    }
     if (fmt === 'MMM d, yyyy') return monthName + ' ' + dNum + ', ' + y;
+    if (fmt === 'H|m') return String(Number(bag.hour)) + '|' + String(Number(bag.minute));
     throw new Error('unsupported format ' + fmt);
   }
 
   const context = {
     console,
     B6_TEST_NOW: null,
-    SpreadsheetApp: { getActiveSpreadsheet: () => ss },
+    SpreadsheetApp: {
+      getActiveSpreadsheet: () => ss,
+      newDataValidation() {
+        const builder = {
+          requireCheckbox() { return builder; },
+          build() { return { checkbox: true }; },
+        };
+        return builder;
+      },
+    },
     PropertiesService: {
       getScriptProperties: () => ({
         getProperty: (key) => (Object.prototype.hasOwnProperty.call(props, key) ? props[key] : null),
@@ -211,6 +230,8 @@ export function createHarness() {
       },
     },
     DriveApp: {
+      Access: { ANYONE_WITH_LINK: 'ANYONE_WITH_LINK' },
+      Permission: { VIEW: 'VIEW' },
       getFolderById(id) {
         if (!id || id === 'missing-folder') throw new Error('folder not found');
         return { _id: id };
@@ -225,6 +246,10 @@ export function createHarness() {
           setTrashed(trashed) {
             const doc = docs.find((item) => item.getId() === id);
             if (doc) doc._trashed = !!trashed;
+          },
+          setSharing(access, permission) {
+            const doc = docs.find((item) => item.getId() === id);
+            if (doc) doc._sharing = { access, permission };
           },
         };
       },
@@ -274,9 +299,23 @@ export function createHarness() {
   vm.runInContext(code, context, { filename: 'Code.gs' });
   context.PASSWORD_ITERATIONS = 200;
 
-  function call(body) {
+  function raw(body) {
     const out = context.doPost({ postData: { contents: JSON.stringify(body || {}) } });
     return JSON.parse(out.getContent());
+  }
+
+  // People in the older tests sign in before they have a profile photo.
+  // The script now stops those calls. This adds a photo and tries once,
+  // so those tests can keep checking the thing they were written for.
+  // Tests about the photo rule itself use raw() and see the real refusal.
+  const TEST_AVATAR = 'data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQABAAD/2wCEAA==';
+  function call(body) {
+    const out = raw(body);
+    if (out && out.error === 'needs-profile-photo' && body && body.token) {
+      const stamped = raw({ action: 'setProfilePhoto', token: body.token, avatarDataUrl: TEST_AVATAR });
+      if (stamped && stamped.ok) return raw(body);
+    }
+    return out;
   }
 
   function resetSheets() {
@@ -296,9 +335,9 @@ export function createHarness() {
 
   resetSheets();
   props.BOOTSTRAP_SECRET = 'setup-phrase-for-tests-only';
-  props.APP_URL = 'https://audit.b6management.com/';
+  props.APP_URL = 'https://app.b6management.com/';
 
-  return { context, sheets, props, emails, docs, cache, seed, call, resetSheets };
+  return { context, sheets, props, emails, docs, cache, seed, call, raw, resetSheets };
 }
 
 export function objectsFrom(sheet) {

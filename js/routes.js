@@ -1,7 +1,9 @@
 // Screen addresses are hashes (#/past-due). The site is static and is served
-// from the root of https://audit.b6management.com/ (not under /b6-audit/).
+// from the root of https://app.b6management.com/ (not under /b6-audit/).
 // A path like /past-due would 404. The hash stays in the browser, so refresh,
 // Back, Forward, and bookmarks work with the one index.html file.
+
+import { needsProfilePhoto } from "./profile.js";
 
 export const DRAFT_KEY = "b6audit.draft";
 export const NEXT_KEY = "b6audit.next";
@@ -47,7 +49,11 @@ export function routeFromHash(hash) {
   if (head === "links") return { name: "links" };
   if (head === "login") return { name: "login" };
   if (head === "password") return { name: "password" };
-  if (head === "settings") return { name: "settings", section: query.section === "password" ? "password" : "" };
+  if (head === "photo") return { name: "photo" };
+  if (head === "settings") {
+    const section = query.section === "password" || query.section === "view-as" ? query.section : "";
+    return { name: "settings", section: section };
+  }
   if (head === "audits") return { name: "templates", store: String(parts[1] || "").toUpperCase() };
   if (head === "audit" && parts[1]) {
     if ((parts[2] || "").toLowerCase() === "review") return { name: "todos", auditId: parts[1] };
@@ -65,6 +71,10 @@ export function routeFromHash(hash) {
       certId: String(query.cert || ""),
       questionId: String(query.question || ""),
     };
+  }
+  if (head === "builder" && String(parts[1] || "").toLowerCase() === "checklists") {
+    if (parts[2]) return { name: "builder-checklist", templateId: parts[2] };
+    return { name: "builder-checklists" };
   }
   if (head === "builder" && parts[1]) return { name: "builder-detail", templateId: parts[1] };
   if (head === "builder") return { name: "builder" };
@@ -89,6 +99,35 @@ export function routeFromHash(hash) {
       equipmentId: String(query.equipment || ""),
     };
   }
+  if (head === "logs") {
+    const store = String(query.store || "").toUpperCase();
+    const screen = String(parts[1] || "").toLowerCase();
+    if (!screen) return { name: "logs", store };
+    if (screen === "fill") {
+      return {
+        name: "logs-fill",
+        templateId: String(query.template || ""),
+        store,
+        dayKey: String(query.day || ""),
+        slotKey: String(query.slot || ""),
+      };
+    }
+    if (screen === "history") {
+      return {
+        name: "logs-history",
+        store,
+        templateId: String(query.template || ""),
+        from: String(query.from || ""),
+        to: String(query.to || ""),
+      };
+    }
+    if (screen === "templates" && parts[2]) return { name: "logs-template", templateId: parts[2], store };
+    if (screen === "templates") return { name: "logs-templates" };
+    if (screen === "open") {
+      return { name: "logs-open", templateId: String(query.template || ""), store };
+    }
+    return { name: "logs", store };
+  }
   if (head === "issues") return { name: "issues", issueId: parts[1] || "" };
   if (head === "start") {
     return {
@@ -100,12 +139,44 @@ export function routeFromHash(hash) {
   return { name: "home" };
 }
 
+function hashForLog(route) {
+  const name = route && route.name;
+  const params = [];
+  const store = String(route.store || "").toUpperCase();
+  const templateId = String(route.templateId || "").trim();
+  if (name === "logs-template") {
+    const base = "#/logs/templates/" + encodeURIComponent(templateId || "new");
+    if (store && /^[A-Z0-9]+$/.test(store)) return base + "?store=" + encodeURIComponent(store);
+    return base;
+  }
+  if (name === "logs-templates") return "#/logs/templates";
+  if (store && /^[A-Z0-9]+$/.test(store)) params.push("store=" + encodeURIComponent(store));
+  if (templateId) params.push("template=" + encodeURIComponent(templateId));
+  if (name === "logs-fill") {
+    if (route.dayKey) params.push("day=" + encodeURIComponent(route.dayKey));
+    if (route.slotKey) params.push("slot=" + encodeURIComponent(route.slotKey));
+    return "#/logs/fill" + (params.length ? "?" + params.join("&") : "");
+  }
+  if (name === "logs-history") {
+    if (route.from) params.push("from=" + encodeURIComponent(route.from));
+    if (route.to) params.push("to=" + encodeURIComponent(route.to));
+    return "#/logs/history" + (params.length ? "?" + params.join("&") : "");
+  }
+  if (name === "logs-open") return "#/logs/open" + (params.length ? "?" + params.join("&") : "");
+  return "#/logs" + (params.length ? "?" + params.join("&") : "");
+}
+
 export function hashForRoute(route) {
   const name = route && route.name;
   if (name === "login") return "#/login";
   if (name === "links") return "#/links";
   if (name === "password") return "#/password";
-  if (name === "settings") return route.section === "password" ? "#/settings?section=password" : "#/settings";
+  if (name === "photo") return "#/photo";
+  if (name === "settings") {
+    if (route.section === "password") return "#/settings?section=password";
+    if (route.section === "view-as") return "#/settings?section=view-as";
+    return "#/settings";
+  }
   if (name === "templates") {
     const store = String(route.store || "").toUpperCase();
     return /^[A-Z0-9]+$/.test(store) ? "#/audits/" + store : "#/audits";
@@ -119,6 +190,10 @@ export function hashForRoute(route) {
   if (name === "mytodos") return "#/my-todos";
   if (name === "builder-detail") return "#/builder/" + encodeURIComponent(route.templateId || "missing");
   if (name === "builder") return "#/builder";
+  if (name === "builder-checklists") return "#/builder/checklists";
+  if (name === "builder-checklist") {
+    return "#/builder/checklists/" + encodeURIComponent(route.templateId || "new");
+  }
   if (name === "cert-builder") {
     const params = [];
     if (route.certId) params.push("cert=" + encodeURIComponent(route.certId));
@@ -147,6 +222,9 @@ export function hashForRoute(route) {
   if (name === "issues") {
     return route.issueId ? "#/issues/" + encodeURIComponent(route.issueId) : "#/issues";
   }
+  if (name === "logs" || name === "logs-fill" || name === "logs-history" || name === "logs-open" || name === "logs-templates" || name === "logs-template") {
+    return hashForLog(route);
+  }
   if (name === "start") {
     const params = [];
     const templateId = String(route.templateId || "").trim();
@@ -156,6 +234,30 @@ export function hashForRoute(route) {
     return "#/start" + (params.length ? "?" + params.join("&") : "");
   }
   return "#/home";
+}
+
+// Signed-out people can open Links. Everyone else needs a password change
+// first, then a profile photo, before any other screen.
+export function forcedSessionRoute(user, route, viewing) {
+  const name = (route && route.name) || "home";
+  if (viewing) {
+    if (name === "photo" || name === "password") return { name: "home", remember: false };
+    return null;
+  }
+  if (!user) {
+    if (name === "login" || name === "links") return null;
+    return { name: "login", remember: true };
+  }
+  if (user.mustChangePassword) {
+    if (name === "password") return null;
+    return { name: "password", remember: name !== "login" };
+  }
+  if (needsProfilePhoto(user)) {
+    if (name === "photo") return null;
+    return { name: "photo", remember: name !== "login" && name !== "password" };
+  }
+  if (name === "photo") return { name: "home", remember: false };
+  return null;
 }
 
 export function draftFromState(state, ownerEmail) {
