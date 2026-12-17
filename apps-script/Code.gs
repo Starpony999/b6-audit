@@ -228,6 +228,8 @@ function dispatch_(body) {
     if (action === 'resumePausedAudit') return resumePausedAudit_(body, requireCapability_(user, 'audits'));
     if (action === 'listPausedAudits') return listPausedAudits_(body, requireCapability_(user, 'audits'));
     if (action === 'deletePausedAudit') return deletePausedAudit_(body, requireCapability_(user, 'audits'));
+    if (action === 'listSavedAudits') return listSavedAudits_(body, requireAdmin_(user));
+    if (action === 'deleteAudit') return deleteAudit_(body, requireAdmin_(user));
     if (action === 'submitAuditAnswers') return submitAudit_(body, requireCapability_(user, 'audits'));
     if (action === 'listEligibleAssignees') return listAssignees_(body, requireCapability_(user, 'audits'));
     if (action === 'createTodosFromReview') return createTodos_(body, requireCapability_(user, 'audits'));
@@ -256,6 +258,7 @@ function dispatch_(body) {
     if (action === 'resetUserPassword') return resetPassword_(body, requireUserEditor_(user));
     if (action === 'setUserActive') return setActive_(body, requireUserEditor_(user));
     if (action === 'deleteUser') return deleteUser_(body, requireAdmin_(user));
+    if (action === 'deleteTodo') return deleteTodo_(body, requireAdmin_(user));
 
     if (action === 'listCertHome') return listCertHome_(requireCapability_(user, 'certs'));
     if (action === 'startCertSession') return startCertSession_(body, requireCapability_(user, 'certs'));
@@ -265,6 +268,8 @@ function dispatch_(body) {
     if (action === 'exportCertDoc') return exportCertDoc_(body, requireCapability_(user, 'certs.export'));
     if (action === 'reportCertQuestion') return reportCertQuestion_(body, requireCapability_(user, 'certs'));
     if (action === 'resolveCertReport') return resolveCertReport_(body, requireCapability_(user, 'certs.edit'));
+    if (action === 'deleteCertSession') return deleteCertSession_(body, requireAdmin_(user));
+    if (action === 'deleteCertReport') return deleteCertReport_(body, requireAdmin_(user));
     if (action === 'importLegacyCertifications') return importLegacyCertifications_(requireCapability_(user, 'certs.edit'));
     if (action === 'listCertBuilder') return listCertBuilder_(requireCapability_(user, 'certs.edit'));
     if (action === 'saveCertTemplate') return saveCertTemplate_(body, requireCapability_(user, 'certs.edit'));
@@ -283,6 +288,8 @@ function dispatch_(body) {
     if (action === 'listEquipment') return listEquipment_(body, user);
     if (action === 'saveEquipment') return saveEquipment_(body, requireCapability_(user, 'issues'));
     if (action === 'getEquipment') return getEquipment_(body, user);
+    if (action === 'deleteIssue') return deleteIssue_(body, requireAdmin_(user));
+    if (action === 'deleteEquipment') return deleteEquipment_(body, requireAdmin_(user));
     if (action === 'signIssuePhoto') return signIssuePhoto_(body, user);
 
     if (action === 'listLogsToday') return listLogsToday_(body, requireCapability_(user, 'logs'));
@@ -294,6 +301,7 @@ function dispatch_(body) {
     if (action === 'listLogTemplates') return listLogTemplates_(requireCapability_(user, 'logs.edit'));
     if (action === 'saveLogTemplate') return saveLogTemplate_(body, requireCapability_(user, 'logs.edit'));
     if (action === 'signLogPhoto') return signLogPhoto_(body, requireCapability_(user, 'logs'));
+    if (action === 'deleteLogEntry') return deleteLogEntry_(body, requireAdmin_(user));
 
     throw fail_('Unknown action.', 'unknown-action');
   } catch (err) {
@@ -2546,6 +2554,67 @@ function deletePausedAudit_(body, user) {
   return { ok: true, auditId: meta.auditId };
 }
 
+function cellText_(value) {
+  if (value == null || value === '') return '';
+  if (Object.prototype.toString.call(value) === '[object Date]' ||
+      (value && typeof value.getTime === 'function' && !(value instanceof String))) {
+    try {
+      var ms = value.getTime();
+      if (typeof ms === 'number' && isFinite(ms)) return new Date(ms).toISOString();
+    } catch (err) {}
+  }
+  return String(value);
+}
+
+function listSavedAudits_(body, user) {
+  if (!isAdmin_(user)) throw fail_('Only an admin can do that.', 'forbidden');
+  var store = assertPhysicalStore_(body.store);
+  var names = {};
+  listTemplates().forEach(function (row) {
+    names[String(row.templateId)] = String(row.name || '');
+  });
+  var paused = {};
+  var pauseSheet = pausedSheetIfAny_();
+  if (pauseSheet) {
+    rowsToObjects_(pauseSheet).forEach(function (row) {
+      paused[String(row.auditId)] = true;
+    });
+  }
+  var audits = rowsToObjects_(getSheet_('Audits')).filter(function (row) {
+    return String(row.store || '').toUpperCase() === store;
+  }).map(function (row) {
+    var completedAt = cellText_(row.completedAt);
+    return {
+      auditId: String(row.auditId || ''),
+      templateId: String(row.templateId || ''),
+      templateName: names[String(row.templateId)] || 'Audit',
+      store: store,
+      auditorEmail: String(row.auditorEmail || ''),
+      startedAt: cellText_(row.startedAt),
+      completedAt: completedAt,
+      score: Number(row.score) || 0,
+      maxScore: Number(row.maxScore) || 0,
+      paused: !!paused[String(row.auditId)],
+      submitted: !!completedAt
+    };
+  }).filter(function (row) { return !!row.auditId; });
+  audits.sort(function (a, b) {
+    if (a.startedAt === b.startedAt) return String(a.templateName).localeCompare(String(b.templateName));
+    return a.startedAt < b.startedAt ? 1 : -1;
+  });
+  return { ok: true, audits: audits };
+}
+
+function deleteAudit_(body, user) {
+  if (!isAdmin_(user)) throw fail_('Only an admin can do that.', 'forbidden');
+  var meta = getAuditMetaById_(body.auditId);
+  deleteAnswersForAudit_(meta.auditId);
+  deletePausedByAuditId_(meta.auditId);
+  deleteRowsWhere_('Todos', 'auditId', meta.auditId);
+  deleteRowsWhere_('Audits', 'auditId', meta.auditId);
+  return { ok: true, auditId: meta.auditId };
+}
+
 function getAuditMetaById_(auditId) {
   var id = String(auditId || '').trim();
   if (!id) throw fail_('Audit id is required.', 'bad-request');
@@ -2924,6 +2993,29 @@ function markDone_(body, user) {
 
 function setTodoStatus_(body, user) {
   return writeTodoStatus_(findTodo_(body.todoId), user, body.status);
+}
+
+function detachTodo_(todo) {
+  var issueId = String(todo.issueId || '').trim();
+  if (issueId && SpreadsheetApp.getActiveSpreadsheet().getSheetByName('Issues')) {
+    var issue = findSheetRow_('Issues', 'id', issueId);
+    if (issue && String(issue.linked_todo_id || '') === String(todo.todoId)) {
+      writeSheetFields_('Issues', 'id', issueId, { linked_todo_id: '' });
+    }
+  }
+  var reportId = String(todo.reportId || '').trim();
+  if (String(todo.kind || '') === 'cert_report' && reportId &&
+      SpreadsheetApp.getActiveSpreadsheet().getSheetByName('CertReports')) {
+    deleteRowsWhere_('CertReports', 'report_id', reportId);
+  }
+}
+
+function deleteTodo_(body, user) {
+  if (!isAdmin_(user)) throw fail_('Only an admin can do that.', 'forbidden');
+  var todo = findTodo_(body.todoId);
+  detachTodo_(todo);
+  deleteRowsWhere_('Todos', 'todoId', todo.todoId);
+  return { ok: true, todoId: String(todo.todoId) };
 }
 
 function createTodos_(body, user) {
@@ -4834,6 +4926,26 @@ function resolveCertReport_(body, admin) {
   return listCertBuilder_(admin);
 }
 
+function deleteCertSession_(body, user) {
+  if (!isAdmin_(user)) throw fail_('Only an admin can do that.', 'forbidden');
+  ensureCertSheets_();
+  var session = findCertSession_(body.sessionId);
+  deleteRowsWhere_('CertAnswers', 'session_id', session.session_id);
+  deleteRowsWhere_('CertSessions', 'session_id', session.session_id);
+  return { ok: true, sessionId: String(session.session_id) };
+}
+
+function deleteCertReport_(body, user) {
+  if (!isAdmin_(user)) throw fail_('Only an admin can do that.', 'forbidden');
+  var report = findCertReport_(body.reportId);
+  var todoId = String(report.todo_id || '').trim();
+  deleteRowsWhere_('CertReports', 'report_id', report.report_id);
+  if (todoId && SpreadsheetApp.getActiveSpreadsheet().getSheetByName('Todos')) {
+    deleteRowsWhere_('Todos', 'todoId', todoId);
+  }
+  return { ok: true, reportId: String(report.report_id) };
+}
+
 // --- repeating tasks and scheduled audits ---
 
 var SCHEDULE_HEADERS = [
@@ -5768,6 +5880,24 @@ function getEquipment_(body, user) {
     return a.createdAt < b.createdAt ? 1 : -1;
   });
   return { ok: true, equipment: publicEquipment_(row), issues: issues };
+}
+
+function deleteIssue_(body, user) {
+  if (!isAdmin_(user)) throw fail_('Only an admin can do that.', 'forbidden');
+  var row = findIssueRow_(body.issueId);
+  var todoId = String(row.linked_todo_id || '').trim();
+  deleteRowsWhere_('Issues', 'id', row.id);
+  if (todoId && SpreadsheetApp.getActiveSpreadsheet().getSheetByName('Todos')) {
+    deleteRowsWhere_('Todos', 'todoId', todoId);
+  }
+  return { ok: true, issueId: String(row.id) };
+}
+
+function deleteEquipment_(body, user) {
+  if (!isAdmin_(user)) throw fail_('Only an admin can do that.', 'forbidden');
+  var row = findEquipmentRow_(body.equipmentId);
+  deleteRowsWhere_('Equipment', 'id', row.id);
+  return listIssues_({}, user);
 }
 
 // --- food safety checklists (not scored audits) ---
@@ -7056,6 +7186,18 @@ function parseLogObjectKey_(key) {
   var match = /^logs\/(WPR|CPR|WZ|SPZ)\/[A-Za-z0-9_-]{8,80}\/[A-Za-z0-9._-]{1,80}$/.exec(text);
   if (!match) return null;
   return { store: match[1], key: text };
+}
+
+function deleteLogEntry_(body, user) {
+  if (!isAdmin_(user)) throw fail_('Only an admin can do that.', 'forbidden');
+  ensureLogSheets_();
+  var id = String(body.entryId || '').trim();
+  if (!id) throw fail_('Checklist run id is required.', 'bad-request');
+  var entry = findSheetRow_('LogEntries', 'entryId', id);
+  if (!entry) throw fail_('That checklist run was not found.', 'not-found');
+  deleteRowsWhere_('LogAnswers', 'entryId', id);
+  deleteRowsWhere_('LogEntries', 'entryId', id);
+  return { ok: true, entryId: id };
 }
 
 function signLogPhoto_(body, user) {

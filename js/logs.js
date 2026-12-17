@@ -16,6 +16,7 @@ import {
   statusLabel,
   wasteDollars,
 } from "./log-rules.js";
+import { appendRecordDelete, canDeleteRecords } from "./record-delete.js";
 import { hasCapability, hasCapabilityAtStore } from "./roles.js";
 import { hashForRoute } from "./routes.js";
 import { logOpenUrl, storeLabel } from "./start-link.js";
@@ -275,7 +276,16 @@ function drawFill(root, data, user, store) {
   const save = el("button", "log-save", "Save checklist");
   save.type = "submit";
   form.append(status, el("div", "log-submit-bar", null) );
-  form.querySelector(".log-submit-bar").appendChild(save);
+  const submitBar = form.querySelector(".log-submit-bar");
+  submitBar.appendChild(save);
+  if (data.occurrence && data.occurrence.entryId) {
+    appendRecordDelete(submitBar, user, {
+      kind: "log",
+      label: [data.template && data.template.name, data.store, data.dayKey].filter(Boolean).join(" · "),
+      action: "deleteLogEntry",
+      payload: { entryId: data.occurrence.entryId },
+    }, () => go({ name: "logs", store: data.store || store }));
+  }
   form.addEventListener("submit", async (event) => {
     event.preventDefault();
     save.disabled = true;
@@ -535,23 +545,49 @@ async function paintHistory(root, route, user, extras, token) {
   root.appendChild(el("h2", "", "Completed logs"));
   const done = (data.entries || []).filter((row) => row.status === "done" || row.status === "done_issues");
   if (!done.length) root.appendChild(el("p", "muted", "Nothing completed in this range."));
-  done.forEach((row) => {
-    const card = el("a", "log-card");
-    card.href = hashForRoute({
-      name: "logs-fill",
-      templateId: row.templateId,
-      store: row.store,
-      dayKey: row.dayKey,
-      slotKey: row.slotKey,
+  done.forEach((row) => root.appendChild(logRunCard(row, user, route)));
+  if (canDeleteRecords(user)) {
+    const other = (data.entries || []).filter((row) => {
+      return row.entryId && row.status !== "done" && row.status !== "done_issues";
     });
-    const copy = el("div", "");
-    copy.append(el("strong", "", row.name));
-    const bits = [row.store, row.dayKey, row.slotLabel, row.completedByName];
-    if (row.logType === "waste") bits.push(money(row.wasteTotal));
-    copy.append(el("p", "muted", bits.filter(Boolean).join(" · ")));
-    card.append(copy, el("span", "log-pill " + row.status, statusLabel(row.status)));
-    root.appendChild(card);
+    if (other.length) {
+      root.appendChild(el("h2", "", "Other saved runs"));
+      root.appendChild(el("p", "muted", "Started, but not marked done. An admin can delete a test run here."));
+      other.forEach((row) => root.appendChild(logRunCard(row, user, route)));
+    }
+  }
+}
+
+function logRunCard(row, user, route) {
+  const card = el("article", "log-card");
+  const open = el("a", "log-card-open");
+  open.href = hashForRoute({
+    name: "logs-fill",
+    templateId: row.templateId,
+    store: row.store,
+    dayKey: row.dayKey,
+    slotKey: row.slotKey,
   });
+  const copy = el("div", "");
+  copy.append(el("strong", "", row.name));
+  const bits = [row.store, row.dayKey, row.slotLabel, row.completedByName];
+  if (row.logType === "waste") bits.push(money(row.wasteTotal));
+  copy.append(el("p", "muted", bits.filter(Boolean).join(" · ")));
+  open.appendChild(copy);
+  card.append(open, el("span", "log-pill " + (row.status || ""), statusLabel(row.status)));
+  appendRecordDelete(card, user, {
+    kind: "log",
+    label: [row.name || "checklist", row.store, row.dayKey].filter(Boolean).join(" · "),
+    action: "deleteLogEntry",
+    payload: { entryId: row.entryId },
+  }, () => go({
+    name: "logs-history",
+    store: route.store,
+    templateId: route.templateId,
+    from: route.from,
+    to: route.to,
+  }));
+  return card;
 }
 
 function followUpCard(item, user, route) {

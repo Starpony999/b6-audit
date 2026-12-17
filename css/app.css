@@ -1559,6 +1559,13 @@ dialog.install-dialog.install-dialog-fallback .install-dialog-card {
 }
 .log-card strong, .log-temp-top strong, .log-check strong { display: block; }
 .log-card-static { align-items: flex-start; }
+.log-card-open {
+  flex: 1 1 auto;
+  min-width: 0;
+  color: inherit;
+  text-decoration: none;
+}
+.log-card > button.danger { flex: 0 0 auto; }
 .log-card-btn { width: 100%; text-align: left; margin: 8px 0; }
 .log-pill {
   flex: 0 0 auto;
