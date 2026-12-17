@@ -257,7 +257,7 @@ function questionForm(q, onSave) {
     h("div", { class: "cols" },
       field("answer", "Right answer", h("select", {}, ...[0, 1, 2, 3].map(i => h("option", { value: i, selected: i === q.answer_index }, "ABCD"[i])))),
       field("menu_type", "Menu", h("select", {}, h("option", { selected: q.menu_type === "core" }, "core"), h("option", { selected: q.menu_type === "seasonal" }, "seasonal"))),
-      field("source", "Source", h("select", {}, ...["Drink Training Study Guide (2026-09-22)", "Opus", "Manual", "Study Materials - Drink Descriptions"].concat(q.source && !["Drink Training Study Guide (2026-09-22)", "Opus", "Manual", "Study Materials - Drink Descriptions"].includes(q.source) ? [q.source] : []).map(s => h("option", { selected: s === q.source }, s))))),
+      field("source", "Source", h("select", {}, ...["Opus: Drink Training Study Guide", "Opus: Cold Foam Standard", "Opus: Holiday 2026 Recipe Cards", "Opus: Winter 2027 Recipe Cards", "Manual", "Study Materials - Drink Descriptions"].concat(q.source && !["Opus: Drink Training Study Guide", "Opus: Cold Foam Standard", "Opus: Holiday 2026 Recipe Cards", "Opus: Winter 2027 Recipe Cards", "Manual", "Study Materials - Drink Descriptions"].includes(q.source) ? [q.source] : []).map(s => h("option", { selected: s === q.source }, s))))),
     h("div", { class: "cols" },
       field("start_date", "Start date (LTO)", h("input", { type: "date", value: q.start_date || "" })),
       field("end_date", "End date (LTO)", h("input", { type: "date", value: q.end_date || "" })),
