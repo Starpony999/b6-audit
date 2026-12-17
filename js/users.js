@@ -1,5 +1,5 @@
 import { api } from "./api.js";
-import { initialsFor, isAvatarDataUrl } from "./profile.js";
+import { fileToAvatarDataUrl, initialsFor, isAvatarDataUrl } from "./profile.js";
 import { STORE_CHOICES, STORE_LEVELS, canManagePeople, roleLabel, storeRoleParts } from "./roles.js";
 
 export function canShowDelete(editor, person) {
@@ -107,6 +107,169 @@ function readStoreRoles(root) {
   return storeRoles;
 }
 
+export function canSetProfilePhoto(editor) {
+  return !!(editor && editor.admin === true);
+}
+
+// next is null until the admin picks or clears a picture.
+// A saved picture stays put until next is a new photo or "".
+export function profilePhotoChange(current, next) {
+  const saved = isAvatarDataUrl(current) ? current : "";
+  if (next == null) return { photo: saved, changed: false, value: undefined };
+  const photo = isAvatarDataUrl(next) ? next : "";
+  const changed = photo !== saved;
+  return { photo, changed, value: changed ? photo : undefined };
+}
+
+export function profilePhotoPayload(editor, change) {
+  if (!canSetProfilePhoto(editor) || !change || change.changed !== true) return {};
+  return { avatarDataUrl: change.value == null ? "" : change.value };
+}
+
+const photoInflight = new WeakMap();
+
+export function settleProfilePhoto(root) {
+  return photoInflight.get(root) || Promise.resolve();
+}
+
+export function createProfilePhotoField(doc, options) {
+  const documentRef = doc || document;
+  const opts = options || {};
+  const readFile = opts.readFile || fileToAvatarDataUrl;
+  let next = null;
+  let busy = false;
+
+  const root = documentRef.createElement("div");
+  root.className = "user-photo-field";
+
+  const title = documentRef.createElement("p");
+  const strong = documentRef.createElement("strong");
+  strong.textContent = "Profile picture";
+  const optional = documentRef.createElement("span");
+  optional.className = "muted";
+  optional.textContent = " (optional)";
+  title.append(strong, optional);
+
+  const hint = documentRef.createElement("p");
+  hint.className = "muted";
+  hint.textContent = opts.hint || "Leave it blank and they add their own photo the first time they sign in.";
+
+  const preview = documentRef.createElement("div");
+  preview.className = "avatar-preview";
+  const initials = documentRef.createElement("span");
+  const img = documentRef.createElement("img");
+  img.alt = "";
+  preview.append(img, initials);
+
+  const status = documentRef.createElement("p");
+  status.className = "muted";
+  status.setAttribute("role", "status");
+
+  const actions = documentRef.createElement("p");
+  actions.className = "nav-row";
+  const choose = documentRef.createElement("button");
+  choose.type = "button";
+  choose.textContent = "Choose a photo";
+  choose.setAttribute("aria-label", "Choose a profile picture");
+  const clear = documentRef.createElement("button");
+  clear.type = "button";
+  clear.className = "secondary";
+  clear.textContent = "Remove photo";
+
+  const file = documentRef.createElement("input");
+  file.type = "file";
+  file.accept = "image/*";
+  file.className = "user-photo-file visually-hidden";
+  file.tabIndex = -1;
+  file.setAttribute("aria-hidden", "true");
+
+  actions.append(choose, clear);
+  root.append(title, hint, preview, actions, status, file);
+
+  function savedPhoto() {
+    return isAvatarDataUrl(opts.current) ? opts.current : "";
+  }
+
+  function personName() {
+    if (typeof opts.nameOf === "function") return opts.nameOf() || "";
+    return opts.name || "";
+  }
+
+  function setStatus(message, failed) {
+    status.textContent = message || "";
+    status.className = failed ? "error" : "muted";
+  }
+
+  function paintField() {
+    const change = profilePhotoChange(opts.current, next);
+    initials.textContent = initialsFor({ name: personName() });
+    if (change.photo) {
+      img.src = change.photo;
+      img.hidden = false;
+      initials.hidden = true;
+    } else {
+      img.src = "";
+      img.hidden = true;
+      initials.hidden = false;
+    }
+    const pendingPick = next != null && isAvatarDataUrl(next);
+    const markedClear = next === "" && !!savedPhoto();
+    const showingSaved = next == null && !!savedPhoto();
+    clear.hidden = !(pendingPick || showingSaved || markedClear);
+    clear.textContent = pendingPick ? "Clear" : (markedClear ? "Undo" : "Remove photo");
+    choose.disabled = busy;
+    clear.disabled = busy;
+  }
+
+  function onClear() {
+    if (busy) return;
+    const saved = savedPhoto();
+    if (next != null && isAvatarDataUrl(next)) next = null;
+    else if (saved && next == null) {
+      next = "";
+      setStatus("This photo will be removed when you save.");
+      paintField();
+      return;
+    } else next = null;
+    setStatus("");
+    paintField();
+  }
+
+  async function applyPick(picked) {
+    if (!picked) return;
+    busy = true;
+    paintField();
+    setStatus("Preparing photo…");
+    try {
+      const dataUrl = await readFile(picked);
+      if (!isAvatarDataUrl(dataUrl)) throw new Error("Choose a photo.");
+      next = dataUrl;
+      setStatus("");
+    } catch (err) {
+      setStatus((err && err.message) || "Could not read that photo.", true);
+    } finally {
+      busy = false;
+      paintField();
+    }
+  }
+
+  choose.addEventListener("click", () => file.click());
+  clear.addEventListener("click", onClear);
+  file.addEventListener("change", () => {
+    const picked = file.files && file.files[0];
+    file.value = "";
+    photoInflight.set(root, applyPick(picked));
+  });
+
+  paintField();
+  return {
+    root,
+    isBusy() { return busy; },
+    read() { return profilePhotoChange(opts.current, next); },
+    refresh() { paintField(); },
+  };
+}
+
 function note(id) {
   const node = document.createElement("p");
   node.className = "muted";
@@ -121,7 +284,9 @@ function setNote(id, message, failed) {
   node.className = failed ? "error" : "muted";
 }
 
-function paint(box, data, reload) {
+export function renderPeople(box, data, reload, options) {
+  const request = (options && options.request) || api;
+  const readFile = options && options.readFile;
   const editor = data.editor || { admin: false, stores: [] };
   box.innerHTML = "";
   const form = document.createElement("form");
@@ -153,6 +318,18 @@ function paint(box, data, reload) {
   password.required = true;
   form.append(fieldWrap(name), fieldWrap(email), fieldWrap(password));
 
+  let photoField = null;
+  if (canSetProfilePhoto(editor)) {
+    photoField = createProfilePhotoField(document, {
+      current: "",
+      nameOf: () => name.value,
+      readFile,
+      hint: "Leave it blank and they add their own photo the first time they sign in.",
+    });
+    form.appendChild(photoField.root);
+    name.addEventListener("input", () => photoField.refresh());
+  }
+
   let adminBox = null;
   if (editor.admin) {
     const label = document.createElement("label");
@@ -181,6 +358,10 @@ function paint(box, data, reload) {
   form.append(mustChange, save, note("userStatus"));
   form.addEventListener("submit", async (event) => {
     event.preventDefault();
+    if (photoField && photoField.isBusy()) {
+      setNote("userStatus", "Wait for the photo to finish.", true);
+      return;
+    }
     setNote("userStatus", "Saving…");
     save.disabled = true;
     try {
@@ -192,7 +373,8 @@ function paint(box, data, reload) {
         storeRoles: readStoreRoles(form),
       };
       if (adminBox) payload.admin = adminBox.checked;
-      await api("addUser", payload);
+      Object.assign(payload, profilePhotoPayload(editor, photoField && photoField.read()));
+      await request("addUser", payload);
       setNote("userStatus", "Saved.");
       await reload();
     } catch (err) {
@@ -202,7 +384,7 @@ function paint(box, data, reload) {
   });
   box.appendChild(form);
 
-  (data.users || []).forEach((person) => paintPerson(box, person, editor, reload));
+  (data.users || []).forEach((person) => paintPerson(box, person, editor, reload, request, readFile));
 }
 
 function fieldWrap(input) {
@@ -250,7 +432,8 @@ function personIdentity(person, heading, email) {
   return row;
 }
 
-function paintPerson(box, person, editor, reload) {
+function paintPerson(box, person, editor, reload, request, readFile) {
+  const call = request || api;
   const card = document.createElement("div");
   card.className = "card";
   const heading = document.createElement("strong");
@@ -285,7 +468,7 @@ function paintPerson(box, person, editor, reload) {
     remove.type = "button";
     remove.className = "danger";
     remove.textContent = "Delete";
-    remove.addEventListener("click", () => openDeleteDialog(person, reload));
+    remove.addEventListener("click", () => openDeleteDialog(person, reload, call));
     actions.appendChild(remove);
   }
   card.append(actions, note("user-note-" + person.userId));
@@ -308,6 +491,18 @@ function paintPerson(box, person, editor, reload) {
   nameInput.setAttribute("aria-label", "Name");
   panel.appendChild(fieldWrap(nameInput));
 
+  let photoField = null;
+  if (canSetProfilePhoto(editor)) {
+    photoField = createProfilePhotoField(document, {
+      current: person.avatarDataUrl || "",
+      nameOf: () => nameInput.value,
+      readFile,
+      hint: "Shows on their account and on this page. Remove it and they are asked for a new one the next time they sign in.",
+    });
+    panel.appendChild(photoField.root);
+    nameInput.addEventListener("input", () => photoField.refresh());
+  }
+
   let adminBox = null;
   if (editor.admin) {
     const label = document.createElement("label");
@@ -326,6 +521,10 @@ function paintPerson(box, person, editor, reload) {
   panel.addEventListener("submit", async (event) => {
     event.preventDefault();
     const statusId = "user-edit-" + person.userId;
+    if (photoField && photoField.isBusy()) {
+      setNote(statusId, "Wait for the photo to finish.", true);
+      return;
+    }
     setNote(statusId, "Saving…");
     save.disabled = true;
     try {
@@ -335,7 +534,8 @@ function paintPerson(box, person, editor, reload) {
         storeRoles: readStoreRoles(panel),
       };
       if (adminBox) payload.admin = adminBox.checked;
-      await api("updateUser", payload);
+      Object.assign(payload, profilePhotoPayload(editor, photoField && photoField.read()));
+      await call("updateUser", payload);
       await reload();
     } catch (err) {
       setNote(statusId, err.message, true);
@@ -349,7 +549,7 @@ function paintPerson(box, person, editor, reload) {
     if (!window.confirm("Set a new temporary password for " + (person.name || "this person") + "?")) return;
     const statusId = "user-note-" + person.userId;
     try {
-      const result = await api("resetUserPassword", { userId: person.userId });
+      const result = await call("resetUserPassword", { userId: person.userId });
       setNote(statusId, "Temporary password (shown once): " + result.temporaryPassword + ". Tell them in person. It is not saved in the sheet.");
     } catch (err) {
       setNote(statusId, err.message, true);
@@ -358,7 +558,7 @@ function paintPerson(box, person, editor, reload) {
   toggle.addEventListener("click", async () => {
     const statusId = "user-note-" + person.userId;
     try {
-      await api("setUserActive", { userId: person.userId, active: !person.active });
+      await call("setUserActive", { userId: person.userId, active: !person.active });
       await reload();
     } catch (err) {
       setNote(statusId, err.message, true);
@@ -367,7 +567,8 @@ function paintPerson(box, person, editor, reload) {
   box.appendChild(card);
 }
 
-function openDeleteDialog(person, reload) {
+function openDeleteDialog(person, reload, request) {
+  const call = request || api;
   const copy = deleteConfirmCopy(person.name);
   const modal = document.createElement("div");
   modal.className = "modal";
@@ -444,10 +645,10 @@ function openDeleteDialog(person, reload) {
   });
   cancel.addEventListener("click", () => close(true));
   deactivate.addEventListener("click", () => {
-    run(() => api("setUserActive", { userId: person.userId, active: false }));
+    run(() => call("setUserActive", { userId: person.userId, active: false }));
   });
   confirm.addEventListener("click", () => {
-    run(() => api("deleteUser", { userId: person.userId }));
+    run(() => call("deleteUser", { userId: person.userId }));
   });
   document.body.appendChild(modal);
   title.focus();
@@ -462,7 +663,7 @@ export async function renderUsers(box, user) {
   box.textContent = "Loading people…";
   const reload = () => renderUsers(box, user);
   try {
-    paint(box, await api("listUsers"), reload);
+    renderPeople(box, await api("listUsers"), reload);
   } catch (err) {
     box.textContent = err.message || "People could not be loaded.";
   }
