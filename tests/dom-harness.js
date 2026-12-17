@@ -50,6 +50,10 @@ class Element {
     this.htmlFor = "";
     this.required = false;
     this.autocomplete = "";
+    this.style = {
+      setProperty() {},
+      getPropertyValue() { return ""; },
+    };
     const el = this;
     this.classList = {
       contains(name) { return el._classes.has(name); },
@@ -79,6 +83,7 @@ class Element {
   }
 
   get firstChild() { return this.children[0] || null; }
+  get childElementCount() { return this.children.length; }
 
   setAttribute(name, value) { this._attrs[name] = String(value); }
   getAttribute(name) { return Object.prototype.hasOwnProperty.call(this._attrs, name) ? this._attrs[name] : null; }

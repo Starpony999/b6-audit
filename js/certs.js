@@ -16,6 +16,7 @@ import {
 import { scopeViewData } from "./profile.js";
 import { announceStoreFocus } from "./theme.js";
 import { fillBuilderAreaNav } from "./builder.js";
+import { appendRecordDelete } from "./record-delete.js";
 import { canUseCerts, hasCapability, isAdmin, storeChoiceLabel } from "./roles.js";
 
 export { canUseCerts };
@@ -113,7 +114,11 @@ async function renderList(root, user) {
           list.appendChild(empty);
           return;
         }
-        group.forEach((session) => list.appendChild(sessionCard(session, user)));
+        group.forEach((session) => list.appendChild(sessionCard(session, user, () => {
+          const index = sessions.indexOf(session);
+          if (index >= 0) sessions.splice(index, 1);
+          draw();
+        })));
       });
     };
     filters.addEventListener("input", draw);
@@ -127,7 +132,7 @@ async function renderList(root, user) {
   }
 }
 
-function sessionCard(session, user) {
+export function sessionCard(session, user, onDeleted) {
   const card = document.createElement("div");
   card.className = "card";
   const passed = session.status === "passed";
@@ -160,6 +165,13 @@ function sessionCard(session, user) {
     exp.addEventListener("click", () => exportDoc(session.sessionId, card));
     row.appendChild(exp);
   }
+  const person = (session.employeeFirst + " " + session.employeeLast).trim();
+  appendRecordDelete(row, user, {
+    kind: "cert",
+    label: (person || "this employee") + (session.certName ? " · " + session.certName : ""),
+    action: "deleteCertSession",
+    payload: { sessionId: session.sessionId },
+  }, onDeleted);
   card.appendChild(row);
   return card;
 }
@@ -663,6 +675,13 @@ async function renderResults(root, sessionId, user) {
     list.dataset.nav = "certs";
     list.textContent = "Back to list";
     row.appendChild(list);
+    const person = (session.employeeFirst + " " + session.employeeLast).trim();
+    appendRecordDelete(row, user, {
+      kind: "cert",
+      label: (person || "this employee") + (session.certName ? " · " + session.certName : ""),
+      action: "deleteCertSession",
+      payload: { sessionId: session.sessionId },
+    }, () => goHash("#/certifications"));
     card.appendChild(row);
     root.appendChild(card);
   } catch (err) {
@@ -813,7 +832,7 @@ function checkLabel(input, text) {
   return label;
 }
 
-export async function renderCertBuilder(route) {
+export async function renderCertBuilder(route, user) {
   const root = box("certBuilderBox");
   if (!root) return;
   root.innerHTML = "<h1>Manage certifications</h1><p class=\"muted\">Loading…</p>";
@@ -833,7 +852,7 @@ export async function renderCertBuilder(route) {
       } catch (err) {}
     }
     if (selected && selected !== "new") writeRememberedCert(selected);
-    drawCertBuilder(root, templates, { certId: selected, questionId, missing });
+    drawCertBuilder(root, templates, { certId: selected, questionId, missing, user });
   } catch (err) {
     root.innerHTML = "<h1>Manage certifications</h1><p class=\"error\">" + escapeHtml(err.message) + "</p>";
   }
@@ -1264,7 +1283,7 @@ function templateEditor(template, focus) {
     }
   });
   actions.append(add, saveQs);
-  card.append(count, list, actions, reportsPanel(template));
+  card.append(count, list, actions, reportsPanel(template, focus && focus.user));
   return card;
 }
 
@@ -1274,7 +1293,7 @@ function questionKey(question) {
   return question._key;
 }
 
-function reportsPanel(template) {
+function reportsPanel(template, user) {
   const wrap = document.createElement("div");
   wrap.className = "cert-reports";
   const reports = template.reports || [];
@@ -1328,6 +1347,17 @@ function reportsPanel(template) {
       });
       item.appendChild(resolve);
     }
+    appendRecordDelete(item, user, {
+      kind: "certReport",
+      label: report.question || "this question",
+      action: "deleteCertReport",
+      payload: { reportId: report.reportId },
+      before() {
+        if (!confirmDiscard()) return false;
+        editorIsDirty = () => false;
+        return true;
+      },
+    }, () => stayOnCert(template.certId, editorQuestionId));
     wrap.appendChild(item);
   });
   return wrap;

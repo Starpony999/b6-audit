@@ -27,6 +27,7 @@ https://app.b6management.com/
 | `js/install.js` | The website. The Add to Home Screen button and the short instructions. |
 | `js/builder.js` | The website. Template builder (admins). |
 | `js/certs.js` | The website. Certification list, questions, results, and the admin editor. |
+| `js/record-delete.js` | The website. Admin Delete buttons and the confirmation text. |
 | `js/cert-score.js` | The website. Pass, retake, and override scoring. |
 | `js/cert-import.js` | The website. Reads a Word, CSV, or text file into questions before anything is saved. |
 | `js/audit-ui.js` | The website. Section order, due dates, and hiding point values during an audit. |
@@ -371,6 +372,22 @@ One answer or note cannot be longer than about 50,000 characters, which is a Goo
 
 Submitting the audit removes the paused row and finishes the audit the usual way.
 
+## Deleting a test record
+
+Only an admin sees **Delete** on a saved record, and the button asks for confirmation before anything is removed. The script checks admin again, so a manager, Senior Management, or an admin who is using View as cannot delete. These are the records that did not already have a way to remove a test entry:
+
+- **Certifications** (`#/certifications`, on each person's card, and again on that person's results page). Delete removes that certification and every saved answer. The certification template and its questions stay. An exported Google Doc, if there is one, stays in Drive.
+- **Saved audits** (`#/audits`, after a store is picked, under Saved audits, and on the review screen after submit). Delete removes that audit, its answers, a pause of the same audit, and to-dos created from it.
+- **Checklist runs** (Checklists → History, on each completed log, and on a checklist that has already been saved). Delete removes that run and its line answers. Other saved runs that were started but not finished are listed there for an admin too.
+- **Equipment** (Issues → Equipment, on each piece). Delete removes the equipment. Reported problems stay on the Issues list.
+- **Issues and maintenance reports** (open the issue). Delete removes the report and a to-do that was created from it.
+- **To-dos** (My to-dos, and each task on Past due). Delete removes that task. A task that came from a reported certification question also removes that report.
+- **Reported certification questions** (Manage certifications, under Reported questions). Delete removes the report and its admin to-do.
+
+Paused audits, schedules, and user accounts already had Delete. The Alert Feed on the home screen is a layout of those same tasks, issues, and certifications. It is not a separate list. Deleting the record takes it off the feed.
+
+This change is in `apps-script/Code.gs`. After it is on `main`, the Deploy Apps Script workflow uploads that file. Until that deploy, Delete says the action is unknown. The website updates from GitHub Pages when `main` changes.
+
 `apps-script/Code.gs` does **not** change for auto-save. It uses the pause action that is already deployed. Do not paste the script again, and do not deploy a new version, for this update. The website updates from GitHub Pages when `main` changes. If Pause on the live site still says the action is unknown, that earlier pause update was never deployed: paste `apps-script/Code.gs` and deploy **Manage deployments → pencil → New version** once. Auto-save needs that version, but this change does not add another one.
 
 ## To-do statuses and Past due filters
@@ -391,7 +408,7 @@ node --test
 
 They use a fake spreadsheet, fake mail, and a fake Apps Script `Utilities` in Node. They do **not** call Google, Gmail, or Backblaze.
 
-They do check: password scrambling against a known PBKDF2 result, sessions stored only as a hash, lockout, logout, role and active re-read, forced password change, admin-only builder / past due / users, store and assignee filtering, scoring (including "No gets full points"), save-all refusing a bad row without writing, to-do creation, the 30-day default, reminder dates, past-due grouping, media rules, and the AWS sample signature for presigned URLs. They also check that every JavaScript file parses, that `js/config.js` points at this deployed `/exec` URL, and that pause/resume permissions, the 7-day discard, and save/restore work on a fake sheet. Auto-save checks that a repeated save does not add a second paused row, that an unchanged timer tick does not save, and that submit removes the paused row. View as checks that only an admin can preview someone, that the preview uses that person's level, and that a preview cannot save, upload, or delete.
+They do check: password scrambling against a known PBKDF2 result, sessions stored only as a hash, lockout, logout, role and active re-read, forced password change, admin-only builder / past due / users, store and assignee filtering, scoring (including "No gets full points"), save-all refusing a bad row without writing, to-do creation, the 30-day default, reminder dates, past-due grouping, media rules, and the AWS sample signature for presigned URLs. They also check that an admin can delete a certification, audit, checklist run, equipment row, issue, to-do, or reported question, that linked answer rows go with them, and that a manager cannot. They also check that every JavaScript file parses, that `js/config.js` points at this deployed `/exec` URL, and that pause/resume permissions, the 7-day discard, and save/restore work on a fake sheet. Auto-save checks that a repeated save does not add a second paused row, that an unchanged timer tick does not save, and that submit removes the paused row. View as checks that only an admin can preview someone, that the preview uses that person's level, and that a preview cannot save, upload, or delete.
 
 Not verified live: a real deploy, a real sign-in through Google's web app, a real MailApp delivery, a real Backblaze upload from a phone, or GitHub Pages itself.
 

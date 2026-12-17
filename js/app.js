@@ -10,6 +10,7 @@ import {
 } from "./audit-ui.js";
 import { bindBuilderControls, loadBuilderHome, openBuilderTemplate, registerBuilder } from "./builder.js";
 import { canUseCerts, renderCertBuilder, renderCerts } from "./certs.js";
+import { appendRecordDelete, savedAuditList } from "./record-delete.js";
 import { renderUsers } from "./users.js";
 import { STORE_CHOICES, STORE_LEVELS, canManagePeople, canOpenScreen, hasCapability, isAdmin, storeChoiceLabel } from "./roles.js";
 import { AUTOSAVE_INTERVAL_MS, buildPausePayload, createAutosaveController, shouldSaveAudit } from "./autosave.js";
@@ -418,7 +419,7 @@ function applyRoute(route) {
       if (root) root.innerHTML = "<h1>Manage certifications</h1><p class=\"muted\">Only an admin can edit certification templates.</p>";
       return;
     }
-    renderCertBuilder(route);
+    renderCertBuilder(route, state.user);
   }
 }
 
@@ -928,12 +929,27 @@ function fillStores() {
   else if (stores.length === 1) select.value = stores[0].code;
 }
 
+async function loadSavedAudits(store) {
+  const host = document.getElementById("savedAudits");
+  if (!host) return;
+  host.innerHTML = "";
+  if (!store || !isAdmin(state.user)) return;
+  try {
+    const data = await api("listSavedAudits", { store });
+    host.appendChild(savedAuditList(data.audits || [], state.user, () => loadTemplates()));
+  } catch (err) {
+    host.textContent = err.message;
+  }
+}
+
 async function loadTemplates() {
   const box = document.getElementById("templates");
   const store = document.getElementById("auditStore").value.trim();
   if (!store) {
     const pausedBox = document.getElementById("pausedForStore");
     if (pausedBox) pausedBox.innerHTML = "";
+    const savedBox = document.getElementById("savedAudits");
+    if (savedBox) savedBox.innerHTML = "";
     const stores = viewingStores();
     box.textContent = stores.length
       ? "Select a store to see checklists…"
@@ -945,6 +961,7 @@ async function loadTemplates() {
   box.textContent = "Loading checklists for " + store + "…";
   const pausedBox = document.getElementById("pausedForStore");
   if (pausedBox) pausedBox.innerHTML = "";
+  const savedAudits = loadSavedAudits(store);
   try {
     const paused = await api("listPausedAudits", { store });
     if (pausedBox) renderPausedList(pausedBox, paused.paused || [], "");
@@ -956,6 +973,7 @@ async function loadTemplates() {
     const templates = data.templates || [];
     if (!templates.length) {
       box.textContent = "No checklists apply to " + store + ". Ask an admin to set Applies to.";
+      await savedAudits;
       return;
     }
     box.innerHTML = "";
@@ -984,6 +1002,7 @@ async function loadTemplates() {
   } catch (err) {
     box.textContent = err.message;
   }
+  await savedAudits;
 }
 
 async function openStartedAudit(payload, opts) {
@@ -1416,6 +1435,7 @@ async function showTodoReview(result) {
     const pdf = document.getElementById("downloadPdf");
     if (pdf) pdf.addEventListener("click", () => downloadAuditPdf());
     document.getElementById("doneHome").addEventListener("click", () => showView("home"));
+    mountCurrentAuditDelete(result);
     return;
   }
   html += '<p class="muted">Edit each to-do, pick who owns it, then create them. Leaving one unassigned is OK.</p><div id="todoCards"></div>';
@@ -1435,6 +1455,35 @@ async function showTodoReview(result) {
     setStatus("todoStatus", err.message, true);
     await renderTodoCards(candidates, [], result.store);
   }
+  mountCurrentAuditDelete(result);
+}
+
+function mountCurrentAuditDelete(result) {
+  const box = document.getElementById("todosBox");
+  if (!box || !result || !result.auditId || box.querySelector("[data-delete-audit]")) return;
+  const host = document.createElement("p");
+  host.className = "nav-row";
+  host.setAttribute("data-delete-audit", "1");
+  const name = (state.audit && state.audit.templateName) || "this audit";
+  const store = result.store || (state.audit && state.audit.store) || "";
+  appendRecordDelete(host, state.user, {
+    kind: "audit",
+    label: store ? name + " at " + store : name,
+    action: "deleteAudit",
+    payload: { auditId: result.auditId },
+  }, async () => {
+    if (state.audit && state.audit.auditId === result.auditId) {
+      state.audit = null;
+      state.answers = {};
+      state.media = {};
+      state.lastResult = null;
+      state.todosLocked = false;
+      state.submitting = false;
+    }
+    clearDraft(localStorage);
+    showView("home");
+  });
+  if (host.childElementCount) box.appendChild(host);
 }
 
 function backToAudit() {
@@ -1632,6 +1681,13 @@ function renderMyTodos(all) {
       card.append(openQuestion, document.createTextNode(" "));
     }
     card.appendChild(statusMenu(todo, () => loadMyTodos()));
+    appendRecordDelete(card, state.user, {
+      kind: "todo",
+      label: todo.title || "this task",
+      alsoReport: todo.kind === "cert_report",
+      action: "deleteTodo",
+      payload: { todoId: todo.todoId },
+    }, () => loadMyTodos());
     String(todo.mediaUrls || "").split("|").filter(Boolean).forEach((key) => {
       const open = document.createElement("button");
       open.type = "button";
@@ -1857,6 +1913,15 @@ function renderPastDuePage() {
         row.appendChild(openQuestion);
       }
       row.appendChild(statusMenu(item, loadPastDue));
+      if (item.todoId) {
+        appendRecordDelete(row, state.user, {
+          kind: "todo",
+          label: item.title || "this task",
+          alsoReport: item.kind === "cert_report",
+          action: "deleteTodo",
+          payload: { todoId: item.todoId },
+        }, () => loadPastDue());
+      }
       card.appendChild(row);
     });
     box.appendChild(card);
