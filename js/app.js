@@ -2202,7 +2202,14 @@ function openCurrentRoute() {
   applyRoute(route);
 }
 
+function leaveForFaqPage() {
+  if ((location.hash || "") !== "#faq") return false;
+  location.replace("faq.html");
+  return true;
+}
+
 async function init() {
+  if (leaveForFaqPage()) return;
   startInstallOffer(window);
   if (!getToken()) paintLinks();
   document.body.addEventListener("click", (event) => {
@@ -2230,7 +2237,7 @@ async function init() {
   });
   window.addEventListener("hashchange", () => {
     if (!state.ready) return;
-    if ((location.hash || "") === "#faq") return;
+    if (leaveForFaqPage()) return;
     applyRoute(routeFromHash(location.hash));
   });
   window.addEventListener("b6-needs-photo", () => {
