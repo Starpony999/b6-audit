@@ -803,8 +803,11 @@ function paintViewAsBanner() {
 function paintLinks() {
   const root = document.getElementById("linkList");
   if (!root) return;
-  if (!state.user) renderUsefulLinks(root);
-  else renderUsefulLinks(root, viewingStores());
+  renderUsefulLinks(root, {
+    user: state.user,
+    stores: state.user ? viewingStores() : [],
+    footer: document.getElementById("linkSocials"),
+  });
 }
 
 function applyMe(data) {
@@ -893,6 +896,7 @@ function acceptSession(data) {
   state.stores = data.stores || [];
   state.actorAdmin = !!(data.actorAdmin || isAdmin(data.user));
   paintViewAsBanner();
+  paintLinks();
   if (!draftForUser(localStorage, data.user.email)) clearDraft(localStorage);
   const next = readDestination();
   clearDestination();
@@ -2186,6 +2190,7 @@ async function logout() {
   state.media = {};
   state.lastResult = null;
   state.todosLocked = false;
+  paintLinks();
   go({ name: "login" }, { replace: true });
 }
 
@@ -2199,7 +2204,7 @@ function openCurrentRoute() {
 
 async function init() {
   startInstallOffer(window);
-  renderUsefulLinks(document.getElementById("linkList"));
+  if (!getToken()) paintLinks();
   document.body.addEventListener("click", (event) => {
     const nav = event.target.closest("[data-nav]");
     if (nav && isAppNavClick(nav)) {
@@ -2410,6 +2415,9 @@ async function init() {
       clearToken();
       clearViewAs(sessionStorage);
       resetThemeMemory();
+      state.user = null;
+      state.stores = [];
+      paintLinks();
       go({ name: "login" }, { replace: true });
       setStatus("loginStatus", err.message, true);
       return;
