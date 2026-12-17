@@ -458,6 +458,14 @@ test("a preview sees that person's checklists and cannot save one", () => {
     name: "Changed",
   });
   assert.equal(edited.error, "view-as-readonly");
+  const emailSwitch = h.call({
+    action: "setIncompleteChecklistEmails",
+    token: admin.token,
+    viewAs: { role: "gm", stores: ["WPR"] },
+    enabled: true,
+  });
+  assert.equal(emailSwitch.error, "view-as-readonly");
+  assert.equal(h.sheets.AppSettings, undefined);
   const after = h.sheets.LogEntries ? objectsFrom(h.sheets.LogEntries).length : 0;
   assert.equal(after, before);
   assert.equal(String(objectsFrom(h.sheets.Users).find((row) => row.email === "riley@example.com").avatarDataUrl || ""), "");

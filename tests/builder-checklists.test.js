@@ -92,6 +92,22 @@ test("Checklists and Builder open the same template list", () => {
   assert.equal(builderEdit.href, "#/builder/checklists/tpl-1");
   assert.equal(builderNew.href, "#/builder/checklists/new");
   assert.equal(builderRoot.querySelector(".builder-area-nav a[aria-current=page]").textContent, "Checklists");
+  const switchBox = builderRoot.querySelector("#incompleteChecklistEmails");
+  assert.equal(switchBox.type, "checkbox");
+  assert.equal(switchBox.checked, false);
+  assert.equal(switchBox.getAttribute("role"), "switch");
+  assert.match(builderRoot.querySelector("#incomplete-checklist-emails").textContent, /Incomplete checklist emails/);
+  assert.match(builderRoot.querySelector("#incompleteChecklistEmailStatus").textContent, /^Off\./);
+  assert.equal(logsRoot.querySelector("#incompleteChecklistEmails"), null);
+
+  const gmRoot = document.createElement("div");
+  drawLogTemplateList(gmRoot, [template()], gm, { stores: [] }, { name: "builder-checklists" });
+  assert.equal(gmRoot.querySelector("#incompleteChecklistEmails"), null);
+
+  const onRoot = document.createElement("div");
+  drawLogTemplateList(onRoot, [template()], admin, { stores: [], incompleteChecklistEmails: true }, { name: "builder-checklists" });
+  assert.equal(onRoot.querySelector("#incompleteChecklistEmails").checked, true);
+  assert.match(onRoot.querySelector("#incompleteChecklistEmailStatus").textContent, /^On\./);
 });
 
 test("the shared editor renames, reorders, removes a line, and archives", () => {
