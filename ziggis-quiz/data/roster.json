@@ -1,1 +1,9 @@
-[]
+[
+  { "id": "demo-wz-1", "name": "Demo Barista 1", "store": "WZ", "position": "Barista", "active": true },
+  { "id": "demo-wz-2", "name": "Demo Barista 2", "store": "WZ", "position": "Barista", "active": true },
+  { "id": "demo-spz-1", "name": "Demo Barista 1", "store": "SPZ", "position": "Barista", "active": true },
+  { "id": "demo-spz-2", "name": "Demo Barista 2", "store": "SPZ", "position": "Barista", "active": true },
+  { "id": "demo-trey", "name": "Trey (Demo)", "store": "WZ", "position": "GM", "active": true },
+  { "id": "demo-carter", "name": "Carter (Demo)", "store": "SPZ", "position": "GM", "active": true },
+  { "id": "demo-chad", "name": "Chad (Demo)", "store": "BOTH", "position": "Owner", "active": true }
+]
