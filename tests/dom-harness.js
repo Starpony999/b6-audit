@@ -84,6 +84,7 @@ class Element {
 
   get firstChild() { return this.children[0] || null; }
   get childElementCount() { return this.children.length; }
+  get childNodes() { return this.children; }
 
   setAttribute(name, value) { this._attrs[name] = String(value); }
   getAttribute(name) { return Object.prototype.hasOwnProperty.call(this._attrs, name) ? this._attrs[name] : null; }

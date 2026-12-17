@@ -69,6 +69,8 @@ The name on the home screen is B6 Audits. The picture is the B6 branding iron. A
 
 The first time someone signs in, if their account has no profile photo yet, the page stops on **Add your profile photo**. There is no skip. On a phone they can take a photo or choose one they already have. On a computer they can choose a photo, and take one with the webcam when the computer allows it. They can drag and zoom the circle, then save. After that, the same photo shows in the circle at the top and on the Users page. People who already have a photo never see this step. Someone who removes their photo is asked for a new one before they can continue.
 
+An admin can also set that picture when they add someone, or change or remove it under **Edit access**. It is optional. The picture is the same small photo saved on the Users tab (`avatarDataUrl`), not a Drive or Backblaze file. If the admin leaves it blank, the person still adds their own before they can continue. Only an admin can set a picture for someone else. Senior Management can still add and edit people, but not their pictures.
+
 ## One-time setup
 
 Do these in order. Skip a step only if it is already done.

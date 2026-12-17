@@ -1685,6 +1685,15 @@ function wantsPerStoreRoles_(body) {
   return !!(body && (body.storeRoles != null || body.admin === true || body.admin === false));
 }
 
+// Absent means leave the picture alone. A string, including "", is an admin setting it.
+function readAdminAvatar_(body, actor) {
+  if (!body || typeof body.avatarDataUrl !== 'string') return null;
+  if (!isAdmin_(actor)) {
+    throw fail_('Only an admin can set someone else\'s profile picture.', 'forbidden');
+  }
+  return normalizeAvatarDataUrl_(body.avatarDataUrl);
+}
+
 function addUserAction_(body, actor) {
   var name = normalizeRequiredText_(body.name, 'Name');
   var email = normalizeEmailKey_(body.email);
@@ -1715,7 +1724,8 @@ function addUserAction_(body, actor) {
     role = normalizeRole_(body.role || 'manager');
     store = normalizeAppliesToValue_(body.store || 'ALL');
   }
-  appendRowByHeaders_(getSheet_('Users'), {
+  var avatar = readAdminAvatar_(body, actor);
+  var row = {
     userId: userId,
     name: name,
     email: email,
@@ -1729,7 +1739,9 @@ function addUserAction_(body, actor) {
     mustChangePassword: body.mustChangePassword === false ? false : true,
     failedLoginCount: 0,
     lockedUntil: ''
-  });
+  };
+  if (avatar != null) row.avatarDataUrl = avatar;
+  appendRowByHeaders_(getSheet_('Users'), row);
   return { ok: true, user: toAdminUser_(findUserById_(userId)) };
 }
 
@@ -1801,6 +1813,8 @@ function updateUserAction_(body, actor) {
       fields.store_roles = storeRolesJson_(next);
     }
   }
+  var avatar = readAdminAvatar_(body, actor);
+  if (avatar != null) fields.avatarDataUrl = avatar;
   if (!Object.keys(fields).length) throw fail_('Nothing to change.', 'bad-request');
   setUserFields_(user.userId, fields);
   return { ok: true, user: toAdminUser_(findUserById_(user.userId)) };

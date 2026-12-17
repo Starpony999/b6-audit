@@ -1271,6 +1271,8 @@ button.profile-avatar:focus-visible {
   object-fit: cover;
   display: block;
 }
+.user-photo-field { margin: 8px 0; }
+.user-photo-field > p { margin: 4px 0; }
 .photo-gate-stage { display: flex; justify-content: center; }
 .photo-gate-frame {
   width: min(260px, 68vw);
