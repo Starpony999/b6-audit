@@ -69,7 +69,9 @@ export const STORE_SOCIALS = [
   {
     code: "WZ",
     name: "Ziggi's Coffee Wentzville",
-    links: [],
+    links: [
+      { platform: "facebook", href: "https://www.facebook.com/ZiggisCoffee168" },
+    ],
   },
   {
     code: "SPZ",
