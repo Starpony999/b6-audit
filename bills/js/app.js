@@ -1,0 +1,740 @@
+// B6 Bill Approval & Reimbursement – mobile-first UI.
+import * as E from "./engine.js";
+import { db, isLive, todayISO } from "./store.js";
+import { DEMO_ACCOUNTS, demoDoc } from "./demo-data.js";
+
+const root = document.getElementById("app");
+const esc = s => String(s == null ? "" : s).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const money = E.money;
+const me = () => E.USERS[db.role] || E.USERS.chad;
+const fmtDate = d => { if (!d) return "—"; const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(d); if (!m) return d; return new Date(+m[1], +m[2] - 1, +m[3]).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" }); };
+const fmtWhen = t => { if (!t) return ""; const d = new Date(t); return d.toLocaleString("en-US", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }); };
+const who = a => a === "system" ? "System" : (E.USERS[a] ? E.USERS[a].name : a);
+
+const ICONS = {
+  home: '<path d="M3 11.5 12 4l9 7.5"/><path d="M5.5 10v10h13V10"/>',
+  plus: '<path d="M12 5v14M5 12h14"/>',
+  check: '<path d="m5 12.5 4.5 4.5L19 7.5"/>',
+  book: '<path d="M4 5.5A2.5 2.5 0 0 1 6.5 3H20v15H6.5A2.5 2.5 0 0 0 4 20.5z"/><path d="M4 20.5A2.5 2.5 0 0 1 6.5 18H20v3H6.5"/>',
+  bell: '<path d="M6 16V11a6 6 0 1 1 12 0v5l1.5 2h-15z"/><path d="M10 20.5a2 2 0 0 0 4 0"/>',
+  cifn: '<path d="M12 3v18M5 8h14l-3 5H8z"/>',
+  reimbursement: '<rect x="3" y="6" width="18" height="13" rx="2.5"/><path d="M3 10h18M15.5 14.5h2"/>',
+  repairs: '<path d="M14.5 6.5a4 4 0 0 0-5.3 5L4 16.7 7.3 20l5.2-5.2a4 4 0 0 0 5-5.3l-2.6 2.6-2.5-2.5z"/>',
+  split: '<path d="M4 6h5l6 12h5M4 18h5l2-4M15 6h5M17.5 3.5 20 6l-2.5 2.5M17.5 15.5 20 18l-2.5 2.5"/>',
+  receipt: '<path d="M6 3h12v18l-3-2-3 2-3-2-3 2z"/><path d="M9 8h6M9 12h6"/>',
+  standard: '<path d="M7 3h7l5 5v13H7z"/><path d="M14 3v5h5M10 13h6M10 17h6"/>',
+  upload: '<path d="M12 16V5M7.5 9.5 12 5l4.5 4.5"/><path d="M5 19h14"/>',
+  copy: '<rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/>',
+  link: '<path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1"/><path d="M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1"/>',
+  back: '<path d="M15 5l-7 7 7 7"/>',
+  x: '<path d="M6 6l12 12M18 6 6 18"/>',
+  warn: '<path d="M12 4 2.8 20h18.4z"/><path d="M12 10v4.5M12 17.5v.01"/>',
+  shield: '<path d="M12 3 5 6v5.5c0 4.3 3 7.8 7 9.5 4-1.7 7-5.2 7-9.5V6z"/><path d="m9 12 2 2 4-4"/>',
+  download: '<path d="M12 4v11M7.5 10.5 12 15l4.5-4.5"/><path d="M5 20h14"/>',
+  search: '<circle cx="11" cy="11" r="6.5"/><path d="m20 20-4.2-4.2"/>',
+  mail: '<rect x="3" y="5" width="18" height="14" rx="2.5"/><path d="m4 7 8 6 8-6"/>',
+  sms: '<path d="M4 5h16v11H9l-5 4z"/>'
+};
+const icon = (n, cls) => '<svg class="ic ' + (cls || "") + '" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + (ICONS[n] || "") + '</svg>';
+
+// ---------- state ----------
+let form = null;           // submission in progress
+let listFilter = "all";
+let entityFilter = "all";
+let linkCard = null;       // "Approval link ready" card after submit/approve
+let vendorQuery = "";
+let vendorOpen = false;
+
+function toast(msg, kind) {
+  let t = document.getElementById("toast");
+  if (!t) { t = document.createElement("div"); t.id = "toast"; document.body.appendChild(t); }
+  t.className = "toast show " + (kind || "");
+  t.textContent = msg;
+  clearTimeout(toast._h); toast._h = setTimeout(() => t.classList.remove("show"), 2600);
+}
+
+async function copyText(text) {
+  try { await navigator.clipboard.writeText(text); toast("Link copied"); }
+  catch { const ta = document.createElement("textarea"); ta.value = text; document.body.appendChild(ta); ta.select(); try { document.execCommand("copy"); toast("Link copied"); } catch { toast("Copy failed – long-press the link to copy"); } ta.remove(); }
+}
+
+// ---------- routing ----------
+function route() {
+  const h = location.hash || "#/";
+  const approveId = E.parseApprovalHash(h);
+  if (approveId) return { view: "approve", id: approveId };
+  const m = /^#\/bill\/([^/?#]+)/.exec(h);
+  if (m) return { view: "bill", id: decodeURIComponent(m[1]) };
+  if (h.startsWith("#/new")) return { view: "new" };
+  if (h.startsWith("#/approvals")) return { view: "approvals" };
+  if (h.startsWith("#/books")) return { view: "books" };
+  if (h.startsWith("#/alerts")) return { view: "alerts" };
+  return { view: "home" };
+}
+const go = h => { if (location.hash === h) render(); else location.hash = h; };
+
+// ---------- small components ----------
+function statusPill(s) { return '<span class="pill st-' + s + '">' + esc(E.STATUS[s] || s) + '</span>'; }
+function entityChip(id) { const e = E.ENTITIES[id]; return '<span class="chip ent-' + id + '">' + esc(e ? e.short : id) + '</span>'; }
+
+function billCard(b, opts) {
+  opts = opts || {};
+  const step = E.currentStep(b);
+  const waiting = step ? step.approvers.map(a => E.USERS[a].name).join(" or ") : "";
+  const mine = E.canApprove(b, db.role);
+  const href = mine || opts.approveLinks ? "#approve/" + encodeURIComponent(b.id) : "#/bill/" + encodeURIComponent(b.id);
+  return '<a class="bill-card' + (mine ? " mine" : "") + '" href="' + href + '">' +
+    '<div class="bc-top"><div class="bc-vendor">' + esc(b.vendorName) + '</div><div class="bc-amt">' + money(b.amount) + '</div></div>' +
+    '<div class="bc-mid">' + entityChip(b.entity) + '<span class="muted">' + esc((E.SHORTCUTS[b.shortcut] || {}).name || "") + '</span></div>' +
+    '<div class="bc-bot">' + statusPill(b.status) +
+      (b.alreadyPaid ? '<span class="pill soft">Already paid</span>' : "") +
+      (step ? '<span class="muted small">Waiting on ' + esc(waiting) + '</span>' : "") +
+      (mine ? '<span class="pill act">Your turn</span>' : "") +
+      '<span class="muted small right">' + esc(b.id) + '</span></div></a>';
+}
+
+function roleBar() {
+  const u = me();
+  return '<header class="topbar"><div class="topbar-in">' +
+    '<a class="brand" href="#/"><img src="../assets/home/b6-logo-clean.png" alt="B6" onerror="this.style.display=\'none\'"><div><div class="brand-t"><span class="bt-long">Bills &amp; Reimbursements</span><span class="bt-short">Bills</span></div><div class="brand-s">B6 Management' + (isLive() ? "" : " · Demo") + '</div></div></a>' +
+    '<label class="role"><span class="role-l">Viewing as</span><select id="roleSel" aria-label="Demo role switcher">' +
+      E.USER_IDS.map(id => '<option value="' + id + '"' + (id === db.role ? " selected" : "") + '>' + esc(E.USERS[id].label) + '</option>').join("") +
+    '</select></label></div>' +
+    (isLive() ? "" : '<div class="demo-strip">Demo mode · sample data saved only in this browser · signed in as ' + esc(u.label) + '</div>') +
+    '</header>';
+}
+
+function bottomNav(view) {
+  const pending = E.USER_IDS.includes(db.role) ? db.bills.filter(b => E.canApprove(b, db.role)).length : 0;
+  const items = [
+    ["home", "#/", "Home", "home"],
+    ["approvals", "#/approvals", "Approvals", "check"],
+    ["new", "#/new", "New", "plus"],
+    ["books", "#/books", "Books", "book"],
+    ["alerts", "#/alerts", "Alerts", "bell"]
+  ];
+  return '<nav class="bottomnav" aria-label="Main">' + items.map(([v, h, l, ic]) =>
+    '<a href="' + h + '" class="bn' + (v === view ? " on" : "") + (v === "new" ? " bn-new" : "") + '">' +
+    '<span class="bn-ic">' + icon(ic) + (v === "approvals" && pending ? '<span class="badge">' + pending + '</span>' : "") + '</span><span>' + l + '</span></a>').join("") + '</nav>';
+}
+
+function linkReadyCard() {
+  if (!linkCard) return "";
+  const b = db.get(linkCard.id);
+  if (!b) return "";
+  const link = E.approvalLink(b.id);
+  const plan = linkCard.plan || [];
+  const done = !E.currentStep(b);
+  return '<section class="card linkcard"><div class="lc-h">' + icon("link") + '<strong>' + (done ? "Final decision recorded" : "Approval link ready") + '</strong><button class="iconbtn" data-act="dismissLink" aria-label="Dismiss">' + icon("x") + '</button></div>' +
+    '<div class="lc-msg">' + esc(linkCard.message) + '</div>' +
+    (done ? "" :
+      '<div class="lc-link"><code>' + esc(link) + '</code></div>' +
+      '<div class="btnrow"><button class="btn" data-act="copyLink" data-link="' + esc(link) + '">' + icon("copy") + 'Copy link</button><a class="btn primary" href="#approve/' + encodeURIComponent(b.id) + '">Open link</a></div>' +
+      '<div class="lc-notify"><div class="small muted">Will notify next approver' + (plan.length > 1 ? "s" : "") + '</div>' +
+      (plan.length ? plan.map(p => '<div class="notify-row"><span class="avatar">' + esc(p.name[0]) + '</span><span>' + esc(p.name) + '</span><span class="pill chan">' + (p.channels.includes("email") ? icon("mail") : "") + (p.channels.includes("sms") ? icon("sms") : "") + esc(p.label) + '</span></div>').join("") : '<div class="muted small">No one else needs to approve.</div>') +
+      (isLive() ? "" : '<div class="small muted">Demo: no email or text is actually sent.</div>') + '</div>') +
+    '</section>';
+}
+
+// ---------- HOME ----------
+function viewHome() {
+  const u = me();
+  const mine = db.bills.filter(b => E.canApprove(b, db.role));
+  const ready = db.bills.filter(b => b.status === "ready_to_pay");
+  const counts = {
+    pending: db.bills.filter(b => b.status === "pending_gm" || b.status === "pending_cfo").length,
+    ready: ready.length,
+    paid: db.bills.filter(b => b.status === "paid").length
+  };
+  let list = db.bills.slice();
+  if (entityFilter !== "all") list = list.filter(b => b.entity === entityFilter);
+  if (listFilter === "pending") list = list.filter(b => b.status === "pending_gm" || b.status === "pending_cfo");
+  else if (listFilter !== "all") list = list.filter(b => b.status === listFilter);
+  list.sort((a, b) => String(b.submittedAt || b.invoiceDate).localeCompare(String(a.submittedAt || a.invoiceDate)));
+
+  return '<main class="page">' +
+    '<section class="hero"><div><div class="hello">Hi ' + esc(u.name) + '</div><h1>' + (mine.length ? mine.length + (mine.length === 1 ? " item needs" : " items need") + " your approval" : u.role === "bookkeeper" ? "Bookkeeper view" : "You're all caught up") + '</h1></div>' +
+      '<a class="btn accent" href="#/new">' + icon("plus") + 'New bill</a></section>' +
+    linkReadyCard() +
+    (mine.length ? '<section class="section"><h2>Waiting on you</h2><div class="stack">' + mine.map(b => billCard(b)).join("") + '</div></section>' : "") +
+    (E.CFO_IDS.includes(db.role) && ready.length ? '<section class="section"><h2>Ready to pay <span class="count">' + ready.length + '</span></h2><div class="stack">' + ready.map(b => billCard(b)).join("") + '</div></section>' : "") +
+    '<section class="stats">' +
+      '<button class="stat" data-filter="pending"><b>' + counts.pending + '</b><span>In approval</span></button>' +
+      '<button class="stat" data-filter="ready_to_pay"><b>' + counts.ready + '</b><span>Ready to pay</span></button>' +
+      '<button class="stat" data-filter="paid"><b>' + counts.paid + '</b><span>Paid</span></button></section>' +
+    '<section class="section"><div class="sec-h"><h2>All bills</h2></div>' +
+      '<div class="seg" role="tablist">' + [["all", "All"], ["pending", "In approval"], ["ready_to_pay", "Ready to pay"], ["paid", "Paid"], ["rejected", "Rejected"]].map(([k, l]) => '<button role="tab" class="' + (listFilter === k ? "on" : "") + '" data-filter="' + k + '">' + l + '</button>').join("") + '</div>' +
+      '<div class="chips-scroll">' + [["all", "All companies"]].concat(E.ENTITY_IDS.map(id => [id, E.ENTITIES[id].short])).map(([k, l]) => '<button class="chipbtn' + (entityFilter === k ? " on" : "") + '" data-entity="' + k + '">' + esc(l) + '</button>').join("") + '</div>' +
+      '<div class="stack">' + (list.length ? list.map(b => billCard(b)).join("") : '<div class="empty">Nothing here yet.</div>') + '</div></section>' +
+    '<footer class="foot">Prototype for B6 Management · <button class="linklike" data-act="resetDemo">Reset demo data</button></footer>' +
+    '</main>';
+}
+
+// ---------- NEW BILL ----------
+function blankForm(shortcut) {
+  const u = me();
+  const entity = u.role === "gm" ? u.entity : "WPR";
+  return {
+    id: null, shortcut: shortcut || null, entity, vendorId: "", vendorName: "", vendorAddress: "", newVendor: false, newVendor1099: false,
+    storeClass: "", invoiceNumber: "", invoiceDate: todayISO(), dueDate: "", eventDate: "", serviceDate: "", amount: "",
+    memo: "", account: "", employeeName: "", reimbursementType: "", reimbursementMethod: "",
+    splitMode: "percent", splits: [{ storeClass: "", value: "" }, { storeClass: "", value: "" }],
+    alreadyPaid: false, paymentChoice: "", payment: { method: "", account: "", date: todayISO(), ref: "", photo: null },
+    intercompany: { otherEntity: "" }, intercompanyOn: false,
+    attachment: null, w9: { file: null, line1: "", line2: "", checks: {} }, duplicateAcknowledged: false,
+    submittedBy: db.role, errors: [], showErrors: false
+  };
+}
+
+function currentVendor() { return db.vendorFor(form); }
+
+function shortcutPicker() {
+  return '<main class="page"><h1 class="pt">What are you submitting?</h1><p class="sub">Pick the closest match. We\'ll fill in what we can and check the rest.</p>' +
+    '<div class="shortcut-grid">' + E.SHORTCUT_IDS.map(id => { const s = E.SHORTCUTS[id]; return '<button class="shortcut" data-shortcut="' + id + '"><span class="sc-ic sc-' + id + '">' + icon(id) + '</span><span class="sc-t">' + esc(s.name) + (id === "reimbursement" ? ' <span class="pill new">New</span>' : "") + '</span><span class="sc-b">' + esc(s.blurb) + '</span>' + (s.entities.length < 4 ? '<span class="sc-e">Pizza Ranch only</span>' : "") + '</button>'; }).join("") + '</div></main>';
+}
+
+function field(label, inner, hint, req) {
+  return '<label class="field"><span class="fl">' + esc(label) + (req ? ' <i class="req">*</i>' : "") + '</span>' + inner + (hint ? '<span class="hint">' + hint + '</span>' : "") + '</label>';
+}
+const input = (name, val, attrs) => '<input class="inp" data-f="' + name + '" value="' + esc(val) + '" ' + (attrs || "") + '>';
+
+function vendorPicker() {
+  const list = db.vendorsFor(form.entity).filter(v => !vendorQuery || (v.name + " " + v.address).toLowerCase().includes(vendorQuery.toLowerCase()));
+  const sel = form.vendorName ? '<div class="vendor-sel"><div><div class="vs-n">' + esc(form.vendorName) + (form.newVendor ? ' <span class="pill soft">New vendor</span>' : "") + '</div>' +
+    '<div class="vs-a">' + (form.vendorAddress ? esc(form.vendorAddress) : '<span class="muted">No mailing address on file</span>') + '</div>' +
+    '<div class="vs-b">' + vendorBadges(currentVendor()) + '</div></div><button type="button" class="btn small ghost" data-act="changeVendor">Change</button></div>' : "";
+  if (sel && !vendorOpen) return sel;
+  return '<div class="combo"><div class="combo-in">' + icon("search") + '<input class="inp" id="vendorSearch" placeholder="Search vendors from QuickBooks" value="' + esc(vendorQuery) + '" autocomplete="off"></div>' +
+    '<div class="combo-list">' + list.map(v => '<button type="button" class="combo-item" data-vendor="' + esc(v.id) + '"><div class="ci-n">' + esc(v.name) + '</div>' +
+      '<div class="ci-a">' + (v.address ? esc(v.address) : '<span class="muted">No address in QuickBooks</span>') + '</div><div class="ci-b">' + vendorBadges(v) + '</div></button>').join("") +
+      '<button type="button" class="combo-item add" data-act="newVendor">' + icon("plus") + '<span>Add new vendor' + (vendorQuery ? ' “' + esc(vendorQuery) + '”' : "") + '</span></button></div></div>' +
+    (form.newVendor ? '<div class="newvendor">' +
+      field("New vendor / payee name", input("vendorName", form.vendorName, 'placeholder="Name as it appears on the W-9"'), "", true) +
+      field("Mailing address", '<textarea class="inp" data-f="vendorAddress" rows="2" placeholder="Street, City, State ZIP">' + esc(form.vendorAddress) + '</textarea>', "Used for the check and saved for next time.") +
+      '<label class="check"><input type="checkbox" data-f="newVendor1099"' + (form.newVendor1099 ? " checked" : "") + '><span>This vendor is a person or contractor who may need a 1099</span></label></div>' : "");
+}
+function vendorBadges(v) {
+  if (!v) return "";
+  return (v.w9OnFile ? '<span class="pill ok">W-9 on file</span>' : '<span class="pill warnp">W-9 required if 1099 / CIFN</span>') + (v.eligible1099 ? '<span class="pill info">1099-eligible</span>' : "") + (v.employee ? '<span class="pill soft">Employee / owner</span>' : "");
+}
+
+function classPicker() {
+  const e = E.ENTITIES[form.entity];
+  if (!e.classRequired || form.shortcut === "split") return "";
+  return '<div class="field"><span class="fl">' + esc(e.classLabel) + ' <i class="req">*</i></span><div class="seg wide">' +
+    e.classes.map(c => '<button type="button" class="' + (form.storeClass === c ? "on" : "") + '" data-class="' + esc(c) + '">' + esc(c) + '</button>').join("") + '</div></div>';
+}
+
+function splitEditor() {
+  if (form.shortcut !== "split") return "";
+  const e = E.ENTITIES[form.entity];
+  const opts = e.classes.length ? e.classes : (e.id === "WPR" ? ["Restaurant", "Fun Zone"] : ["Main", "Other"]);
+  const v = E.validateSplits(form.splits, form.amount, form.splitMode);
+  const sum = form.splitMode === "percent" ? E.round2(form.splits.reduce((a, s) => a + (Number(s.value) || 0), 0)) + "%" : money(form.splits.reduce((a, s) => a + (Number(s.value) || 0), 0));
+  return '<section class="card sub"><div class="sec-h"><h3>Split across stores / classes</h3><div class="seg tiny"><button type="button" class="' + (form.splitMode === "percent" ? "on" : "") + '" data-splitmode="percent">%</button><button type="button" class="' + (form.splitMode === "amount" ? "on" : "") + '" data-splitmode="amount">$</button></div></div>' +
+    form.splits.map((s, i) => '<div class="split-row"><select class="inp" data-split="' + i + '" data-k="storeClass"><option value="">Choose…</option>' + opts.map(c => '<option' + (s.storeClass === c ? " selected" : "") + '>' + esc(c) + '</option>').join("") + '</select>' +
+      '<div class="split-val"><span>' + (form.splitMode === "percent" ? "%" : "$") + '</span><input class="inp" inputmode="decimal" data-split="' + i + '" data-k="value" value="' + esc(s.value) + '"></div>' +
+      '<span class="split-amt">' + (v.amounts[i] && form.splitMode === "percent" ? money(v.amounts[i].amount) : "") + '</span>' +
+      (form.splits.length > 2 ? '<button type="button" class="iconbtn" data-splitdel="' + i + '" aria-label="Remove line">' + icon("x") + '</button>' : "") + '</div>').join("") +
+    '<div class="split-foot"><button type="button" class="btn small ghost" data-act="splitAdd">' + icon("plus") + 'Add line</button><span class="' + (v.ok ? "ok-t" : "bad-t") + '">Total ' + sum + (v.ok ? " ✓" : "") + '</span></div>' +
+    (form.splits.some(s => s.value !== "") && !v.ok ? '<div class="inline-warn">' + v.errors.map(esc).join("<br>") + '</div>' : "") + '</section>';
+}
+
+function fileBox(kind, file, label) {
+  if (file) {
+    const isImg = (file.type || "").startsWith("image/");
+    return '<div class="fileprev">' + (isImg && file.dataUrl ? '<img src="' + file.dataUrl + '" alt="' + esc(label) + ' preview">' : '<div class="pdfph">' + icon("standard") + '</div>') +
+      '<div class="fp-meta"><div class="fp-n">' + esc(file.name) + '</div><div class="small muted">' + esc(label) + ' attached</div></div>' +
+      '<button type="button" class="btn small ghost" data-clearfile="' + kind + '">Remove</button></div>';
+  }
+  return '<label class="drop">' + icon("upload") + '<span><b>Take a photo</b> or choose a PDF</span><input type="file" accept="image/*,application/pdf" data-file="' + kind + '" hidden></label>';
+}
+
+function w9Section() {
+  const vendor = currentVendor();
+  const required = E.w9Required(form, vendor);
+  const onFile = vendor && vendor.w9OnFile;
+  if (!required && !(form.w9 && form.w9.file)) {
+    if (onFile) return '<section class="card sub ok-card">' + icon("shield") + '<div><b>W-9 on file</b><div class="small muted">No new W-9 needed for ' + esc(form.vendorName) + '.</div></div></section>';
+    return "";
+  }
+  const w = form.w9;
+  const m = w.file ? E.w9NameMatch(form.vendorName, w.line1, w.line2) : null;
+  const c = E.w9Completeness(w.checks);
+  return '<section class="card sub w9"><div class="sec-h"><h3>' + icon("shield") + ' W-9 check</h3>' + (required ? '<span class="pill warnp">Required</span>' : "") + '</div>' +
+    fileBox("w9", w.file, "W-9") +
+    (w.file ? '<div class="w9-names">' +
+      field("Name on W-9 – Line 1 (legal name)", input("w9.line1", w.line1, 'placeholder="As printed on Line 1"'), "", true) +
+      field("Name on W-9 – Line 2 (business name, if any)", input("w9.line2", w.line2, 'placeholder="Optional"')) +
+      (m ? matchHtml(m) : "") +
+      '<div class="w9-check"><div class="fl">Confirm the W-9 is filled out properly</div>' + E.W9_ITEMS.map(i => '<label class="check"><input type="checkbox" data-w9check="' + i.key + '"' + (w.checks[i.key] ? " checked" : "") + '><span>' + esc(i.label) + '</span></label>').join("") +
+      '<div class="small ' + (c.complete ? "ok-t" : "muted") + '">' + esc(c.message) + '</div></div>' : "") +
+    '</section>';
+}
+
+function paymentSection() {
+  const sc = form.shortcut;
+  const cifn = sc === "cifn";
+  let html = "";
+  if (cifn) {
+    html += '<div class="field"><span class="fl">How is this being paid? <i class="req">*</i></span><div class="seg wide">' +
+      '<button type="button" class="' + (form.paymentChoice === "needs_check" ? "on" : "") + '" data-paychoice="needs_check">Needs check</button>' +
+      '<button type="button" class="' + (form.paymentChoice === "store_check" ? "on" : "") + '" data-paychoice="store_check">Already paid – store check</button></div></div>';
+  }
+  const showPaid = sc === "receipt" || form.alreadyPaid;
+  if (sc === "receipt" || sc === "standard" || sc === "repairs" || sc === "split") {
+    html += '<label class="check toggle"><input type="checkbox" data-f="intercompanyOn"' + (form.intercompanyOn ? " checked" : "") + '><span>Paid on another company\'s card?</span></label>';
+    if (form.intercompanyOn) html += field("Which company paid?", '<select class="inp" data-f="intercompany.otherEntity"><option value="">Choose…</option>' + E.ENTITY_IDS.filter(x => x !== form.entity).map(x => '<option value="' + x + '"' + (form.intercompany.otherEntity === x ? " selected" : "") + '>' + esc(E.ENTITIES[x].name) + '</option>').join("") + '</select>', "Flags a Store Transfer To/From for the bookkeeper.");
+  }
+  if (!showPaid) return html ? '<section class="card sub">' + html + '</section>' : "";
+  const accts = DEMO_ACCOUNTS[form.intercompanyOn && form.intercompany.otherEntity ? form.intercompany.otherEntity : form.entity] || [];
+  const methods = sc === "receipt" || cifn ? ["Store Hand-Written Check", "Card"] : E.PAYMENT_METHODS;
+  const p = form.payment;
+  return '<section class="card sub"><div class="sec-h"><h3>Already paid</h3><span class="pill soft">Won\'t go to Ready to Pay</span></div>' + html +
+    field("Payment method", '<select class="inp" data-f="payment.method"><option value="">Choose…</option>' + methods.map(x => '<option' + (p.method === x ? " selected" : "") + '>' + esc(x) + '</option>').join("") + '</select>', "", true) +
+    field("Account or card used", '<select class="inp" data-f="payment.account"><option value="">Choose…</option>' + accts.map(x => '<option' + (p.account === x ? " selected" : "") + '>' + esc(x) + '</option>').join("") + '</select>', "Demo accounts are masked samples.", true) +
+    '<div class="two">' + field("Payment date", input("payment.date", p.date, 'type="date"'), "", true) + field(p.method === "Card" ? "Card reference" : "Check # / reference", input("payment.ref", p.ref), "", true) + '</div>' +
+    '<div class="field"><span class="fl">Photo of check (optional)</span>' + fileBox("check", p.photo, "Check photo") + '</div></section>';
+}
+
+function reimbursementSection() {
+  if (form.shortcut !== "reimbursement") return "";
+  return '<section class="card sub"><div class="sec-h"><h3>Reimbursement details</h3></div>' +
+    field("Employee name", input("employeeName", form.employeeName, 'placeholder="Who is being paid back?"'), "", true) +
+    '<div class="field"><span class="fl">Reimbursement type <i class="req">*</i></span><div class="seg wrap">' + Object.values(E.REIMBURSEMENT_TYPES).map(t => '<button type="button" class="' + (form.reimbursementType === t.id ? "on" : "") + '" data-rtype="' + t.id + '">' + esc(t.name) + '</button>').join("") + '</div>' +
+    (form.reimbursementType && E.REIMBURSEMENT_TYPES[form.reimbursementType].account ? '<span class="hint">Suggested account: ' + esc(E.REIMBURSEMENT_TYPES[form.reimbursementType].account) + '</span>' : "") + '</div>' +
+    field("Business purpose", '<textarea class="inp" data-f="memo" rows="2" placeholder="What was it for?">' + esc(form.memo) + '</textarea>', "", true) +
+    field("How should they be paid back?", '<select class="inp" data-f="reimbursementMethod"><option value="">Choose…</option>' + ["Check", "ACH / direct deposit", "Added to paycheck", "Already reimbursed from store cash"].map(x => '<option' + (form.reimbursementMethod === x ? " selected" : "") + '>' + x + '</option>').join("") + '</select>', "", true) +
+    '</section>';
+}
+
+function dupWarning() {
+  const d = E.findDuplicates(Object.assign({}, form, { id: form.id }), db.bills);
+  if (!d.length) return "";
+  return '<div class="dupwarn">' + icon("warn") + '<div><b>Possible duplicate</b>' + d.map(x => '<div class="small">' + esc(x.message) + '</div>').join("") +
+    '<label class="check"><input type="checkbox" data-f="duplicateAcknowledged"' + (form.duplicateAcknowledged ? " checked" : "") + '><span>This is a separate bill, not a duplicate</span></label></div></div>';
+}
+
+function routePreview() {
+  const b = Object.assign({}, form, { submittedBy: db.role, alreadyPaid: form.alreadyPaid || form.shortcut === "receipt" });
+  if (b.shortcut === "split") b.splits = E.validateSplits(b.splits, b.amount, b.splitMode).amounts;
+  const steps = ["Submit"];
+  for (const s of E.buildRoute(b)) steps.push(s.label.replace(" Approval", "") + ": " + s.approvers.map(a => E.USERS[a].name).join(" or "));
+  steps.push(b.alreadyPaid ? "Paid" : "Ready to pay");
+  const skipped = (form.entity === "WPR" || form.entity === "CPR") && E.isOwnerPayee(form.vendorName);
+  return '<div class="route"><div class="small muted">Approval path</div><div class="route-steps">' + steps.map((s, i) => '<span class="rs">' + esc(s) + '</span>' + (i < steps.length - 1 ? '<span class="ra">→</span>' : "")).join("") + '</div>' +
+    (skipped ? '<div class="small">Owner payee – GM step is skipped.</div>' : "") + '</div>';
+}
+
+function viewNew() {
+  if (!form || !form.shortcut) return shortcutPicker();
+  const sc = E.SHORTCUTS[form.shortcut];
+  const e = E.ENTITIES[form.entity];
+  const isReimb = form.shortcut === "reimbursement";
+  const allowedEntities = E.ENTITY_IDS.filter(id => sc.entities.includes(id));
+  const acct = E.suggestedAccount(form);
+  return '<main class="page"><div class="pt-row"><button class="iconbtn" data-act="backShortcut" aria-label="Back">' + icon("back") + '</button><div><h1 class="pt">' + esc(sc.name) + '</h1><div class="sub">' + esc(sc.blurb) + '</div></div></div>' +
+    '<section class="card form">' +
+    '<div class="field"><span class="fl">Company <i class="req">*</i></span><div class="seg wrap">' + allowedEntities.map(id => '<button type="button" class="' + (form.entity === id ? "on" : "") + '" data-ent="' + id + '">' + esc(E.ENTITIES[id].short) + '</button>').join("") + '</div><span class="hint">' + esc(e.legal) + '</span></div>' +
+    reimbursementSection() +
+    '<div class="field"><span class="fl">' + (isReimb ? "Payee (employee)" : form.shortcut === "cifn" ? "Organization / payee" : "Vendor") + ' <i class="req">*</i></span>' + vendorPicker() +
+      (form.vendorName && !form.newVendor && form.vendorAddress ? '<span class="hint">Mailing address filled in from QuickBooks.</span>' : "") + '</div>' +
+    (form.vendorName && (form.newVendor || !form.vendorAddress) && !form.newVendor ? field("Mailing address", '<textarea class="inp" data-f="vendorAddress" rows="2" placeholder="Street, City, State ZIP">' + esc(form.vendorAddress) + '</textarea>', "Not in QuickBooks yet – please add it.", form.shortcut === "cifn") : "") +
+    classPicker() +
+    '<div class="two">' + field("Amount", '<div class="money-in"><span>$</span><input class="inp" inputmode="decimal" data-f="amount" value="' + esc(form.amount) + '" placeholder="0.00"></div>', "", true) +
+      (form.shortcut !== "reimbursement" && form.shortcut !== "receipt" ? field("Invoice #", input("invoiceNumber", form.invoiceNumber), "", true) : field("Reference (optional)", input("invoiceNumber", form.invoiceNumber))) + '</div>' +
+    '<div class="two">' + field(form.shortcut === "receipt" ? "Receipt date" : isReimb ? "Purchase date" : "Invoice date", input("invoiceDate", form.invoiceDate, 'type="date"'), "", true) +
+      field("Due date", input("dueDate", form.dueDate, 'type="date"'), "", !(form.alreadyPaid || form.shortcut === "receipt" || isReimb)) + '</div>' +
+    (form.shortcut === "cifn" ? field("Event date", input("eventDate", form.eventDate, 'type="date"'), "", true) : "") +
+    (form.shortcut === "repairs" ? field("Service date", input("serviceDate", form.serviceDate, 'type="date"'), "", true) : "") +
+    splitEditor() +
+    (!isReimb ? field("What is this for? (memo)", '<textarea class="inp" data-f="memo" rows="2">' + esc(form.memo) + '</textarea>') : "") +
+    (acct ? '<div class="acct-suggest">' + icon("check") + ' Account: <b>' + esc(acct) + '</b></div>' : "") +
+    '<div class="field"><span class="fl">' + (isReimb || form.shortcut === "receipt" ? "Receipt" : form.shortcut === "cifn" ? "Event report or invoice" : "Invoice") + ' <i class="req">*</i></span>' + fileBox("attachment", form.attachment, "Attachment") +
+      (isLive() ? "" : '<button type="button" class="linklike small" data-act="sampleFile">Use a sample attachment (demo)</button>') + '</div>' +
+    '</section>' +
+    w9Section() +
+    paymentSection() +
+    dupWarning() +
+    routePreview() +
+    (form.showErrors && form.errors.length ? '<div class="errbox" id="errbox"><b>Please fix ' + form.errors.length + (form.errors.length === 1 ? " thing" : " things") + ':</b><ul>' + form.errors.map(x => '<li>' + esc(x) + '</li>').join("") + '</ul></div>' : "") +
+    '<div class="submitbar"><button class="btn primary big" data-act="submit">Submit for approval</button></div>' +
+    '</main>';
+}
+
+// ---------- detail pieces ----------
+function attachmentView(f, label) {
+  if (!f) return '<div class="muted small">No ' + esc(label.toLowerCase()) + ' attached</div>';
+  if ((f.type || "").startsWith("image/") && f.dataUrl) return '<a class="attach" href="' + f.dataUrl + '" target="_blank" rel="noopener"><img src="' + f.dataUrl + '" alt="' + esc(label) + '"><span>' + esc(f.name) + '</span></a>';
+  if (f.type === "application/pdf") return '<div class="attach file pdfcard"><div class="pdfph pdf">PDF</div><div class="fp-meta"><div class="fp-n">' + esc(f.name) + '</div><div class="small muted">' + esc(label) + ' (PDF)</div></div>' + (f.dataUrl ? '<a class="btn small" href="' + f.dataUrl + '" target="_blank" rel="noopener" download="' + esc(f.name) + '">Open PDF</a>' : "") + '</div>';
+  return '<div class="attach file"><div class="pdfph">' + icon("standard") + '</div><span>' + esc(f.name) + '</span></div>';
+}
+
+function detailRows(b) {
+  const e = E.ENTITIES[b.entity];
+  const rows = [
+    ["Company", e.name + " · " + e.legal],
+    ["Type", (E.SHORTCUTS[b.shortcut] || {}).name],
+    [b.shortcut === "reimbursement" ? "Payee (employee)" : "Vendor / payee", b.vendorName],
+    ["Mailing address", b.vendorAddress || "—"],
+    b.shortcut === "split" ? ["Split", (b.splits || []).map(s => esc(s.storeClass) + " – " + money(s.amount)).join("<br>"), true] : ["Store / class", b.storeClass || "—"],
+    ["Amount", money(b.amount)],
+    ["Invoice #", b.invoiceNumber || "—"],
+    ["Invoice date", fmtDate(b.invoiceDate)],
+    ["Due date", fmtDate(b.dueDate)],
+    b.eventDate ? ["Event date", fmtDate(b.eventDate)] : null,
+    b.serviceDate ? ["Service date", fmtDate(b.serviceDate)] : null,
+    b.shortcut === "reimbursement" ? ["Reimbursement type", (E.REIMBURSEMENT_TYPES[b.reimbursementType] || {}).name || "—"] : null,
+    b.shortcut === "reimbursement" ? ["Paid back by", b.reimbursementMethod || "—"] : null,
+    ["Suggested account", E.suggestedAccount(b) || "—"],
+    ["Memo / purpose", b.memo || "—"],
+    ["Submitted by", who(b.submittedBy)],
+    b.alreadyPaid ? ["Payment", "Already paid at submission"] : null,
+    b.payment && b.payment.method ? ["Payment details", [b.payment.method, b.payment.account, fmtDate(b.payment.date), "#" + b.payment.ref].filter(Boolean).join(" · ")] : null,
+    b.intercompany && b.intercompany.otherEntity ? ["Intercompany", "Paid on " + E.ENTITIES[b.intercompany.otherEntity].short + " card – Store Transfer To/From"] : null
+  ].filter(Boolean);
+  return '<dl class="details">' + rows.map(([k, v, raw]) => '<div><dt>' + esc(k) + '</dt><dd>' + (raw ? v : esc(v)) + '</dd></div>').join("") + '</dl>';
+}
+
+function w9StatusCard(b) {
+  const vendor = db.vendorFor(b);
+  if (b.w9 && b.w9.file) {
+    const m = E.w9NameMatch(b.vendorName, b.w9.line1, b.w9.line2);
+    const c = E.w9Completeness(b.w9.checks);
+    const ok = m.status === "match" && c.complete;
+    return '<section class="card sub ' + (ok ? "ok-card" : "bad-card") + '">' + icon(ok ? "shield" : "warn") + '<div><b>W-9 ' + (ok ? "verified" : "needs review") + '</b>' +
+      '<div class="small">Name on W-9: ' + esc([b.w9.line1, b.w9.line2].filter(Boolean).join(" / ")) + ' · ' + (m.status === "match" ? "matches payee" : "does NOT match payee") + '</div>' +
+      '<div class="small">' + esc(c.complete ? "All 5 required items confirmed" : c.message) + '</div></div></section>' + attachmentView(b.w9.file, "W-9");
+  }
+  if (b.vendorW9OnFile || (vendor && vendor.w9OnFile)) return '<section class="card sub ok-card">' + icon("shield") + '<div><b>W-9 on file</b></div></section>';
+  return "";
+}
+
+function auditTrail(b) {
+  const route = b.route || E.buildRoute(b);
+  const step = E.currentStep(b);
+  return '<section class="card sub"><h3>Approval history</h3><ol class="timeline">' +
+    (b.audit || []).map(a => '<li class="' + (/Rejected/.test(a.action) ? "bad" : /Approved|Paid/.test(a.action) ? "good" : "") + '"><div class="tl-a">' + esc(a.action) + '</div><div class="small muted">' + esc(who(a.actor)) + ' · ' + esc(fmtWhen(a.at)) + '</div>' + (a.comment ? '<div class="tl-c">“' + esc(a.comment) + '”</div>' : "") + '</li>').join("") +
+    (step ? '<li class="next"><div class="tl-a">Waiting: ' + esc(step.label) + '</div><div class="small muted">' + esc(step.approvers.map(a => E.USERS[a].name).join(" or ")) + '</div></li>' : "") +
+    '</ol><div class="small muted">Path: ' + esc(route.map(s => s.label.replace(" Approval", "")).join(" → ")) + (b.alreadyPaid ? " → Paid" : " → Ready to pay → Paid") + '</div></section>';
+}
+
+function lifecycleBar(b) {
+  const already = b.alreadyPaid;
+  const steps = ["Submitted"].concat((b.route || E.buildRoute(b)).map(s => s.label.replace(" Approval", ""))).concat(already ? ["Paid"] : ["Ready to pay", "Paid"]);
+  let idx = 0;
+  const routeLen = (b.route || E.buildRoute(b)).length;
+  if (b.status === "pending_gm") idx = 1;
+  else if (b.status === "pending_cfo") idx = routeLen;
+  else if (b.status === "ready_to_pay") idx = routeLen + 1;
+  else if (b.status === "paid") idx = steps.length - 1;
+  return '<div class="lifecycle' + (b.status === "rejected" ? " rejected" : "") + '">' + steps.map((s, i) => '<div class="lf' + (b.status !== "rejected" && i <= idx ? " done" : "") + (b.status !== "rejected" && i === idx ? " cur" : "") + '"><span></span><em>' + esc(s) + '</em></div>').join("") + '</div>' +
+    (b.status === "rejected" ? '<div class="rej-note">' + icon("x") + ' Rejected – see the reason in the approval history.</div>' : "");
+}
+
+function actionPanel(b, focused) {
+  const u = me();
+  const step = E.currentStep(b);
+  let html = "";
+  if (step) {
+    if (E.canApprove(b, db.role)) {
+      html += '<section class="card actions"><h3>' + esc(step.label) + ' – your decision</h3>' +
+        '<textarea class="inp" id="decisionComment" rows="2" placeholder="Comment (required to reject)"></textarea>' +
+        '<div class="btnrow"><button class="btn danger big" data-act="reject" data-id="' + esc(b.id) + '">' + icon("x") + 'Reject</button><button class="btn success big" data-act="approve" data-id="' + esc(b.id) + '">' + icon("check") + 'Approve</button></div>' +
+        '<div class="small muted">Deciding as ' + esc(u.label) + '</div></section>';
+    } else {
+      const waiting = step.approvers.filter(a => !(step.key === "cfo" && b.submittedBy === a)).map(a => E.USERS[a].label);
+      html += '<section class="card actions muted-card"><b>Waiting on ' + esc(step.label) + '</b><div class="small">Can be approved by ' + esc(waiting.join(" or ")) + '. Switch “Viewing as” at the top to test as them.</div>' +
+        (step.key === "cfo" && b.submittedBy === db.role ? '<div class="small">You submitted this, so the other CFO approves it.</div>' : "") + '</section>';
+    }
+  }
+  if (b.status === "ready_to_pay") {
+    html += E.canMarkPaid(b, db.role)
+      ? '<section class="card actions"><h3>Ready to pay</h3><p class="small muted">After the payment is made, record it here.</p><button class="btn primary big" data-act="openPaid" data-id="' + esc(b.id) + '">Mark paid</button></section>'
+      : '<section class="card actions muted-card"><b>Ready to pay</b><div class="small">Chad or Joel records the payment.</div></section>';
+  }
+  if (focused && !step && b.status !== "ready_to_pay") html += '<section class="card actions muted-card"><b>' + esc(E.STATUS[b.status]) + '</b><div class="small">No action needed.</div></section>';
+  return html;
+}
+
+function detailBody(b, focused) {
+  return '<div class="detail-head"><div>' + entityChip(b.entity) + ' ' + statusPill(b.status) + (b.alreadyPaid ? ' <span class="pill soft">Already paid</span>' : "") + '</div>' +
+    '<h1 class="dh-vendor">' + esc(b.vendorName) + '</h1><div class="dh-amt">' + money(b.amount) + '</div><div class="small muted">' + esc(b.id) + ' · ' + esc((E.SHORTCUTS[b.shortcut] || {}).name) + '</div></div>' +
+    lifecycleBar(b) +
+    (linkCard && linkCard.id === b.id ? linkReadyCard() : "") +
+    (focused ? actionPanel(b, true) : "") +
+    '<section class="card">' + detailRows(b) + '</section>' +
+    '<section class="card sub"><h3>Attachment</h3>' + attachmentView(b.attachment, "Attachment") + (b.payment && b.payment.photo ? '<h3>Check photo</h3>' + attachmentView(b.payment.photo, "Check photo") : "") + '</section>' +
+    w9StatusCard(b) +
+    auditTrail(b) +
+    (focused ? "" : actionPanel(b, false));
+}
+
+function viewBill(id) {
+  const b = db.get(id);
+  if (!b) return '<main class="page"><div class="empty">Bill not found. <a href="#/">Back home</a></div></main>';
+  return '<main class="page"><div class="pt-row"><a class="iconbtn" href="#/" aria-label="Back">' + icon("back") + '</a><h1 class="pt">Bill details</h1></div>' + detailBody(b, false) + '</main>';
+}
+
+function viewApprove(id) {
+  const b = db.get(id);
+  if (!b) return '<main class="page focus"><div class="empty">This approval link doesn\'t match a bill on this device. <a href="#/">Go to Bills</a></div></main>';
+  const step = E.currentStep(b);
+  return '<main class="page focus"><div class="focus-top"><a class="backlink" href="#/">' + icon("back") + ' All bills</a><span class="small muted">Approval link · ' + esc(b.id) + '</span></div>' +
+    (step ? '<div class="focus-banner">' + esc(step.label) + ' requested</div>' : "") +
+    detailBody(b, true) + '</main>';
+}
+
+// ---------- lists ----------
+function viewApprovals() {
+  const mine = db.bills.filter(b => E.canApprove(b, db.role));
+  const others = db.bills.filter(b => E.currentStep(b) && !E.canApprove(b, db.role));
+  const ready = db.bills.filter(b => b.status === "ready_to_pay");
+  return '<main class="page"><h1 class="pt">Approvals</h1>' + linkReadyCard() +
+    '<section class="section"><h2>Waiting on you (' + esc(me().label) + ') <span class="count">' + mine.length + '</span></h2><div class="stack">' + (mine.length ? mine.map(b => billCard(b, { approveLinks: true })).join("") : '<div class="empty">Nothing waiting on you.</div>') + '</div></section>' +
+    (E.CFO_IDS.includes(db.role) ? '<section class="section"><h2>Ready to pay <span class="count">' + ready.length + '</span></h2><div class="stack">' + (ready.length ? ready.map(b => billCard(b)).join("") : '<div class="empty">Nothing ready to pay.</div>') + '</div></section>' : "") +
+    '<section class="section"><h2>Waiting on others <span class="count">' + others.length + '</span></h2><div class="stack">' + (others.length ? others.map(b => billCard(b)).join("") : '<div class="empty">None.</div>') + '</div></section></main>';
+}
+
+let bookSel = null;
+function viewBooks() {
+  const q = db.bills.filter(E.inBookkeeperQueue).sort((a, b) => String(b.finalApprovedAt || "").localeCompare(String(a.finalApprovedAt || "")));
+  const sel = bookSel && db.get(bookSel) && E.inBookkeeperQueue(db.get(bookSel)) ? db.get(bookSel) : q[0];
+  const payload = sel ? E.evanPayload(sel) : null;
+  return '<main class="page"><h1 class="pt">Bookkeeper queue</h1><p class="sub">Every final-approved bill, ready for Evan to enter in QuickBooks. ' + (me().role === "bookkeeper" ? "" : "Switch to Evan (Bookkeeper) to see it as he would.") + '</p>' +
+    '<div class="btnrow"><button class="btn" data-act="csv">' + icon("download") + 'Download CSV</button><button class="btn" data-act="webhook">' + icon("link") + 'Webhook test preview</button></div>' +
+    '<div class="book-grid"><div class="stack">' + (q.length ? q.map(b => '<button class="bill-card asbtn' + (sel && sel.id === b.id ? " sel" : "") + '" data-book="' + esc(b.id) + '"><div class="bc-top"><div class="bc-vendor">' + esc(b.vendorName) + '</div><div class="bc-amt">' + money(b.amount) + '</div></div><div class="bc-mid">' + entityChip(b.entity) + '<span class="muted">' + esc(b.id) + '</span></div><div class="bc-bot">' + statusPill(b.status) + (b.alreadyPaid ? '<span class="pill soft">Already paid</span>' : "") + (b.intercompany && b.intercompany.otherEntity ? '<span class="pill info">Intercompany</span>' : "") + '</div></button>').join("") : '<div class="empty">No approved bills yet.</div>') + '</div>' +
+    (payload ? '<section class="card json"><div class="sec-h"><h3>Payload · ' + esc(sel.id) + '</h3><button class="btn small" data-act="copyJson">' + icon("copy") + 'Copy JSON</button></div><pre id="jsonOut">' + esc(JSON.stringify(payload, null, 2)) + '</pre></section>' : "") + '</div></main>';
+}
+
+function viewAlerts() {
+  const p = db.prefs[db.role] || { emailOn: false, email: "", smsOn: false, phone: "", digest: false };
+  const ch = E.resolveChannels(p);
+  return '<main class="page"><h1 class="pt">Notification settings</h1><p class="sub">Choose how <b>' + esc(me().label) + '</b> gets approval links. Each person sets their own.</p>' +
+    '<section class="card form">' +
+    '<label class="switchrow"><span>' + icon("mail") + '<span><b>Email</b><em>Approval links and decisions</em></span></span><input type="checkbox" class="switch" data-pref="emailOn"' + (p.emailOn ? " checked" : "") + '></label>' +
+    field("Email address", '<input class="inp" type="email" data-pref="email" value="' + esc(p.email) + '" placeholder="name@example.com">', isLive() ? "" : "Demo uses placeholder addresses only.") +
+    '<label class="switchrow"><span>' + icon("sms") + '<span><b>Text (SMS)</b><em>A short text with the approval link</em></span></span><input type="checkbox" class="switch" data-pref="smsOn"' + (p.smsOn ? " checked" : "") + '></label>' +
+    field("Mobile number", '<input class="inp" type="tel" data-pref="phone" value="' + esc(p.phone) + '" placeholder="(555) 010-0100">') +
+    '<label class="switchrow"><span>' + icon("bell") + '<span><b>Weekday 9 AM CT pending summary</b><em>Only sent when something is waiting on you</em></span></span><input type="checkbox" class="switch" data-pref="digest"' + (p.digest ? " checked" : "") + '></label>' +
+    '<div class="summary-chip">Approval links will reach you by: <b>' + esc(E.channelLabel(ch)) + '</b></div>' +
+    '</section></main>';
+}
+
+// ---------- mark paid modal ----------
+function openPaidModal(id) {
+  const b = db.get(id);
+  const accts = DEMO_ACCOUNTS[b.entity] || [];
+  const wrap = document.createElement("div");
+  wrap.className = "modal-bg"; wrap.id = "paidModal";
+  wrap.innerHTML = '<div class="modal" role="dialog" aria-modal="true" aria-label="Mark paid"><div class="sec-h"><h3>Mark ' + esc(b.id) + ' paid</h3><button class="iconbtn" data-act="closePaid" aria-label="Close">' + icon("x") + '</button></div>' +
+    '<div class="small muted">' + esc(b.vendorName) + ' · ' + money(b.amount) + '</div>' +
+    field("Payment method", '<select class="inp" id="mp_method"><option value="">Choose…</option>' + E.PAYMENT_METHODS.map(x => '<option>' + x + '</option>').join("") + '</select>', "", true) +
+    field("Paid from account / card", '<select class="inp" id="mp_account"><option value="">Choose…</option>' + accts.map(x => '<option>' + esc(x) + '</option>').join("") + '</select>', "", true) +
+    '<div class="two">' + field("Payment date", '<input class="inp" type="date" id="mp_date" value="' + todayISO() + '">', "", true) + field("Check # / confirmation", '<input class="inp" id="mp_ref">', "", true) + '</div>' +
+    '<div class="field"><span class="fl">Photo of check (optional)</span><label class="drop">' + icon("upload") + '<span>Add photo</span><input type="file" accept="image/*,application/pdf" id="mp_photo" hidden></label><div id="mp_photoName" class="small muted"></div></div>' +
+    '<div id="mp_err" class="bad-t small"></div>' +
+    '<button class="btn primary big" data-act="confirmPaid" data-id="' + esc(b.id) + '">Save payment</button></div>';
+  document.body.appendChild(wrap);
+}
+let paidPhoto = null;
+
+// ---------- files ----------
+function readFile(file) {
+  return new Promise(res => {
+    if (file.size > 4 * 1024 * 1024) { toast("That file is over 4 MB – please use a smaller photo or PDF.", "bad"); return res(null); }
+    const r = new FileReader();
+    r.onload = () => res({ name: file.name, type: file.type, dataUrl: r.result });
+    r.onerror = () => res({ name: file.name, type: file.type, dataUrl: "" });
+    r.readAsDataURL(file);
+  });
+}
+
+function matchHtml(m) {
+  return '<div class="match ' + m.status + '" data-key="' + esc(m.status + "|" + (m.suggestion || "")) + '">' + (m.status === "match" ? icon("check") : icon("warn")) + '<span>' + esc(m.message) + (form.vendorName ? ' <span class="muted">(entered: ' + esc(form.vendorName) + ')</span>' : "") + '</span>' +
+    (m.status === "mismatch" ? '<button type="button" class="btn small primary" data-act="matchW9" data-name="' + esc(m.suggestion) + '">Match to W-9 Name</button>' : "") + '</div>';
+}
+function updateMatchBox() {
+  const box = document.querySelector(".w9 .match");
+  if (!box) { render(); return; }
+  const m = E.w9NameMatch(form.vendorName, form.w9.line1, form.w9.line2);
+  if (box.dataset.key === m.status + "|" + (m.suggestion || "")) return;
+  const tmp = document.createElement("div");
+  tmp.innerHTML = matchHtml(m);
+  box.replaceWith(tmp.firstElementChild);
+}
+function setPath(obj, path, val) { const ks = path.split("."); let o = obj; for (let i = 0; i < ks.length - 1; i++) o = o[ks[i]]; o[ks[ks.length - 1]] = val; }
+
+// ---------- submit ----------
+function buildBillFromForm() {
+  const b = structuredClone(form);
+  delete b.errors; delete b.showErrors;
+  b.amount = E.round2(String(b.amount).replace(/[^0-9.]/g, ""));
+  if (b.shortcut === "split") {
+    const v = E.validateSplits(b.splits, b.amount, b.splitMode);
+    b.splits = b.splits.map((s, i) => ({ storeClass: s.storeClass, value: s.value, amount: v.amounts[i] ? v.amounts[i].amount : 0 }));
+  } else b.splits = [];
+  if (b.shortcut === "receipt") b.alreadyPaid = true;
+  if (b.shortcut === "cifn") b.alreadyPaid = b.paymentChoice === "store_check";
+  if (!b.alreadyPaid) b.payment = null;
+  if (!b.intercompanyOn) b.intercompany = { otherEntity: "" };
+  if (!(b.w9 && b.w9.file)) b.w9 = null;
+  const v = currentVendor();
+  b.vendorW9OnFile = !!(v && v.w9OnFile);
+  if (!b.account) b.account = (v && v.account) || "";
+  b.id = null;
+  b.audit = [];
+  return b;
+}
+
+function doSubmit() {
+  const b = buildBillFromForm();
+  const res = E.validateBill(b, { vendor: currentVendor(), existing: db.bills });
+  if (!res.ok) { form.showErrors = true; form.errors = res.errors; render(); const eb = document.getElementById("errbox"); if (eb) eb.scrollIntoView({ behavior: "smooth", block: "center" }); return; }
+  b.id = db.nextId();
+  const submitted = E.submitBill(b, db.role);
+  db.upsert(submitted);
+  if (b.newVendor) db.addVendor({ id: "n" + Date.now(), entity: b.entity, name: b.vendorName, address: b.vendorAddress, w9OnFile: !!(b.w9 && b.w9.file), eligible1099: !!b.newVendor1099 });
+  const step = E.currentStep(submitted);
+  linkCard = { id: submitted.id, plan: E.notificationPlan(submitted, db.prefs), message: submitted.id + " submitted. Next: " + step.label + " by " + E.nextApprovers(submitted).map(a => E.USERS[a].name).join(" or ") + "." };
+  form = null;
+  go("#approve/" + encodeURIComponent(submitted.id));
+}
+
+function decide(id, approve) {
+  const b = db.get(id);
+  const c = (document.getElementById("decisionComment") || {}).value || "";
+  try {
+    const nb = approve ? E.approveBill(b, db.role, c) : E.rejectBill(b, db.role, c);
+    db.upsert(nb);
+    if (!approve) { linkCard = { id, message: id + " was rejected. " + who(b.submittedBy) + " will be told why." , plan: [] }; }
+    else {
+      const step = E.currentStep(nb);
+      if (step) linkCard = { id, plan: E.notificationPlan(nb, db.prefs), message: id + " approved. Next: " + step.label + " by " + E.nextApprovers(nb).map(x => E.USERS[x].name).join(" or ") + "." };
+      else if (nb.status === "paid") linkCard = { id, plan: [], message: id + " fully approved. It was already paid, so it skipped Ready to Pay and went straight to Paid. It's now in Evan's bookkeeper queue." };
+      else linkCard = { id, plan: [], message: id + " fully approved and is now Ready to Pay. It's now in Evan's bookkeeper queue." };
+    }
+    render(); window.scrollTo({ top: 0, behavior: "smooth" });
+  } catch (e) { toast(e.message, "bad"); }
+}
+
+// ---------- render ----------
+function render() {
+  const r = route();
+  let body = "";
+  if (r.view === "home") body = viewHome();
+  else if (r.view === "new") body = viewNew();
+  else if (r.view === "bill") body = viewBill(r.id);
+  else if (r.view === "approve") body = viewApprove(r.id);
+  else if (r.view === "approvals") body = viewApprovals();
+  else if (r.view === "books") body = viewBooks();
+  else if (r.view === "alerts") body = viewAlerts();
+  const active = document.activeElement;
+  const focusId = active && active.id;
+  const caret = active && active.selectionStart;
+  root.innerHTML = roleBar() + body + (r.view === "approve" ? "" : bottomNav(r.view));
+  document.body.classList.toggle("focus-mode", r.view === "approve");
+  if (focusId) { const el = document.getElementById(focusId); if (el) { el.focus(); try { if (caret != null) el.setSelectionRange(caret, caret); } catch {} } }
+}
+
+// ---------- events ----------
+document.addEventListener("change", async ev => {
+  const t = ev.target;
+  if (t.id === "roleSel") { db.setRole(t.value); linkCard = null; render(); return; }
+  if (t.dataset && t.dataset.file && form) {
+    const f = t.files && t.files[0]; if (!f) return;
+    const data = await readFile(f); if (!data) return;
+    if (t.dataset.file === "attachment") form.attachment = data;
+    else if (t.dataset.file === "w9") form.w9.file = data;
+    else if (t.dataset.file === "check") form.payment.photo = data;
+    render(); return;
+  }
+  if (t.id === "mp_photo") { const f = t.files && t.files[0]; paidPhoto = f ? await readFile(f) : null; const n = document.getElementById("mp_photoName"); if (n) n.textContent = paidPhoto ? paidPhoto.name : ""; return; }
+  if (t.dataset && t.dataset.pref !== undefined) {
+    const p = Object.assign({ emailOn: false, email: "", smsOn: false, phone: "", digest: false }, db.prefs[db.role]);
+    p[t.dataset.pref] = t.type === "checkbox" ? t.checked : t.value.trim();
+    db.setPrefs(db.role, p); if (t.type === "checkbox") render(); else { const s = document.querySelector(".summary-chip b"); if (s) s.textContent = E.channelLabel(E.resolveChannels(p)); }
+    toast("Saved"); return;
+  }
+  if (!form) return;
+  if (t.dataset && t.dataset.f) {
+    setPath(form, t.dataset.f, t.type === "checkbox" ? t.checked : t.value);
+    if (t.dataset.f === "intercompanyOn" && !t.checked) form.intercompany.otherEntity = "";
+    if (t.tagName === "SELECT" || t.type === "checkbox" || t.type === "date") render();
+    else if (["amount", "invoiceNumber", "vendorName", "invoiceDate"].includes(t.dataset.f)) render();
+    return;
+  }
+  if (t.dataset && t.dataset.w9check) { form.w9.checks[t.dataset.w9check] = t.checked; render(); return; }
+  if (t.dataset && t.dataset.split !== undefined) { form.splits[+t.dataset.split][t.dataset.k] = t.value; render(); }
+});
+
+document.addEventListener("input", ev => {
+  const t = ev.target;
+  if (t.id === "vendorSearch") { vendorQuery = t.value; const pos = t.selectionStart; render(); const s = document.getElementById("vendorSearch"); if (s) { s.focus(); s.setSelectionRange(pos, pos); } return; }
+  if (!form) return;
+  if (t.dataset && t.dataset.f && t.type !== "checkbox") setPath(form, t.dataset.f, t.value);
+  if (t.dataset && /^w9\.line/.test(t.dataset.f || "") && form.w9 && form.w9.file) updateMatchBox();
+  if (t.dataset && t.dataset.split !== undefined) form.splits[+t.dataset.split][t.dataset.k] = t.value;
+});
+
+document.addEventListener("click", ev => {
+  const el = ev.target.closest("button, a, [data-act]");
+  if (!el) return;
+  const d = el.dataset || {};
+  if (d.filter) { listFilter = d.filter; render(); return; }
+  if (d.entity) { entityFilter = d.entity; render(); return; }
+  if (d.book) { bookSel = d.book; render(); return; }
+  if (d.shortcut) { form = blankForm(d.shortcut); vendorQuery = ""; vendorOpen = false; render(); window.scrollTo(0, 0); return; }
+  if (d.ent && form) { form.entity = d.ent; form.vendorId = ""; form.vendorName = ""; form.vendorAddress = ""; form.newVendor = false; form.storeClass = ""; if (form.shortcut === "split") form.splits = [{ storeClass: "", value: "" }, { storeClass: "", value: "" }]; render(); return; }
+  if (d["class"] && form) { form.storeClass = d["class"]; render(); return; }
+  if (d.rtype && form) { form.reimbursementType = d.rtype; render(); return; }
+  if (d.splitmode && form) { form.splitMode = d.splitmode; render(); return; }
+  if (d.splitdel !== undefined && form) { form.splits.splice(+d.splitdel, 1); render(); return; }
+  if (d.vendor && form) { const v = db.vendors.find(x => x.id === d.vendor); if (v) { form.vendorId = v.id; form.vendorName = v.name; form.vendorAddress = v.address || ""; form.newVendor = false; if (form.shortcut === "reimbursement" && !form.employeeName) form.employeeName = v.name; } vendorOpen = false; vendorQuery = ""; render(); return; }
+  if (d.paychoice && form) { form.paymentChoice = d.paychoice; form.alreadyPaid = d.paychoice === "store_check"; if (form.alreadyPaid && !form.payment.method) form.payment.method = "Store Hand-Written Check"; render(); return; }
+  if (d.clearfile && form) { if (d.clearfile === "attachment") form.attachment = null; else if (d.clearfile === "w9") form.w9.file = null; else form.payment.photo = null; render(); return; }
+  const act = d.act;
+  if (!act) return;
+  if (act === "backShortcut") { form = null; render(); return; }
+  if (act === "changeVendor") { vendorOpen = true; render(); setTimeout(() => { const s = document.getElementById("vendorSearch"); if (s) s.focus(); }, 0); return; }
+  if (act === "newVendor" && form) { form.newVendor = true; form.vendorId = ""; form.vendorName = vendorQuery; form.vendorAddress = ""; vendorOpen = true; render(); return; }
+  if (act === "matchW9" && form) { form.vendorName = d.name; if (form.shortcut === "reimbursement") form.employeeName = d.name; const v = db.vendorsFor(form.entity).find(x => E.normalizeName(x.name) === E.normalizeName(d.name)); if (v) { form.vendorId = v.id; form.newVendor = false; if (v.address) form.vendorAddress = v.address; } render(); return; }
+  if (act === "splitAdd" && form) { form.splits.push({ storeClass: "", value: "" }); render(); return; }
+  if (act === "sampleFile" && form) { form.attachment = demoDoc("Sample " + (form.shortcut === "reimbursement" ? "Receipt" : "Invoice"), [form.vendorName || "Sample vendor", "Amount " + money(form.amount || 0)]); render(); return; }
+  if (act === "submit") { doSubmit(); return; }
+  if (act === "approve") { decide(d.id, true); return; }
+  if (act === "reject") { decide(d.id, false); return; }
+  if (act === "copyLink") { copyText(d.link); return; }
+  if (act === "dismissLink") { linkCard = null; render(); return; }
+  if (act === "resetDemo") { if (confirm("Reset the demo back to the sample bills?")) { db.reset(); linkCard = null; render(); toast("Demo reset"); } return; }
+  if (act === "openPaid") { paidPhoto = null; openPaidModal(d.id); return; }
+  if (act === "closePaid") { const m = document.getElementById("paidModal"); if (m) m.remove(); return; }
+  if (act === "confirmPaid") {
+    const det = { method: document.getElementById("mp_method").value, account: document.getElementById("mp_account").value, date: document.getElementById("mp_date").value, ref: document.getElementById("mp_ref").value, photo: paidPhoto };
+    try { const nb = E.markPaid(db.get(d.id), db.role, det); db.upsert(nb); document.getElementById("paidModal").remove(); toast("Marked paid"); render(); }
+    catch (e) { document.getElementById("mp_err").textContent = e.message; }
+    return;
+  }
+  if (act === "copyJson") { const p = document.getElementById("jsonOut"); if (p) copyText(p.textContent); return; }
+  if (act === "csv") {
+    const rows = db.bills.filter(E.inBookkeeperQueue).map(E.evanPayload);
+    const blob = new Blob([E.toCsv(rows)], { type: "text/csv" });
+    const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = "b6-bookkeeper-queue.csv"; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+    return;
+  }
+  if (act === "webhook") {
+    const q = db.bills.filter(E.inBookkeeperQueue);
+    const sel = bookSel && q.find(b => b.id === bookSel) ? db.get(bookSel) : q[0];
+    const wrap = document.createElement("div"); wrap.className = "modal-bg"; wrap.id = "paidModal";
+    wrap.innerHTML = '<div class="modal" role="dialog" aria-label="Webhook preview"><div class="sec-h"><h3>Webhook test preview</h3><button class="iconbtn" data-act="closePaid" aria-label="Close">' + icon("x") + '</button></div>' +
+      '<p class="small muted">When the private backend is connected, final approval sends this to Evan\'s queue automatically. Nothing is sent from the demo.</p>' +
+      '<pre class="hook">POST (Evan Lorne webhook – URL kept in private Script Properties)\nContent-Type: application/json\nX-B6-Event: bill.final_approved\n\n' + esc(sel ? JSON.stringify({ event: "bill.final_approved", sent_at: new Date().toISOString(), bill: E.evanPayload(sel) }, null, 2) : "{}") + '</pre></div>';
+    document.body.appendChild(wrap);
+  }
+});
+
+window.addEventListener("hashchange", () => { const r = route(); render(); window.scrollTo(0, 0); });
+
+db.init();
+render();
+if (isLive()) db.pull().then(render);
