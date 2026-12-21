@@ -50,7 +50,7 @@ export const USEFUL_LINKS = [
 ];
 
 // Store social pages. This is the only place those URLs live.
-// platform is "facebook", "instagram", "tiktok", or "bio".
+// platform is "facebook", "instagram", "x", "pinterest", "tiktok", "youtube", "website", or "bio".
 // The order here is the order on the page.
 // Leave links empty when a store has no verified page yet.
 export const STORE_SOCIALS = [
@@ -60,6 +60,9 @@ export const STORE_SOCIALS = [
     links: [
       { platform: "facebook", href: "https://www.facebook.com/wentzvillepizzaranch/" },
       { platform: "instagram", href: "https://www.instagram.com/wentzvillepizzaranch/" },
+      { platform: "x", href: "https://x.com/WentzvillePR" },
+      { platform: "pinterest", href: "https://www.pinterest.com/WentzvillePizzaRanch/" },
+      { platform: "website", href: "https://pizzaranch.com/locations/mo/wentzville/1225-wentzville-parkway" },
       { platform: "bio", href: "https://t.mtrbio.com/WPR" },
     ],
   },
@@ -69,6 +72,11 @@ export const STORE_SOCIALS = [
     links: [
       { platform: "facebook", href: "https://www.facebook.com/PizzaRanchCottleville/" },
       { platform: "instagram", href: "https://www.instagram.com/cottlevillepizzaranch/" },
+      { platform: "x", href: "https://x.com/CottlevillePR" },
+      { platform: "pinterest", href: "https://www.pinterest.com/CottlevillePizzaRanch/" },
+      { platform: "tiktok", href: "https://www.tiktok.com/@st_louis_pizza_ranch" },
+      { platform: "youtube", href: "https://www.youtube.com/@st_louis_pizza_ranch" },
+      { platform: "website", href: "https://pizzaranch.com/locations/mo/cottleville/4732-mid-rivers-mall-drive" },
       { platform: "bio", href: "https://t.mtrbio.com/cottleville-pizza-ranch" },
     ],
   },
@@ -77,6 +85,8 @@ export const STORE_SOCIALS = [
     name: "Ziggi's Coffee Wentzville",
     links: [
       { platform: "facebook", href: "https://www.facebook.com/ZiggisCoffee168" },
+      { platform: "instagram", href: "https://www.instagram.com/zigbaristas/" },
+      { platform: "website", href: "https://ziggiscoffee.com/locations/100-wilmer-meadow-dr-wentzville-mo/" },
     ],
   },
   {
@@ -84,6 +94,8 @@ export const STORE_SOCIALS = [
     name: "Ziggi's Coffee St. Peters",
     links: [
       { platform: "facebook", href: "https://www.facebook.com/ZiggisCoffee92/" },
+      { platform: "instagram", href: "https://www.instagram.com/zigbaristas/" },
+      { platform: "website", href: "https://ziggiscoffee.com/locations/661-salt-lick-rd-st-peters-mo/" },
     ],
   },
 ];
@@ -95,14 +107,22 @@ const ZIGGIS = ["WZ", "SPZ"];
 const PLATFORM_NAME = {
   facebook: "Facebook",
   instagram: "Instagram",
+  x: "X",
+  pinterest: "Pinterest",
   tiktok: "TikTok",
+  youtube: "YouTube",
+  website: "Website",
   bio: "Link in bio",
 };
 
 const SOCIAL_SVG = {
   facebook: '<svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" focusable="false"><path fill="currentColor" d="M14.5 8.5V6.7c0-.6.4-1 1.1-1H17V3h-2.2C12.2 3 11 4.3 11 6.6v1.9H9V11h2v8h3.2v-8h2.2l.4-2.5h-2.3z"/></svg>',
   instagram: '<svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" focusable="false"><path fill="currentColor" d="M8 3h8a5 5 0 0 1 5 5v8a5 5 0 0 1-5 5H8a5 5 0 0 1-5-5V8a5 5 0 0 1 5-5zm8 2H8a3 3 0 0 0-3 3v8a3 3 0 0 0 3 3h8a3 3 0 0 0 3-3V8a3 3 0 0 0-3-3zm-4 3.2A3.8 3.8 0 1 1 8.2 12 3.8 3.8 0 0 1 12 8.2zm0 2A1.8 1.8 0 1 0 13.8 12 1.8 1.8 0 0 0 12 10.2zM17.2 6.4a1 1 0 1 1-1 1 1 1 0 0 1 1-1z"/></svg>',
+  x: '<svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" focusable="false"><path fill="currentColor" d="M4.2 3.5h4.1l3.6 5 4.3-5H19l-5.7 6.6L19.8 20.5h-4.1l-4-5.5-4.7 5.5H4.2l6.2-7.2L4.2 3.5zm3.2 1.6 8.4 13.8h1.8L9.2 5.1H7.4z"/></svg>',
+  pinterest: '<svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" focusable="false"><path fill="currentColor" d="M12 2a10 10 0 0 0-3.6 19.3c-.1-.8-.2-2 .1-2.9l1.2-5s-.3-.6-.3-1.5c0-1.4.8-2.4 1.8-2.4.9 0 1.3.6 1.3 1.4 0 .9-.5 2.1-.8 3.3-.2 1 .5 1.8 1.5 1.8 1.8 0 3.1-1.9 3.1-4.6 0-2.4-1.7-4.1-4.2-4.1-2.8 0-4.5 2.1-4.5 4.3 0 .9.3 1.8.7 2.3.1.1.1.2.1.3l-.3 1.1c0 .2-.1.2-.3.1-1.2-.6-2-2.4-2-3.9 0-3.2 2.3-6.1 6.6-6.1 3.5 0 6.2 2.5 6.2 5.8 0 3.4-2.2 6.2-5.2 6.2-1 0-2-.5-2.3-1.1l-.6 2.4c-.2.9-.8 2-1.2 2.6A10 10 0 1 0 12 2z"/></svg>',
   tiktok: '<svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" focusable="false"><path fill="currentColor" d="M14.2 3h2.1a5.2 5.2 0 0 0 3.7 3.4v2.2a7.3 7.3 0 0 1-3.7-1.1v6.7a5.7 5.7 0 1 1-5.7-5.7c.2 0 .5 0 .7.1v2.3a3.4 3.4 0 1 0 2.4 3.3V3z"/></svg>',
+  youtube: '<svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" focusable="false"><path fill="currentColor" d="M21.6 7.2a2.7 2.7 0 0 0-1.9-1.9C18 5 12 5 12 5s-6 0-7.7.3A2.7 2.7 0 0 0 2.4 7.2 28 28 0 0 0 2 12a28 28 0 0 0 .4 4.8 2.7 2.7 0 0 0 1.9 1.9C6 19 12 19 12 19s6 0 7.7-.3a2.7 2.7 0 0 0 1.9-1.9A28 28 0 0 0 22 12a28 28 0 0 0-.4-4.8zM10 15.2V8.8L15.5 12 10 15.2z"/></svg>',
+  website: '<svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="8.2" fill="none" stroke="currentColor" stroke-width="1.8"/><path fill="none" stroke="currentColor" stroke-width="1.8" d="M3.8 12h16.4M12 3.8c2.3 2.6 3.5 5.4 3.5 8.2s-1.2 5.6-3.5 8.2c-2.3-2.6-3.5-5.4-3.5-8.2s1.2-5.6 3.5-8.2z"/></svg>',
   bio: '<svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" focusable="false"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M10 13a5 5 0 0 0 7.5.5l2.1-2.1a5 5 0 0 0-7.1-7.1L11 5.8"/><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M14 11a5 5 0 0 0-7.5-.5l-2.1 2.1a5 5 0 0 0 7.1 7.1L13 18.2"/></svg>',
 };
 
@@ -326,10 +346,16 @@ function socialGroup(doc, group) {
     const name = PLATFORM_NAME[platform] || platform;
     const label = platform === "bio"
       ? group.name + ", link in bio"
+      : platform === "website"
+      ? group.name + " website"
       : group.name + " on " + name;
     link.setAttribute("aria-label", label);
     if (SOCIAL_SVG[platform]) link.innerHTML = SOCIAL_SVG[platform];
     else link.textContent = fallbackLetter(name);
+    const caption = doc.createElement("span");
+    caption.className = "social-icon-label";
+    caption.textContent = name;
+    link.appendChild(caption);
     row.appendChild(link);
   });
   section.appendChild(row);

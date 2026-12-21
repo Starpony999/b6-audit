@@ -330,24 +330,37 @@ button.link-card:focus-visible .link-mark {
 .link-social-links {
   display: flex;
   flex-wrap: wrap;
-  gap: 10px;
+  gap: 8px;
   margin-top: 10px;
 }
 a.social-icon {
-  width: 40px;
-  height: 40px;
+  min-height: 40px;
+  max-width: 100%;
+  padding: 6px 12px 6px 10px;
   border-radius: 999px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
+  gap: 6px;
   color: #fff;
   text-decoration: none;
   background: var(--maroon);
+  box-sizing: border-box;
 }
-a.social-icon svg { display: block; width: 20px; height: 20px; }
+a.social-icon svg { display: block; width: 18px; height: 18px; flex: 0 0 auto; }
+a.social-icon .social-icon-label {
+  font-size: 0.82rem;
+  font-weight: 700;
+  line-height: 1.2;
+  white-space: nowrap;
+}
 a.social-icon-facebook { background: #1877F2; }
 a.social-icon-instagram { background: #C13584; }
+a.social-icon-x { background: #111111; }
+a.social-icon-pinterest { background: #E60023; }
 a.social-icon-tiktok { background: #111111; }
+a.social-icon-youtube { background: #FF0000; }
+a.social-icon-website,
 a.social-icon-bio { background: var(--maroon); }
 a.social-icon:hover,
 a.social-icon:focus-visible { opacity: 0.88; }
