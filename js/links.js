@@ -51,6 +51,7 @@ export const USEFUL_LINKS = [
     label: "Opus",
     href: OPUS,
     stores: "ZIGGIS",
+    homeQuickLink: true,
   },
   {
     label: "Team Member Tuesday Form",
@@ -294,7 +295,7 @@ export function visibleLinks(user, stores) {
 
 // Home shows these in a fixed order. Anything else flagged homeQuickLink
 // follows, still filtered by the same store rules as the Links page.
-const HOME_QUICK_LABELS = ["Payroll/HR", "7shifts", "WhatsApp", "PRU"];
+const HOME_QUICK_LABELS = ["Payroll/HR", "7shifts", "WhatsApp", "PRU", "Opus"];
 
 function homeQuickRank(label) {
   const index = HOME_QUICK_LABELS.indexOf(label);
