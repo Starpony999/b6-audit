@@ -78,6 +78,12 @@ export function formatCalendarDay(value) {
   return MONTHS[parts.m - 1] + " " + parts.d;
 }
 
+export function formatFriendlyDate(value) {
+  const parts = calendarParts(value);
+  if (!parts) return "";
+  return MONTHS[parts.m - 1] + " " + parts.d + ", " + parts.y;
+}
+
 export function formatChicagoWhen(value) {
   const parts = calendarParts(value);
   if (!parts) return "";

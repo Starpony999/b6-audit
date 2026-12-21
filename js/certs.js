@@ -1,6 +1,6 @@
 import { api } from "./api.js";
 import { escapeHtml } from "./audit-ui.js";
-import { formatChicagoWhen } from "./dates.js";
+import { formatChicagoWhen, formatFriendlyDate } from "./dates.js";
 import { parseCertUpload } from "./cert-import.js";
 import {
   CERT_NOTES_REQUIRED_MESSAGE,
@@ -217,7 +217,7 @@ async function renderStart(root, user) {
     ).join("");
     card.innerHTML =
       "<h1>Start certification</h1>" +
-      '<p class="muted">Certifier: ' + escapeHtml(data.certifierName || "") + " · Date: " + escapeHtml(data.today || "") + " (America/Chicago)</p>" +
+      '<p class="muted">Certifier: ' + escapeHtml(data.certifierName || "") + " · Date: " + escapeHtml(formatFriendlyDate(data.today) || data.today || "") + "</p>" +
       '<label for="certFirst">First name</label><input id="certFirst" type="text" required>' +
       '<label for="certLast">Last name</label><input id="certLast" type="text" required>' +
       '<label for="certStore">Store</label><select id="certStore" required><option value="">Select a store…</option>' + stores + "</select>" +

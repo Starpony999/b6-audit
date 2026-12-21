@@ -2,10 +2,12 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   formatClock,
+  friendlyClock,
   logStatus,
   logTypeLabel,
   money,
   parseClock,
+  scheduleSummary,
   rangeLabel,
   readingState,
   scheduleSlots,
@@ -15,6 +17,17 @@ import {
 } from "../js/log-rules.js";
 
 test("clocks accept 24-hour and am/pm times", () => {
+  assert.equal(parseClock("1899-12-30T21:00:00.000Z"), 21 * 60);
+  assert.equal(parseClock("1899-12-30T10:00:00.000Z"), 10 * 60);
+  assert.equal(friendlyClock("1899-12-30T21:00:00.000Z"), "9:00 PM");
+  assert.equal(friendlyClock("21:00"), "9:00 PM");
+  assert.equal(scheduleSummary({ scheduleKind: "daily", dueTime: "1899-12-30T21:00:00.000Z" }), "Due by 9:00 PM");
+  assert.equal(scheduleSummary({
+    scheduleKind: "windows",
+    windowEveryHours: 2,
+    windowFrom: "1899-12-30T10:00:00.000Z",
+    windowTo: "1899-12-30T20:00:00.000Z",
+  }), "Every 2 hours, 10:00 AM–8:00 PM");
   assert.equal(parseClock("10:00"), 600);
   assert.equal(parseClock("10:00 AM"), 600);
   assert.equal(parseClock("8:00 PM"), 20 * 60);

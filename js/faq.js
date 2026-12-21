@@ -635,6 +635,13 @@ function setHidden(node, hidden) {
   else node.removeAttribute("hidden");
 }
 
+function chartIsOpen(dialog) {
+  if (!dialog) return false;
+  if (dialog.hidden) return false;
+  if (dialog.hasAttribute && dialog.hasAttribute("hidden")) return false;
+  return dialog.open === true || (dialog.getAttribute && dialog.getAttribute("open") != null);
+}
+
 function openChart(doc) {
   const dialog = doc.getElementById("chartDialog");
   const img = doc.getElementById("chartFull");
@@ -642,17 +649,29 @@ function openChart(doc) {
     img.setAttribute("src", UNIFORM_CHART_SRC);
     img.setAttribute("alt", UNIFORM_CHART_ALT);
   }
-  if (!dialog) return;
+  if (!dialog || chartIsOpen(dialog)) return;
+  dialog.hidden = false;
   dialog.removeAttribute("hidden");
-  if (typeof dialog.showModal === "function") dialog.showModal();
-  else dialog.setAttribute("open", "");
+  try {
+    if (typeof dialog.showModal === "function") dialog.showModal();
+    else dialog.setAttribute("open", "");
+  } catch (err) {
+    dialog.setAttribute("open", "");
+  }
+  const close = doc.getElementById("chartClose");
+  if (close && close.focus) close.focus();
 }
 
 function closeChart(doc) {
   const dialog = doc.getElementById("chartDialog");
   if (!dialog) return;
-  if (typeof dialog.close === "function") dialog.close();
+  try {
+    if (typeof dialog.close === "function" && dialog.open) dialog.close();
+  } catch (err) {}
+  dialog.open = false;
   dialog.removeAttribute("open");
+  dialog.hidden = true;
+  dialog.setAttribute("hidden", "");
 }
 
 function paint(doc, state) {
@@ -781,7 +800,32 @@ export function mountFaq(doc) {
     else state.open.delete(id);
   });
   const close = doc.getElementById("chartClose");
-  if (close) close.addEventListener("click", () => closeChart(doc));
+  if (close) {
+    close.addEventListener("click", (event) => {
+      if (event) {
+        if (event.preventDefault) event.preventDefault();
+        if (event.stopPropagation) event.stopPropagation();
+      }
+      closeChart(doc);
+    });
+  }
+  const dialog = doc.getElementById("chartDialog");
+  if (dialog) {
+    dialog.addEventListener("click", (event) => {
+      if (!event || event.target !== dialog) return;
+      closeChart(doc);
+    });
+    dialog.addEventListener("cancel", (event) => {
+      if (event && event.preventDefault) event.preventDefault();
+      closeChart(doc);
+    });
+  }
+  doc.addEventListener("keydown", (event) => {
+    if (!event || event.key !== "Escape") return;
+    if (!chartIsOpen(doc.getElementById("chartDialog"))) return;
+    if (event.preventDefault) event.preventDefault();
+    closeChart(doc);
+  });
   redraw();
   return state;
 }

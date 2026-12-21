@@ -236,3 +236,41 @@ test('equipment keeps a repair history and can be deactivated', () => {
   assert.equal(staff.ok, false);
   assert.equal(staff.error, 'forbidden');
 });
+
+test('the home payload includes an open issue and leaves out a resolved one', () => {
+  const { h, admin } = setup();
+  const created = h.call({
+    action: 'createIssue',
+    token: admin.token,
+    store: 'WZ',
+    title: 'Test leak',
+    category: 'Maintenance',
+    urgency: 'Low',
+  });
+  assert.equal(created.ok, true, created.message);
+  const resolved = h.call({
+    action: 'createIssue',
+    token: admin.token,
+    store: 'WZ',
+    title: 'Already fixed',
+    category: 'Maintenance',
+    urgency: 'High',
+  });
+  assert.equal(resolved.ok, true, resolved.message);
+  const closed = h.call({
+    action: 'updateIssue',
+    token: admin.token,
+    issueId: resolved.issues.find((item) => item.title === 'Already fixed').issueId,
+    status: 'resolved',
+  });
+  assert.equal(closed.ok, true, closed.message);
+  const home = h.call({ action: 'getHome', token: admin.token });
+  assert.equal(home.ok, true, home.message);
+  const titles = (home.home.issues || []).map((item) => item.title);
+  assert.equal(titles.includes('Test leak'), true);
+  assert.equal(titles.includes('Already fixed'), false);
+  const leak = home.home.issues.find((item) => item.title === 'Test leak');
+  assert.equal(leak.store, 'WZ');
+  assert.equal(leak.category, 'Maintenance');
+  assert.equal(leak.urgency, 'Low');
+});

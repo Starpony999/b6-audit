@@ -37,6 +37,20 @@ export function deleteConfirmMessage(record) {
   return "Delete " + label + "? It cannot be undone.";
 }
 
+const RECORD_ROW_CLASSES = ["cert-review-item", "past-due-item", "log-card", "card"];
+
+export function deletedRecordRow(node) {
+  let current = node;
+  while (current) {
+    const classes = String(current.className || "").split(/\s+/);
+    for (let i = 0; i < RECORD_ROW_CLASSES.length; i += 1) {
+      if (classes.indexOf(RECORD_ROW_CLASSES[i]) !== -1) return current;
+    }
+    current = current.parentElement;
+  }
+  return null;
+}
+
 export function recordDeleteButton(record, onDeleted) {
   const button = document.createElement("button");
   button.type = "button";
@@ -53,6 +67,8 @@ export function recordDeleteButton(record, onDeleted) {
     button.disabled = true;
     try {
       const result = await api(record.action, record.payload || {});
+      const row = deletedRecordRow(button);
+      if (row && row.remove) row.remove();
       if (onDeleted) await onDeleted(result);
     } catch (err) {
       button.disabled = false;

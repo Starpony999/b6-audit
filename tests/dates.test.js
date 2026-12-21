@@ -6,10 +6,12 @@ import {
   dateInputValue,
   formatCalendarDay,
   formatChicagoWhen,
+  formatFriendlyDate,
 } from "../js/dates.js";
 
 test("calendar days do not slip across the Central offset", () => {
   assert.equal(formatCalendarDay("2026-12-20"), "Dec 20");
+  assert.equal(formatFriendlyDate("2026-12-18"), "Dec 18, 2026");
   assert.equal(formatCalendarDay("2026-12-20T00:00:00.000Z"), "Dec 20");
   assert.equal(dateInputValue("2026-12-20T00:00:00.000Z"), "2026-12-20");
   assert.equal(formatChicagoWhen("2026-12-15T23:56:19.872Z"), "Dec 15, 5:56 PM");

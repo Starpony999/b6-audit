@@ -109,11 +109,17 @@ export function themeForCompany(companyId) {
   return "";
 }
 
-// Company filter wins, then the one store on screen, then the account.
-// Admins and anyone who covers both brands stay on B6 until they pick a
-// company or open one store. A single-brand account keeps that brand.
+// The equipment report follows the store in its own address, even when the
+// company view is the other brand. Everywhere else the company filter wins,
+// then the one store on screen, then the account. Admins and anyone who
+// covers both brands stay on B6 until they pick a company or open one store.
+// A single-brand account keeps that brand.
 export function themeForAccount(user, stores, context) {
   const ctx = context || {};
+  if (ctx.routeName === "report") {
+    const reportTheme = themeForStore(ctx.store);
+    if (reportTheme) return reportTheme;
+  }
   const companyTheme = themeForCompany(ctx.company);
   if (companyTheme) return companyTheme;
   const storeTheme = themeForStore(ctx.store);

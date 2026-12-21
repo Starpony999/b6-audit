@@ -1,5 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { installDom } from "./dom-harness.js";
+import { paintHome } from "../js/home.js";
 import {
   buildHomeModel,
   defaultHomeLayout,
@@ -129,6 +131,49 @@ test("the home store filter stays with that person and drops a hidden store", ()
   assert.equal(storage.getItem(homeStoreKey(email)), "ALL");
   assert.equal(writeHomeStore(storage, email, "CPR"), "CPR");
   assert.equal(settleHomeStore(storage, email, [{ code: "WPR" }, { code: "CPR" }]), "CPR");
+});
+
+test("the alert feed keeps an open issue, including a low one, and drops a resolved one", () => {
+  const model = buildHomeModel({
+    user: { name: "Abbey Stone", role: "manager", email: "abbey@example.com" },
+    stores,
+    today: "2026-12-18",
+    hour: 11,
+    canIssues: true,
+    todos: [
+      { todoId: "t1", title: "Restroom Check", store: "WPR", dueDate: "2026-12-08", dueState: "past" },
+    ],
+    issues: [
+      { issueId: "iss-low", title: "Test leak", store: "WZ", category: "Maintenance", urgency: "Low", status: "open" },
+      { issueId: "iss-done", title: "Fixed already", store: "WZ", category: "Maintenance", urgency: "High", status: "resolved" },
+    ],
+  });
+  const issues = model.feed.filter((item) => item.kind === "issue");
+  assert.equal(issues.length, 1);
+  assert.equal(issues[0].title, "Test leak");
+  assert.equal(issues[0].store, "WZ");
+  assert.equal(issues[0].detail, "WZ · Maintenance · Low");
+  assert.equal(issues[0].action, "issue");
+  assert.equal(issues[0].id, "iss-low");
+  assert.equal(model.feed[0].kind, "issue");
+  assert.equal(model.feed.find((item) => item.kind === "past").title, "Restroom Check");
+
+  installDom();
+  const root = document.createElement("div");
+  paintHome(root, model, {
+    layout: "feed",
+    storage: memory(),
+    user: { email: "abbey@example.com" },
+  });
+  assert.match(root.textContent, /Issues/);
+  assert.match(root.textContent, /Test leak/);
+  assert.match(root.textContent, /WZ · Maintenance · Low/);
+  assert.equal(root.textContent.includes("Fixed already"), false);
+  const open = Array.from(root.querySelectorAll("a")).find((link) => {
+    return link.textContent === "Open" && String(link.href || link.getAttribute("href") || "").indexOf("iss-low") !== -1;
+  });
+  assert.ok(open);
+  assert.equal(open.href || open.getAttribute("href"), "#/issues/iss-low");
 });
 
 test("an empty home stays quiet and hides certifications from non-managers", () => {

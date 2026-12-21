@@ -153,6 +153,18 @@ test("empty copy follows the company and the store choice", () => {
     choice: "CPR",
     label: "CPR — Pizza Ranch Cottleville",
   }), "No open to-dos for CPR — Pizza Ranch Cottleville.");
+  assert.equal(emptyTodoMessage({
+    allCount: 0,
+    scopedCount: 0,
+    choice: "WZ",
+    label: "WZ — Ziggi's Coffee Wentzville",
+  }), "No open to-dos for WZ — Ziggi's Coffee Wentzville.");
+  assert.equal(emptyTodoMessage({
+    allCount: 3,
+    scopedCount: 3,
+    choice: "SPZ",
+    label: "SPZ — Ziggi's Coffee St. Peters",
+  }), "No open to-dos for SPZ — Ziggi's Coffee St. Peters.");
 });
 
 test("the menu offers only fitting stores and a locked store has no menu", () => {
@@ -175,6 +187,24 @@ test("the menu offers only fitting stores and a locked store has no menu", () =>
   assert.match(root.textContent, /1 due today/);
   button.click();
   assert.equal(button.getAttribute("aria-expanded"), "true");
+  function press(node, key) {
+    node.dispatchEvent({
+      type: "keydown",
+      key,
+      target: node,
+      preventDefault() {},
+      stopPropagation() {},
+    });
+  }
+  const menuKeys = root.querySelector(".todo-store-menu");
+  press(button, "ArrowDown");
+  assert.equal(document.activeElement.getAttribute("data-choice"), "ranch");
+  press(menuKeys, "ArrowDown");
+  assert.equal(document.activeElement.getAttribute("data-choice"), "ziggis");
+  press(menuKeys, "ArrowUp");
+  assert.equal(document.activeElement.getAttribute("data-choice"), "ranch");
+  press(menuKeys, "Home");
+  assert.equal(document.activeElement.getAttribute("data-choice"), "all");
   const menu = root.querySelector(".todo-store-menu");
   assert.equal(menu.hidden, false);
   const ids = root.querySelectorAll("[data-choice]").map((node) => node.getAttribute("data-choice"));

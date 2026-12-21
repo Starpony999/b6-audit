@@ -142,12 +142,23 @@ function doGet() {
 }
 
 function doPost(e) {
+  var body = {};
   try {
     var raw = (e && e.postData && e.postData.contents) || '';
     if (raw.length > MAX_BODY_CHARS) {
       return respond_({ ok: false, error: 'too-large', message: 'That request was too large.' });
     }
-    var body = raw ? JSON.parse(raw) : {};
+    body = raw ? JSON.parse(raw) : {};
+  } catch (err) {
+    return respond_({ ok: false, error: 'bad-json', message: 'The app sent something this script could not read.' });
+  }
+  beginRequest_();
+  try {
+    var action = String((body && body.action) || '').trim();
+    // Reads do not take the script lock. One slow page used to hold that lock
+    // for the whole spreadsheet, so every other open tab waited 20 seconds and
+    // then came back as "The app is busy." Writes still take the lock.
+    if (isReadAction_(action)) return respond_(dispatch_(body || {}));
     return respond_(withLock_(function () { return dispatch_(body || {}); }));
   } catch (err) {
     if (err && err.code) return respond_(publicError_(err));
@@ -156,6 +167,8 @@ function doPost(e) {
       message = err.message;
     }
     return respond_({ ok: false, error: 'bad-json', message: message });
+  } finally {
+    endRequest_();
   }
 }
 
@@ -172,6 +185,43 @@ function publicError_(err) {
   return { ok: false, error: code, message: message };
 }
 
+// Page loads, lists, and "who am I" are reads. Saving, deleting, signing in,
+// and the checklist reminder pass are writes. listLogsToday stays a write
+// because it can send the incomplete-checklist email.
+var READ_ACTIONS_ = {
+  ping: true,
+  listHomeTips: true,
+  me: true,
+  getHome: true,
+  listViewAsTargets: true,
+  listTemplatesForStore: true,
+  listSavedAudits: true,
+  listEligibleAssignees: true,
+  listMyTodos: true,
+  signMediaRead: true,
+  getBuilderHome: true,
+  listBuilderQuestions: true,
+  getPastDueReport: true,
+  listUsers: true,
+  listCertHome: true,
+  getCertSession: true,
+  listCertBuilder: true,
+  listSchedules: true,
+  listIssues: true,
+  listEquipment: true,
+  getEquipment: true,
+  getLogForm: true,
+  openLog: true,
+  listLogReport: true,
+  listLogTemplates: true
+};
+
+function isReadAction_(action) {
+  var name = String(action || '').trim();
+  if (!name) return true;
+  return !!READ_ACTIONS_[name];
+}
+
 function withLock_(fn) {
   var lock = LockService.getScriptLock();
   try {
@@ -184,6 +234,45 @@ function withLock_(fn) {
   } finally {
     try { lock.releaseLock(); } catch (e2) {}
   }
+}
+
+// One web request reads the same tab many times (home, certifications).
+// Remember the values until the request ends, and drop them after a write.
+var SS_CACHE_ = null;
+var ROW_CACHE_ = null;
+var CERT_READY_ = false;
+
+function beginRequest_() {
+  SS_CACHE_ = null;
+  ROW_CACHE_ = {};
+  CERT_READY_ = false;
+}
+
+function endRequest_() {
+  SS_CACHE_ = null;
+  ROW_CACHE_ = null;
+  CERT_READY_ = false;
+}
+
+function activeSpreadsheet_() {
+  if (SS_CACHE_) return SS_CACHE_;
+  var ss = SpreadsheetApp.getActiveSpreadsheet();
+  if (ROW_CACHE_) SS_CACHE_ = ss;
+  return ss;
+}
+
+function forgetSheet_(name) {
+  if (!ROW_CACHE_) return;
+  var prefix = String(name || '') + '|';
+  Object.keys(ROW_CACHE_).forEach(function (key) {
+    if (!name || key.indexOf(prefix) === 0) delete ROW_CACHE_[key];
+  });
+}
+
+function deleteSheetRow_(sheet, rowNumber) {
+  var remove = sheet.deleteRow;
+  remove.call(sheet, rowNumber);
+  try { forgetSheet_(sheet.getName()); } catch (err) {}
 }
 
 function dispatch_(body) {
@@ -254,7 +343,7 @@ function dispatch_(body) {
     if (action === 'getPastDueReport') return pastDue_(requireCapability_(user, 'pastdue'));
     if (action === 'listUsers') {
       var editor = requireUserEditor_(user);
-      return { ok: true, users: listUsers().map(toListedUser_), editor: editorPayload_(editor) };
+      return { ok: true, users: listUsersWithAvatars_().map(toListedUser_), editor: editorPayload_(editor) };
     }
     if (action === 'addUser') return addUserAction_(body, requireUserEditor_(user));
     if (action === 'updateUser') return updateUserAction_(body, requireUserEditor_(user));
@@ -316,7 +405,7 @@ function dispatch_(body) {
 // --- sheets ---
 
 function getSheet_(name) {
-  var ss = SpreadsheetApp.getActiveSpreadsheet();
+  var ss = activeSpreadsheet_();
   var sheet = ss.getSheetByName(name);
   if (!sheet) throw fail_('Missing sheet tab: ' + name, 'schema');
   return sheet;
@@ -336,6 +425,7 @@ function ensureColumn_(sheet, headerName) {
   if (existing >= 0) return existing;
   var newCol = headers.length + 1;
   sheet.getRange(1, newCol).setValue(name);
+  forgetSheet_(sheet.getName());
   return newCol - 1;
 }
 
@@ -397,6 +487,7 @@ function appendRowByHeaders_(sheet, valuesByHeader) {
     if (!h || !CALENDAR_TEXT_COLUMNS_[h]) return;
     writeCalendarText_(sheet.getRange(rowNumber, i + 1), row[i]);
   });
+  forgetSheet_(sheet.getName());
 }
 
 function sheetIndex_(sheet) {
@@ -416,6 +507,7 @@ function writeCell_(info, rowIndex0, headerName, value) {
   else cell.setValue(value);
   if (!info.data[rowIndex0]) info.data[rowIndex0] = [];
   info.data[rowIndex0][col] = value;
+  forgetSheet_(info.sheet.getName());
 }
 
 function isDateValue_(value) {
@@ -426,7 +518,7 @@ function isDateValue_(value) {
 
 function spreadsheetTimeZone_() {
   try {
-    var ss = SpreadsheetApp.getActiveSpreadsheet();
+    var ss = activeSpreadsheet_();
     if (ss && ss.getSpreadsheetTimeZone) {
       var tz = ss.getSpreadsheetTimeZone();
       if (tz) return tz;
@@ -445,6 +537,11 @@ function serializeValue_(value) {
     var ms = value.getTime();
     if (typeof ms !== 'number' || !isFinite(ms)) return String(value);
     var date = new Date(ms);
+    // A time-only cell comes back as a Date on 1899-12-30. toISOString()
+    // shows that as 1899-12-30T21:00:00.000Z. The clock in that timestamp is
+    // the time on the checklist, so keep HH:mm and let the page say 9:00 PM.
+    var utc = Utilities.formatDate(date, 'UTC', 'yyyy-MM-dd HH:mm:ss');
+    if (/^1899-12-30 /.test(utc) || /^1899-12-31 /.test(utc)) return utc.substring(11, 16);
     var stamp = Utilities.formatDate(date, spreadsheetTimeZone_(), 'yyyy-MM-dd HH:mm:ss');
     if (/\s00:00:00$/.test(stamp)) return stamp.substring(0, 10);
     return date.toISOString();
@@ -453,8 +550,49 @@ function serializeValue_(value) {
   }
 }
 
-function rowsToObjects_(sheet) {
-  var data = sheet.getDataRange().getValues();
+function readSheetMatrix_(sheet, skipHeaders) {
+  var skip = {};
+  (skipHeaders || []).forEach(function (name) { skip[String(name)] = true; });
+  var mode = Object.keys(skip).sort().join(',');
+  var cacheKey = sheet.getName() + '|' + mode;
+  if (ROW_CACHE_ && ROW_CACHE_[cacheKey]) return ROW_CACHE_[cacheKey];
+  var lastRow = Math.max(sheet.getLastRow(), 1);
+  var lastCol = Math.max(sheet.getLastColumn(), 1);
+  var headerRow = trimHeaders_(sheet.getRange(1, 1, 1, lastCol).getValues()[0]);
+  var keep = [];
+  for (var c = 0; c < headerRow.length; c++) {
+    if (headerRow[c] && skip[headerRow[c]]) continue;
+    keep.push(c);
+  }
+  var matrix;
+  if (!keep.length) {
+    matrix = [[]];
+  } else if (keep.length === headerRow.length) {
+    matrix = sheet.getRange(1, 1, lastRow, lastCol).getValues();
+    if (!matrix.length) matrix = [headerRow];
+  } else {
+    matrix = [];
+    for (var r = 0; r < lastRow; r++) matrix.push([]);
+    var i = 0;
+    while (i < keep.length) {
+      var start = keep[i];
+      var end = start;
+      while (i + 1 < keep.length && keep[i + 1] === end + 1) {
+        i += 1;
+        end = keep[i];
+      }
+      var block = sheet.getRange(1, start + 1, lastRow, end - start + 1).getValues();
+      for (var rr = 0; rr < block.length; rr++) {
+        for (var cc = 0; cc < block[rr].length; cc++) matrix[rr].push(block[rr][cc]);
+      }
+      i += 1;
+    }
+  }
+  if (ROW_CACHE_) ROW_CACHE_[cacheKey] = matrix;
+  return matrix;
+}
+
+function rowsFromMatrix_(data) {
   if (!data.length) return [];
   var headers = trimHeaders_(data[0]);
   var rows = [];
@@ -469,6 +607,14 @@ function rowsToObjects_(sheet) {
     rows.push(obj);
   }
   return rows;
+}
+
+function rowsToObjects_(sheet) {
+  return rowsFromMatrix_(readSheetMatrix_(sheet, null));
+}
+
+function rowsToObjectsSkipping_(sheet, skipHeaders) {
+  return rowsFromMatrix_(readSheetMatrix_(sheet, skipHeaders));
 }
 
 function isTruthyActive_(value) {
@@ -1129,7 +1275,23 @@ function mergeStoreRoleEdits_(actor, current, incoming) {
 }
 
 function listUsers() {
+  // Profile photos are large. Every sign-in check used to pull every photo
+  // just to read a name and a password. The people screen asks for them.
+  return rowsToObjectsSkipping_(getSheet_('Users'), ['avatarDataUrl']);
+}
+
+function listUsersWithAvatars_() {
   return rowsToObjects_(getSheet_('Users'));
+}
+
+function readAvatarCell_(sheet, sheetRow) {
+  var lastCol = Math.max(sheet.getLastColumn(), 1);
+  var headers = trimHeaders_(sheet.getRange(1, 1, 1, lastCol).getValues()[0]);
+  var col = headers.indexOf('avatarDataUrl');
+  if (col < 0 || sheetRow < 2) return '';
+  var values = sheet.getRange(sheetRow, col + 1, 1, 1).getValues();
+  var cell = values && values[0] ? values[0][0] : '';
+  return cell == null ? '' : cell;
 }
 
 function findUserByEmail_(email) {
@@ -1145,9 +1307,21 @@ function findUserByEmail_(email) {
 function findUserById_(userId) {
   var id = String(userId || '');
   if (!id) return null;
-  var users = listUsers();
-  for (var i = 0; i < users.length; i++) {
-    if (String(users[i].userId) === id) return users[i];
+  var sheet = getSheet_('Users');
+  var matrix = readSheetMatrix_(sheet, ['avatarDataUrl']);
+  if (!matrix.length) return null;
+  var headers = trimHeaders_(matrix[0]);
+  var idCol = headers.indexOf('userId');
+  if (idCol < 0) return null;
+  for (var i = 1; i < matrix.length; i++) {
+    if (String(matrix[i][idCol] || '') !== id) continue;
+    var obj = {};
+    for (var c = 0; c < headers.length; c++) {
+      if (!headers[c]) continue;
+      obj[headers[c]] = serializeValue_(matrix[i][c]);
+    }
+    obj.avatarDataUrl = readAvatarCell_(sheet, i + 1);
+    return obj;
   }
   return null;
 }
@@ -1334,7 +1508,7 @@ function purgeExpiredSessions_() {
   for (var i = data.length - 1; i >= 1; i--) {
     var exp = new Date(data[i][expCol]).getTime();
     var revoked = revCol >= 0 && isTruthyActive_(data[i][revCol]);
-    if (revoked || !isFinite(exp) || exp <= now) sheet.deleteRow(i + 1);
+    if (revoked || !isFinite(exp) || exp <= now) deleteSheetRow_(sheet, i + 1);
   }
 }
 
@@ -1881,7 +2055,7 @@ function deleteUserRow_(userId) {
   var removed = false;
   for (var i = data.length - 1; i >= 1; i--) {
     if (String(data[i][col]) !== String(userId)) continue;
-    sheet.deleteRow(i + 1);
+    deleteSheetRow_(sheet, i + 1);
     removed = true;
   }
   if (!removed) throw fail_('User not found.', 'not-found');
@@ -2257,7 +2431,7 @@ function discardExpiredPausedAudits_() {
     var updated = updatedCol >= 0 ? data[i][updatedCol] : '';
     if (!pauseIsStale_(updated, now)) continue;
     var auditId = String(data[i][idCol]);
-    sheet.deleteRow(i + 1);
+    deleteSheetRow_(sheet, i + 1);
     deletePausedAnswerRows_(auditId);
     deleteUnusedAuditRow_(auditId);
     removed++;
@@ -2297,7 +2471,7 @@ function deletePausedAnswerRows_(auditId) {
   var removed = 0;
   for (var i = data.length - 1; i >= 1; i--) {
     if (String(data[i][idCol]) === String(auditId)) {
-      sheet.deleteRow(i + 1);
+      deleteSheetRow_(sheet, i + 1);
       removed++;
     }
   }
@@ -2316,7 +2490,7 @@ function deletePausedByAuditId_(auditId) {
   var removed = false;
   for (var i = data.length - 1; i >= 1; i--) {
     if (String(data[i][idCol]) === String(auditId)) {
-      sheet.deleteRow(i + 1);
+      deleteSheetRow_(sheet, i + 1);
       removed = true;
     }
   }
@@ -2379,7 +2553,7 @@ function deleteUnusedAuditRow_(auditId) {
   var idCol = headers.indexOf('auditId');
   if (idCol < 0) return false;
   for (var i = data.length - 1; i >= 1; i--) {
-    if (String(data[i][idCol]) === String(auditId)) sheet.deleteRow(i + 1);
+    if (String(data[i][idCol]) === String(auditId)) deleteSheetRow_(sheet, i + 1);
   }
   return true;
 }
@@ -2696,7 +2870,7 @@ function deleteAnswersForAudit_(auditId) {
   var removed = 0;
   for (var i = data.length - 1; i >= 1; i--) {
     if (String(data[i][auditCol]) === id) {
-      sheet.deleteRow(i + 1);
+      deleteSheetRow_(sheet, i + 1);
       removed++;
     }
   }
@@ -2912,7 +3086,7 @@ function todoStatusLabel_(raw) {
 }
 
 function getHome_(user) {
-  var home = { paused: [], todos: [], sessions: [], logs: [], pastDue: null };
+  var home = { paused: [], todos: [], sessions: [], logs: [], pastDue: null, issues: [] };
   function take(cap, fn, fallback) {
     if (!userHasCapability_(user, cap)) return fallback;
     try { return fn(); } catch (err) { return fallback; }
@@ -2925,7 +3099,32 @@ function getHome_(user) {
     return (logTodayPayload_({}, user).items) || [];
   }, []);
   home.pastDue = take('pastdue', function () { return pastDue_(user); }, null);
+  home.issues = take('issues', function () { return homeIssues_(user); }, []);
   return { ok: true, home: home };
+}
+
+function homeIssues_(user) {
+  if (!userHasCapability_(user, 'issues')) return [];
+  var sheet = ensureIssuesSheet_();
+  var allowed = {};
+  issueStoreCodes_(user).forEach(function (code) { allowed[code] = true; });
+  var list = [];
+  rowsToObjects_(sheet).forEach(function (row) {
+    var store = String(row.store || '');
+    if (!allowed[store]) return;
+    var status = String(row.status || 'open').toLowerCase();
+    if (status === 'resolved') return;
+    list.push({
+      issueId: String(row.id || ''),
+      title: String(row.title || 'Issue'),
+      store: store,
+      category: String(row.category || ''),
+      urgency: String(row.urgency || ''),
+      status: status,
+      createdAt: String(row.created_at || '')
+    });
+  });
+  return list;
 }
 
 function listMyTodos_(user) {
@@ -3195,6 +3394,15 @@ function sendTodoReminders() {
 }
 
 function sendTodoRemindersUnlocked_() {
+  beginRequest_();
+  try {
+  return sendTodoRemindersBody_();
+  } finally {
+    endRequest_();
+  }
+}
+
+function sendTodoRemindersBody_() {
   discardExpiredPausedAudits_();
   var generated = { created: 0, skipped: 0 };
   try {
@@ -3990,12 +4198,14 @@ function listHomeTips_() {
 }
 
 function ensureCertSheets_() {
+  if (CERT_READY_) return;
   ensureCertSheet_('CertTemplates', CERT_TEMPLATE_HEADERS);
   ensureCertSheet_('CertQuestions', CERT_QUESTION_HEADERS);
   ensureCertSheet_('CertSessions', CERT_SESSION_HEADERS);
   ensureCertSheet_('CertAnswers', CERT_ANSWER_HEADERS);
   ensureCertSheet_('CertReports', CERT_REPORT_HEADERS);
   repairCertQuestionContent_();
+  CERT_READY_ = true;
 }
 
 // Fixes known wording on the live CertQuestions rows. Safe to run every time:
@@ -4590,7 +4800,7 @@ function openOrCreateCertDoc_(session, title, folderId) {
   // The web app runs as the script owner (Execute as: Me), not as the person
   // who clicked Export. Creating the doc here uses that account. Filing it in
   // the shared folder still needs that account to be an Editor of the folder.
-  var created = DocumentApp.create(title);
+  var created = createCertDoc_(title);
   try {
     var folder = certExportFolder_(folderId);
     DriveApp.getFileById(created.getId()).moveTo(folder);
@@ -4599,6 +4809,39 @@ function openOrCreateCertDoc_(session, title, folderId) {
     shareCertDocForLink_(created.getId());
     return { doc: created, reused: false, unfiled: true };
   }
+}
+
+function docsAuthMessage_() {
+  return 'Google Docs is not turned on for the audit script yet. ' +
+    'Sign in as the Google account that owns the script (noreply.b6ranch@gmail.com), ' +
+    'open the audit spreadsheet, and choose Extensions, then Apps Script. ' +
+    'At the top, choose the function authorizeGoogleDocs and click Run. ' +
+    'When Google asks, click Allow so that account can create documents. ' +
+    'That is once for the script. After it, Export to Google Doc works for every admin. ' +
+    'If Google does not mention documents, open appsscript.json in that project, ' +
+    'make sure it includes https://www.googleapis.com/auth/documents, save, and run authorizeGoogleDocs again.';
+}
+
+function createCertDoc_(title) {
+  try {
+    return DocumentApp.create(title);
+  } catch (err) {
+    var message = err && err.message ? String(err.message) : String(err || '');
+    if (/permission|auth\/documents|DocumentApp/i.test(message)) {
+      throw fail_(docsAuthMessage_(), 'docs-auth');
+    }
+    throw err;
+  }
+}
+
+// Run this once from the Apps Script editor as the script owner.
+// Google shows the Allow button here. Export from the website cannot.
+function authorizeGoogleDocs() {
+  var doc = DocumentApp.create('B6 Docs access check');
+  try {
+    DriveApp.getFileById(doc.getId()).setTrashed(true);
+  } catch (err) {}
+  return 'Google Docs access is on. Export to Google Doc can create documents now.';
 }
 
 function shareCertDocForLink_(fileId) {
@@ -4723,7 +4966,7 @@ function saveCertQuestions_(body, admin) {
   var certCol = headers.indexOf('cert_id');
   if (certCol >= 0) {
     for (var i = data.length - 1; i >= 1; i--) {
-      if (String(data[i][certCol]) === String(template.cert_id)) sheet.deleteRow(i + 1);
+      if (String(data[i][certCol]) === String(template.cert_id)) deleteSheetRow_(sheet, i + 1);
     }
   }
   questions.forEach(function (question, index) {
@@ -5324,7 +5567,7 @@ function deleteSchedule_(body, user) {
   var headers = trimHeaders_(data[0] || []);
   var col = headers.indexOf('schedule_id');
   for (var i = data.length - 1; i >= 1; i--) {
-    if (String(data[i][col]) === String(row.schedule_id)) sheet.deleteRow(i + 1);
+    if (String(data[i][col]) === String(row.schedule_id)) deleteSheetRow_(sheet, i + 1);
   }
   return listSchedules_(user);
 }
@@ -6140,6 +6383,8 @@ function logFlag_(value) {
 
 function logParseClock_(value) {
   var text = String(value || '').trim().toLowerCase();
+  var epoch = /^1899-12-3[01][t ](\d{2}):(\d{2})/.exec(text);
+  if (epoch) return Number(epoch[1]) * 60 + Number(epoch[2]);
   var match = /^(\d{1,2})(?::(\d{2}))?\s*(am|pm)?$/.exec(text);
   if (!match) return null;
   var hour = Number(match[1]);
@@ -6163,6 +6408,20 @@ function logFormatClock_(minutes) {
   if (hour === 0) hour = 12;
   var mm = (minute < 10 ? '0' : '') + minute;
   return hour + ':' + mm + ' ' + suffix;
+}
+
+function logClockText_(value) {
+  if (value && typeof value.getTime === 'function') {
+    try {
+      var utc = Utilities.formatDate(new Date(value.getTime()), 'UTC', 'yyyy-MM-dd HH:mm:ss');
+      if (/^1899-12-30 /.test(utc) || /^1899-12-31 /.test(utc)) return utc.substring(11, 16);
+    } catch (err) {}
+  }
+  var text = String(value == null ? '' : value).trim();
+  if (!text) return '';
+  var minutes = logParseClock_(text);
+  if (minutes == null) return text;
+  return logClockInput_(minutes);
 }
 
 function logClockInput_(minutes) {
@@ -6408,10 +6667,10 @@ function publicLogTemplate_(row, items, user) {
     appliesTo: applies.value,
     appliesStores: applies.stores.slice(),
     scheduleKind: String(row.scheduleKind || 'daily'),
-    dueTime: String(row.dueTime || ''),
+    dueTime: logClockText_(row.dueTime),
     windowEveryHours: logBlankNumber_(row.windowEveryHours),
-    windowFrom: String(row.windowFrom || ''),
-    windowTo: String(row.windowTo || ''),
+    windowFrom: logClockText_(row.windowFrom),
+    windowTo: logClockText_(row.windowTo),
     active: logRowActive_(row.active),
     seedKey: String(row.seedKey || ''),
     canEdit: !!(user && logCanEditScope_(user, applies.value)),
@@ -6426,8 +6685,9 @@ function deleteRowsWhere_(sheetName, header, value) {
   var col = headers.indexOf(header);
   if (col < 0) return;
   for (var i = data.length - 1; i >= 1; i--) {
-    if (String(data[i][col]) === String(value)) sheet.deleteRow(i + 1);
+    if (String(data[i][col]) === String(value)) deleteSheetRow_(sheet, i + 1);
   }
+  forgetSheet_(sheetName);
 }
 
 function normalizeLogKind_(body) {
@@ -6731,6 +6991,8 @@ function logTodayPayload_(body, user) {
 
 function listLogsToday_(body, user) {
   ensureLogSheets_();
+  // Follow-up temperature emails still go out when the incomplete-checklist
+  // switch is off. The sheet cache keeps this to one read of each tab.
   try { checklistReminders_({ summary: false }); } catch (err) {}
   return logTodayPayload_(body || {}, user);
 }

@@ -7,8 +7,11 @@ import { uploadLogPhoto } from "./media.js";
 import {
   LOG_TYPES,
   WASTE_REASONS,
+  clockInputValue,
   formatClock,
   logTypeLabel,
+  parseClock,
+  scheduleSummary,
   money,
   rangeLabel,
   readingState,
@@ -729,6 +732,12 @@ function incompleteEmailCard(user, extras) {
   return card;
 }
 
+function timeFieldValue(value, fallback) {
+  const minutes = parseClock(value);
+  if (minutes == null) return fallback;
+  return clockInputValue(minutes);
+}
+
 export function drawLogTemplateList(root, templates, user, extras, route) {
   const place = templatePlace(route);
   root.innerHTML = "";
@@ -746,9 +755,7 @@ export function drawLogTemplateList(root, templates, user, extras, route) {
     const card = el("article", "log-card log-card-static");
     const copy = el("div", "");
     copy.append(el("strong", "", template.name));
-    const schedule = template.scheduleKind === "windows"
-      ? "Every " + template.windowEveryHours + " hours, " + template.windowFrom + "–" + template.windowTo
-      : "Due by " + (template.dueTime || "");
+    const schedule = scheduleSummary(template);
     copy.append(el("p", "muted", [logTypeLabel(template), appliesLabel(template.appliesTo), schedule, template.active ? "" : "Off"].filter(Boolean).join(" · ")));
     const actions = el("div", "log-toolbar");
     const edit = el("a", "button secondary", template.canEdit ? "Edit" : "View");
@@ -868,7 +875,7 @@ export function drawLogTemplateEditor(root, existing, user, extras, route) {
   schedule.value = template.scheduleKind === "windows" ? "windows" : "daily";
   const due = document.createElement("input");
   due.type = "time";
-  due.value = template.dueTime || "10:00";
+  due.value = timeFieldValue(template.dueTime, "10:00");
   const every = document.createElement("input");
   every.type = "number";
   every.min = "1";
@@ -876,10 +883,10 @@ export function drawLogTemplateEditor(root, existing, user, extras, route) {
   every.value = String(template.windowEveryHours || 2);
   const from = document.createElement("input");
   from.type = "time";
-  from.value = template.windowFrom || "10:00";
+  from.value = timeFieldValue(template.windowFrom, "10:00");
   const to = document.createElement("input");
   to.type = "time";
-  to.value = template.windowTo || "20:00";
+  to.value = timeFieldValue(template.windowTo, "20:00");
   const active = document.createElement("input");
   active.type = "checkbox";
   active.checked = template.active !== false;
