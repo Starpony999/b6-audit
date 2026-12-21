@@ -3,6 +3,7 @@
 // A path like /past-due would 404. The hash stays in the browser, so refresh,
 // Back, Forward, and bookmarks work with the one index.html file.
 
+import { calendarDayKey } from "./dates.js";
 import { needsProfilePhoto } from "./profile.js";
 
 export const DRAFT_KEY = "b6audit.draft";
@@ -108,7 +109,7 @@ export function routeFromHash(hash) {
         name: "logs-fill",
         templateId: String(query.template || ""),
         store,
-        dayKey: String(query.day || ""),
+        dayKey: calendarDayKey(query.day) || String(query.day || ""),
         slotKey: String(query.slot || ""),
       };
     }
@@ -117,8 +118,8 @@ export function routeFromHash(hash) {
         name: "logs-history",
         store,
         templateId: String(query.template || ""),
-        from: String(query.from || ""),
-        to: String(query.to || ""),
+        from: calendarDayKey(query.from) || String(query.from || ""),
+        to: calendarDayKey(query.to) || String(query.to || ""),
       };
     }
     if (screen === "templates" && parts[2]) return { name: "logs-template", templateId: parts[2], store };
@@ -153,13 +154,13 @@ function hashForLog(route) {
   if (store && /^[A-Z0-9]+$/.test(store)) params.push("store=" + encodeURIComponent(store));
   if (templateId) params.push("template=" + encodeURIComponent(templateId));
   if (name === "logs-fill") {
-    if (route.dayKey) params.push("day=" + encodeURIComponent(route.dayKey));
+    if (route.dayKey) params.push("day=" + encodeURIComponent(calendarDayKey(route.dayKey) || route.dayKey));
     if (route.slotKey) params.push("slot=" + encodeURIComponent(route.slotKey));
     return "#/logs/fill" + (params.length ? "?" + params.join("&") : "");
   }
   if (name === "logs-history") {
-    if (route.from) params.push("from=" + encodeURIComponent(route.from));
-    if (route.to) params.push("to=" + encodeURIComponent(route.to));
+    if (route.from) params.push("from=" + encodeURIComponent(calendarDayKey(route.from) || route.from));
+    if (route.to) params.push("to=" + encodeURIComponent(calendarDayKey(route.to) || route.to));
     return "#/logs/history" + (params.length ? "?" + params.join("&") : "");
   }
   if (name === "logs-open") return "#/logs/open" + (params.length ? "?" + params.join("&") : "");

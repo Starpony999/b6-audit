@@ -251,17 +251,20 @@ function withLock_(fn) {
 var SS_CACHE_ = null;
 var ROW_CACHE_ = null;
 var CERT_READY_ = false;
+var VIEW_AS_ACTIVE_ = false;
 
 function beginRequest_() {
   SS_CACHE_ = null;
   ROW_CACHE_ = {};
   CERT_READY_ = false;
+  VIEW_AS_ACTIVE_ = false;
 }
 
 function endRequest_() {
   SS_CACHE_ = null;
   ROW_CACHE_ = null;
   CERT_READY_ = false;
+  VIEW_AS_ACTIVE_ = false;
 }
 
 function activeSpreadsheet_() {
@@ -306,6 +309,7 @@ function dispatch_(body) {
       throw fail_(VIEW_AS_READONLY_MESSAGE_, 'view-as-readonly');
     }
     var user = viewAs ? viewAs.user : realUser;
+    VIEW_AS_ACTIVE_ = !!viewAs;
     if (action === 'me') return meFor_(realUser, user, viewAs);
     if (action === 'getHome') return getHome_(user);
     if (action === 'changeOwnPassword') return changeOwnPassword_(body, realUser);
@@ -4732,7 +4736,9 @@ function ensureCertSheets_() {
   ensureCertSheet_('CertSessions', CERT_SESSION_HEADERS);
   ensureCertSheet_('CertAnswers', CERT_ANSWER_HEADERS);
   ensureCertSheet_('CertReports', CERT_REPORT_HEADERS);
-  repairCertQuestionContent_();
+  // Preview stays read-only. Rewriting question text here is a spreadsheet
+  // write, and Start Certification used to sit on Loading while that ran.
+  if (!VIEW_AS_ACTIVE_) repairCertQuestionContent_();
   CERT_READY_ = true;
 }
 
@@ -5038,6 +5044,7 @@ function importLegacyCertNames_(names) {
 
 function seedCertTemplatesIfEmpty_() {
   ensureCertSheets_();
+  if (VIEW_AS_ACTIVE_) return [];
   if (certTemplates_().length) return [];
   var names = readLegacyCertNames_();
   if (!names.length) names = LEGACY_CERT_NAMES.slice();
@@ -7159,8 +7166,32 @@ function logItemsFor_(templateId) {
   return rows;
 }
 
+function logDayKey_(value) {
+  if (value == null || value === '') return '';
+  if (isDateValue_(value)) {
+    try {
+      var ms = value.getTime();
+      if (typeof ms === 'number' && isFinite(ms)) {
+        var date = new Date(ms);
+        var utcStamp = Utilities.formatDate(date, 'UTC', 'yyyy-MM-dd HH:mm:ss');
+        // Date-only cells often come back as UTC midnight. Keep that calendar
+        // day instead of sliding it to the previous evening in Chicago.
+        if (/\s00:00:00$/.test(utcStamp)) return utcStamp.substring(0, 10);
+      }
+    } catch (err) {}
+  }
+  var parts = parseDueCalendarDay_(value);
+  if (parts && parts.key) return parts.key;
+  var text = String(value).trim();
+  var match = /^(\d{4}-\d{2}-\d{2})/.exec(text);
+  return match ? match[1] : text;
+}
+
 function logEntries_() {
-  return rowsToObjects_(getSheet_('LogEntries'));
+  return rowsToObjects_(getSheet_('LogEntries')).map(function (row) {
+    row.dayKey = logDayKey_(row.dayKey);
+    return row;
+  });
 }
 
 function logEntryByWindow_(windowKey) {
@@ -7416,7 +7447,7 @@ function logOccurrence_(template, store, dayKey, slot, clock, entry) {
     checkKind: String(template.checkKind || ''),
     kind: logKindId_(template),
     store: store,
-    dayKey: dayKey,
+    dayKey: logDayKey_(dayKey) || dayKey,
     slotKey: slot.key,
     slotLabel: entry && entry.slotLabel ? String(entry.slotLabel) : slot.label,
     dueLabel: slot.label,
@@ -7456,8 +7487,8 @@ function logWasteBetween_(store, fromKey, toKey, entries) {
     if (String(row.logType) !== 'waste') return;
     var status = String(row.status || '');
     if (status !== 'done' && status !== 'done_issues') return;
-    var day = String(row.dayKey || '');
-    if (day < fromKey || day > toKey) return;
+    var day = logDayKey_(row.dayKey);
+    if (!day || day < fromKey || day > toKey) return;
     total += Number(row.wasteTotal) || 0;
   });
   return Math.round(total * 100) / 100;
@@ -7549,7 +7580,7 @@ function logOpenFollowUps_(stores) {
       store: String(entry.store || ''),
       templateId: String(entry.templateId || ''),
       templateName: String(entry.templateName || ''),
-      dayKey: String(entry.dayKey || ''),
+      dayKey: logDayKey_(entry.dayKey),
       slotKey: String(entry.slotKey || ''),
       slotLabel: String(entry.slotLabel || ''),
       windowKey: String(entry.windowKey || ''),
@@ -7596,7 +7627,7 @@ function logFormPayload_(template, store, dayKey, slot, user) {
     template: publicLogTemplate_(template, null, user),
     store: store,
     storeLabel: PHYSICAL_STORE_LABELS[store] || store,
-    dayKey: dayKey,
+    dayKey: logDayKey_(dayKey) || dayKey,
     slotKey: slot.key,
     slotLabel: slot.label,
     occurrence: occurrence,
@@ -7614,7 +7645,8 @@ function logFindSlot_(template, slotKey) {
 }
 
 function logAssertDay_(dayKey) {
-  var key = String(dayKey || '').trim();
+  var raw = dayKey == null || String(dayKey).trim() === '' ? chicagoNowClock_().key : dayKey;
+  var key = logDayKey_(raw);
   if (!/^\d{4}-\d{2}-\d{2}$/.test(key)) throw fail_('That date was not understood.', 'bad-request');
   var clock = chicagoNowClock_();
   if (key > clock.key) throw fail_('That checklist is not open yet.', 'bad-request');
@@ -7792,11 +7824,30 @@ function submitLog_(body, user) {
   return form;
 }
 
+function logStoresForTemplate_(user, template) {
+  return logStoresFor_(user, 'logs').filter(function (code) {
+    return templateAppliesToStore_(template, code);
+  }).map(function (code) {
+    return { code: code, label: PHYSICAL_STORE_LABELS[code] || code };
+  });
+}
+
 function openLog_(body, user) {
   ensureLogSheets_();
-  var store = requireCapabilityAtStore_(user, body.store, 'logs');
   var template = findLogTemplate_(body.templateId);
   if (!logRowActive_(template.active)) throw fail_('That checklist is turned off.', 'bad-request');
+  var asked = String(body.store || '').trim();
+  if (!asked) {
+    var choices = logStoresForTemplate_(user, template);
+    if (!choices.length) throw fail_('That checklist is not used at your stores.', 'bad-store');
+    return {
+      ok: true,
+      pickStore: true,
+      template: publicLogTemplate_(template, null, user),
+      stores: choices
+    };
+  }
+  var store = requireCapabilityAtStore_(user, asked, 'logs');
   if (!templateAppliesToStore_(template, store)) throw fail_('That checklist is not used at ' + store + '.', 'bad-store');
   var clock = chicagoNowClock_();
   var items = logOccurrencesFor_(template, store, clock.key, clock);
@@ -7805,6 +7856,7 @@ function openLog_(body, user) {
     if (!best || logRank_(item) < logRank_(best) || (logRank_(item) === logRank_(best) && item.dueMinutes < best.dueMinutes)) best = item;
   });
   if (!best) throw fail_('That checklist has no times set.', 'bad-request');
+  if (best) best.dayKey = logDayKey_(best.dayKey) || best.dayKey;
   return { ok: true, occurrence: best };
 }
 
@@ -7826,12 +7878,15 @@ function resolveLogFollowUp_(body, user) {
     resolvedAt: now_().toISOString(),
     resolvedNote: note
   });
-  return { ok: true, followUps: logOpenFollowUps_(logStoresFor_(user, 'logs.report')) };
+  try {
+    if (typeof SpreadsheetApp !== 'undefined' && SpreadsheetApp.flush) SpreadsheetApp.flush();
+  } catch (flushErr) {}
+  return { ok: true, answerId: answerId, followUps: logOpenFollowUps_(logStoresFor_(user, 'logs.report')) };
 }
 
 function logDateKey_(value, fallback) {
-  var key = String(value || '').trim();
-  if (!key) return fallback;
+  if (value == null || String(value).trim() === '') return fallback;
+  var key = logDayKey_(value);
   if (!/^\d{4}-\d{2}-\d{2}$/.test(key)) throw fail_('That date was not understood.', 'bad-request');
   return key;
 }
@@ -7843,7 +7898,7 @@ function logStoreDayStats_(store, dayKey, templates) {
   var waste = 0;
   var entries = {};
   logEntries_().forEach(function (row) {
-    if (String(row.store) === store && String(row.dayKey) === dayKey) entries[String(row.windowKey)] = row;
+    if (String(row.store) === store && logDayKey_(row.dayKey) === dayKey) entries[String(row.windowKey)] = row;
   });
   templates.forEach(function (template) {
     if (!logRowActive_(template.active)) return;
@@ -7907,8 +7962,8 @@ function listLogReport_(body, user) {
   });
   var entryRows = logEntries_().filter(function (row) {
     if (stores.indexOf(String(row.store)) === -1) return false;
-    var day = String(row.dayKey || '');
-    if (day < from || day > to) return false;
+    var day = logDayKey_(row.dayKey);
+    if (!day || day < from || day > to) return false;
     if (templateFilter && String(row.templateId) !== templateFilter) return false;
     return true;
   });
@@ -7927,7 +7982,7 @@ function listLogReport_(body, user) {
       answerId: String(answer.answerId || ''),
       entryId: String(entry.entryId || ''),
       store: String(entry.store || ''),
-      dayKey: String(entry.dayKey || ''),
+      dayKey: logDayKey_(entry.dayKey),
       templateId: String(entry.templateId || ''),
       templateName: String(entry.templateName || ''),
       slotLabel: String(entry.slotLabel || ''),
@@ -7951,8 +8006,9 @@ function listLogReport_(body, user) {
     var status = String(row.status || '');
     if (status !== 'done' && status !== 'done_issues') return;
     var amount = Number(row.wasteTotal) || 0;
-    var bucket = String(row.dayKey) + '|' + String(row.store);
-    if (!wasteMap[bucket]) wasteMap[bucket] = { dayKey: String(row.dayKey), store: String(row.store), total: 0 };
+    var wasteDay = logDayKey_(row.dayKey);
+    var bucket = wasteDay + '|' + String(row.store);
+    if (!wasteMap[bucket]) wasteMap[bucket] = { dayKey: wasteDay, store: String(row.store), total: 0 };
     wasteMap[bucket].total = Math.round((wasteMap[bucket].total + amount) * 100) / 100;
     wasteTotal = Math.round((wasteTotal + amount) * 100) / 100;
   });
@@ -7981,7 +8037,7 @@ function listLogReport_(body, user) {
         name: String(row.templateName || ''),
         logType: String(row.logType || ''),
         store: String(row.store || ''),
-        dayKey: String(row.dayKey || ''),
+        dayKey: logDayKey_(row.dayKey),
         slotKey: String(row.slotKey || ''),
         slotLabel: String(row.slotLabel || ''),
         status: String(row.status || ''),

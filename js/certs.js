@@ -28,6 +28,19 @@ export function canManageCerts(user) {
 let runState = { answers: {}, index: 0 };
 let certListEpoch = 0;
 let lastCertHome = null;
+let lastCertHomeUser = "";
+
+export function clearCertViewCache() {
+  certListEpoch += 1;
+  certBuilderEpoch += 1;
+  lastCertHome = null;
+  lastCertHomeUser = "";
+  lastCertBuilder = null;
+}
+
+function certCacheUserKey(user) {
+  return String((user && (user.userId || user.email)) || "");
+}
 
 function box(id) {
   return document.getElementById(id);
@@ -55,6 +68,7 @@ export async function renderCerts(route, user) {
 function showCertList(user, data) {
   certListEpoch += 1;
   lastCertHome = data;
+  lastCertHomeUser = certCacheUserKey(user);
   setHashQuiet("#/certifications");
   const root = box("certsBox");
   if (!root) return;
@@ -77,6 +91,7 @@ async function renderList(root, user) {
     const data = scopeViewData(localStorage, user, await api("listCertHome"));
     if (epoch !== certListEpoch) return;
     lastCertHome = data;
+    lastCertHomeUser = certCacheUserKey(user);
     paintCertList(root, user, data);
   } catch (err) {
     if (epoch !== certListEpoch) return;
@@ -242,61 +257,129 @@ async function exportDoc(sessionId, host) {
   }
 }
 
+function startField(labelText, control) {
+  const label = document.createElement("label");
+  label.htmlFor = control.id;
+  label.textContent = labelText;
+  return label;
+}
+
+function paintStart(root, user, data) {
+  root.textContent = "";
+  const back = document.createElement("p");
+  const backLink = document.createElement("a");
+  backLink.className = "button secondary";
+  backLink.href = "#/certifications";
+  backLink.dataset.nav = "certs";
+  backLink.textContent = "← Certifications";
+  back.appendChild(backLink);
+  const ready = (data.templates || []).filter((cert) => Number(cert.questionCount) > 0);
+  if (!ready.length) {
+    const empty = document.createElement("div");
+    empty.className = "card";
+    const title = document.createElement("h1");
+    title.textContent = "Start certification";
+    const note = document.createElement("p");
+    note.textContent = "None of the certifications have questions yet. An admin needs to add questions before a manager can start one.";
+    empty.append(title, note);
+    root.append(back, empty);
+    return;
+  }
+  const card = document.createElement("form");
+  card.className = "card";
+  const title = document.createElement("h1");
+  title.textContent = "Start certification";
+  const meta = document.createElement("p");
+  meta.className = "muted";
+  meta.textContent = "Certifier: " + (data.certifierName || "") + " · Date: " + (formatFriendlyDate(data.today) || data.today || "");
+  const first = document.createElement("input");
+  first.id = "certFirst";
+  first.type = "text";
+  first.required = true;
+  const last = document.createElement("input");
+  last.id = "certLast";
+  last.type = "text";
+  last.required = true;
+  const certStore = document.createElement("select");
+  certStore.id = "certStore";
+  certStore.required = true;
+  certStore.appendChild(selectOption("", "Select a store…"));
+  (data.stores || []).forEach((store) => {
+    certStore.appendChild(selectOption(store.code, storeChoiceLabel(store)));
+  });
+  certStore.addEventListener("change", () => announceStoreFocus(certStore.value));
+  const certPick = document.createElement("select");
+  certPick.id = "certPick";
+  certPick.required = true;
+  certPick.appendChild(selectOption("", "Select a certification…"));
+  ready.forEach((cert) => {
+    certPick.appendChild(selectOption(cert.certId, cert.name));
+  });
+  const begin = document.createElement("button");
+  begin.type = "submit";
+  begin.textContent = "Begin";
+  const status = document.createElement("p");
+  status.id = "certStartStatus";
+  status.className = "muted";
+  card.append(
+    title,
+    meta,
+    startField("First name", first),
+    first,
+    startField("Last name", last),
+    last,
+    startField("Store", certStore),
+    certStore,
+    startField("Certification", certPick),
+    certPick,
+    begin,
+    status,
+  );
+  card.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    status.textContent = "Starting…";
+    try {
+      const result = await api("startCertSession", {
+        employeeFirst: first.value.trim(),
+        employeeLast: last.value.trim(),
+        store: certStore.value,
+        certId: certPick.value,
+      });
+      runState = { answers: {}, index: 0 };
+      goHash("#/certifications/session/" + encodeURIComponent(result.session.sessionId));
+    } catch (err) {
+      status.className = "error";
+      status.textContent = err.message;
+    }
+  });
+  root.append(back, card);
+}
+
+function showStartMessage(root, text, failed) {
+  root.textContent = "";
+  const title = document.createElement("h1");
+  title.textContent = "Start certification";
+  const note = document.createElement("p");
+  note.className = failed ? "error" : "muted";
+  note.textContent = text;
+  root.append(title, note);
+}
+
 async function renderStart(root, user) {
-  root.innerHTML = "<h1>Start certification</h1><p class=\"muted\">Loading…</p>";
+  const epoch = ++certListEpoch;
+  const cacheKey = certCacheUserKey(user);
+  if (lastCertHome && lastCertHomeUser === cacheKey) paintStart(root, user, lastCertHome);
+  else showStartMessage(root, "Loading…", false);
   try {
     const data = scopeViewData(localStorage, user, await api("listCertHome"));
-    root.innerHTML = "";
-    const back = document.createElement("p");
-    back.innerHTML = '<a class="button secondary" href="#/certifications" data-nav="certs">← Certifications</a>';
-    const card = document.createElement("form");
-    card.className = "card";
-    const stores = (data.stores || []).map((store) =>
-      '<option value="' + escapeHtml(store.code) + '">' + escapeHtml(storeChoiceLabel(store)) + "</option>"
-    ).join("");
-    const ready = (data.templates || []).filter((cert) => Number(cert.questionCount) > 0);
-    if (!ready.length) {
-      const empty = document.createElement("div");
-      empty.className = "card";
-      empty.innerHTML = "<h1>Start certification</h1>" +
-        "<p>None of the certifications have questions yet. An admin needs to add questions before a manager can start one.</p>";
-      root.append(back, empty);
-      return;
-    }
-    const certs = ready.map((cert) =>
-      '<option value="' + escapeHtml(cert.certId) + '">' + escapeHtml(cert.name) + "</option>"
-    ).join("");
-    card.innerHTML =
-      "<h1>Start certification</h1>" +
-      '<p class="muted">Certifier: ' + escapeHtml(data.certifierName || "") + " · Date: " + escapeHtml(formatFriendlyDate(data.today) || data.today || "") + "</p>" +
-      '<label for="certFirst">First name</label><input id="certFirst" type="text" required>' +
-      '<label for="certLast">Last name</label><input id="certLast" type="text" required>' +
-      '<label for="certStore">Store</label><select id="certStore" required><option value="">Select a store…</option>' + stores + "</select>" +
-      '<label for="certPick">Certification</label><select id="certPick" required><option value="">Select a certification…</option>' + certs + "</select>" +
-      '<p><button type="submit">Begin</button></p><p id="certStartStatus" class="muted"></p>';
-    const certStore = card.querySelector("#certStore");
-    if (certStore) certStore.addEventListener("change", () => announceStoreFocus(certStore.value));
-    card.addEventListener("submit", async (event) => {
-      event.preventDefault();
-      const status = document.getElementById("certStartStatus");
-      status.textContent = "Starting…";
-      try {
-        const result = await api("startCertSession", {
-          employeeFirst: document.getElementById("certFirst").value.trim(),
-          employeeLast: document.getElementById("certLast").value.trim(),
-          store: document.getElementById("certStore").value,
-          certId: document.getElementById("certPick").value,
-        });
-        runState = { answers: {}, index: 0 };
-        goHash("#/certifications/session/" + encodeURIComponent(result.session.sessionId));
-      } catch (err) {
-        status.className = "error";
-        status.textContent = err.message;
-      }
-    });
-    root.append(back, card);
+    if (epoch !== certListEpoch) return;
+    lastCertHome = data;
+    lastCertHomeUser = cacheKey;
+    paintStart(root, user, data);
   } catch (err) {
-    root.innerHTML = "<h1>Start certification</h1><p class=\"error\">" + escapeHtml(err.message) + "</p>";
+    if (epoch !== certListEpoch) return;
+    if (lastCertHome && lastCertHomeUser === cacheKey) return;
+    showStartMessage(root, err.message, true);
   }
 }
 
@@ -870,9 +953,15 @@ function stayOnCert(certId, questionId) {
   const hash = certBuilderLink(id, question);
   if (currentHash() !== hash) {
     try {
-      location.hash = hash;
-      return;
-    } catch (err) {}
+      // Push a history entry so Back returns to the certification that was open.
+      if (typeof history !== "undefined" && history && typeof history.pushState === "function") {
+        history.pushState({ certId: id, questionId: question }, "", hash);
+      } else {
+        location.hash = hash;
+      }
+    } catch (err) {
+      try { location.hash = hash; } catch (err2) {}
+    }
   }
   renderCertBuilder({ certId: id, questionId: question });
 }
@@ -890,15 +979,23 @@ function checkLabel(input, text) {
   return label;
 }
 
+let certBuilderEpoch = 0;
+let lastCertBuilder = null;
+
 export async function renderCertBuilder(route, user) {
   const root = box("certBuilderBox");
   if (!root) return;
-  root.innerHTML = "<h1>Manage certifications</h1><p class=\"muted\">Loading…</p>";
+  const epoch = ++certBuilderEpoch;
+  const requested = String((route && route.certId) || "");
+  const questionId = String((route && route.questionId) || "");
+  if (!(lastCertBuilder && lastCertBuilder.templates)) {
+    root.innerHTML = "<h1>Manage certifications</h1><p class=\"muted\">Loading…</p>";
+  }
   try {
     const data = await api("listCertBuilder");
+    if (epoch !== certBuilderEpoch) return;
+    lastCertBuilder = data;
     const templates = data.templates || [];
-    const requested = String((route && route.certId) || "");
-    const questionId = String((route && route.questionId) || "");
     const remembered = requested ? "" : readRememberedCert();
     const selected = resolveCertEditorId(templates, requested, remembered);
     const missing = !!(requested && requested !== "new" && !selected);
@@ -912,6 +1009,7 @@ export async function renderCertBuilder(route, user) {
     if (selected && selected !== "new") writeRememberedCert(selected);
     drawCertBuilder(root, templates, { certId: selected, questionId, missing, user });
   } catch (err) {
+    if (epoch !== certBuilderEpoch) return;
     root.innerHTML = "<h1>Manage certifications</h1><p class=\"error\">" + escapeHtml(err.message) + "</p>";
   }
 }
@@ -1026,6 +1124,9 @@ function certPicker(templates, selectedId, missing) {
       return;
     }
     editorIsDirty = () => false;
+    // Keep the picked id. Some browsers reset the dropdown while the confirm
+    // dialog is open, which used to land on the empty picker after OK.
+    select.value = next;
     stayOnCert(next);
   });
   const add = document.createElement("button");

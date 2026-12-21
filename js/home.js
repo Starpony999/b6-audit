@@ -16,6 +16,12 @@ import { createLinkMark, homeQuickLinks, payrollBrand } from "./links.js";
 import { filterToStores } from "./profile.js";
 
 let viewState = { filter: "ALL" };
+let homeEpoch = 0;
+
+export function invalidateHome() {
+  homeEpoch += 1;
+  viewState = { filter: "ALL" };
+}
 
 function el(tag, className, text) {
   const node = document.createElement(tag);
@@ -576,6 +582,7 @@ async function loadHomeBundle(ctx) {
 
 export async function renderHome(root, ctx) {
   if (!root) return;
+  const epoch = ++homeEpoch;
   root.innerHTML = "<p class=\"muted\">Loading home…</p>";
   const layout = readHomeLayout(ctx.storage, ctx.user, ctx.stores);
   let paused = [];
@@ -586,6 +593,7 @@ export async function renderHome(root, ctx) {
   let issues = [];
   try {
     const bundle = await loadHomeBundle(ctx);
+    if (epoch !== homeEpoch) return;
     paused = bundle.paused || [];
     todos = bundle.todos || [];
     certs = bundle.sessions || [];
@@ -605,9 +613,11 @@ export async function renderHome(root, ctx) {
       }
     }
   } catch (err) {
+    if (epoch !== homeEpoch) return;
     root.innerHTML = "<p class=\"error\">" + escapeHtml(err.message) + "</p>";
     return;
   }
+  if (epoch !== homeEpoch) return;
   const model = buildHomeModel({
     user: ctx.user,
     stores: ctx.stores,

@@ -82,6 +82,12 @@ test("every screen has a stable hash and parses back", () => {
   assert.equal(routeFromHash("#/audit/audit-1").section, 0);
   assert.equal(routeFromHash("#/builder/Checklists").name, "builder-checklists");
   assert.equal(routeFromHash("#/builder/tpl-9").name, "builder-detail");
+  assert.equal(
+    hashForRoute({ name: "logs-fill", templateId: "tpl-1", store: "WPR", dayKey: "2026-12-21T00:00:00.000Z", slotKey: "daily" }),
+    "#/logs/fill?store=WPR&template=tpl-1&day=2026-12-21&slot=daily",
+  );
+  assert.equal(routeFromHash("#/logs/fill?store=WPR&template=tpl-1&day=2026-12-21T00:00:00.000Z&slot=daily").dayKey, "2026-12-21");
+  assert.equal(routeFromHash("#/logs/history?from=2026-12-15T00:00:00.000Z&to=2026-12-21T00:00:00.000Z").to, "2026-12-21");
   assert.equal(isAdminScreen("builder-checklists"), false);
   assert.equal(isAdminScreen("builder-checklist"), false);
 });
