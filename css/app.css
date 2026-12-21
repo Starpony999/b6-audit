@@ -677,6 +677,11 @@ button.todo-store-chip-remove {
 }
 .todo-store-panel-head {
   justify-content: flex-end;
+  padding: 4px 8px;
+}
+button.todo-store-clear {
+  min-height: 36px;
+  padding: 4px 10px;
 }
 #todoCreatePeopleSearch {
   flex: 1 1 auto;

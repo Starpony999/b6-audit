@@ -194,6 +194,8 @@ test("the To-Dos page has an Add To-Do button and a create form", () => {
   assert.equal(html.includes("level or below"), false);
   assert.match(app, /createStandaloneTodo/);
   assert.match(app, /listTodoCreateForm/);
+  assert.match(app, /isTodoCreateStorePickerOpen/);
+  assert.match(app, /bindTodoCreateStorePicker/);
   assert.equal(canOpenScreen({ role: "team", storeRoles: { WPR: "team" } }, "mytodos"), true);
   assert.equal(canCreateStandaloneTodo({ role: "team", storeRoles: { WPR: "team" } }), false);
   assert.equal(canCreateStandaloneTodo({ role: "manager", storeRoles: { WPR: "manager" } }), true);

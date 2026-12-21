@@ -1890,15 +1890,6 @@ function bindTodoCreate() {
   if (add) add.addEventListener("click", () => openTodoCreateModal());
   if (form) form.addEventListener("submit", submitTodoCreate);
   if (cancel) cancel.addEventListener("click", () => closeTodoCreateModal());
-  if (form) {
-    bindTodoCreatePeoplePicker(form);
-    bindTodoCreateStorePicker(form);
-  }
-  if (modal) {
-    modal.addEventListener("click", (event) => {
-      if (event.target === modal) closeTodoCreateModal();
-    });
-  }
   document.addEventListener("keydown", (event) => {
     if (event.key !== "Escape" || !modal || modal.hidden) return;
     if (form && isTodoCreateStorePickerOpen(form)) {
@@ -1911,6 +1902,15 @@ function bindTodoCreate() {
     }
     closeTodoCreateModal();
   });
+  if (form) {
+    bindTodoCreatePeoplePicker(form);
+    bindTodoCreateStorePicker(form);
+  }
+  if (modal) {
+    modal.addEventListener("click", (event) => {
+      if (event.target === modal) closeTodoCreateModal();
+    });
+  }
 }
 
 async function saveDueDate(todoId) {
