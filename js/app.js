@@ -73,6 +73,15 @@ import {
   todoMarksRow,
   writeTodoStoreFilter,
 } from "./todo-store-filter.js";
+import {
+  canCreateStandaloneTodo,
+  fillAssigneeSelect,
+  filterTodoAssignees,
+  paintTodoCreateForm,
+  readTodoCreateForm,
+  selectedTodoCreateStore,
+  storesForTodoCreate,
+} from "./todo-create.js";
 import { detectPhotoEnvironment, mountRequiredPhoto } from "./profile-photo.js";
 import { bindPhotoModal, renderSettings } from "./settings.js";
 import {
@@ -881,6 +890,8 @@ function paintHome() {
     const cap = el.dataset.cap;
     el.hidden = state.user ? !hasCapability(state.user, cap) : !!loggedOutHidden[cap];
   });
+  const todosLink = document.querySelector('#siteNav a[data-nav="mytodos"]');
+  if (todosLink) todosLink.hidden = !state.user;
   const builderLink = document.querySelector('#siteNav a[data-nav="builder"]');
   if (builderLink && state.user) {
     const canBuild = hasCapability(state.user, "builder");
@@ -1619,7 +1630,9 @@ let myTodosRequest = 0;
 async function loadMyTodos() {
   const box = document.getElementById("myTodosList");
   const bar = document.getElementById("myTodosStore");
+  const actions = document.getElementById("myTodosActions");
   const request = ++myTodosRequest;
+  if (actions) actions.hidden = !canCreateStandaloneTodo(state.user);
   if (!(bar && bar.childElementCount)) box.textContent = "Loading…";
   try {
     const data = await api("listMyTodos");
@@ -1678,6 +1691,12 @@ function renderMyTodos(all) {
       '<p id="status-' + todo.todoId + '" class="muted"></p>';
     const marks = todoMarksRow(todo);
     if (marks) card.insertBefore(marks, card.firstChild);
+    if (todo.kind === "manual") {
+      const manual = document.createElement("p");
+      manual.className = "muted";
+      manual.textContent = "Added on To-Dos";
+      card.insertBefore(manual, card.firstChild);
+    }
     const dueBtn = document.createElement("button");
     dueBtn.type = "button";
     dueBtn.textContent = "Update due date";
@@ -1724,6 +1743,126 @@ function renderMyTodos(all) {
       card.append(document.createTextNode(" "), open);
     });
     box.appendChild(card);
+  });
+}
+
+let todoCreateFormData = null;
+
+function todoCreateModal() {
+  return document.getElementById("todoCreateModal");
+}
+
+function closeTodoCreateModal() {
+  const modal = todoCreateModal();
+  if (!modal) return;
+  modal.hidden = true;
+}
+
+function refreshTodoCreateAssignees() {
+  const form = document.getElementById("todoCreateForm");
+  if (!form || !todoCreateFormData) return;
+  const store = selectedTodoCreateStore(form);
+  const people = filterTodoAssignees(
+    state.user,
+    (todoCreateFormData.assigneesByStore && todoCreateFormData.assigneesByStore[store]) || [],
+    store,
+  );
+  fillAssigneeSelect(form.querySelector("#todoCreateAssign"), people, form.querySelector("#todoCreateAssign").value);
+}
+
+async function openTodoCreateModal() {
+  if (!canCreateStandaloneTodo(state.user)) return;
+  const modal = todoCreateModal();
+  const form = document.getElementById("todoCreateForm");
+  const status = document.getElementById("todoCreateStatus");
+  if (!modal || !form) return;
+  if (status) {
+    status.textContent = "Loading…";
+    status.className = "muted";
+  }
+  modal.hidden = false;
+  try {
+    const payload = await api("listTodoCreateForm");
+    const stores = storesForTodoCreate(state.user, payload.stores || viewingStores());
+    todoCreateFormData = {
+      stores,
+      assigneesByStore: payload.assigneesByStore || {},
+    };
+    paintTodoCreateForm(form, {
+      user: state.user,
+      stores,
+      assigneesByStore: todoCreateFormData.assigneesByStore,
+    });
+    if (status) status.textContent = stores.length ? "" : "Your account cannot add a to-do at any store.";
+    const title = document.getElementById("todoCreateTitleInput");
+    if (title) title.focus();
+  } catch (err) {
+    if (status) {
+      status.textContent = err.message;
+      status.className = "error";
+    }
+  }
+}
+
+async function submitTodoCreate(event) {
+  event.preventDefault();
+  const form = document.getElementById("todoCreateForm");
+  const status = document.getElementById("todoCreateStatus");
+  const button = document.getElementById("todoCreateSave");
+  const fields = readTodoCreateForm(form);
+  if (!fields.title) {
+    if (status) {
+      status.textContent = "A task title is required.";
+      status.className = "error";
+    }
+    return;
+  }
+  if (button) button.disabled = true;
+  if (status) {
+    status.textContent = "Creating…";
+    status.className = "muted";
+  }
+  try {
+    const payload = await api("createStandaloneTodo", fields);
+    closeTodoCreateModal();
+    const notice = document.getElementById("myTodosNotice");
+    let message = "Created “" + (payload.todo && payload.todo.title ? payload.todo.title : fields.title) + "”.";
+    if (payload.todo && payload.todo.assignedTo) message += " Assigned to " + payload.todo.assignedTo + ".";
+    if (payload.emailMessage) message += " " + payload.emailMessage;
+    if (notice) {
+      notice.hidden = false;
+      notice.textContent = message;
+      notice.className = payload.emailStatus === "failed" || payload.emailStatus === "partial" ? "error" : "muted";
+    }
+    if (payload.todos) renderMyTodos(payload.todos);
+    else await loadMyTodos();
+  } catch (err) {
+    if (status) {
+      status.textContent = err.message;
+      status.className = "error";
+    }
+  } finally {
+    if (button) button.disabled = false;
+  }
+}
+
+function bindTodoCreate() {
+  const add = document.getElementById("addTodoBtn");
+  const form = document.getElementById("todoCreateForm");
+  const cancel = document.getElementById("todoCreateCancel");
+  const modal = todoCreateModal();
+  const store = document.getElementById("todoCreateStore");
+  if (add) add.addEventListener("click", () => openTodoCreateModal());
+  if (form) form.addEventListener("submit", submitTodoCreate);
+  if (cancel) cancel.addEventListener("click", () => closeTodoCreateModal());
+  if (store) store.addEventListener("change", () => refreshTodoCreateAssignees());
+  if (modal) {
+    modal.addEventListener("click", (event) => {
+      if (event.target === modal) closeTodoCreateModal();
+    });
+  }
+  document.addEventListener("keydown", (event) => {
+    if (event.key === "Escape" && modal && !modal.hidden) closeTodoCreateModal();
   });
 }
 
@@ -2308,6 +2447,7 @@ async function init() {
   document.getElementById("loginForm").addEventListener("submit", onLogin);
   document.getElementById("bootstrapForm").addEventListener("submit", onBootstrap);
   document.getElementById("passwordForm").addEventListener("submit", onPassword);
+  bindTodoCreate();
   photoModal = bindPhotoModal({
     getUser: () => state.user,
     savePhoto: saveProfilePhoto,

@@ -31,6 +31,7 @@ export const VIEW_AS_READ_ACTIONS = [
   "listPausedAudits",
   "listMyTodos",
   "listEligibleAssignees",
+  "listTodoCreateForm",
   "signMediaRead",
   "getBuilderHome",
   "listBuilderQuestions",

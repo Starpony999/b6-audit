@@ -110,7 +110,7 @@
         <a href="#/schedules" data-nav="schedules" data-cap="schedules" hidden>Schedules</a>
         <a href="#/users" data-nav="users" data-cap="people" hidden>Users</a>
         <a href="#/issues" data-nav="issues" data-cap="issues">Issues</a>
-        <a href="#/my-todos" data-nav="mytodos" data-cap="todos">To-Dos</a>
+        <a href="#/my-todos" data-nav="mytodos">To-Dos</a>
         <a href="#/builder" data-nav="builder" data-cap="builder" hidden>Builder</a>
         <div class="nav-drop" data-cap="pastdue" hidden>
           <button type="button" class="nav-drop-btn" id="adminMenuBtn" aria-expanded="false" aria-haspopup="true">Admin</button>
@@ -358,6 +358,10 @@
     <section id="view-mytodos" class="view">
       <p><a class="button" href="#/home" data-nav="home">← Home</a></p>
       <h1>My to-dos</h1>
+      <p class="nav-row" id="myTodosActions" hidden>
+        <button type="button" id="addTodoBtn">+ Add To-Do</button>
+      </p>
+      <p id="myTodosNotice" class="muted" hidden></p>
       <div id="myTodosStore" class="todo-store-bar"></div>
       <div id="myTodosList">Loading…</div>
     </section>
@@ -497,6 +501,40 @@
         <button type="button" id="photoCancel" class="secondary">Cancel</button>
       </p>
       <input id="photoFile" type="file" accept="image/*" class="visually-hidden">
+    </div>
+  </div>
+  <div id="todoCreateModal" class="modal" hidden>
+    <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="todoCreateHeading">
+      <h2 id="todoCreateHeading">Add a to-do</h2>
+      <p class="muted">This task is not tied to an audit. Assign it to someone at your level or below.</p>
+      <form id="todoCreateForm">
+        <p id="todoCreateStoreWrap">
+          <label for="todoCreateStore">Store</label>
+          <select id="todoCreateStore"></select>
+          <span id="todoCreateStoreStatic" class="todo-create-store" hidden></span>
+        </p>
+        <p>
+          <label for="todoCreateTitleInput">Task</label>
+          <input type="text" id="todoCreateTitleInput" maxlength="140" required>
+        </p>
+        <p>
+          <label for="todoCreateDetails">Details</label>
+          <input type="text" id="todoCreateDetails" maxlength="4000" placeholder="Optional notes">
+        </p>
+        <p>
+          <label for="todoCreateAssign">Assign to</label>
+          <select id="todoCreateAssign"></select>
+        </p>
+        <p>
+          <label for="todoCreateDue">Due date</label>
+          <input type="date" id="todoCreateDue">
+        </p>
+        <p id="todoCreateStatus" class="muted" role="status"></p>
+        <p class="nav-row">
+          <button type="submit" id="todoCreateSave">Create to-do</button>
+          <button type="button" class="secondary" id="todoCreateCancel">Cancel</button>
+        </p>
+      </form>
     </div>
   </div>
   <dialog id="installDialog" class="install-dialog" aria-labelledby="installDialogTitle">
