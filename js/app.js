@@ -74,8 +74,11 @@ import {
   writeTodoStoreFilter,
 } from "./todo-store-filter.js";
 import {
+  bindTodoCreatePeoplePicker,
   canCreateStandaloneTodo,
+  closeTodoCreatePeoplePicker,
   formatTodoAssignees,
+  isTodoCreatePeoplePickerOpen,
   paintTodoCreateForm,
   readTodoCreateForm,
   refreshTodoCreateAssignees as refreshTodoCreatePeople,
@@ -1782,6 +1785,8 @@ function todoCreateModal() {
 
 function closeTodoCreateModal() {
   const modal = todoCreateModal();
+  const form = document.getElementById("todoCreateForm");
+  if (form) closeTodoCreatePeoplePicker(form);
   if (!modal) return;
   modal.hidden = true;
 }
@@ -1889,6 +1894,7 @@ function bindTodoCreate() {
   if (form) form.addEventListener("submit", submitTodoCreate);
   if (cancel) cancel.addEventListener("click", () => closeTodoCreateModal());
   if (form) {
+    bindTodoCreatePeoplePicker(form);
     form.addEventListener("click", (event) => {
       const chip = event.target && event.target.closest && event.target.closest("button.todo-create-chip");
       if (!chip || !form.contains(chip)) return;
@@ -1903,7 +1909,12 @@ function bindTodoCreate() {
     });
   }
   document.addEventListener("keydown", (event) => {
-    if (event.key === "Escape" && modal && !modal.hidden) closeTodoCreateModal();
+    if (event.key !== "Escape" || !modal || modal.hidden) return;
+    if (form && isTodoCreatePeoplePickerOpen(form)) {
+      closeTodoCreatePeoplePicker(form);
+      return;
+    }
+    closeTodoCreateModal();
   });
 }
 
@@ -2109,7 +2120,7 @@ function renderPastDuePage() {
       row.append(title, meta);
       if (item.details) {
         const details = document.createElement("p");
-        details.className = "muted";
+        details.className = "muted todo-details";
         details.textContent = item.details;
         row.appendChild(details);
       }

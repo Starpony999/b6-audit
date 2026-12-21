@@ -187,6 +187,15 @@ class Element {
     return null;
   }
 
+  contains(node) {
+    let current = node;
+    while (current) {
+      if (current === this) return true;
+      current = current.parentElement;
+    }
+    return false;
+  }
+
   querySelector(sel) {
     return this.querySelectorAll(sel)[0] || null;
   }
