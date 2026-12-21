@@ -36,6 +36,32 @@ export const ADMIN_CAPABILITIES = [
   "logs", "logs.report", "logs.edit",
 ];
 
+// Always on. A custom permission cannot take these away.
+export const CORE_CAPABILITIES = ["home", "links", "profile"];
+
+// Admin-only tools. Senior Management cannot grant or remove these.
+export const ADMIN_ONLY_CAPABILITIES = ["builder", "pastdue", "certs.edit"];
+
+export const TOGGLEABLE_CAPABILITIES = ADMIN_CAPABILITIES.filter((cap) => CORE_CAPABILITIES.indexOf(cap) === -1);
+
+// Plain-language names for the Users screen. Never show the raw capability key.
+export const CAPABILITY_COPY = {
+  certs: { label: "Certifications", description: "Run and view certifications at their stores." },
+  "certs.override": { label: "Override certification scores", description: "Mark a certification as passed after a retake." },
+  "certs.export": { label: "Export certifications", description: "Save a certification as a Google Doc." },
+  audits: { label: "Run audits", description: "Start and complete store audits." },
+  todos: { label: "To-dos", description: "See and complete assigned to-dos." },
+  schedules: { label: "Schedules", description: "Create and manage repeating work." },
+  issues: { label: "Issues", description: "Report and follow up on store problems." },
+  people: { label: "People", description: "Add and edit people, including custom permissions they are allowed to change." },
+  logs: { label: "Checklists", description: "Fill out food-safety checklists." },
+  "logs.report": { label: "Checklist history", description: "See completed checklists and follow-ups." },
+  "logs.edit": { label: "Edit checklist templates", description: "Change food-safety checklist templates." },
+  builder: { label: "Audit templates", description: "Edit scored audit checklists." },
+  pastdue: { label: "Past due", description: "See open tasks across stores." },
+  "certs.edit": { label: "Manage certifications", description: "Edit certification templates and reported questions." },
+};
+
 // Screens that need a capability. Home, Links, Settings, and password
 // are open to anyone who can sign in.
 export const SCREEN_CAPABILITIES = {
@@ -101,21 +127,125 @@ function legacyIssueReporter(user) {
   return !!(String(user.store || "").trim());
 }
 
-export function hasCapability(user, cap) {
-  if (!user || typeof user !== "object") return false;
+export function permissionList(raw) {
+  if (raw == null || raw === "") return [];
+  let list = raw;
+  if (!Array.isArray(list)) {
+    try { list = JSON.parse(String(raw)); } catch (err) {
+      list = String(raw).split(/[,|;]+/);
+    }
+  }
+  if (!Array.isArray(list)) return [];
+  const seen = [];
+  list.forEach((item) => {
+    const cap = String(item || "").trim();
+    if (cap && seen.indexOf(cap) === -1) seen.push(cap);
+  });
+  return seen;
+}
+
+export function baseCapabilities(user) {
+  if (!user || typeof user !== "object") return [];
+  const held = [];
+  const add = (cap) => { if (held.indexOf(cap) === -1) held.push(cap); };
+  if (isAdmin(user)) ADMIN_CAPABILITIES.forEach(add);
+  else {
+    levelsHeld(user).forEach((level) => {
+      (LEVEL_CAPABILITIES[level] || []).forEach(add);
+    });
+    if (legacyIssueReporter(user)) add("issues");
+  }
+  return held;
+}
+
+export function normalizeOverrides(user, extraRaw, removedRaw) {
+  const base = baseCapabilities(user);
+  const extra = permissionList(extraRaw).filter((cap) => {
+    return TOGGLEABLE_CAPABILITIES.indexOf(cap) !== -1 && base.indexOf(cap) === -1;
+  });
+  const removed = permissionList(removedRaw).filter((cap) => {
+    return TOGGLEABLE_CAPABILITIES.indexOf(cap) !== -1 && base.indexOf(cap) !== -1;
+  });
+  return { extraPermissions: extra, removedPermissions: removed };
+}
+
+export function effectiveCapabilities(user) {
+  if (!user || typeof user !== "object") return [];
+  const overrides = normalizeOverrides(user, user.extraPermissions, user.removedPermissions);
+  const held = baseCapabilities(user).slice();
+  overrides.extraPermissions.forEach((cap) => {
+    if (held.indexOf(cap) === -1) held.push(cap);
+  });
+  const next = held.filter((cap) => overrides.removedPermissions.indexOf(cap) === -1);
+  CORE_CAPABILITIES.forEach((cap) => {
+    if (baseCapabilities(user).indexOf(cap) !== -1 && next.indexOf(cap) === -1) next.push(cap);
+  });
+  return next;
+}
+
+export function hasCustomPermissions(user) {
+  if (!user) return false;
+  const overrides = normalizeOverrides(user, user.extraPermissions, user.removedPermissions);
+  return overrides.extraPermissions.length > 0 || overrides.removedPermissions.length > 0;
+}
+
+export function grantableCapabilities(editor) {
+  if (!editor) return [];
+  if (editor.admin === true || isAdmin(editor)) return TOGGLEABLE_CAPABILITIES.slice();
+  return TOGGLEABLE_CAPABILITIES.filter((cap) => {
+    return ADMIN_ONLY_CAPABILITIES.indexOf(cap) === -1 && hasCapability(editor, cap);
+  });
+}
+
+export function canCustomizePermissions(editor, person) {
+  if (!editor) return false;
+  if (editor.admin === true || isAdmin(editor)) return true;
+  const grantable = Array.isArray(editor.grantablePermissions) ? editor.grantablePermissions : grantableCapabilities(editor);
+  if (grantable.indexOf("people") === -1 && !hasCapability(editor, "people")) return false;
+  if (person && (person.admin === true || isAdmin(person))) return false;
+  const stores = editor.stores || [];
+  const mine = stores.filter((store) => store && store.canEdit !== false).map((store) => String(store.code || "").toUpperCase());
+  if (!person) return mine.length > 0 || stores.length === 0;
+  const theirs = person.storeRoles && typeof person.storeRoles === "object" ? Object.keys(person.storeRoles) : [];
+  if (!theirs.length && person.store) return true;
+  return theirs.some((code) => mine.indexOf(String(code).toUpperCase()) !== -1);
+}
+
+export function permissionLocked(editor, person, cap) {
+  if (CORE_CAPABILITIES.indexOf(cap) !== -1) return true;
+  if (!editor || !(editor.admin === true || isAdmin(editor))) return false;
+  if (!person || !editor.userId || String(editor.userId) !== String(person.userId)) return false;
+  return cap === "people";
+}
+
+function baseHasCapability(user, cap) {
   if (isAdmin(user)) return ADMIN_CAPABILITIES.indexOf(cap) !== -1;
   if (levelsHeld(user).some((level) => (LEVEL_CAPABILITIES[level] || []).indexOf(cap) !== -1)) return true;
   if (cap === "issues" && legacyIssueReporter(user)) return true;
   return false;
 }
 
+export function hasCapability(user, cap) {
+  if (!user || typeof user !== "object") return false;
+  if (CORE_CAPABILITIES.indexOf(cap) !== -1 && baseHasCapability(user, cap)) return true;
+  const overrides = normalizeOverrides(user, user.extraPermissions, user.removedPermissions);
+  if (overrides.removedPermissions.indexOf(cap) !== -1) return false;
+  if (overrides.extraPermissions.indexOf(cap) !== -1) return true;
+  return baseHasCapability(user, cap);
+}
+
 export function hasCapabilityAtStore(user, store, cap) {
   if (!user) return false;
-  if (isAdmin(user)) return ADMIN_CAPABILITIES.indexOf(cap) !== -1;
+  if (!hasCapability(user, cap)) return false;
+  if (isAdmin(user)) return true;
+  const overrides = normalizeOverrides(user, user.extraPermissions, user.removedPermissions);
   const code = String(store || "").toUpperCase();
   const roles = user.storeRoles && typeof user.storeRoles === "object" ? user.storeRoles : {};
   const level = String(roles[code] || "").toLowerCase();
-  return (LEVEL_CAPABILITIES[level] || []).indexOf(cap) !== -1;
+  if (overrides.extraPermissions.indexOf(cap) !== -1) return !!roles[code];
+  if ((LEVEL_CAPABILITIES[level] || []).indexOf(cap) !== -1) return true;
+  if (cap === "issues" && legacyIssueReporter(user) && String(user.store || "").trim()) return true;
+  return false;
 }
 
 export function canOpenScreen(user, name) {

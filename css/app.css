@@ -997,7 +997,36 @@ a.home-app:focus-visible .link-mark {
   line-height: 1.25;
 }
 .role-badge.admin { padding: 3px 10px; background: var(--maroon); color: var(--on-brand); border-color: var(--maroon); }
+.role-badge.custom { padding: 3px 10px; }
 .role-badge .store-badge { height: 22px; min-width: 42px; font-size: 0.75rem; flex: 0 0 auto; }
+.custom-permissions {
+  margin: 12px 0 4px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: #fff;
+  padding: 0 12px 12px;
+}
+.custom-permissions > summary {
+  cursor: pointer;
+  font-weight: 700;
+  min-height: 48px;
+  display: flex;
+  align-items: center;
+}
+.custom-permission-list { display: grid; gap: 4px; margin: 4px 0 10px; }
+.custom-permission { align-items: flex-start; margin: 6px 0 0; }
+.custom-permission-copy { display: grid; gap: 2px; }
+.custom-permission-copy .muted { font-weight: 400; }
+.perm-tag {
+  margin-left: auto;
+  font-size: 0.75rem;
+  font-weight: 700;
+  border-radius: 999px;
+  padding: 2px 8px;
+  border: 1px solid var(--line);
+}
+.perm-tag.added { background: var(--cream); }
+.perm-tag.removed { background: #fff; color: var(--brand-text); }
 .store-role-grid { display: grid; gap: 8px; margin-top: 8px; }
 .store-role-row {
   display: flex; align-items: center; justify-content: space-between;

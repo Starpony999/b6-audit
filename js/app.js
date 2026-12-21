@@ -419,7 +419,7 @@ function applyRoute(route) {
   }
   if (route.name === "certs") renderCerts(route, state.user);
   if (route.name === "cert-builder") {
-    if (!isAdmin(state.user)) {
+    if (!hasCapability(state.user, "certs.edit")) {
       const root = document.getElementById("certBuilderBox");
       if (root) root.innerHTML = "<h1>Manage certifications</h1><p class=\"muted\">Only an admin can edit certification templates.</p>";
       return;
@@ -671,6 +671,8 @@ function showHome() {
     canSchedules: hasCapability(state.user, "schedules"),
     canIssues: hasCapability(state.user, "issues"),
     canLogs: hasCapability(state.user, "logs"),
+    canPastDue: hasCapability(state.user, "pastdue"),
+    canBuilder: hasCapability(state.user, "builder"),
     resume: resumePaused,
     startAudit: startScheduledAudit,
     onStore: () => refreshTheme(),

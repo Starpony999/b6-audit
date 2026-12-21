@@ -220,10 +220,12 @@ export function buildHomeModel(input) {
     people: input.canManageUsers === true,
     links: true,
     logs: !!input.canLogs,
+    pastdue: input.canPastDue != null ? !!input.canPastDue : admin,
+    builder: input.canBuilder != null ? !!input.canBuilder : admin,
   };
   const reportItems = input.pastDueReport && input.pastDueReport.items;
   const todos = (access.todos
-    ? (admin && reportItems ? reportItems.map(todoFromReport) : (input.todos || []).map(todoFromMine))
+    ? (access.pastdue && reportItems ? reportItems.map(todoFromReport) : (input.todos || []).map(todoFromMine))
     : []
   ).filter((item) => item.id || item.title);
   const open = todos.filter((item) => item.dueState !== "closed");

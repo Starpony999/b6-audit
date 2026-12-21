@@ -97,6 +97,7 @@ On **Users**, add:
 - `lockedUntil` — if this is a time in the future, sign-in is paused.
 - `avatarDataUrl` — a small profile photo, saved as a short data URL. The page asks for one before someone can continue, if this cell is blank. This is not a Backblaze file. Looking at the app as someone else does not ask that person for a photo.
 - `store_roles` — optional. A blank cell keeps the older `role` and `store` columns. A filled cell is the level at each store, such as `{"WPR":"gm","CPR":"manager"}`. Levels stored in the sheet are `team` (Team Member), `trainer`, `manager`, and `gm` (shown in the app as Senior Management). The script adds this column. You do not have to fill it in, or change existing cells, for people who are already on the sheet.
+- `extraPermissions` and `removedPermissions` — optional. JSON lists of permissions added or taken away for that one person, on top of their role. Blank means they use the role defaults. Home, Links, and profile stay on. The script adds these columns.
 
 On **Templates**, add `appliesTo` if it is not there (ALL, RANCH, ZIGGIS, or a list like `WPR,SPZ`). Blank means all stores.
 
@@ -318,6 +319,7 @@ Roles stored in the sheet: **admin**, **gm**, **manager**, **trainer**, and **te
 
 - An admin can use Template builder, Past due, and Users, and can open every store on their store access (an admin saved from Users is ALL). Admin is not a per-store level.
 - Senior Management or a Manager can audit, certify, schedule, and handle issues and to-dos only at stores where they have that level. Senior Management can also open Users and set None, Manager, or Senior Management for those stores. They cannot make someone an admin, and they cannot change an admin.
+- An admin can open **Custom permissions** on Users and add or take away a permission for one person, such as letting a Trainer run audits or stopping a Manager from overriding certification scores. Senior Management can do the same for non-admin people at their own stores, but only for permissions Senior Management themselves have. They cannot grant audit templates, Past due, or certification editing. Home, Links, and profile stay on. A **Custom** badge shows on the Users list when someone has a change from their role.
 - If `store_roles` is blank, the older `role` and `store` columns still decide access. A manager with RANCH is a Manager at WPR and CPR. Nothing has to be retyped for people already on the sheet.
 - The server rejects the audit template builder (`#/builder`) and Past due for anyone who is not an admin, even if a button were visible. Senior Management can open the Builder Checklists tab (`#/builder/checklists`). That uses the same permission as Checklists → Edit templates.
 - To-do assignees must be active people who can open the audited store. Leaving a to-do unassigned is allowed. Unassigned to-dos do not send email.
@@ -330,7 +332,7 @@ New to-dos default to **30 days** out. Reminders go out **7 days before**, **the
 
 ## Looking at the app as someone else
 
-An admin can open the account menu, or Settings, and choose **View as**. They can preview a level — Team Member, Trainer, Manager, or Senior Management — and, if they want, only some stores. They can also search for a person, such as Brian, and see that person's stores, menu, links, certifications, food-safety checklists, and scored audits. Pizza Ranch links, such as the Fun Zone inventory, show only when that person can open a Pizza Ranch store. A Team Member does not see Checklists. A Trainer sees today's checklists for their stores.
+An admin can open the account menu, or Settings, and choose **View as**. They can preview a level — Team Member, Trainer, Manager, or Senior Management — and, if they want, only some stores. A level preview uses that level's usual permissions. They can also search for a person, such as Brian, and see that person's stores, menu, links, certifications, food-safety checklists, scored audits, and any custom permissions saved on that person. Pizza Ranch links, such as the Fun Zone inventory, show only when that person can open a Pizza Ranch store. A Team Member does not see Checklists. A Trainer sees today's checklists for their stores.
 
 A bar stays at the top, for example "Viewing as Brian (Trainer, WPR)", with **Exit**. Exit returns to the admin's own view. Refresh keeps the preview. Signing out clears it.
 

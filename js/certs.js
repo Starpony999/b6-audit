@@ -17,12 +17,12 @@ import { scopeViewData } from "./profile.js";
 import { announceStoreFocus } from "./theme.js";
 import { fillBuilderAreaNav } from "./builder.js";
 import { appendRecordDelete, setHashQuiet } from "./record-delete.js";
-import { canUseCerts, hasCapability, isAdmin, storeChoiceLabel } from "./roles.js";
+import { canUseCerts, hasCapability, storeChoiceLabel } from "./roles.js";
 
 export { canUseCerts };
 
 export function canManageCerts(user) {
-  return isAdmin(user);
+  return hasCapability(user, "certs.edit");
 }
 
 let runState = { answers: {}, index: 0 };
