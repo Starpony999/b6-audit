@@ -271,7 +271,8 @@ button.link-card {
   justify-content: center;
   overflow: hidden;
 }
-.link-mark img {
+.link-mark img,
+.link-mark svg {
   width: 28px;
   height: 28px;
   object-fit: contain;
@@ -952,7 +953,8 @@ a.home-app .link-mark {
   flex-basis: 48px;
   border-radius: 12px;
 }
-a.home-app .link-mark img {
+a.home-app .link-mark img,
+a.home-app .link-mark svg {
   width: 32px;
   height: 32px;
 }

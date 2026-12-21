@@ -1,5 +1,6 @@
 import { createInstallLink } from "./install.js";
 import { isAdmin } from "./roles.js";
+import { THEME_COLORS } from "./theme.js";
 
 // Add an object here to show another card on the Links page.
 // Leave stores off and everyone sees it, even before sign-in.
@@ -10,16 +11,25 @@ import { isAdmin } from "./roles.js";
 // Home uses homeQuickLinks(), which keeps the same store rules as this page.
 const FORM = "https://docs.google.com/forms/d/e/1FAIpQLSfTtLq1g46gHuJmjVOQACQf6borQ-U-Gmp5nxNovkAsyvf_iA/viewform?usp=sharing&ouid=105390389904437266502";
 const FUNZONE = "https://starpony999.github.io/funzone-inventory/";
+const OPUS = "https://auth.opus.so/login";
+
+export const PAYROLL_HREF = {
+  ziggis: "https://secure2.yourpayrollhr.com/ta/ziggis.login",
+  default: "https://secure.ipsonline.net/ta/B6RANCH.login",
+};
+
+// Square HR badge colors follow the same brand palettes as the rest of the app.
+export const HR_BADGE = {
+  ziggis: { fill: THEME_COLORS.ziggis.maroon, text: "#FFFFFF" },
+  "pizza-ranch": { fill: THEME_COLORS["pizza-ranch"].red, text: "#FFFFFF" },
+  b6: { fill: THEME_COLORS.b6.maroon, text: THEME_COLORS["pizza-ranch"].yellow },
+};
 
 export const USEFUL_LINKS = [
   {
-    label: "Team Member Tuesday Form",
-    href: FORM,
-  },
-  {
-    label: "FunZone Inventory App",
-    href: FUNZONE,
-    stores: "RANCH",
+    label: "Payroll/HR",
+    href: PAYROLL_HREF.default,
+    homeQuickLink: true,
   },
   {
     label: "7shifts",
@@ -32,15 +42,25 @@ export const USEFUL_LINKS = [
     homeQuickLink: true,
   },
   {
-    label: "Payroll/HR",
-    href: "https://secure.ipsonline.net/",
-    homeQuickLink: true,
-  },
-  {
     label: "PRU",
     href: "https://pizzaranch.discoverlink.com",
     stores: "RANCH",
     homeQuickLink: true,
+  },
+  {
+    label: "Opus",
+    href: OPUS,
+    stores: "ZIGGIS",
+  },
+  {
+    label: "Team Member Tuesday Form",
+    href: FORM,
+    stores: "RANCH",
+  },
+  {
+    label: "FunZone Inventory App",
+    href: FUNZONE,
+    stores: "RANCH",
   },
   {
     label: "RanchNet",
@@ -127,6 +147,11 @@ const SOCIAL_SVG = {
 };
 
 const HOME_ICON = '<svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true" focusable="false"><rect x="7" y="2.5" width="10" height="19" rx="2" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M11 18.5h2M12 7.2v4.2M10 9.3h4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>';
+
+const SHEETS_ICON = '<svg viewBox="0 0 24 24" width="28" height="28" aria-hidden="true" focusable="false"><rect x="3" y="2" width="18" height="20" rx="3.2" fill="#0F9D58"/><path d="M7 8.2h10M7 12h10M7 15.8h10M10.4 8.2v7.6M13.6 8.2v7.6" fill="none" stroke="#fff" stroke-width="1.35" stroke-linecap="round"/></svg>';
+
+// Opus Training mark: deep teal square with the circle-and-cup icon.
+const OPUS_ICON = '<svg viewBox="0 0 24 24" width="28" height="28" aria-hidden="true" focusable="false"><rect x="1.5" y="1.5" width="21" height="21" rx="4" fill="#004540"/><circle cx="12" cy="8.1" r="2.35" fill="#fff"/><path d="M7.4 12.1h9.2c0 3.3-2 5.5-4.6 5.5s-4.6-2.2-4.6-5.5z" fill="#fff"/></svg>';
 
 export function isAppNavClick(el) {
   if (!el || !el.dataset || !el.dataset.nav) return false;
@@ -224,14 +249,52 @@ export function linkVisible(item, access) {
   return needed.some((code) => access.codes.indexOf(code) !== -1);
 }
 
+// Payroll brand follows the signed-in person, or the View as target.
+// A company filter can hide stores on screen, but it does not change
+// a multi-brand or admin account into a single-brand payroll login.
+export function payrollBrand(user, stores) {
+  if (!user) return "b6";
+  if (isAdmin(user)) return "b6";
+  const roles = user.storeRoles && typeof user.storeRoles === "object" ? user.storeRoles : null;
+  let codes = [];
+  if (roles) codes = listedCodes(Object.keys(roles).filter((code) => roles[code]));
+  else {
+    codes = expandScope(user.store);
+    if (!codes.length) codes = listedCodes(stores);
+  }
+  const ranch = codes.some((code) => RANCH.indexOf(code) !== -1);
+  const ziggis = codes.some((code) => ZIGGIS.indexOf(code) !== -1);
+  if (ziggis && !ranch) return "ziggis";
+  if (ranch && !ziggis) return "pizza-ranch";
+  return "b6";
+}
+
+export function payrollHref(user, stores) {
+  return payrollBrand(user, stores) === "ziggis" ? PAYROLL_HREF.ziggis : PAYROLL_HREF.default;
+}
+
+export function hrBadge(brand) {
+  return HR_BADGE[brand] || HR_BADGE.b6;
+}
+
+function hrIcon(brand) {
+  const badge = hrBadge(brand);
+  return '<svg viewBox="0 0 24 24" width="28" height="28" aria-hidden="true" focusable="false"><rect x="1.5" y="1.5" width="21" height="21" rx="3" fill="' + badge.fill + '"/><text x="12" y="12.4" text-anchor="middle" dominant-baseline="central" font-family="Arial, Helvetica, sans-serif" font-size="9.5" font-weight="700" fill="' + badge.text + '">HR</text></svg>';
+}
+
+function withPayroll(item, user, stores) {
+  if (!item || item.label !== "Payroll/HR") return item;
+  return Object.assign({}, item, { href: payrollHref(user, stores) });
+}
+
 export function visibleLinks(user, stores) {
   const access = accessForLinks(user, stores);
-  return USEFUL_LINKS.filter((item) => linkVisible(item, access));
+  return USEFUL_LINKS.filter((item) => linkVisible(item, access)).map((item) => withPayroll(item, user, stores));
 }
 
 // Home shows these in a fixed order. Anything else flagged homeQuickLink
 // follows, still filtered by the same store rules as the Links page.
-const HOME_QUICK_LABELS = ["Payroll/HR", "7shifts", "PRU", "WhatsApp"];
+const HOME_QUICK_LABELS = ["Payroll/HR", "7shifts", "WhatsApp", "PRU"];
 
 function homeQuickRank(label) {
   const index = HOME_QUICK_LABELS.indexOf(label);
@@ -242,7 +305,8 @@ export function homeQuickLinks(user, stores) {
   const access = accessForLinks(user, stores);
   return USEFUL_LINKS.filter((item) => item.homeQuickLink && linkVisible(item, access))
     .slice()
-    .sort((a, b) => homeQuickRank(a.label) - homeQuickRank(b.label));
+    .sort((a, b) => homeQuickRank(a.label) - homeQuickRank(b.label))
+    .map((item) => withPayroll(item, user, stores));
 }
 
 export function orderedSocials(user, stores) {
@@ -272,7 +336,18 @@ function setCardContents(el, doc, label, mark) {
   el.appendChild(text);
 }
 
-export function createLinkMark(doc, label, href) {
+function svgMark(doc, svg) {
+  const mark = doc.createElement("span");
+  mark.className = "link-mark";
+  mark.setAttribute("aria-hidden", "true");
+  mark.innerHTML = svg;
+  return mark;
+}
+
+export function createLinkMark(doc, label, href, brand) {
+  if (label === "Team Member Tuesday Form") return svgMark(doc, SHEETS_ICON);
+  if (label === "Payroll/HR") return svgMark(doc, hrIcon(brand));
+  if (label === "Opus") return svgMark(doc, OPUS_ICON);
   const mark = doc.createElement("span");
   mark.className = "link-mark";
   mark.setAttribute("aria-hidden", "true");
@@ -383,13 +458,14 @@ export function renderUsefulLinks(root, context) {
     const doc = docFor(root);
     if (doc && typeof doc.createElement === "function") {
       root.replaceChildren();
+      const brand = payrollBrand(ctx.user, ctx.stores);
       visibleLinks(ctx.user, ctx.stores).forEach((item) => {
         const link = doc.createElement("a");
         link.className = "link-card";
         link.href = item.href;
         link.target = "_blank";
         link.rel = "noopener";
-        setCardContents(link, doc, item.label, createLinkMark(doc, item.label, item.href));
+        setCardContents(link, doc, item.label, createLinkMark(doc, item.label, item.href, brand));
         root.appendChild(link);
       });
       const install = createInstallLink(doc);
