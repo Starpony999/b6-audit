@@ -78,6 +78,24 @@ export function recordDeleteButton(record, onDeleted) {
   return button;
 }
 
+// Move the address bar without a hashchange. Assigning location.hash reloads
+// the list, and that reload used to sit on "Loading…" while the spreadsheet
+// was still committing the delete.
+export function setHashQuiet(hash) {
+  const next = String(hash || "");
+  if (!next) return;
+  let current = "";
+  try { current = location.hash || ""; } catch (err) { current = ""; }
+  if (current === next) return;
+  try {
+    if (typeof history !== "undefined" && history && typeof history.pushState === "function") {
+      history.pushState(null, "", next);
+      return;
+    }
+  } catch (err) {}
+  try { location.hash = next; } catch (err2) {}
+}
+
 export function appendRecordDelete(parent, user, record, onDeleted) {
   if (!parent || !canDeleteRecords(user)) return null;
   const button = recordDeleteButton(record, onDeleted);

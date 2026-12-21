@@ -232,6 +232,12 @@ function withLock_(fn) {
   try {
     return fn();
   } finally {
+    // Commit row deletes before the lock drops. The next list read used to
+    // start while those deletes were still settling, and that read sat there
+    // until the spreadsheet finished (the list page stayed on Loading).
+    try {
+      if (typeof SpreadsheetApp !== 'undefined' && SpreadsheetApp.flush) SpreadsheetApp.flush();
+    } catch (e1) {}
     try { lock.releaseLock(); } catch (e2) {}
   }
 }
@@ -5191,9 +5197,14 @@ function deleteCertSession_(body, user) {
   if (!isAdmin_(user)) throw fail_('Only an admin can do that.', 'forbidden');
   ensureCertSheets_();
   var session = findCertSession_(body.sessionId);
+  var sessionId = String(session.session_id);
   deleteRowsWhere_('CertAnswers', 'session_id', session.session_id);
   deleteRowsWhere_('CertSessions', 'session_id', session.session_id);
-  return { ok: true, sessionId: String(session.session_id) };
+  // The list is built in this same locked call. The page paints it directly
+  // and does not start a second listCertHome while the sheet is still settling.
+  var home = listCertHome_(user);
+  home.sessionId = sessionId;
+  return home;
 }
 
 function deleteCertReport_(body, user) {
@@ -6146,12 +6157,15 @@ function getEquipment_(body, user) {
 function deleteIssue_(body, user) {
   if (!isAdmin_(user)) throw fail_('Only an admin can do that.', 'forbidden');
   var row = findIssueRow_(body.issueId);
+  var issueId = String(row.id);
   var todoId = String(row.linked_todo_id || '').trim();
   deleteRowsWhere_('Issues', 'id', row.id);
   if (todoId && SpreadsheetApp.getActiveSpreadsheet().getSheetByName('Todos')) {
     deleteRowsWhere_('Todos', 'todoId', todoId);
   }
-  return { ok: true, issueId: String(row.id) };
+  var list = listIssues_({}, user);
+  list.issueId = issueId;
+  return list;
 }
 
 function deleteEquipment_(body, user) {
@@ -7478,9 +7492,14 @@ function deleteLogEntry_(body, user) {
   if (!id) throw fail_('Checklist run id is required.', 'bad-request');
   var entry = findSheetRow_('LogEntries', 'entryId', id);
   if (!entry) throw fail_('That checklist run was not found.', 'not-found');
+  var store = String(entry.store || '');
   deleteRowsWhere_('LogAnswers', 'entryId', id);
   deleteRowsWhere_('LogEntries', 'entryId', id);
-  return { ok: true, entryId: id };
+  // Today's list, without the reminder pass. The fill page paints this
+  // instead of calling listLogsToday right after the delete.
+  var today = logTodayPayload_({ store: store }, user);
+  today.entryId = id;
+  return today;
 }
 
 function signLogPhoto_(body, user) {

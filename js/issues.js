@@ -4,7 +4,7 @@ import { storeBrand } from "./home-layout.js";
 import { uploadIssuePhoto } from "./media.js";
 import { hashForRoute } from "./routes.js";
 import { qrSvg, reportLink } from "./qr.js";
-import { appendRecordDelete } from "./record-delete.js";
+import { appendRecordDelete, setHashQuiet } from "./record-delete.js";
 import { hasCapability } from "./roles.js";
 import { scopeViewData } from "./profile.js";
 import { formatCalendarDay, formatChicagoWhen } from "./dates.js";
@@ -12,6 +12,7 @@ import { announceStoreFocus } from "./theme.js";
 
 const CATEGORIES = ["Equipment", "Maintenance", "Safety", "Cleanliness", "Other"];
 const URGENCIES = ["Low", "Medium", "High"];
+let issuesEpoch = 0;
 
 function box(id) {
   return document.getElementById(id);
@@ -208,14 +209,32 @@ export async function renderIssues(route, user) {
     root.innerHTML = "<h1>Issues</h1><p class=\"muted\">Your account cannot open issues.</p>";
     return;
   }
+  const epoch = ++issuesEpoch;
   root.innerHTML = "<h1>Issues</h1><p class=\"muted\">Loading…</p>";
   try {
     const data = await api("listIssues");
+    if (epoch !== issuesEpoch) return;
     if (route && route.issueId) paintDetail(root, data, route.issueId, user);
     else paintList(root, scopeViewData(localStorage, user, data), user);
   } catch (err) {
+    if (epoch !== issuesEpoch) return;
     root.innerHTML = "<h1>Issues</h1><p class=\"error\">" + escapeHtml(err.message) + "</p>";
   }
+}
+
+function issueListFromDelete(data, issueId, saved) {
+  if (saved && Array.isArray(saved.issues)) return saved;
+  return Object.assign({}, data, {
+    issues: (data.issues || []).filter((item) => item.issueId !== issueId),
+  });
+}
+
+function showIssueList(user, payload) {
+  issuesEpoch += 1;
+  setHashQuiet("#/issues");
+  const root = box("issuesRoot");
+  if (!root) return;
+  paintList(root, scopeViewData(localStorage, user, payload), user);
 }
 
 function paintList(root, data, user) {
@@ -373,7 +392,9 @@ function paintDetail(root, data, issueId, user) {
     label: issue.title || "this report",
     action: "deleteIssue",
     payload: { issueId: issue.issueId },
-  }, () => { location.hash = "#/issues"; });
+  }, (saved) => {
+    showIssueList(user, issueListFromDelete(data, issue.issueId, saved));
+  });
   if (remove.childElementCount) card.appendChild(remove);
   if (issue.linkedTodoId) {
     const linked = document.createElement("p");
