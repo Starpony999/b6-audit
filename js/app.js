@@ -94,6 +94,11 @@ import {
   routeFromHash,
   saveDraft,
 } from "./routes.js";
+import {
+  resetLoginSubmit,
+  restoreLoginSubmitForLoginScreen,
+  submitLogin,
+} from "./login-submit.js";
 
 const VIEWS = ["login", "password", "photo", "settings", "home", "links", "templates", "users", "audit", "todos", "mytodos", "pastdue", "schedules", "issues", "report", "start", "builder", "builder-detail", "builder-checklists", "certs", "cert-builder", "logs"];
 
@@ -362,7 +367,10 @@ function activate(name) {
   });
   paintHome();
   document.documentElement.classList.toggle("is-guest", viewName === "login");
-  if (viewName === "login") loadGuestTips(document, { api });
+  if (viewName === "login") {
+    restoreLoginSubmitForLoginScreen(document, !!state.user);
+    loadGuestTips(document, { api });
+  }
   window.scrollTo(0, 0);
 }
 
@@ -2300,17 +2308,12 @@ function statusFilter(filters) {
 }
 
 async function onLogin(event) {
-  event.preventDefault();
-  setStatus("loginStatus", "Signing in…");
-  try {
-    acceptSession(await api("login", {
-      email: document.getElementById("loginEmail").value.trim(),
-      password: document.getElementById("loginPassword").value,
-    }));
-    document.getElementById("loginPassword").value = "";
-  } catch (err) {
-    setStatus("loginStatus", err.message, true);
-  }
+  await submitLogin(event, {
+    document,
+    api,
+    acceptSession,
+    setStatus,
+  });
 }
 
 async function onBootstrap(event) {
@@ -2397,6 +2400,7 @@ async function logout() {
   state.lastResult = null;
   state.todosLocked = false;
   paintLinks();
+  resetLoginSubmit(document);
   go({ name: "login" }, { replace: true });
 }
 

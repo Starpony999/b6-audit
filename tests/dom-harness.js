@@ -50,6 +50,7 @@ class Element {
     this.htmlFor = "";
     this.required = false;
     this.autocomplete = "";
+    this.disabled = false;
     this.style = {
       setProperty() {},
       getPropertyValue() { return ""; },

@@ -184,7 +184,10 @@
                 <input id="loginEmail" type="email" autocomplete="username" required>
                 <label for="loginPassword">Password</label>
                 <input id="loginPassword" type="password" autocomplete="current-password" required>
-                <button type="submit">Sign in</button>
+                <button type="submit" id="loginSubmit">
+                  <span class="login-spinner" aria-hidden="true"></span>
+                  <span class="login-submit-label">Sign in</span>
+                </button>
                 <p id="loginStatus" class="muted" role="status"></p>
               </form>
               <p class="gh-boot"><button type="button" id="showBootstrap" class="secondary">First admin setup</button></p>
