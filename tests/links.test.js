@@ -194,20 +194,28 @@ test("Payroll/HR replaces the IPS label on the Links page and stays with the oth
 
 test("home quick links use the same store rules and leave the other cards on Links only", () => {
   const flagged = USEFUL_LINKS.filter((item) => item.homeQuickLink).map((item) => item.label);
-  assert.deepEqual(flagged, ["Payroll/HR", "7shifts", "WhatsApp", "PRU"]);
+  assert.deepEqual(flagged, ["Payroll/HR", "7shifts", "WhatsApp", "PRU", "Opus"]);
   assert.equal(USEFUL_LINKS.find((item) => item.label === "Team Member Tuesday Form").homeQuickLink, undefined);
   assert.equal(USEFUL_LINKS.find((item) => item.label === "RanchNet").homeQuickLink, undefined);
   const ranch = { role: "team", store: "WPR", storeRoles: { WPR: "team" } };
   const ziggis = { role: "manager", store: "SPZ", storeRoles: { SPZ: "manager" } };
   const admin = { role: "admin", admin: true, store: "ZIGGIS" };
+  const both = { role: "gm", store: "ALL", storeRoles: { WPR: "gm", WZ: "gm" } };
   const preview = { userId: "view-as-role", role: "team", name: "Team Member", store: "WZ", storeRoles: { WZ: "team" } };
+  const previewRanch = { userId: "view-as-user", role: "manager", name: "Ranch Manager", store: "CPR", storeRoles: { CPR: "manager" } };
   assert.deepEqual(homeQuickLinks(ranch, [{ code: "WPR" }]).map((item) => item.label), ["Payroll/HR", "7shifts", "WhatsApp", "PRU"]);
-  assert.deepEqual(homeQuickLinks(ziggis, [{ code: "SPZ" }]).map((item) => item.label), ["Payroll/HR", "7shifts", "WhatsApp"]);
-  assert.deepEqual(homeQuickLinks(admin, [{ code: "SPZ" }]).map((item) => item.label), ["Payroll/HR", "7shifts", "WhatsApp", "PRU"]);
+  assert.deepEqual(homeQuickLinks(ziggis, [{ code: "SPZ" }]).map((item) => item.label), ["Payroll/HR", "7shifts", "WhatsApp", "Opus"]);
+  assert.deepEqual(homeQuickLinks(admin, [{ code: "SPZ" }]).map((item) => item.label), ["Payroll/HR", "7shifts", "WhatsApp", "PRU", "Opus"]);
+  assert.deepEqual(homeQuickLinks(both).map((item) => item.label), ["Payroll/HR", "7shifts", "WhatsApp", "PRU", "Opus"]);
+  assert.deepEqual(homeQuickLinks(preview, [{ code: "WZ" }]).map((item) => item.label), ["Payroll/HR", "7shifts", "WhatsApp", "Opus"]);
   assert.equal(homeQuickLinks(preview, [{ code: "WZ" }]).some((item) => item.label === "PRU"), false);
+  assert.equal(homeQuickLinks(previewRanch, [{ code: "CPR" }]).some((item) => item.label === "Opus"), false);
+  assert.equal(homeQuickLinks(ranch, [{ code: "WPR" }]).some((item) => item.label === "Opus"), false);
   assert.equal(homeQuickLinks(null).some((item) => item.label === "PRU"), false);
+  assert.equal(homeQuickLinks(null).some((item) => item.label === "Opus"), false);
   assert.equal(homeQuickLinks(null).some((item) => item.label === "Payroll/HR"), true);
   assert.equal(homeQuickLinks(ranch, [{ code: "WPR" }]).every((item) => visibleLinks(ranch, [{ code: "WPR" }]).some((card) => card.href === item.href)), true);
+  assert.equal(homeQuickLinks(ziggis, [{ code: "SPZ" }]).find((item) => item.label === "Opus").href, OPUS);
 });
 
 test("Team Member Tuesday Form uses a Google Sheets icon instead of the Google G", () => {
@@ -388,7 +396,7 @@ test("Ziggi's hides the four Pizza Ranch links and shows Opus after WhatsApp", (
   assert.deepEqual(visibleLinks(admin, [{ code: "WZ" }]).map((item) => item.label), ORDER);
   assert.deepEqual(visibleLinks(both).map((item) => item.label), ORDER);
   assert.equal(visibleLinks(null).some((item) => item.label === "Opus"), false);
-  assert.equal(USEFUL_LINKS.find((item) => item.label === "Opus").homeQuickLink, undefined);
+  assert.equal(USEFUL_LINKS.find((item) => item.label === "Opus").homeQuickLink, true);
 
   const ziggisPage = paint(ziggis, [{ code: "SPZ" }]);
   assert.deepEqual(ziggisPage.list.children.map(cardLabel).filter((label) => label !== "Add to Home Screen"), ZIGGIS_ORDER);
