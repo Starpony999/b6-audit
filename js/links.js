@@ -11,6 +11,7 @@ import { THEME_COLORS } from "./theme.js";
 // Home uses homeQuickLinks(), which keeps the same store rules as this page.
 const FORM = "https://docs.google.com/forms/d/e/1FAIpQLSfTtLq1g46gHuJmjVOQACQf6borQ-U-Gmp5nxNovkAsyvf_iA/viewform?usp=sharing&ouid=105390389904437266502";
 const FUNZONE = "https://starpony999.github.io/funzone-inventory/";
+const OPUS = "https://auth.opus.so/login";
 
 export const PAYROLL_HREF = {
   ziggis: "https://secure2.yourpayrollhr.com/ta/ziggis.login",
@@ -47,8 +48,14 @@ export const USEFUL_LINKS = [
     homeQuickLink: true,
   },
   {
+    label: "Opus",
+    href: OPUS,
+    stores: "ZIGGIS",
+  },
+  {
     label: "Team Member Tuesday Form",
     href: FORM,
+    stores: "RANCH",
   },
   {
     label: "FunZone Inventory App",
@@ -142,6 +149,9 @@ const SOCIAL_SVG = {
 const HOME_ICON = '<svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true" focusable="false"><rect x="7" y="2.5" width="10" height="19" rx="2" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M11 18.5h2M12 7.2v4.2M10 9.3h4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>';
 
 const SHEETS_ICON = '<svg viewBox="0 0 24 24" width="28" height="28" aria-hidden="true" focusable="false"><rect x="3" y="2" width="18" height="20" rx="3.2" fill="#0F9D58"/><path d="M7 8.2h10M7 12h10M7 15.8h10M10.4 8.2v7.6M13.6 8.2v7.6" fill="none" stroke="#fff" stroke-width="1.35" stroke-linecap="round"/></svg>';
+
+// Opus Training mark: deep teal square with the circle-and-cup icon.
+const OPUS_ICON = '<svg viewBox="0 0 24 24" width="28" height="28" aria-hidden="true" focusable="false"><rect x="1.5" y="1.5" width="21" height="21" rx="4" fill="#004540"/><circle cx="12" cy="8.1" r="2.35" fill="#fff"/><path d="M7.4 12.1h9.2c0 3.3-2 5.5-4.6 5.5s-4.6-2.2-4.6-5.5z" fill="#fff"/></svg>';
 
 export function isAppNavClick(el) {
   if (!el || !el.dataset || !el.dataset.nav) return false;
@@ -337,6 +347,7 @@ function svgMark(doc, svg) {
 export function createLinkMark(doc, label, href, brand) {
   if (label === "Team Member Tuesday Form") return svgMark(doc, SHEETS_ICON);
   if (label === "Payroll/HR") return svgMark(doc, hrIcon(brand));
+  if (label === "Opus") return svgMark(doc, OPUS_ICON);
   const mark = doc.createElement("span");
   mark.className = "link-mark";
   mark.setAttribute("aria-hidden", "true");

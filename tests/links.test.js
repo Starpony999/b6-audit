@@ -27,10 +27,14 @@ const WHATSAPP = "https://web.whatsapp.com/";
 const PAYROLL = PAYROLL_HREF.default;
 const PAYROLL_ZIGGIS = PAYROLL_HREF.ziggis;
 const PRU = "https://pizzaranch.discoverlink.com";
+const OPUS = "https://auth.opus.so/login";
 const RANCHNET = "https://pizzaranch.sharepoint.com/sites/Ex";
 
-const ORDER = ["Payroll/HR", "7shifts", "WhatsApp", "PRU", "Team Member Tuesday Form", "FunZone Inventory App", "RanchNet"];
-const SHARED = ["Payroll/HR", "7shifts", "WhatsApp", "Team Member Tuesday Form"];
+const ORDER = ["Payroll/HR", "7shifts", "WhatsApp", "PRU", "Opus", "Team Member Tuesday Form", "FunZone Inventory App", "RanchNet"];
+const RANCH_ORDER = ["Payroll/HR", "7shifts", "WhatsApp", "PRU", "Team Member Tuesday Form", "FunZone Inventory App", "RanchNet"];
+const ZIGGIS_ORDER = ["Payroll/HR", "7shifts", "WhatsApp", "Opus"];
+const SHARED = ["Payroll/HR", "7shifts", "WhatsApp"];
+const RANCH_LINKS = ["PRU", "Team Member Tuesday Form", "FunZone Inventory App", "RanchNet"];
 
 function element(tag) {
   const node = {
@@ -128,7 +132,10 @@ function groups(footer) {
 test("the Links page stays open without a sign-in and the new cards have the right addresses", () => {
   assert.deepEqual(USEFUL_LINKS.map((item) => item.label), ORDER);
   assert.equal(USEFUL_LINKS.find((item) => item.label === "Team Member Tuesday Form").href, FORM);
-  assert.equal(USEFUL_LINKS.find((item) => item.label === "Team Member Tuesday Form").stores, undefined);
+  assert.equal(USEFUL_LINKS.find((item) => item.label === "Team Member Tuesday Form").stores, "RANCH");
+  assert.equal(USEFUL_LINKS.find((item) => item.label === "Opus").href, OPUS);
+  assert.equal(USEFUL_LINKS.find((item) => item.label === "Opus").stores, "ZIGGIS");
+  assert.equal(USEFUL_LINKS.findIndex((item) => item.label === "Opus"), USEFUL_LINKS.findIndex((item) => item.label === "PRU") + 1);
   assert.equal(USEFUL_LINKS.find((item) => item.label === "FunZone Inventory App").href, FUNZONE);
   assert.equal(USEFUL_LINKS.find((item) => item.label === "FunZone Inventory App").stores, "RANCH");
   assert.equal(USEFUL_LINKS.find((item) => item.label === "7shifts").href, SEVEN);
@@ -182,7 +189,7 @@ test("Payroll/HR replaces the IPS label on the Links page and stays with the oth
   assert.equal(payroll.rel, "noopener");
   const ranch = { role: "manager", store: "WPR", storeRoles: { WPR: "gm" } };
   const ranchPage = paint(ranch, [{ code: "WPR" }]);
-  assert.deepEqual(ranchPage.list.children.map(cardLabel).filter((label) => label !== "Add to Home Screen"), ORDER);
+  assert.deepEqual(ranchPage.list.children.map(cardLabel).filter((label) => label !== "Add to Home Screen"), RANCH_ORDER);
 });
 
 test("home quick links use the same store rules and leave the other cards on Links only", () => {
@@ -204,8 +211,11 @@ test("home quick links use the same store rules and leave the other cards on Lin
 });
 
 test("Team Member Tuesday Form uses a Google Sheets icon instead of the Google G", () => {
-  const guest = paint(null);
-  const form = guest.list.children.find((node) => cardLabel(node) === "Team Member Tuesday Form");
+  const ranch = paint({ role: "manager", store: "WPR", storeRoles: { WPR: "gm" } }, [{ code: "WPR" }]);
+  const form = ranch.list.children.find((node) => cardLabel(node) === "Team Member Tuesday Form");
+  assert.equal(form.href, FORM);
+  assert.equal(form.target, "_blank");
+  assert.equal(form.rel, "noopener");
   const mark = cardMark(form);
   assert.match(mark.innerHTML, /<svg/);
   assert.match(mark.innerHTML, /#0F9D58/);
@@ -292,13 +302,6 @@ test("shared cards show before sign-in, and Pizza Ranch cards wait for a Ranch p
   const guest = paint(null);
   assert.deepEqual(guest.list.children.map(cardLabel), SHARED.concat(["Add to Home Screen"]));
   assert.equal(guest.list.children.every((node) => node.className === "link-card"), true);
-  const form = guest.list.children.find((node) => cardLabel(node) === "Team Member Tuesday Form");
-  assert.equal(form.href, FORM);
-  assert.equal(form.target, "_blank");
-  assert.equal(form.rel, "noopener");
-  const icon = form.children.find((child) => child.className === "link-mark");
-  assert.match(icon.innerHTML, /<svg/);
-  assert.match(icon.innerHTML, /#0F9D58/);
   const seven = guest.list.children.find((node) => cardLabel(node) === "7shifts");
   const sevenIcon = seven.children.find((child) => child.className === "link-mark");
   const img = sevenIcon.children.find((child) => child.tag === "img");
@@ -332,8 +335,8 @@ test("Pizza Ranch people see Ranch tools, Ziggi's people do not, and admins see 
   const ziggis = { role: "manager", store: "SPZ", storeRoles: { SPZ: "manager" } };
   const admin = { role: "admin", admin: true, store: "RANCH" };
   const allAccess = { role: "gm", store: "ALL" };
-  assert.deepEqual(visibleLinks(ranch, [{ code: "WPR" }]).map((item) => item.label), ORDER);
-  assert.deepEqual(visibleLinks(ziggis, [{ code: "SPZ" }]).map((item) => item.label), SHARED);
+  assert.deepEqual(visibleLinks(ranch, [{ code: "WPR" }]).map((item) => item.label), RANCH_ORDER);
+  assert.deepEqual(visibleLinks(ziggis, [{ code: "SPZ" }]).map((item) => item.label), ZIGGIS_ORDER);
   assert.deepEqual(visibleLinks(admin, [{ code: "WPR" }]).map((item) => item.label), ORDER);
   assert.deepEqual(visibleLinks(allAccess).map((item) => item.label), ORDER);
   assert.equal(linkVisible({ stores: "ZIGGIS" }, accessForLinks(ziggis, [{ code: "SPZ" }])), true);
@@ -351,14 +354,59 @@ test("Pizza Ranch people see Ranch tools, Ziggi's people do not, and admins see 
   const ziggisPage = paint(ziggis, [{ code: "SPZ" }]);
   assert.equal(ziggisPage.list.children.some((node) => cardLabel(node) === "FunZone Inventory App"), false);
   assert.equal(ziggisPage.list.children.some((node) => cardLabel(node) === "RanchNet"), false);
+  assert.equal(ziggisPage.list.children.some((node) => cardLabel(node) === "PRU"), false);
+  assert.equal(ziggisPage.list.children.some((node) => cardLabel(node) === "Team Member Tuesday Form"), false);
+  assert.equal(ziggisPage.list.children.some((node) => cardLabel(node) === "Opus"), true);
   assert.equal(faviconSources(SEVEN).some((src) => src.includes("domain=7shifts.com")), true);
   assert.equal(faviconSources(WHATSAPP)[0], "https://web.whatsapp.com/favicon.ico");
   assert.equal(faviconSources(FUNZONE)[0], "https://starpony999.github.io/funzone-inventory/favicon.ico");
   assert.equal(faviconSources(PAYROLL).some((src) => src.includes("domain=ipsonline.net")), true);
   assert.equal(faviconSources(PAYROLL_ZIGGIS).some((src) => src.includes("yourpayrollhr.com")), true);
   assert.equal(faviconSources(RANCHNET).some((src) => src.includes("domain=sharepoint.com")), true);
+  assert.equal(faviconSources(OPUS).some((src) => src.includes("opus.so")), true);
   assert.match(faviconSrc(FORM), /domain=docs\.google\.com/);
   assert.equal(faviconSrc("not a url"), "");
+});
+
+test("Ziggi's hides the four Pizza Ranch links and shows Opus after WhatsApp", () => {
+  const ranch = { role: "manager", store: "WPR", storeRoles: { WPR: "gm" } };
+  const ziggis = { role: "manager", store: "SPZ", storeRoles: { SPZ: "manager" } };
+  const admin = { role: "admin", admin: true, store: "RANCH" };
+  const both = { role: "gm", store: "ALL", storeRoles: { WPR: "gm", WZ: "gm" } };
+  const previewZiggis = { userId: "view-as-role", role: "team", name: "Team Member", store: "WZ", storeRoles: { WZ: "team" } };
+  const previewRanch = { userId: "view-as-user", role: "manager", name: "Ranch Manager", store: "CPR", storeRoles: { CPR: "manager" } };
+
+  assert.deepEqual(visibleLinks(ziggis, [{ code: "SPZ" }]).map((item) => item.label), ZIGGIS_ORDER);
+  assert.deepEqual(visibleLinks(previewZiggis, [{ code: "WZ" }]).map((item) => item.label), ZIGGIS_ORDER);
+  RANCH_LINKS.forEach((label) => {
+    assert.equal(visibleLinks(ziggis, [{ code: "SPZ" }]).some((item) => item.label === label), false, label);
+    assert.equal(visibleLinks(previewZiggis, [{ code: "WZ" }]).some((item) => item.label === label), false, label);
+  });
+  assert.equal(visibleLinks(ranch, [{ code: "WPR" }]).some((item) => item.label === "Opus"), false);
+  assert.equal(visibleLinks(previewRanch, [{ code: "CPR" }]).some((item) => item.label === "Opus"), false);
+  assert.deepEqual(visibleLinks(ranch, [{ code: "WPR" }]).map((item) => item.label), RANCH_ORDER);
+  assert.deepEqual(visibleLinks(admin, [{ code: "WZ" }]).map((item) => item.label), ORDER);
+  assert.deepEqual(visibleLinks(both).map((item) => item.label), ORDER);
+  assert.equal(visibleLinks(null).some((item) => item.label === "Opus"), false);
+  assert.equal(USEFUL_LINKS.find((item) => item.label === "Opus").homeQuickLink, undefined);
+
+  const ziggisPage = paint(ziggis, [{ code: "SPZ" }]);
+  assert.deepEqual(ziggisPage.list.children.map(cardLabel).filter((label) => label !== "Add to Home Screen"), ZIGGIS_ORDER);
+  const opus = ziggisPage.list.children.find((node) => cardLabel(node) === "Opus");
+  assert.equal(opus.href, OPUS);
+  assert.equal(opus.target, "_blank");
+  assert.equal(opus.rel, "noopener");
+  const mark = cardMark(opus);
+  assert.match(mark.innerHTML, /<svg/);
+  assert.match(mark.innerHTML, /#004540/);
+  assert.equal(mark.children.some((child) => child.tag === "img"), false);
+
+  const adminPage = paint(admin, [{ code: "WPR" }, { code: "WZ" }]);
+  assert.deepEqual(adminPage.list.children.map(cardLabel).filter((label) => label !== "Add to Home Screen"), ORDER);
+  const ranchPage = paint(ranch, [{ code: "WPR" }]);
+  assert.equal(ranchPage.list.children.some((node) => cardLabel(node) === "Opus"), false);
+  const viewed = paint(previewZiggis, [{ code: "WZ" }]);
+  assert.deepEqual(viewed.list.children.map(cardLabel).filter((label) => label !== "Add to Home Screen"), ZIGGIS_ORDER);
 });
 
 test("store social URLs live in one list, and a person's stores are first", () => {
