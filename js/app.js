@@ -75,16 +75,16 @@ import {
 } from "./todo-store-filter.js";
 import {
   bindTodoCreatePeoplePicker,
+  bindTodoCreateStorePicker,
   canCreateStandaloneTodo,
   closeTodoCreatePeoplePicker,
+  closeTodoCreateStorePicker,
   formatTodoAssignees,
   isTodoCreatePeoplePickerOpen,
+  isTodoCreateStorePickerOpen,
   paintTodoCreateForm,
   readTodoCreateForm,
-  refreshTodoCreateAssignees as refreshTodoCreatePeople,
-  refreshTodoCreateModes,
   storesForTodoCreate,
-  toggleTodoCreateChip,
 } from "./todo-create.js";
 import { detectPhotoEnvironment, mountRequiredPhoto } from "./profile-photo.js";
 import { bindPhotoModal, renderSettings } from "./settings.js";
@@ -1786,15 +1786,12 @@ function todoCreateModal() {
 function closeTodoCreateModal() {
   const modal = todoCreateModal();
   const form = document.getElementById("todoCreateForm");
-  if (form) closeTodoCreatePeoplePicker(form);
+  if (form) {
+    closeTodoCreateStorePicker(form);
+    closeTodoCreatePeoplePicker(form);
+  }
   if (!modal) return;
   modal.hidden = true;
-}
-
-function refreshTodoCreateAssignees() {
-  const form = document.getElementById("todoCreateForm");
-  if (!form || !todoCreateFormData) return;
-  refreshTodoCreatePeople(form, todoCreateFormData);
 }
 
 async function openTodoCreateModal() {
@@ -1895,13 +1892,7 @@ function bindTodoCreate() {
   if (cancel) cancel.addEventListener("click", () => closeTodoCreateModal());
   if (form) {
     bindTodoCreatePeoplePicker(form);
-    form.addEventListener("click", (event) => {
-      const chip = event.target && event.target.closest && event.target.closest("button.todo-create-chip");
-      if (!chip || !form.contains(chip)) return;
-      toggleTodoCreateChip(chip);
-      if (chip.getAttribute("data-store")) refreshTodoCreateAssignees();
-      else refreshTodoCreateModes(form);
-    });
+    bindTodoCreateStorePicker(form);
   }
   if (modal) {
     modal.addEventListener("click", (event) => {
@@ -1910,6 +1901,10 @@ function bindTodoCreate() {
   }
   document.addEventListener("keydown", (event) => {
     if (event.key !== "Escape" || !modal || modal.hidden) return;
+    if (form && isTodoCreateStorePickerOpen(form)) {
+      closeTodoCreateStorePicker(form);
+      return;
+    }
     if (form && isTodoCreatePeoplePickerOpen(form)) {
       closeTodoCreatePeoplePicker(form);
       return;
