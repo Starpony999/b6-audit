@@ -131,7 +131,7 @@ export async function submitLogin(event, deps) {
     return { ok: false, reason: "validation" };
   }
 
-  if (setStatus) setStatus("loginStatus", "Signing in…");
+  if (setStatus) setStatus("loginStatus", "");
   try {
     const data = await deps.api("login", { email, password });
     const passwordEl = doc.getElementById("loginPassword");
