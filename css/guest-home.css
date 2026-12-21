@@ -217,10 +217,52 @@ html.is-guest #view-login.view {
   border-radius: 12px;
   box-shadow: 0 3px 0 var(--gh-maroon-dark);
   cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
 }
 #view-login .gh-signin button[type="submit"]:hover,
 #view-login .gh-signin button[type="submit"]:focus-visible {
   box-shadow: 0 3px 0 var(--gh-maroon-dark);
+}
+#view-login .gh-signin .login-spinner {
+  display: none;
+  width: 18px;
+  height: 18px;
+  border: 2.5px solid rgba(240, 229, 209, 0.35);
+  border-top-color: var(--gh-cream);
+  border-radius: 50%;
+  flex: none;
+}
+#view-login .gh-signin button[type="submit"].is-busy .login-spinner,
+#view-login .gh-signin button[type="submit"][aria-busy="true"] .login-spinner {
+  display: inline-block;
+  animation: login-spin 0.7s linear infinite;
+}
+#view-login .gh-signin button[type="submit"]:disabled,
+#view-login .gh-signin button[type="submit"].is-busy,
+#view-login .gh-signin button[type="submit"][aria-busy="true"] {
+  opacity: 0.78;
+  background: #6b3a3c;
+  box-shadow: 0 2px 0 var(--gh-maroon-dark);
+  cursor: wait;
+}
+#view-login .gh-signin button[type="submit"]:disabled:hover,
+#view-login .gh-signin button[type="submit"].is-busy:hover,
+#view-login .gh-signin button[type="submit"][aria-busy="true"]:hover {
+  box-shadow: 0 2px 0 var(--gh-maroon-dark);
+}
+@keyframes login-spin {
+  to { transform: rotate(360deg); }
+}
+@media (prefers-reduced-motion: reduce) {
+  #view-login .gh-signin button[type="submit"].is-busy .login-spinner,
+  #view-login .gh-signin button[type="submit"][aria-busy="true"] .login-spinner {
+    animation: none;
+    border-top-color: rgba(240, 229, 209, 0.35);
+    border-right-color: var(--gh-cream);
+  }
 }
 #view-login #loginStatus { margin-top: 10px; min-height: 0; }
 #view-login #loginStatus:empty { display: none; }
