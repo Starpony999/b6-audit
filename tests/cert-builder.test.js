@@ -13,11 +13,6 @@ import {
   writeRememberedCert,
 } from "../js/certs.js";
 
-installDom();
-globalThis.window = globalThis;
-globalThis.location = { hash: "#/builder/certifications" };
-window.alert = () => {};
-
 function memory() {
   const data = new Map();
   return {
@@ -26,6 +21,20 @@ function memory() {
     removeItem: (key) => data.delete(key),
   };
 }
+
+installDom();
+globalThis.window = globalThis;
+globalThis.location = { hash: "#/builder/certifications" };
+window.alert = () => {};
+globalThis.history = {
+  pushState(_state, _title, url) { location.hash = url; },
+  replaceState(_state, _title, url) { location.hash = url; },
+};
+globalThis.localStorage = memory();
+globalThis.sessionStorage = memory();
+globalThis.fetch = async () => ({
+  text: async () => JSON.stringify({ ok: true, templates: templates() }),
+});
 
 function question(id, text, answer) {
   return { questionId: id, question: text, answer: answer || "", needsText: false };
@@ -267,4 +276,54 @@ test("question rows keep their text when moved", () => {
   assert.equal(root.querySelectorAll(".cert-question").length, 1);
   assert.match(root.textContent, /First question/);
   assert.equal(root.textContent.includes("Second question"), false);
+});
+
+async function settle() {
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  await new Promise((resolve) => setTimeout(resolve, 0));
+}
+
+test("Back returns to the certification that was open, and OK opens the newly picked one", async () => {
+  const stack = ["#/builder/certifications"];
+  location.hash = stack[0];
+  globalThis.history = {
+    pushState(_state, _title, url) {
+      stack.push(String(url));
+      location.hash = String(url);
+    },
+    replaceState(_state, _title, url) {
+      stack[stack.length - 1] = String(url);
+      location.hash = String(url);
+    },
+  };
+  window.confirm = () => true;
+  const root = mount(templates(), { certId: "ranch-1" });
+  location.hash = "#/builder/certifications?cert=ranch-1";
+  stack[0] = location.hash;
+  const picker = root.querySelector("#certPicker");
+  picker.value = "zig-1";
+  picker.dispatchEvent({ type: "change" });
+  await settle();
+  assert.equal(location.hash, "#/builder/certifications?cert=zig-1");
+  assert.deepEqual(stack, [
+    "#/builder/certifications?cert=ranch-1",
+    "#/builder/certifications?cert=zig-1",
+  ]);
+  location.hash = stack[0];
+  const { renderCertBuilder } = await import("../js/certs.js");
+  await renderCertBuilder({ certId: "ranch-1" }, { role: "admin", email: "cassidy@example.com" });
+  assert.match(document.getElementById("certBuilderBox").textContent, /ONLY-IN-RANCH/);
+
+  const again = mount(templates(), { certId: "ranch-1" });
+  location.hash = "#/builder/certifications?cert=ranch-1";
+  const area = again.querySelector(".cert-question-body textarea");
+  area.value = "Changed greet";
+  area.dispatchEvent({ type: "input" });
+  const nextPicker = again.querySelector("#certPicker");
+  nextPicker.value = "zig-1";
+  nextPicker.dispatchEvent({ type: "change" });
+  await settle();
+  assert.equal(location.hash, "#/builder/certifications?cert=zig-1");
+  assert.match(document.getElementById("certBuilderBox").textContent, /ONLY-IN-ZIGGIS/);
+  assert.equal(document.getElementById("certBuilderBox").textContent.includes("Choose a certification to edit"), false);
 });

@@ -72,6 +72,12 @@ export function dateInputValue(value) {
   return parts.y + "-" + pad(parts.m) + "-" + pad(parts.d);
 }
 
+// Plain YYYY-MM-DD for checklist links and History filters. ISO timestamps
+// such as 2026-12-21T00:00:00.000Z keep the calendar day in the text.
+export function calendarDayKey(value) {
+  return dateInputValue(value);
+}
+
 export function formatCalendarDay(value) {
   const parts = calendarParts(value);
   if (!parts) return "";

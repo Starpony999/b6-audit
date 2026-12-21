@@ -1,5 +1,5 @@
 import { api } from "./api.js";
-import { formatChicagoWhen } from "./dates.js";
+import { calendarDayKey, formatChicagoWhen } from "./dates.js";
 import { fillBuilderAreaNav } from "./builder.js";
 import { openChecklistPoster } from "./checklist-qr.js";
 import { readHomeStore, writeHomeStore } from "./home-layout.js";
@@ -22,10 +22,15 @@ import {
 import { appendRecordDelete, canDeleteRecords, setHashQuiet } from "./record-delete.js";
 import { hasCapability, hasCapabilityAtStore, isAdmin } from "./roles.js";
 import { hashForRoute } from "./routes.js";
-import { logOpenUrl, storeLabel } from "./start-link.js";
+import { logOpenUrl, storeLabel, storesForPoster } from "./start-link.js";
 
 let renderToken = 0;
 let lastLogsToday = null;
+
+export function invalidateLogsView() {
+  renderToken += 1;
+  lastLogsToday = null;
+}
 
 function el(tag, className, text) {
   const node = document.createElement(tag);
@@ -253,7 +258,7 @@ async function paintFill(root, route, user, token) {
   const data = await api("getLogForm", {
     templateId: route.templateId,
     store: route.store,
-    dayKey: route.dayKey,
+    dayKey: calendarDayKey(route.dayKey) || route.dayKey,
     slotKey: route.slotKey,
   });
   if (token !== renderToken) return;
@@ -482,42 +487,58 @@ function wasteBlock(item, row, onChange) {
   return card;
 }
 
+function qrStoreChoices(template, extras) {
+  const mine = pageStores(extras);
+  if (template) return storesForPoster(template, mine);
+  return mine;
+}
+
 async function openFromQr(root, route, user, extras, token) {
   let store = String(route.store || "").toUpperCase();
-  const stores = pageStores(extras);
-  if (!store && stores.length === 1) store = String(stores[0].code || "").toUpperCase();
   if (!store) {
+    const listed = await api("openLog", { templateId: route.templateId });
     if (token !== renderToken) return;
-    root.innerHTML = "";
-    root.append(el("h1", "", "Which store?"), el("p", "muted", "This checklist can be used at more than one store."));
-    stores.forEach((item) => {
-      const button = el("button", "log-card-btn", item.code + " — " + (item.label || ""));
-      button.type = "button";
-      button.addEventListener("click", () => go({ name: "logs-open", templateId: route.templateId, store: item.code }));
-      root.appendChild(button);
+    const stores = qrStoreChoices(listed.template, extras).filter((item) => {
+      const allowed = (listed.stores || []).map((row) => String(row.code || "").toUpperCase());
+      if (!allowed.length) return true;
+      return allowed.indexOf(String(item.code || "").toUpperCase()) !== -1;
     });
-    return;
+    const choices = stores.length ? stores : (listed.stores || []);
+    if (choices.length === 1) store = String(choices[0].code || "").toUpperCase();
+    else {
+      root.innerHTML = "";
+      root.append(el("h1", "", "Which store?"), el("p", "muted", "This checklist can be used at more than one store."));
+      choices.forEach((item) => {
+        const button = el("button", "log-card-btn", item.code + " — " + (item.label || ""));
+        button.type = "button";
+        button.addEventListener("click", () => go({ name: "logs-open", templateId: route.templateId, store: item.code }));
+        root.appendChild(button);
+      });
+      if (!choices.length) root.appendChild(el("p", "muted", "This checklist is not used at your stores."));
+      return;
+    }
   }
   const data = await api("openLog", { templateId: route.templateId, store });
   if (token !== renderToken) return;
   const occ = data.occurrence;
+  const dayKey = calendarDayKey(occ.dayKey) || occ.dayKey;
   const hash = hashForRoute({
     name: "logs-fill",
     templateId: occ.templateId,
     store: occ.store,
-    dayKey: occ.dayKey,
+    dayKey,
     slotKey: occ.slotKey,
   });
   history.replaceState(null, "", hash);
-  await paintFill(root, { templateId: occ.templateId, store: occ.store, dayKey: occ.dayKey, slotKey: occ.slotKey }, user, token);
+  await paintFill(root, { templateId: occ.templateId, store: occ.store, dayKey, slotKey: occ.slotKey }, user, token);
 }
 
 async function paintHistory(root, route, user, extras, token) {
   const data = await api("listLogReport", {
     store: route.store || "",
     templateId: route.templateId || "",
-    from: route.from || "",
-    to: route.to || "",
+    from: calendarDayKey(route.from) || route.from || "",
+    to: calendarDayKey(route.to) || route.to || "",
   });
   if (token !== renderToken) return;
   root.innerHTML = "";
@@ -529,8 +550,8 @@ async function paintHistory(root, route, user, extras, token) {
   filters.append(
     labeled("Store", selectOf([{ code: "", label: "All my stores" }].concat(data.stores || []), route.store || "", "store")),
     labeled("Checklist", selectOf([{ templateId: "", name: "All checklists" }].concat(data.templates || []), route.templateId || "", "template")),
-    labeled("From", dateInput("from", data.from)),
-    labeled("To", dateInput("to", data.to)),
+    labeled("From", dateInput("from", calendarDayKey(data.from) || data.from)),
+    labeled("To", dateInput("to", calendarDayKey(data.to) || data.to)),
   );
   const apply = el("button", "", "Show");
   apply.type = "submit";
@@ -560,13 +581,15 @@ async function paintHistory(root, route, user, extras, token) {
   if (!summary.childElementCount) summary.appendChild(el("p", "muted", "No stores to summarize."));
   root.appendChild(summary);
   if ((data.followUps || []).length) {
-    root.appendChild(el("h2", "", "Follow-ups"));
-    data.followUps.forEach((item) => root.appendChild(followUpCard(item, user, route)));
+    const followHead = el("h2", "", "Follow-ups");
+    followHead.id = "logFollowUpsHead";
+    root.appendChild(followHead);
+    data.followUps.forEach((item) => root.appendChild(followUpCard(item, user, route, root)));
   }
   root.appendChild(el("h2", "", "Waste in this date range · " + (data.wasteLabel || money(0))));
   if ((data.wasteDays || []).length) {
     data.wasteDays.forEach((row) => {
-      root.appendChild(el("p", "log-report-row", row.dayKey + " · " + row.store + " · " + money(row.total)));
+      root.appendChild(el("p", "log-report-row", (calendarDayKey(row.dayKey) || row.dayKey) + " · " + row.store + " · " + money(row.total)));
     });
   } else root.appendChild(el("p", "muted", "No waste recorded in this range."));
   root.appendChild(el("h2", "", "Out of range"));
@@ -574,7 +597,7 @@ async function paintHistory(root, route, user, extras, token) {
     data.issues.forEach((item) => {
       const card = el("article", "log-issue");
       card.append(el("strong", "", item.label + " · " + item.reading + "°F"));
-      card.append(el("p", "muted", [item.store, item.dayKey, item.templateName, item.rangeLabel].filter(Boolean).join(" · ")));
+      card.append(el("p", "muted", [item.store, calendarDayKey(item.dayKey) || item.dayKey, item.templateName, item.rangeLabel].filter(Boolean).join(" · ")));
       card.append(el("p", "", "Corrective action: " + (item.correctiveNote || "")));
       card.append(el("p", "", "Recheck: " + (item.recheckReading ? item.recheckReading + "°F" : "missing") + (item.followUp === "open" ? " · Follow-up open" : "")));
       if (item.resolvedNote) card.append(el("p", "muted", "Resolved: " + item.resolvedNote));
@@ -604,19 +627,19 @@ function logRunCard(row, user) {
     name: "logs-fill",
     templateId: row.templateId,
     store: row.store,
-    dayKey: row.dayKey,
+    dayKey: calendarDayKey(row.dayKey) || row.dayKey,
     slotKey: row.slotKey,
   });
   const copy = el("div", "");
   copy.append(el("strong", "", row.name));
-  const bits = [row.store, row.dayKey, row.slotLabel, row.completedByName];
+  const bits = [row.store, calendarDayKey(row.dayKey) || row.dayKey, row.slotLabel, row.completedByName];
   if (row.logType === "waste") bits.push(money(row.wasteTotal));
   copy.append(el("p", "muted", bits.filter(Boolean).join(" · ")));
   open.appendChild(copy);
   card.append(open, el("span", "log-pill " + (row.status || ""), statusLabel(row.status)));
   appendRecordDelete(card, user, {
     kind: "log",
-    label: [row.name || "checklist", row.store, row.dayKey].filter(Boolean).join(" · "),
+    label: [row.name || "checklist", row.store, calendarDayKey(row.dayKey) || row.dayKey].filter(Boolean).join(" · "),
     action: "deleteLogEntry",
     payload: { entryId: row.entryId },
   }, () => {
@@ -626,10 +649,11 @@ function logRunCard(row, user) {
   return card;
 }
 
-function followUpCard(item, user, route) {
-  const card = el("article", "log-issue");
+function followUpCard(item, user, route, root) {
+  const card = el("article", "log-issue log-follow-up");
+  card.dataset.answerId = String(item.answerId || "");
   card.append(el("strong", "", item.label + " · " + item.reading + "°F"));
-  card.append(el("p", "muted", [item.store, item.dayKey, item.templateName, item.correctiveNote].filter(Boolean).join(" · ")));
+  card.append(el("p", "muted", [item.store, calendarDayKey(item.dayKey) || item.dayKey, item.templateName, item.correctiveNote].filter(Boolean).join(" · ")));
   if (hasCapabilityAtStore(user, item.store, "logs.report")) {
     const note = document.createElement("input");
     note.type = "text";
@@ -642,7 +666,12 @@ function followUpCard(item, user, route) {
       status.textContent = "Saving…";
       try {
         await api("resolveLogFollowUp", { answerId: item.answerId, note: note.value });
-        go({ name: "logs-history", store: route.store, templateId: route.templateId, from: route.from, to: route.to });
+        card.remove();
+        const host = root || null;
+        if (host && !host.querySelector("article.log-follow-up")) {
+          const head = host.querySelector("#logFollowUpsHead");
+          if (head) head.remove();
+        }
       } catch (err) {
         status.textContent = err.message || "Could not resolve that.";
         button.disabled = false;
@@ -676,7 +705,7 @@ function dateInput(name, value) {
   const input = document.createElement("input");
   input.type = "date";
   input.name = name;
-  input.value = value || "";
+  input.value = calendarDayKey(value) || value || "";
   return input;
 }
 

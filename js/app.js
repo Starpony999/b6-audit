@@ -9,7 +9,7 @@ import {
   stepSection,
 } from "./audit-ui.js";
 import { bindBuilderControls, loadBuilderHome, openBuilderTemplate, registerBuilder } from "./builder.js";
-import { canUseCerts, renderCertBuilder, renderCerts } from "./certs.js";
+import { canUseCerts, clearCertViewCache, renderCertBuilder, renderCerts } from "./certs.js";
 import { appendRecordDelete, savedAuditList } from "./record-delete.js";
 import { renderUsers } from "./users.js";
 import { STORE_CHOICES, STORE_LEVELS, canManagePeople, canOpenScreen, hasCapability, isAdmin, storeChoiceLabel } from "./roles.js";
@@ -38,8 +38,8 @@ import {
   writeViewAs,
 } from "./view-as.js";
 import { mediaPickerSpecs, uploadAuditFile } from "./media.js";
-import { renderHome } from "./home.js";
-import { renderBuilderChecklists, renderLogs } from "./logs.js";
+import { invalidateHome, renderHome } from "./home.js";
+import { invalidateLogsView, renderBuilderChecklists, renderLogs } from "./logs.js";
 import { readHomeLayout, settleHomeStore } from "./home-layout.js";
 import { renderSchedules } from "./schedules.js";
 import { renderIssues, renderReport } from "./issues.js";
@@ -847,6 +847,19 @@ function dropInProgressAudit() {
   state.submitting = false;
 }
 
+function invalidateSignedInViews() {
+  invalidateHome();
+  clearCertViewCache();
+  invalidateLogsView();
+  myTodosRequest += 1;
+  const todosBox = document.getElementById("myTodosList");
+  const todosBar = document.getElementById("myTodosStore");
+  if (todosBar) todosBar.textContent = "";
+  if (todosBox) todosBox.textContent = "Loading…";
+  const homeRoot = document.getElementById("homeRoot");
+  if (homeRoot) homeRoot.innerHTML = "<p class=\"muted\">Loading home…</p>";
+}
+
 async function beginViewAs(spec) {
   dropInProgressAudit();
   if (!writeViewAs(sessionStorage, getToken(), spec)) {
@@ -857,6 +870,7 @@ async function beginViewAs(spec) {
     const me = await api("me");
     if (!me.viewingAs) throw new Error("That preview didn't start.");
     applyMe(me);
+    invalidateSignedInViews();
     go({ name: "home" }, { replace: true });
   } catch (err) {
     clearViewAs(sessionStorage);
@@ -874,6 +888,7 @@ async function exitViewAs() {
   try {
     const me = await api("me");
     applyMe(me);
+    invalidateSignedInViews();
     autosave.resume();
     go({ name: "home" }, { replace: true });
   } catch (err) {
@@ -1636,7 +1651,8 @@ async function loadMyTodos() {
   const actions = document.getElementById("myTodosActions");
   const request = ++myTodosRequest;
   if (actions) actions.hidden = !canCreateStandaloneTodo(state.user);
-  if (!(bar && bar.childElementCount)) box.textContent = "Loading…";
+  if (bar) bar.textContent = "";
+  box.textContent = "Loading…";
   try {
     const data = await api("listMyTodos");
     if (request !== myTodosRequest) return;
