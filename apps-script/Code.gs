@@ -93,7 +93,9 @@ var USER_AUTH_COLUMNS = [
   'mustChangePassword',
   'failedLoginCount',
   'lockedUntil',
-  'store_roles'
+  'store_roles',
+  'extraPermissions',
+  'removedPermissions'
 ];
 var USER_PROFILE_COLUMNS = ['avatarDataUrl'];
 var AVATAR_MAX_CHARS = 48000;
@@ -1036,6 +1038,8 @@ var ADMIN_CAPABILITIES_ = [
   'builder', 'pastdue', 'certs.edit',
   'logs', 'logs.report', 'logs.edit'
 ];
+var CORE_CAPABILITIES_ = ['home', 'links', 'profile'];
+var ADMIN_ONLY_CAPABILITIES_ = ['builder', 'pastdue', 'certs.edit'];
 var STORE_LEVEL_RANK_ = { team: 1, trainer: 2, manager: 3, gm: 4 };
 
 function storeLevelLabels_() {
@@ -1165,7 +1169,74 @@ function roleAtStore_(user, storeCode) {
   return map[code] || '';
 }
 
-function userHasCapability_(user, cap) {
+function toggleableCapabilities_() {
+  return ADMIN_CAPABILITIES_.filter(function (cap) {
+    return CORE_CAPABILITIES_.indexOf(cap) === -1;
+  });
+}
+
+function permissionList_(raw) {
+  if (raw == null || raw === '') return [];
+  var list = raw;
+  if (!Array.isArray(list)) {
+    try { list = JSON.parse(String(raw)); } catch (err) {
+      list = String(raw).split(/[,|;]+/);
+    }
+  }
+  if (!Array.isArray(list)) return [];
+  var seen = [];
+  list.forEach(function (item) {
+    var cap = String(item || '').trim();
+    if (cap && seen.indexOf(cap) === -1) seen.push(cap);
+  });
+  return seen;
+}
+
+function permissionListJson_(list) {
+  return list && list.length ? JSON.stringify(list) : '';
+}
+
+function baseCapabilitiesForUser_(user) {
+  var held = [];
+  function add(cap) {
+    if (held.indexOf(cap) === -1) held.push(cap);
+  }
+  if (!user) return held;
+  if (isAdmin_(user)) {
+    ADMIN_CAPABILITIES_.forEach(add);
+    return held;
+  }
+  var explicit = explicitStoreRoleMap_(user);
+  var map = explicit || legacyStoreRoleMap_(user);
+  PHYSICAL_STORE_CODES.forEach(function (code) {
+    var list = LEVEL_CAPABILITIES_[String(map[code] || '').toLowerCase()] || [];
+    list.forEach(add);
+  });
+  if (legacyIssueReporter_(user)) add('issues.report');
+  return held;
+}
+
+function normalizeOverrides_(user, extraRaw, removedRaw) {
+  var base = baseCapabilitiesForUser_(user);
+  var toggleable = toggleableCapabilities_();
+  var extra = permissionList_(extraRaw).filter(function (cap) {
+    return toggleable.indexOf(cap) !== -1 && base.indexOf(cap) === -1;
+  });
+  var removed = permissionList_(removedRaw).filter(function (cap) {
+    return toggleable.indexOf(cap) !== -1 && base.indexOf(cap) !== -1;
+  });
+  return { extraPermissions: extra, removedPermissions: removed };
+}
+
+function userOverrides_(user) {
+  return normalizeOverrides_(
+    user,
+    user && (user.extraPermissions != null ? user.extraPermissions : user.extra_permissions),
+    user && (user.removedPermissions != null ? user.removedPermissions : user.removed_permissions)
+  );
+}
+
+function baseHasCapability_(user, cap) {
   if (!user) return false;
   if (isAdmin_(user)) return ADMIN_CAPABILITIES_.indexOf(cap) !== -1;
   var explicit = explicitStoreRoleMap_(user);
@@ -1181,15 +1252,83 @@ function userHasCapability_(user, cap) {
   return false;
 }
 
+function userHasCapability_(user, cap) {
+  if (!user) return false;
+  if (CORE_CAPABILITIES_.indexOf(cap) !== -1 && baseHasCapability_(user, cap)) return true;
+  var overrides = userOverrides_(user);
+  if (overrides.removedPermissions.indexOf(cap) !== -1) return false;
+  if (overrides.extraPermissions.indexOf(cap) !== -1) return true;
+  return baseHasCapability_(user, cap);
+}
+
 function userHasCapabilityAtStore_(user, storeCode, cap) {
   if (!user) return false;
+  if (!userHasCapability_(user, cap)) return false;
   if (isAdmin_(user)) return userCanAccessStore_(user, storeCode);
+  var overrides = userOverrides_(user);
+  if (overrides.extraPermissions.indexOf(cap) !== -1) return userCanAccessStore_(user, storeCode);
   if (levelHasCapability_(roleAtStore_(user, storeCode), cap)) return true;
   // Older rows whose role is not a named level (for example employee) can
   // still report a problem at a store their store column covers. Team Member
   // and Trainer do not get that, because their level is named and omits it.
   if (cap === 'issues.report' && legacyIssueReporter_(user) && userCanAccessStore_(user, storeCode)) return true;
   return false;
+}
+
+function grantableCapabilities_(actor) {
+  if (isAdmin_(actor)) return toggleableCapabilities_();
+  return toggleableCapabilities_().filter(function (cap) {
+    return ADMIN_ONLY_CAPABILITIES_.indexOf(cap) === -1 && userHasCapability_(actor, cap);
+  });
+}
+
+function actorCanCustomizeUser_(actor, user) {
+  if (isAdmin_(actor)) return true;
+  if (!userHasCapability_(actor, 'people')) return false;
+  if (isAdmin_(user)) return false;
+  var mines = gmStoreCodes_(actor);
+  if (!mines.length) {
+    mines = PHYSICAL_STORE_CODES.filter(function (code) { return userCanAccessStore_(actor, code); });
+  }
+  for (var i = 0; i < mines.length; i++) {
+    if (userCanAccessStore_(user, mines[i])) return true;
+  }
+  return false;
+}
+
+function mergePermissionEdits_(actor, target, incomingExtra, incomingRemoved) {
+  var current = userOverrides_(target);
+  var desired = normalizeOverrides_(target, incomingExtra, incomingRemoved);
+  if (isAdmin_(actor)) return desired;
+  var grantable = grantableCapabilities_(actor);
+  var extra = [];
+  var removed = [];
+  toggleableCapabilities_().forEach(function (cap) {
+    var source = grantable.indexOf(cap) !== -1 ? desired : current;
+    if (source.extraPermissions.indexOf(cap) !== -1) extra.push(cap);
+    if (source.removedPermissions.indexOf(cap) !== -1) removed.push(cap);
+  });
+  var attempted = permissionList_(incomingExtra).concat(permissionList_(incomingRemoved));
+  attempted.forEach(function (cap) {
+    if (toggleableCapabilities_().indexOf(cap) === -1) return;
+    if (grantable.indexOf(cap) !== -1) return;
+    var wasExtra = current.extraPermissions.indexOf(cap) !== -1;
+    var wasRemoved = current.removedPermissions.indexOf(cap) !== -1;
+    var wantsExtra = permissionList_(incomingExtra).indexOf(cap) !== -1;
+    var wantsRemoved = permissionList_(incomingRemoved).indexOf(cap) !== -1;
+    if (wantsExtra !== wasExtra || wantsRemoved !== wasRemoved) {
+      throw fail_('You can only change permissions you have yourself.', 'forbidden');
+    }
+  });
+  return normalizeOverrides_(target, extra, removed);
+}
+
+function assertKeepsOwnPeople_(actor, target, nextUser) {
+  if (!isAdmin_(actor) || !target) return;
+  if (String(actor.userId) !== String(target.userId)) return;
+  if (!userHasCapability_(nextUser, 'people')) {
+    throw fail_('Keep your own access to Users so you can still manage people.', 'forbidden');
+  }
 }
 
 function legacyIssueReporter_(user) {
@@ -1389,6 +1528,8 @@ function toPublicUser_(u) {
     store: String(u.store || ''),
     admin: isAdmin_(u),
     storeRoles: editableStoreRoles_(u),
+    extraPermissions: userOverrides_(u).extraPermissions,
+    removedPermissions: userOverrides_(u).removedPermissions,
     active: isTruthyActive_(u.active),
     mustChangePassword: isTruthyActive_(u.mustChangePassword),
     avatarDataUrl: safePublicAvatar_(u.avatarDataUrl)
@@ -1909,6 +2050,22 @@ function addUserAction_(body, actor) {
     store = normalizeAppliesToValue_(body.store || 'ALL');
   }
   var avatar = readAdminAvatar_(body, actor);
+  var draft = {
+    userId: userId,
+    name: name,
+    email: email,
+    role: role,
+    store: store,
+    active: true,
+    store_roles: storeRoles
+  };
+  var overrides = { extraPermissions: [], removedPermissions: [] };
+  if (body.extraPermissions != null || body.removedPermissions != null) {
+    if (!actorCanCustomizeUser_(actor, draft) && !isAdmin_(actor)) {
+      throw fail_('You can only change permissions for people at a store you manage.', 'forbidden');
+    }
+    overrides = mergePermissionEdits_(actor, draft, body.extraPermissions, body.removedPermissions);
+  }
   var row = {
     userId: userId,
     name: name,
@@ -1917,6 +2074,8 @@ function addUserAction_(body, actor) {
     store: store,
     active: true,
     store_roles: storeRoles,
+    extraPermissions: permissionListJson_(overrides.extraPermissions),
+    removedPermissions: permissionListJson_(overrides.removedPermissions),
     passwordHash: hashPassword_(password, salt, PASSWORD_ITERATIONS),
     salt: salt,
     passwordIterations: PASSWORD_ITERATIONS,
@@ -1938,6 +2097,11 @@ function editorPayload_(actor) {
   return {
     admin: isAdmin_(actor),
     userId: String(actor.userId || ''),
+    role: String(actor.role || ''),
+    storeRoles: editableStoreRoles_(actor),
+    extraPermissions: userOverrides_(actor).extraPermissions,
+    removedPermissions: userOverrides_(actor).removedPermissions,
+    grantablePermissions: grantableCapabilities_(actor),
     stores: PHYSICAL_STORE_CODES.map(function (code) {
       return {
         code: code,
@@ -1983,6 +2147,14 @@ function updateUserAction_(body, actor) {
   var fields = {};
   if (body.name != null && String(body.name).trim()) fields.name = normalizeRequiredText_(body.name, 'Name');
   var touchAccess = body.storeRoles != null || body.admin === true || body.admin === false;
+  var nextUser = {
+    userId: user.userId,
+    role: user.role,
+    store: user.store,
+    store_roles: user.store_roles != null ? user.store_roles : user.storeRoles,
+    extraPermissions: user.extraPermissions,
+    removedPermissions: user.removedPermissions
+  };
   if (touchAccess) {
     var current = editableStoreRoles_(user);
     var incoming = readIncomingStoreRoles_(body);
@@ -1996,7 +2168,26 @@ function updateUserAction_(body, actor) {
       fields.store = summaryStoreFromMap_(next);
       fields.store_roles = storeRolesJson_(next);
     }
+    nextUser.role = fields.role;
+    nextUser.store = fields.store;
+    nextUser.store_roles = fields.store_roles;
   }
+  var touchPermissions = body.extraPermissions != null || body.removedPermissions != null;
+  if (touchPermissions || touchAccess) {
+    if (touchPermissions && !actorCanCustomizeUser_(actor, user)) {
+      throw fail_('You can only change permissions for people at a store you manage.', 'forbidden');
+    }
+    var extraIn = touchPermissions ? body.extraPermissions : user.extraPermissions;
+    var removedIn = touchPermissions ? body.removedPermissions : user.removedPermissions;
+    var overrides = touchPermissions
+      ? mergePermissionEdits_(actor, nextUser, extraIn, removedIn)
+      : normalizeOverrides_(nextUser, extraIn, removedIn);
+    fields.extraPermissions = permissionListJson_(overrides.extraPermissions);
+    fields.removedPermissions = permissionListJson_(overrides.removedPermissions);
+    nextUser.extraPermissions = overrides.extraPermissions;
+    nextUser.removedPermissions = overrides.removedPermissions;
+  }
+  assertKeepsOwnPeople_(actor, user, nextUser);
   var avatar = readAdminAvatar_(body, actor);
   if (avatar != null) fields.avatarDataUrl = avatar;
   if (!Object.keys(fields).length) throw fail_('Nothing to change.', 'bad-request');
@@ -4724,7 +4915,7 @@ function listCertHome_(user) {
     templates: templates,
     sessions: sessions,
     seeded: seeded,
-    canManage: isAdmin_(user)
+    canManage: userHasCapability_(user, 'certs.edit')
   };
 }
 

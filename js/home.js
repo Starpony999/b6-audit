@@ -100,6 +100,8 @@ function accessOf(model) {
     people: !!(model && model.canManageUsers),
     links: true,
     logs: !!(model && model.access && model.access.logs),
+    pastdue: !!(model && model.isAdmin),
+    builder: !!(model && model.isAdmin),
   };
 }
 
@@ -244,7 +246,7 @@ function todayView(model, ctx) {
   const side = el("div", "");
   if (access.todos) {
     const past = el("section", "home-panel");
-    past.appendChild(section("Past due", model.isAdmin ? seeAll("#/past-due", "pastdue", "View all") : seeAll("#/my-todos", "mytodos", "View all")));
+    past.appendChild(section("Past due", model.access && model.access.pastdue ? seeAll("#/past-due", "pastdue", "View all") : seeAll("#/my-todos", "mytodos", "View all")));
     const pastItems = filterByStore(model.pastDue, viewState.filter);
     if (!pastItems.length) past.appendChild(empty("Nothing is past due."));
     pastItems.slice(0, 6).forEach((item) => past.appendChild(todoRow(item, model, ctx)));
@@ -293,11 +295,11 @@ function launcherView(model, ctx) {
   }
   if (access.audits) grid.appendChild(actionCard("#/audits", "templates", "Start Audit", model.counts.dueToday + " due today", "accent"));
   if (access.certs) grid.appendChild(actionCard("#/certifications", "certs", "Certify Employee", model.recentCerts.length + " on file", ""));
-  if (access.todos) grid.appendChild(actionCard(model.isAdmin ? "#/past-due" : "#/my-todos", model.isAdmin ? "pastdue" : "mytodos", "Past Due", model.counts.pastDue ? "Oldest needs attention" : "None right now", model.counts.pastDue ? "warn" : ""));
+  if (access.todos) grid.appendChild(actionCard(access.pastdue ? "#/past-due" : "#/my-todos", access.pastdue ? "pastdue" : "mytodos", "Past Due", model.counts.pastDue ? "Oldest needs attention" : "None right now", model.counts.pastDue ? "warn" : ""));
   grid.appendChild(actionCard("#/links", "links", "Links", "Forms and pages", ""));
   if (access.schedules) grid.appendChild(actionCard("#/schedules", "schedules", "Schedules", "Repeating work", ""));
   if (access.people && !model.isAdmin) grid.appendChild(actionCard("#/users", "users", "People", "Store access", ""));
-  if (model.isAdmin) grid.appendChild(actionCard("#/builder", "builder", "Templates", "Admin", "admin"));
+  if (access.builder) grid.appendChild(actionCard("#/builder", "builder", "Templates", "Admin", "admin"));
   page.appendChild(grid);
   if (access.todos || access.certs || access.audits) {
     const split = el("div", "home-split");
@@ -439,14 +441,14 @@ function scoreView(model) {
     const shortcuts = el("section", "home-panel");
     shortcuts.appendChild(section("Admin shortcuts"));
     const row = el("div", "home-shortcuts");
-    row.append(
-      actionCard("#/builder", "builder", "Templates", "Edit checklists", "admin"),
-      actionCard("#/users", "users", "Users", "People and passwords", "admin"),
-      actionCard("#/past-due", "pastdue", "Past due", "Open tasks", "admin"),
-      actionCard("#/schedules", "schedules", "Schedules", "Repeating work", "admin"),
-    );
-    shortcuts.appendChild(row);
-    split.appendChild(shortcuts);
+    if (access.builder) row.appendChild(actionCard("#/builder", "builder", "Templates", "Edit checklists", "admin"));
+    if (access.people) row.appendChild(actionCard("#/users", "users", "Users", "People and passwords", "admin"));
+    if (access.pastdue) row.appendChild(actionCard("#/past-due", "pastdue", "Past due", "Open tasks", "admin"));
+    if (access.schedules) row.appendChild(actionCard("#/schedules", "schedules", "Schedules", "Repeating work", "admin"));
+    if (row.childElementCount) {
+      shortcuts.appendChild(row);
+      split.appendChild(shortcuts);
+    }
   } else if (access.schedules || access.people) {
     const shortcuts = el("section", "home-panel");
     shortcuts.appendChild(section(access.people ? "Shortcuts" : "Schedules"));
@@ -549,7 +551,7 @@ async function loadHomeBundle(ctx) {
     order.push("logs");
     jobs.push(ctx.api("listLogsToday", {}));
   }
-  if (ctx.isAdmin) {
+  if (ctx.canPastDue || (ctx.canPastDue == null && ctx.isAdmin)) {
     order.push("past");
     jobs.push(ctx.api("getPastDueReport"));
   }

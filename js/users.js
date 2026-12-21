@@ -1,6 +1,19 @@
 import { api } from "./api.js";
 import { fileToAvatarDataUrl, initialsFor, isAvatarDataUrl } from "./profile.js";
-import { STORE_CHOICES, STORE_LEVELS, canManagePeople, roleLabel, storeRoleParts } from "./roles.js";
+import {
+  CAPABILITY_COPY,
+  STORE_CHOICES,
+  STORE_LEVELS,
+  canCustomizePermissions,
+  canManagePeople,
+  effectiveCapabilities,
+  grantableCapabilities,
+  hasCustomPermissions,
+  normalizeOverrides,
+  permissionLocked,
+  roleLabel,
+  storeRoleParts,
+} from "./roles.js";
 
 export function canShowDelete(editor, person) {
   if (!editor || editor.admin !== true) return false;
@@ -56,6 +69,12 @@ function badgeRow(person) {
     badge.append(code, document.createTextNode(roleLabel(part.role) || part.role));
     row.appendChild(badge);
   });
+  if (hasCustomPermissions(person)) {
+    const custom = document.createElement("span");
+    custom.className = "role-badge custom";
+    custom.textContent = "Custom";
+    row.appendChild(custom);
+  }
   if (!row.childNodes.length) {
     const none = document.createElement("span");
     none.className = "muted";
@@ -63,6 +82,138 @@ function badgeRow(person) {
     row.appendChild(none);
   }
   return row;
+}
+
+function draftUserFromForm(root, person, adminBox) {
+  const storeRoles = readStoreRoles(root);
+  const admin = adminBox ? adminBox.checked : !!(person && person.admin);
+  return {
+    userId: person && person.userId,
+    admin,
+    role: admin ? "admin" : "",
+    storeRoles,
+    extraPermissions: person && person.extraPermissions,
+    removedPermissions: person && person.removedPermissions,
+  };
+}
+
+function permissionState(section) {
+  return section._permissionState || { extraPermissions: [], removedPermissions: [] };
+}
+
+function paintPermissionRows(section, editor, person, draft) {
+  const list = section.querySelector(".custom-permission-list");
+  if (!list) return;
+  list.textContent = "";
+  const grantable = (editor.grantablePermissions && editor.grantablePermissions.length)
+    ? editor.grantablePermissions
+    : grantableCapabilities(editor.admin ? { admin: true, role: "admin" } : editor);
+  const state = permissionState(section);
+  const shaped = Object.assign({}, draft, state);
+  const overrides = normalizeOverrides(shaped, state.extraPermissions, state.removedPermissions);
+  section._permissionState = overrides;
+  const effective = effectiveCapabilities(Object.assign({}, draft, overrides));
+  grantable.forEach((cap) => {
+    const copy = CAPABILITY_COPY[cap];
+    if (!copy) return;
+    const row = document.createElement("label");
+    row.className = "choice custom-permission";
+    const box = document.createElement("input");
+    box.type = "checkbox";
+    box.dataset.cap = cap;
+    box.checked = effective.indexOf(cap) !== -1;
+    box.disabled = permissionLocked(editor, person, cap);
+    const text = document.createElement("span");
+    text.className = "custom-permission-copy";
+    const title = document.createElement("strong");
+    title.textContent = copy.label;
+    const hint = document.createElement("span");
+    hint.className = "muted";
+    hint.textContent = copy.description;
+    text.append(title, hint);
+    row.append(box, text);
+    if (overrides.extraPermissions.indexOf(cap) !== -1) {
+      const tag = document.createElement("span");
+      tag.className = "perm-tag added";
+      tag.textContent = "Added";
+      row.appendChild(tag);
+    } else if (overrides.removedPermissions.indexOf(cap) !== -1) {
+      const tag = document.createElement("span");
+      tag.className = "perm-tag removed";
+      tag.textContent = "Removed";
+      row.appendChild(tag);
+    }
+    box.addEventListener("change", () => {
+      const nextDraft = Object.assign({}, draftUserFromForm(section._formRoot, person, section._adminBox), {
+        extraPermissions: [],
+        removedPermissions: [],
+      });
+      const checked = [];
+      section.querySelectorAll("input[data-cap]").forEach((input) => {
+        if (input.checked) checked.push(input.dataset.cap);
+      });
+      const base = effectiveCapabilities(nextDraft);
+      const extra = checked.filter((item) => base.indexOf(item) === -1);
+      const removed = base.filter((item) => grantable.indexOf(item) !== -1 && checked.indexOf(item) === -1);
+      const keptExtra = (state.extraPermissions || []).filter((item) => grantable.indexOf(item) === -1);
+      const keptRemoved = (state.removedPermissions || []).filter((item) => grantable.indexOf(item) === -1);
+      section._permissionState = normalizeOverrides(
+        Object.assign({}, nextDraft, { extraPermissions: extra.concat(keptExtra), removedPermissions: removed.concat(keptRemoved) }),
+        extra.concat(keptExtra),
+        removed.concat(keptRemoved),
+      );
+      paintPermissionRows(section, editor, person, draftUserFromForm(section._formRoot, person, section._adminBox));
+    });
+    list.appendChild(row);
+  });
+}
+
+function createCustomPermissions(editor, person, form, adminBox) {
+  if (!canCustomizePermissions(editor, person)) return null;
+  const section = document.createElement("details");
+  section.className = "custom-permissions";
+  section._formRoot = form;
+  section._adminBox = adminBox;
+  const start = normalizeOverrides(person || { storeRoles: {} }, person && person.extraPermissions, person && person.removedPermissions);
+  section._permissionState = start;
+  const summary = document.createElement("summary");
+  summary.textContent = "Custom permissions";
+  const help = document.createElement("p");
+  help.className = "muted";
+  help.textContent = "These start from the role at each store. Turn one off to take it away, or turn one on to add it for this person only.";
+  const list = document.createElement("div");
+  list.className = "custom-permission-list";
+  const reset = document.createElement("button");
+  reset.type = "button";
+  reset.className = "secondary";
+  reset.textContent = "Reset to role defaults";
+  reset.addEventListener("click", () => {
+    section._permissionState = { extraPermissions: [], removedPermissions: [] };
+    paintPermissionRows(section, editor, person, draftUserFromForm(form, person, adminBox));
+  });
+  section.append(summary, help, list, reset);
+  const refresh = () => paintPermissionRows(section, editor, person, draftUserFromForm(form, person, adminBox));
+  form.addEventListener("change", (event) => {
+    const target = event.target;
+    if (!target) return;
+    if (target.dataset && target.dataset.store) refresh();
+    if (adminBox && target === adminBox) refresh();
+  });
+  if (adminBox) adminBox.addEventListener("change", refresh);
+  form.querySelectorAll("select[data-store]").forEach((select) => {
+    select.addEventListener("change", refresh);
+  });
+  refresh();
+  return section;
+}
+
+export function permissionPayload(section) {
+  if (!section) return {};
+  const state = permissionState(section);
+  return {
+    extraPermissions: state.extraPermissions || [],
+    removedPermissions: state.removedPermissions || [],
+  };
 }
 
 function storeFields(editor, currentRoles, idPrefix) {
@@ -102,7 +253,12 @@ function storeFields(editor, currentRoles, idPrefix) {
 function readStoreRoles(root) {
   const storeRoles = {};
   root.querySelectorAll("select[data-store]").forEach((select) => {
-    if (select.value) storeRoles[select.dataset.store] = select.value;
+    let value = select.value;
+    if (!value) {
+      const picked = Array.prototype.slice.call(select.querySelectorAll("option")).find((option) => option.selected);
+      if (picked) value = picked.value;
+    }
+    if (value) storeRoles[select.dataset.store] = value;
   });
   return storeRoles;
 }
@@ -345,6 +501,8 @@ export function renderPeople(box, data, reload, options) {
   levels.className = "muted";
   levels.textContent = "What they can do at each store";
   form.append(levels, storeFields(editor, {}, "new-user"));
+  const addPermissions = createCustomPermissions(editor, null, form, adminBox);
+  if (addPermissions) form.appendChild(addPermissions);
 
   const mustChange = document.createElement("label");
   mustChange.className = "choice";
@@ -373,6 +531,7 @@ export function renderPeople(box, data, reload, options) {
         storeRoles: readStoreRoles(form),
       };
       if (adminBox) payload.admin = adminBox.checked;
+      Object.assign(payload, permissionPayload(addPermissions));
       Object.assign(payload, profilePhotoPayload(editor, photoField && photoField.read()));
       await request("addUser", payload);
       setNote("userStatus", "Saved.");
@@ -514,6 +673,8 @@ function paintPerson(box, person, editor, reload, request, readFile) {
     panel.appendChild(label);
   }
   panel.appendChild(storeFields(editor, person.storeRoles || {}, "user-" + person.userId));
+  const editPermissions = createCustomPermissions(editor, person, panel, adminBox);
+  if (editPermissions) panel.appendChild(editPermissions);
   const save = document.createElement("button");
   save.type = "submit";
   save.textContent = "Save access";
@@ -534,6 +695,7 @@ function paintPerson(box, person, editor, reload, request, readFile) {
         storeRoles: readStoreRoles(panel),
       };
       if (adminBox) payload.admin = adminBox.checked;
+      Object.assign(payload, permissionPayload(editPermissions));
       Object.assign(payload, profilePhotoPayload(editor, photoField && photoField.read()));
       await call("updateUser", payload);
       await reload();
