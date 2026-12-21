@@ -530,11 +530,24 @@
         </p>
         <p>
           <label for="todoCreateDetails">Details</label>
-          <input type="text" id="todoCreateDetails" maxlength="4000" placeholder="Optional notes">
+          <textarea id="todoCreateDetails" rows="5" maxlength="4000" placeholder="Optional notes"></textarea>
         </p>
         <p>
           <span class="todo-create-label" id="todoCreateAssignLabel">Assign to</span>
-          <span id="todoCreateAssign" class="todo-create-chips" role="group" aria-labelledby="todoCreateAssignLabel"></span>
+          <span id="todoCreateAssign" class="todo-people-picker" role="group" aria-labelledby="todoCreateAssignLabel">
+            <button type="button" id="todoCreatePeopleTrigger" class="todo-people-trigger" aria-haspopup="listbox" aria-expanded="false" aria-controls="todoCreatePeoplePanel">
+              <span id="todoCreatePeopleTriggerText" class="todo-people-trigger-text">Anyone at store (optional)</span>
+              <span class="todo-people-caret" aria-hidden="true"></span>
+            </button>
+            <span id="todoCreatePeopleChips" class="todo-people-chips" hidden></span>
+            <span id="todoCreatePeoplePanel" class="todo-people-panel" hidden role="group" aria-labelledby="todoCreateAssignLabel">
+              <span class="todo-people-panel-head">
+                <input type="search" id="todoCreatePeopleSearch" placeholder="Search people…" autocomplete="off" aria-label="Search people">
+                <button type="button" id="todoCreatePeopleClear" class="todo-people-clear" hidden>Clear</button>
+              </span>
+              <span id="todoCreatePeopleList" class="todo-people-list" role="listbox" aria-multiselectable="true"></span>
+            </span>
+          </span>
           <span class="muted todo-create-hint">Leave everyone unchecked to keep this unassigned.</span>
         </p>
         <fieldset id="todoCreatePeopleMode" class="todo-create-mode" hidden>
