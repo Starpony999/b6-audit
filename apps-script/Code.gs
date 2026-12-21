@@ -58,6 +58,7 @@ var VIEW_AS_READ_ACTIONS_ = [
   'listPausedAudits',
   'listMyTodos',
   'listEligibleAssignees',
+  'listTodoCreateForm',
   'signMediaRead',
   'getBuilderHome',
   'listBuilderQuestions',
@@ -199,6 +200,7 @@ var READ_ACTIONS_ = {
   listTemplatesForStore: true,
   listSavedAudits: true,
   listEligibleAssignees: true,
+  listTodoCreateForm: true,
   listMyTodos: true,
   signMediaRead: true,
   getBuilderHome: true,
@@ -333,10 +335,12 @@ function dispatch_(body) {
     if (action === 'submitAuditAnswers') return submitAudit_(body, requireCapability_(user, 'audits'));
     if (action === 'listEligibleAssignees') return listAssignees_(body, requireCapability_(user, 'audits'));
     if (action === 'createTodosFromReview') return createTodos_(body, requireCapability_(user, 'audits'));
-    if (action === 'listMyTodos') return { ok: true, todos: listMyTodos_(requireCapability_(user, 'todos')) };
-    if (action === 'updateTodoDueDate') return updateDue_(body, requireCapability_(user, 'todos'));
-    if (action === 'markTodoDone') return markDone_(body, requireCapability_(user, 'todos'));
-    if (action === 'setTodoStatus') return setTodoStatus_(body, requireCapability_(user, 'todos'));
+    if (action === 'listTodoCreateForm') return listTodoCreateForm_(requireCapability_(user, 'todos'));
+    if (action === 'createStandaloneTodo') return createStandaloneTodo_(body, requireCapability_(user, 'todos'));
+    if (action === 'listMyTodos') return { ok: true, todos: listMyTodos_(user) };
+    if (action === 'updateTodoDueDate') return updateDue_(body, user);
+    if (action === 'markTodoDone') return markDone_(body, user);
+    if (action === 'setTodoStatus') return setTodoStatus_(body, user);
     if (action === 'signMediaUpload') return signUpload_(body, requireCapability_(user, 'audits'));
     if (action === 'signMediaRead') return signRead_(body, user);
 
@@ -3237,15 +3241,176 @@ function listAssignees_(body, user) {
   return { ok: true, store: meta.store, users: listEligibleAssigneesForStore_(meta.store) };
 }
 
+function roleRankAtStore_(user, storeCode) {
+  if (!user) return 0;
+  if (isAdmin_(user) && userCanAccessStore_(user, storeCode)) return 5;
+  var role = roleAtStore_(user, storeCode);
+  if (role === 'admin') return 5;
+  return STORE_LEVEL_RANK_[role] || 0;
+}
+
+function listStandaloneAssigneesForStore_(caller, physicalStore) {
+  var storeCode = assertPhysicalStore_(physicalStore);
+  var callerRank = roleRankAtStore_(caller, storeCode);
+  return listUsers().filter(function (person) {
+    if (!isTruthyActive_(person.active)) return false;
+    if (!userCanAccessStore_(person, storeCode)) return false;
+    var rank = roleRankAtStore_(person, storeCode);
+    return rank > 0 && rank <= callerRank;
+  }).map(function (person) {
+    return {
+      email: String(person.email || ''),
+      name: String(person.name || ''),
+      role: roleAtStore_(person, storeCode) || String(person.role || ''),
+      roleAtStore: roleAtStore_(person, storeCode) || String(person.role || ''),
+      store: String(person.store || '')
+    };
+  }).sort(function (a, b) {
+    return String(a.name || a.email).localeCompare(String(b.name || b.email));
+  });
+}
+
+function assertStandaloneAssignee_(email, physicalStore, caller) {
+  var needle = normalizeEmailKey_(email);
+  if (!needle) return '';
+  var storeCode = assertPhysicalStore_(physicalStore);
+  var person = findUserByEmail_(email);
+  if (!person || !isTruthyActive_(person.active)) {
+    throw fail_(
+      'Cannot assign to ' + email + ' for store ' + storeCode + '. That person is inactive or their store access does not include this location.',
+      'bad-assignee'
+    );
+  }
+  if (!userCanAccessStore_(person, storeCode)) {
+    throw fail_(
+      'Cannot assign to ' + email + ' for store ' + storeCode + '. That person is inactive or their store access does not include this location.',
+      'bad-assignee'
+    );
+  }
+  var callerRank = roleRankAtStore_(caller, storeCode);
+  var targetRank = roleRankAtStore_(person, storeCode);
+  if (!targetRank || targetRank > callerRank) {
+    var targetLabel = storeLevelLabel_(roleAtStore_(person, storeCode)) || (isAdmin_(person) ? 'Admin' : 'that person');
+    var callerLabel = isAdmin_(caller) ? 'Admin' : (storeLevelLabel_(roleAtStore_(caller, storeCode)) || 'your level');
+    throw fail_(
+      'You can only assign a to-do to someone at your level or below. ' +
+        (person.name || email) + ' is ' + targetLabel + ', and you are ' + callerLabel + '.',
+      'bad-assignee'
+    );
+  }
+  return String(person.email || '');
+}
+
+function storesForTodoCreate_(user) {
+  return listMyStores_(user).filter(function (store) {
+    return userHasCapabilityAtStore_(user, store.code, 'todos');
+  });
+}
+
+function listTodoCreateForm_(user) {
+  var stores = storesForTodoCreate_(user);
+  var assigneesByStore = {};
+  stores.forEach(function (store) {
+    assigneesByStore[store.code] = listStandaloneAssigneesForStore_(user, store.code);
+  });
+  return { ok: true, stores: stores, assigneesByStore: assigneesByStore };
+}
+
+function publicCreatedTodo_(row) {
+  var due = parseDueCalendarDay_(row.dueDate);
+  return {
+    todoId: String(row.todoId || ''),
+    title: String(row.title || ''),
+    details: String(row.details || ''),
+    assignedTo: String(row.assignedTo || ''),
+    store: String(row.store || ''),
+    dueDate: due ? due.key : String(row.dueDate || ''),
+    status: canonicalTodoStatus_(row.status) || 'todo',
+    kind: String(row.kind || ''),
+    auditId: String(row.auditId || '')
+  };
+}
+
+function createStandaloneTodo_(body, user) {
+  var store = requireCapabilityAtStore_(user, body.store, 'todos');
+  var title = clipText_(body.title, 140, 'Task');
+  if (!title) throw fail_('A task title is required.', 'bad-request');
+  var details = clipText_(body.details, 4000, 'Details');
+  if (String(body.dueDate || '').trim() && !parseDueCalendarDay_(body.dueDate)) {
+    throw fail_('That due date was not understood.', 'bad-request');
+  }
+  var dueKey = resolveTodoDueKey_(body.dueDate);
+  var assignedTo = assertStandaloneAssignee_(body.assignedTo || '', store, user);
+  ensureNamedColumns_('Todos', TODO_MARKER_COLUMNS);
+  var todoId = Utilities.getUuid();
+  var row = {
+    todoId: todoId,
+    auditId: '',
+    questionId: '',
+    title: title,
+    details: details,
+    assignedTo: assignedTo,
+    assignedBy: user.email,
+    store: store,
+    dueDate: dueKey,
+    status: 'todo',
+    mediaUrls: '',
+    createdAt: now_().toISOString(),
+    completedAt: '',
+    lastDueDateChange: '',
+    kind: 'manual'
+  };
+  appendRowByHeaders_(getSheet_('Todos'), row);
+  var created = [{
+    todoId: todoId,
+    title: title,
+    details: details,
+    assignedTo: assignedTo,
+    store: store,
+    dueDate: dueKey,
+    mediaUrls: ''
+  }];
+  var mail = { attempted: 0, sent: 0, failed: [], skippedUnassigned: assignedTo ? 0 : 1 };
+  if (assignedTo) {
+    mail = notifyAssignmentDigests_(created, store, function (email, storeCode) {
+      assertStandaloneAssignee_(email, storeCode, user);
+    });
+  }
+  var emailStatus = 'none';
+  var emailMessage = assignedTo ? '' : 'No assignment email (left unassigned).';
+  if (mail.attempted > 0 && mail.failed.length === 0) {
+    emailStatus = 'ok';
+    emailMessage = 'Assignment email sent.';
+  } else if (mail.attempted > 0 && mail.sent > 0) {
+    emailStatus = 'partial';
+    emailMessage = 'To-do saved. The assignment email failed. Do not create it again.';
+  } else if (mail.attempted > 0) {
+    emailStatus = 'failed';
+    emailMessage = 'To-do saved, but the assignment email failed. Do not create it again.';
+  }
+  return {
+    ok: true,
+    todo: publicCreatedTodo_(row),
+    todos: listMyTodos_(user),
+    emailStatus: emailStatus,
+    emailMessage: emailMessage
+  };
+}
+
 function userCanTouchTodo_(todo, user) {
   if (isAdmin_(user)) return true;
   if (String(todo.assignedRole || '').toLowerCase() === 'admin' || String(todo.kind || '') === 'cert_report') return false;
   var store = String(todo.store || '').toUpperCase();
-  if (store && !userHasCapabilityAtStore_(user, store, 'todos')) return false;
-  if (!store && !userHasCapability_(user, 'todos')) return false;
   var assignee = normalizeEmailKey_(todo.assignedTo);
   var me = normalizeEmailKey_(user.email);
-  if (assignee && assignee === me) return true;
+  // The person who owns the task can work it, even if their level cannot open
+  // the rest of the To-Dos tools.
+  if (assignee && assignee === me) {
+    if (store && !userCanAccessStore_(user, store)) return false;
+    return true;
+  }
+  if (store && !userHasCapabilityAtStore_(user, store, 'todos')) return false;
+  if (!store && !userHasCapability_(user, 'todos')) return false;
   if (!assignee && store && userCanAccessStore_(user, store)) return true;
   return false;
 }
@@ -3331,7 +3496,7 @@ function listMyTodos_(user) {
     if (isClosedTodoStatus_(t.status)) return false;
     if (normalizeEmailKey_(t.assignedTo) === email) {
       var store = String(t.store || '').toUpperCase();
-      if (store && !isAdmin_(user) && !userHasCapabilityAtStore_(user, store, 'todos')) return false;
+      if (store && !isAdmin_(user) && !userCanAccessStore_(user, store)) return false;
       return true;
     }
     return isAdmin_(user) && String(t.assignedRole || '').toLowerCase() === 'admin';
@@ -3526,7 +3691,7 @@ function setTodoFieldById_(todoId, fieldName, value) {
   return false;
 }
 
-function notifyAssignmentDigests_(createdRows, storeCode) {
+function notifyAssignmentDigests_(createdRows, storeCode, eligibleFn) {
   var result = { attempted: 0, sent: 0, failed: [], skippedUnassigned: 0, recipients: [] };
   var byEmail = {};
   (createdRows || []).forEach(function (row) {
@@ -3536,7 +3701,8 @@ function notifyAssignmentDigests_(createdRows, storeCode) {
       return;
     }
     try {
-      assertAssigneeEligibleForStore_(email, storeCode);
+      if (eligibleFn) eligibleFn(email, storeCode);
+      else assertAssigneeEligibleForStore_(email, storeCode);
     } catch (err) {
       result.failed.push({ email: email, error: err.message || String(err) });
       return;
@@ -3558,7 +3724,7 @@ function notifyAssignmentDigests_(createdRows, storeCode) {
         (item.details ? ('\n  Details: ' + item.details) : '') +
         (fileCount ? ('\n  Photos/videos: ' + fileCount + ' (open the app to view)') : '');
     });
-    var body = 'Hi,\n\nYou were assigned ' + bundle.items.length + ' audit to-do(s):\n\n' + lines.join('\n\n');
+    var body = 'Hi,\n\nYou were assigned ' + bundle.items.length + ' to-do(s):\n\n' + lines.join('\n\n');
     if (appUrl) body += '\n\nOpen the app: ' + appUrl + '\n(My to-dos)';
     else body += '\n\nOpen the B6 Audit app and go to My to-dos.';
     body += '\n\n— B6 Audit App';

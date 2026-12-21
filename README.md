@@ -22,6 +22,7 @@ https://app.b6management.com/
 | `js/api.js` | The website. Sends each action to the script. Do not put secrets here. |
 | `js/view-as.js` | The website. The admin "View as" preview. |
 | `js/app.js` | The website. Login, audits, to-dos, users, past due, certifications. |
+| `js/todo-create.js` | The website. The Add To-Do form on the To-Dos page, including who can be assigned. |
 | `js/logs.js` | The website. Food-safety checklists: today's list, filling a log, history, and the template editor. |
 | `js/log-rules.js` | The website. Safe temperature ranges, waste dollars, and due times. |
 | `js/install.js` | The website. The Add to Home Screen button and the short instructions. |
@@ -323,7 +324,8 @@ Roles stored in the sheet: **admin**, **gm**, **manager**, **trainer**, and **te
 - If `store_roles` is blank, the older `role` and `store` columns still decide access. A manager with RANCH is a Manager at WPR and CPR. Nothing has to be retyped for people already on the sheet.
 - The server rejects the audit template builder (`#/builder`) and Past due for anyone who is not an admin, even if a button were visible. Senior Management can open the Builder Checklists tab (`#/builder/checklists`). That uses the same permission as Checklists → Edit templates.
 - To-do assignees must be active people who can open the audited store. Leaving a to-do unassigned is allowed. Unassigned to-dos do not send email.
-- A person can update or finish their own to-do. An admin can too. Another person cannot finish someone else's to-do.
+- Managers, Senior Management, and admins can also tap **+ Add To-Do** on the To-Dos page to create a task that is not tied to an audit. They can assign it to an active person at that store whose level is the same or lower: a Manager cannot assign to Senior Management or an admin, and Senior Management cannot assign to an admin. The new task is marked as added on To-Dos.
+- A person can update or finish their own to-do. An admin can too. Another person cannot finish someone else's to-do. Team Members and Trainers can open To-Dos to work a task assigned to them. They cannot add a to-do for someone else.
 - An unassigned to-do can be updated by an admin or by someone whose access covers that store.
 
 Point values and "which answer is full points" are not shown, and are not even sent to the phone, while the audit is in progress. The score appears on the to-do review after submit. Yes/No questions can be set so that **No** is the full-points answer. A to-do rule of **OFF** does not propose a task. A blank rule uses a default title.

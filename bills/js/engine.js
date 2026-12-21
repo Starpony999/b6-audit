@@ -1,0 +1,455 @@
+// B6 Bill Approval & Reimbursement – pure business rules (no DOM, no storage).
+// Shared by the browser app (js/app.js) and the Node tests (tests/bills-*.test.js).
+
+export const ENTITIES = {
+  WPR: { id: "WPR", name: "Wentzville Pizza Ranch", legal: "B6 Ranch Prime, LLC", short: "Wentzville PR",
+    classes: ["Restaurant", "Fun Zone"], classRequired: true, classLabel: "Restaurant or Fun Zone", cifn: true,
+    gm: { default: ["josh"] } },
+  CPR: { id: "CPR", name: "Cottleville Pizza Ranch", legal: "B6 Ranch Cottleville, LLC", short: "Cottleville PR",
+    classes: [], classRequired: false, classLabel: "", cifn: true,
+    gm: { default: ["sam"] } },
+  ZIG: { id: "ZIG", name: "Ziggi's Coffee", legal: "JACK of Diamonds Java, LLC", short: "Ziggi's",
+    classes: ["100 Wilmer Meadows (WZ)", "661 Salt Lick (SPZ)", "ZFT (Food Truck)"], classRequired: true, classLabel: "Store / class", cifn: false,
+    gm: { "100 Wilmer Meadows (WZ)": ["trey"], "661 Salt Lick (SPZ)": ["carter"], "ZFT (Food Truck)": ["trey", "carter"] } },
+  B6: { id: "B6", name: "B6 Management Group", legal: "B6 Management Group, LLC", short: "B6 Management",
+    classes: [], classRequired: false, classLabel: "", cifn: false, gm: null }
+};
+export const ENTITY_IDS = ["WPR", "CPR", "ZIG", "B6"];
+
+export const USERS = {
+  chad:   { id: "chad", name: "Chad", label: "Chad (CFO)", role: "cfo" },
+  joel:   { id: "joel", name: "Joel", label: "Joel (CFO)", role: "cfo" },
+  josh:   { id: "josh", name: "Josh", label: "Josh (WPR GM)", role: "gm", entity: "WPR", classes: ["Restaurant", "Fun Zone"] },
+  sam:    { id: "sam", name: "Sam", label: "Sam (CPR GM)", role: "gm", entity: "CPR", classes: [] },
+  trey:   { id: "trey", name: "Trey", label: "Trey (Ziggi's WZ GM)", role: "gm", entity: "ZIG", classes: ["100 Wilmer Meadows (WZ)", "ZFT (Food Truck)"] },
+  carter: { id: "carter", name: "Carter", label: "Carter (Ziggi's SPZ GM)", role: "gm", entity: "ZIG", classes: ["661 Salt Lick (SPZ)", "ZFT (Food Truck)"] },
+  evan:   { id: "evan", name: "Evan", label: "Evan (Bookkeeper)", role: "bookkeeper" }
+};
+export const USER_IDS = Object.keys(USERS);
+export const CFO_IDS = ["chad", "joel"];
+
+// Payees whose bills skip the GM step at the Pizza Ranch stores (owner reimbursements).
+export const OWNER_PAYEES = ["Abbey Brenneman", "Chad Brenneman"];
+
+export const SHORTCUT_IDS = ["cifn", "reimbursement", "repairs", "split", "receipt", "standard"];
+export const SHORTCUTS = {
+  cifn:          { id: "cifn", name: "CIFN / Fundraiser Payout", blurb: "Pay a school or group for a fundraiser night", entities: ["WPR", "CPR"], account: "504 - Advertising/Fundraisers" },
+  reimbursement: { id: "reimbursement", name: "Employee / Manager Reimbursement", blurb: "Get paid back for something you bought", entities: ENTITY_IDS, account: "" },
+  repairs:       { id: "repairs", name: "Repairs, Maintenance & Contractors", blurb: "Service calls, repairs, outside contractors", entities: ENTITY_IDS, account: "Repairs & Maintenance" },
+  split:         { id: "split", name: "Multi-Store / Split Bill", blurb: "One bill shared across stores or classes", entities: ENTITY_IDS, account: "" },
+  receipt:       { id: "receipt", name: "Store Check / Card Receipt Log", blurb: "Already paid by store check or card", entities: ENTITY_IDS, account: "" },
+  standard:      { id: "standard", name: "Standard Vendor Invoice", blurb: "A regular bill from a vendor", entities: ENTITY_IDS, account: "" }
+};
+
+export const REIMBURSEMENT_TYPES = {
+  mileage:  { id: "mileage", name: "Mileage", account: "Mileage / Travel" },
+  supplies: { id: "supplies", name: "Store Supplies", account: "Store Supplies" },
+  giftcard: { id: "giftcard", name: "Working-Interview Gift Card", account: "510 - Business Gifts" },
+  other:    { id: "other", name: "Other", account: "" }
+};
+
+export const STATUS = {
+  draft: "Draft", pending_gm: "Pending GM", pending_cfo: "Pending CFO",
+  ready_to_pay: "Ready to Pay", paid: "Paid", rejected: "Rejected"
+};
+
+export const PAYMENT_METHODS = ["Check", "Store Hand-Written Check", "ACH / Bill Pay", "Card"];
+
+export const APP_URL = "https://app.b6management.com/bills/";
+
+// ---------- helpers ----------
+const norm = s => String(s == null ? "" : s).trim().toLowerCase().replace(/\s+/g, " ");
+export function round2(n) { return Math.round((Number(n) + Number.EPSILON) * 100) / 100; }
+export function money(n) { const v = Number(n) || 0; return (v < 0 ? "-$" : "$") + Math.abs(v).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 }); }
+export function isOwnerPayee(name) { return OWNER_PAYEES.some(p => norm(p) === norm(name)); }
+function dayNum(d) { const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(d || "")); return m ? Date.UTC(+m[1], +m[2] - 1, +m[3]) / 86400000 : null; }
+export function daysBetween(a, b) { const x = dayNum(a), y = dayNum(b); return x == null || y == null ? null : Math.abs(x - y); }
+
+// ---------- routing ----------
+export function billClasses(bill) {
+  if (bill.shortcut === "split" && Array.isArray(bill.splits) && bill.splits.length) {
+    return [...new Set(bill.splits.map(s => s.storeClass).filter(Boolean))];
+  }
+  return bill.storeClass ? [bill.storeClass] : [];
+}
+
+export function gmApprovers(entity, classes) {
+  const e = ENTITIES[entity];
+  if (!e || !e.gm) return [];
+  if (entity === "ZIG") {
+    const out = [];
+    for (const c of classes || []) for (const g of e.gm[c] || []) if (!out.includes(g)) out.push(g);
+    return out.length ? out : ["trey", "carter"];
+  }
+  return e.gm.default.slice();
+}
+
+export function skipsGm(bill) {
+  if (bill.entity === "B6") return true;
+  if ((bill.entity === "WPR" || bill.entity === "CPR") && isOwnerPayee(bill.vendorName)) return true;
+  // A GM shouldn't be asked to approve their own submission at the GM step.
+  const gm = gmApprovers(bill.entity, billClasses(bill));
+  if (bill.submittedBy && gm.length && gm.every(g => g === bill.submittedBy)) return true;
+  return false;
+}
+
+export function buildRoute(bill) {
+  const steps = [];
+  if (!skipsGm(bill)) steps.push({ key: "gm", label: "GM Approval", approvers: gmApprovers(bill.entity, billClasses(bill)) });
+  steps.push({ key: "cfo", label: "CFO Approval", approvers: CFO_IDS.slice() });
+  return steps;
+}
+
+export function routeSummary(bill) {
+  return buildRoute(bill).map(s => s.label.replace(" Approval", "") + ": " + s.approvers.map(a => USERS[a].name).join(" or ")).join("  →  ");
+}
+
+export function currentStep(bill) {
+  if (bill.status !== "pending_gm" && bill.status !== "pending_cfo") return null;
+  const route = bill.route && bill.route.length ? bill.route : buildRoute(bill);
+  return route[bill.stepIndex || 0] || null;
+}
+
+export function canApprove(bill, userId) {
+  const step = currentStep(bill);
+  if (!step || !step.approvers.includes(userId)) return false;
+  // Nobody gives final approval to their own bill (the other CFO covers it).
+  if (step.key === "cfo" && bill.submittedBy === userId) return false;
+  return true;
+}
+
+export function canMarkPaid(bill, userId) {
+  return bill.status === "ready_to_pay" && CFO_IDS.includes(userId);
+}
+
+function stamp(actor, action, comment, at) { return { at: at || new Date().toISOString(), actor, action, comment: comment || "" }; }
+
+export function submitBill(bill, userId, at) {
+  const b = structuredClone(bill);
+  b.submittedBy = userId || b.submittedBy;
+  b.route = buildRoute(b);
+  b.stepIndex = 0;
+  b.submittedAt = at || new Date().toISOString();
+  b.status = b.route[0].key === "gm" ? "pending_gm" : "pending_cfo";
+  b.audit = (b.audit || []).concat([stamp(b.submittedBy, "Submitted", "", b.submittedAt)]);
+  if (skipsGm(b) && b.entity !== "B6") {
+    const why = isOwnerPayee(b.vendorName) ? "Payee is " + b.vendorName + " – GM step skipped" : "Submitter is the GM – GM step skipped";
+    b.audit.push(stamp("system", why, "", b.submittedAt));
+  }
+  return b;
+}
+
+export function approveBill(bill, userId, comment, at) {
+  if (!canApprove(bill, userId)) throw new Error("You can't approve this bill right now.");
+  const b = structuredClone(bill);
+  const step = currentStep(b);
+  const when = at || new Date().toISOString();
+  b.audit = (b.audit || []).concat([stamp(userId, step.label + " – Approved", comment, when)]);
+  const route = b.route && b.route.length ? b.route : buildRoute(b);
+  if ((b.stepIndex || 0) + 1 < route.length) {
+    b.stepIndex = (b.stepIndex || 0) + 1;
+    b.status = route[b.stepIndex].key === "gm" ? "pending_gm" : "pending_cfo";
+  } else {
+    b.finalApprovedAt = when;
+    if (b.alreadyPaid) {
+      b.status = "paid";
+      b.audit.push(stamp("system", "Already paid at submission – skipped Ready to Pay", "", when));
+    } else {
+      b.status = "ready_to_pay";
+    }
+  }
+  return b;
+}
+
+export function rejectBill(bill, userId, comment, at) {
+  if (!canApprove(bill, userId)) throw new Error("You can't reject this bill right now.");
+  if (!String(comment || "").trim()) throw new Error("Please add a short reason so the submitter knows what to fix.");
+  const b = structuredClone(bill);
+  const step = currentStep(b);
+  b.status = "rejected";
+  b.audit = (b.audit || []).concat([stamp(userId, step.label + " – Rejected", comment, at)]);
+  return b;
+}
+
+export function markPaid(bill, userId, details, at) {
+  if (!canMarkPaid(bill, userId)) throw new Error("Only Chad or Joel can mark a Ready to Pay bill as paid.");
+  const d = details || {};
+  const errs = [];
+  if (!PAYMENT_METHODS.includes(d.method)) errs.push("Choose how it was paid.");
+  if (!d.account) errs.push("Choose which account or card paid it.");
+  if (!d.date) errs.push("Enter the payment date.");
+  if (!String(d.ref || "").trim()) errs.push("Enter the check number or confirmation.");
+  if (errs.length) { const e = new Error(errs.join(" ")); e.errors = errs; throw e; }
+  const b = structuredClone(bill);
+  b.status = "paid";
+  b.payment = { method: d.method, account: d.account, date: d.date, ref: String(d.ref).trim(), photo: d.photo || null };
+  b.audit = (b.audit || []).concat([stamp(userId, "Marked Paid – " + d.method + " " + String(d.ref).trim(), "", at)]);
+  return b;
+}
+
+export function nextApprovers(bill) {
+  const step = currentStep(bill);
+  if (!step) return [];
+  return step.approvers.filter(a => !(step.key === "cfo" && bill.submittedBy === a));
+}
+
+// ---------- W-9 ----------
+const SUFFIXES = new Set(["llc", "inc", "incorporated", "corp", "corporation", "co", "company", "ltd", "limited", "lp", "llp", "pllc", "pc"]);
+export function normalizeName(s) {
+  let t = String(s == null ? "" : s).toLowerCase();
+  t = t.normalize("NFKD").replace(/[\u0300-\u036f]/g, "");
+  t = t.replace(/&/g, " and ");
+  t = t.replace(/[.'\u2019\u0060]/g, "");
+  t = t.replace(/[^a-z0-9]+/g, " ").trim();
+  let words = t.split(" ").filter(Boolean);
+  if (words[0] === "the") words = words.slice(1);
+  while (words.length > 1 && SUFFIXES.has(words[words.length - 1])) words = words.slice(0, -1);
+  return words.join(" ");
+}
+
+export function w9NameMatch(vendorName, line1, line2) {
+  const v = normalizeName(vendorName);
+  const raw = [line1, line2].map(n => String(n || "").trim());
+  const names = raw.map(normalizeName).filter(Boolean);
+  if (!v) return { status: "empty", message: "Enter the vendor or payee name." };
+  if (!names.length) return { status: "empty", message: "Type the name exactly as it appears on the W-9 (Line 1 or Line 2)." };
+  if (names.includes(v)) {
+    const exact = raw.some(n => n === String(vendorName || "").trim());
+    return { status: "match", exact, message: exact ? "Name matches the W-9." : "Name matches the W-9 (only small differences like punctuation or LLC)." };
+  }
+  const suggestion = raw[1] || raw[0];
+  return { status: "mismatch", suggestion, message: "The name entered doesn't match the W-9. The W-9 says \u201c" + suggestion + "\u201d." };
+}
+
+export const W9_ITEMS = [
+  { key: "line1", label: "Line 1 legal name is filled in" },
+  { key: "classification", label: "Federal tax classification box is checked" },
+  { key: "address", label: "Mailing address is complete" },
+  { key: "tin", label: "Tax ID (EIN or SSN) is entered" },
+  { key: "signed", label: "Signed and dated" }
+];
+
+export function w9Completeness(checks) {
+  const c = checks || {};
+  const missing = W9_ITEMS.filter(i => !c[i.key]);
+  return {
+    complete: missing.length === 0,
+    missing: missing.map(i => i.key),
+    message: missing.length ? "The W-9 isn't complete yet. Please check: " + missing.map(i => i.label.toLowerCase()).join("; ") + "." : "All 5 W-9 items confirmed."
+  };
+}
+
+export function w9Required(bill, vendor) {
+  if (bill.w9 && bill.w9.file) return true;
+  if (vendor && vendor.w9OnFile) return false;
+  if (bill.shortcut === "cifn") return true;
+  if (bill.shortcut === "repairs" && (!vendor || vendor.isNew || vendor.eligible1099)) return true;
+  if (vendor && vendor.isNew && vendor.eligible1099) return true;
+  return false;
+}
+
+export function checkW9(bill, vendor) {
+  const errors = [];
+  const required = w9Required(bill, vendor);
+  const present = !!(bill.w9 && bill.w9.file);
+  if (required && !present && !(vendor && vendor.w9OnFile)) errors.push("Attach the W-9 for this payee (or pick a vendor marked \u201cW-9 on file\u201d).");
+  let nameMatch = null, completeness = null;
+  if (present) {
+    nameMatch = w9NameMatch(bill.vendorName, bill.w9.line1, bill.w9.line2);
+    if (nameMatch.status !== "match") errors.push(nameMatch.message);
+    completeness = w9Completeness(bill.w9.checks);
+    if (!completeness.complete) errors.push(completeness.message);
+  }
+  return { required, present, ok: errors.length === 0, errors, nameMatch, completeness };
+}
+
+// ---------- duplicates ----------
+const billDate = b => b.invoiceDate || b.eventDate || b.serviceDate;
+export function findDuplicates(bill, existing) {
+  const hits = [];
+  for (const o of existing || []) {
+    if (o.id === bill.id || o.status === "rejected" || o.status === "draft") continue;
+    if (o.entity !== bill.entity) continue;
+    if (!bill.vendorName || normalizeName(o.vendorName) !== normalizeName(bill.vendorName)) continue;
+    const inv = norm(bill.invoiceNumber), oinv = norm(o.invoiceNumber);
+    if (inv && oinv && inv !== "n/a" && inv === oinv) { hits.push({ bill: o, reason: "invoice", message: "Same vendor and invoice # " + o.invoiceNumber + " as " + o.id + " (" + STATUS[o.status] + ")." }); continue; }
+    const amt = round2(bill.amount), oamt = round2(o.amount);
+    if (amt > 0 && amt === oamt) {
+      const dd = daysBetween(billDate(bill), billDate(o));
+      if (dd != null && dd <= 7) hits.push({ bill: o, reason: "amount", message: "Same vendor and amount " + money(amt) + " within " + dd + " day" + (dd === 1 ? "" : "s") + " of " + o.id + " (" + STATUS[o.status] + ")." });
+    }
+  }
+  return hits;
+}
+
+// ---------- splits ----------
+export function validateSplits(splits, total, mode) {
+  const errors = [];
+  const rows = splits || [];
+  const t = round2(total);
+  if (rows.length < 2) errors.push("Add at least two stores or classes to split this bill.");
+  if (rows.some(r => !r.storeClass)) errors.push("Pick a store or class on every split line.");
+  const cls = rows.map(r => r.storeClass).filter(Boolean);
+  if (new Set(cls).size !== cls.length) errors.push("Each store or class can only appear once.");
+  if (!(t > 0)) errors.push("Enter the bill amount first.");
+  let amounts = [];
+  if (mode === "percent") {
+    const pcts = rows.map(r => Number(r.value) || 0);
+    if (pcts.some(p => p <= 0)) errors.push("Every split line needs a percent above 0.");
+    const sum = round2(pcts.reduce((a, b) => a + b, 0));
+    if (Math.abs(sum - 100) > 0.001) errors.push("Percents add up to " + sum + "%, but they must add up to 100%.");
+    amounts = pcts.map(p => round2(t * p / 100));
+    if (amounts.length && Math.abs(sum - 100) <= 0.001) {
+      const diff = round2(t - amounts.reduce((a, b) => a + b, 0));
+      amounts[amounts.length - 1] = round2(amounts[amounts.length - 1] + diff);
+    }
+  } else {
+    amounts = rows.map(r => round2(Number(r.value) || 0));
+    if (amounts.some(a => a <= 0)) errors.push("Every split line needs an amount above $0.");
+    const sum = round2(amounts.reduce((a, b) => a + b, 0));
+    if (t > 0 && Math.abs(sum - t) > 0.001) errors.push("Split amounts add up to " + money(sum) + ", but the bill is " + money(t) + ".");
+  }
+  return { ok: errors.length === 0, errors, amounts: amounts.map((a, i) => ({ storeClass: rows[i] && rows[i].storeClass, amount: a })) };
+}
+
+// ---------- entry validation ----------
+export function validateBill(bill, ctx) {
+  ctx = ctx || {};
+  const errors = [];
+  const e = ENTITIES[bill.entity];
+  if (!e) errors.push("Choose a company.");
+  const sc = SHORTCUTS[bill.shortcut];
+  if (!sc) errors.push("Choose what kind of bill this is.");
+  else if (e && !sc.entities.includes(bill.entity)) errors.push(sc.name + " is only for the Pizza Ranch stores.");
+
+  if (bill.shortcut === "reimbursement") {
+    if (!String(bill.employeeName || "").trim()) errors.push("Enter the employee's name.");
+    if (!bill.reimbursementType) errors.push("Choose the reimbursement type.");
+    if (!String(bill.memo || "").trim()) errors.push("Enter the business purpose.");
+    if (!bill.reimbursementMethod) errors.push("Choose how the employee should be paid back.");
+  }
+  if (!String(bill.vendorName || "").trim()) errors.push("Choose or add the vendor or payee.");
+
+  if (e && e.classRequired && bill.shortcut !== "split") {
+    if (!bill.storeClass) errors.push(bill.entity === "ZIG" ? "Choose the Ziggi's store / class." : "Choose Restaurant or Fun Zone.");
+    else if (!e.classes.includes(bill.storeClass)) errors.push("That store / class isn't one of the choices for " + e.name + ".");
+  }
+  if (bill.shortcut === "split" && e) {
+    for (const s of bill.splits || []) if (s.storeClass && e.classes.length && !e.classes.includes(s.storeClass)) errors.push("Split line \u201c" + s.storeClass + "\u201d isn't a class for " + e.name + ".");
+    errors.push(...validateSplits(bill.splits, bill.amount, bill.splitMode).errors);
+  }
+
+  if (!(Number(bill.amount) > 0)) errors.push("Enter the amount.");
+  if (!bill.invoiceDate) errors.push(bill.shortcut === "receipt" ? "Enter the receipt date." : "Enter the invoice date.");
+  if (bill.shortcut === "cifn" && !bill.eventDate) errors.push("Enter the fundraiser event date.");
+  if (bill.shortcut === "repairs" && !bill.serviceDate) errors.push("Enter the service date.");
+  const already = bill.alreadyPaid || bill.shortcut === "receipt";
+  if (!already && !bill.dueDate && bill.shortcut !== "reimbursement") errors.push("Enter the due date.");
+  if (bill.shortcut !== "reimbursement" && bill.shortcut !== "receipt" && !String(bill.invoiceNumber || "").trim()) errors.push("Enter the invoice number (or \u201cN/A\u201d if there isn't one).");
+  if (bill.shortcut === "cifn" && !String(bill.vendorAddress || "").trim()) errors.push("Enter the organization's mailing address.");
+
+  if (!(bill.attachment && bill.attachment.name)) errors.push(bill.shortcut === "reimbursement" || bill.shortcut === "receipt" ? "Attach a photo or PDF of the receipt." : "Attach the invoice (photo or PDF).");
+
+  if (already) {
+    const p = bill.payment || {};
+    if (!p.method) errors.push("Choose how it was already paid.");
+    if (!p.account) errors.push("Choose which account or card paid it.");
+    if (!p.date) errors.push("Enter the payment date.");
+    if (!String(p.ref || "").trim()) errors.push("Enter the check number or card reference.");
+  }
+  if (bill.shortcut === "cifn" && !bill.paymentChoice) errors.push("Choose Needs Check or Already Paid by Store Check.");
+
+  const w9 = checkW9(bill, ctx.vendor);
+  errors.push(...w9.errors);
+
+  const dups = findDuplicates(bill, ctx.existing || []);
+  if (dups.length && !bill.duplicateAcknowledged) errors.push("This looks like a duplicate. Confirm it's a separate bill to continue.");
+
+  return { ok: errors.length === 0, errors, w9, duplicates: dups };
+}
+
+export function suggestedAccount(bill) {
+  const sc = SHORTCUTS[bill.shortcut];
+  if (bill.shortcut === "cifn") return sc.account;
+  if (bill.shortcut === "reimbursement") return (REIMBURSEMENT_TYPES[bill.reimbursementType] || {}).account || bill.account || "";
+  return bill.account || (sc && sc.account) || "";
+}
+
+// ---------- notifications & links ----------
+export function resolveChannels(prefs) {
+  const p = prefs || {};
+  const out = [];
+  if (p.emailOn && String(p.email || "").trim()) out.push("email");
+  if (p.smsOn && String(p.phone || "").trim()) out.push("sms");
+  return out;
+}
+export function channelLabel(channels) {
+  const c = channels || [];
+  if (c.includes("email") && c.includes("sms")) return "Email + Text (SMS)";
+  if (c.includes("email")) return "Email";
+  if (c.includes("sms")) return "Text (SMS)";
+  return "No notifications turned on \u2013 share the link directly";
+}
+export function approvalLink(id, base) {
+  return (base || APP_URL).replace(/#.*$/, "") + "#approve/" + encodeURIComponent(id);
+}
+export function parseApprovalHash(hash) {
+  const m = /^#\/?approve\/([^/?#]+)/.exec(String(hash || ""));
+  return m ? decodeURIComponent(m[1]) : null;
+}
+export function notificationPlan(bill, prefsByUser) {
+  return nextApprovers(bill).map(uid => {
+    const channels = resolveChannels((prefsByUser || {})[uid]);
+    return { userId: uid, name: USERS[uid] ? USERS[uid].name : uid, channels, label: channelLabel(channels) };
+  });
+}
+
+// ---------- Evan's bookkeeper payload ----------
+export function evanPayload(bill) {
+  const e = ENTITIES[bill.entity] || {};
+  const classes = billClasses(bill);
+  let w9;
+  if (bill.w9 && bill.w9.file) {
+    const m = w9NameMatch(bill.vendorName, bill.w9.line1, bill.w9.line2).status === "match";
+    const c = w9Completeness(bill.w9.checks).complete;
+    w9 = { status: m && c ? "Verified" : "Needs review", name_on_w9: [bill.w9.line1, bill.w9.line2].filter(Boolean).join(" / "), name_match: m, complete: c };
+  } else {
+    w9 = { status: bill.vendorW9OnFile ? "W-9 on file" : "Not required", name_on_w9: "", name_match: null, complete: null };
+  }
+  let payment_status = "Needs Payment";
+  if (bill.status === "paid") payment_status = "Paid";
+  else if (bill.alreadyPaid) payment_status = "Already Paid";
+  const pay = bill.payment || null;
+  return {
+    bill_id: bill.id,
+    entity: e.legal ? e.name + " (" + e.legal + ")" : bill.entity,
+    store_class: bill.shortcut === "split" ? (bill.splits || []).map(s => s.storeClass + " " + money(s.amount)).join("; ") : (classes[0] || ""),
+    vendor_name: bill.vendorName || "",
+    vendor_address: bill.vendorAddress || "",
+    invoice_number: bill.invoiceNumber || "",
+    invoice_date: bill.invoiceDate || "",
+    due_date: bill.dueDate || "",
+    amount: round2(bill.amount),
+    shortcut_type: (SHORTCUTS[bill.shortcut] || {}).name || bill.shortcut,
+    suggested_account: suggestedAccount(bill),
+    memo: bill.memo || "",
+    payment_status,
+    payment_details: pay ? { payment_method: pay.method || "", payment_account: pay.account || "", payment_date: pay.date || "", check_number_or_ref: pay.ref || "", check_photo: (pay.photo && pay.photo.name) || "" } : null,
+    intercompany: bill.intercompany && bill.intercompany.otherEntity ? { paid_on_other_entity_card: true, paid_by_entity: bill.intercompany.otherEntity, flag: "Store Transfer To/From" } : { paid_on_other_entity_card: false },
+    approval_audit_trail: (bill.audit || []).map(a => ({ who: a.actor === "system" ? "System" : (USERS[a.actor] ? USERS[a.actor].label : a.actor), action: a.action, at: a.at, comment: a.comment || "" })),
+    w9_verification: w9,
+    invoice_file: (bill.attachment && bill.attachment.name) || "",
+    w9_file: (bill.w9 && bill.w9.file && bill.w9.file.name) || "",
+    status: STATUS[bill.status] || bill.status
+  };
+}
+
+export const EVAN_FIELDS = ["entity", "store_class", "vendor_name", "vendor_address", "invoice_number", "invoice_date", "due_date", "amount", "shortcut_type", "suggested_account", "memo", "payment_status", "payment_details", "approval_audit_trail", "w9_verification", "invoice_file", "w9_file"];
+
+export function inBookkeeperQueue(bill) { return bill.status === "ready_to_pay" || bill.status === "paid"; }
+
+export function toCsv(rows) {
+  const cols = ["bill_id", ...EVAN_FIELDS, "intercompany"];
+  const cell = v => { const s = v == null ? "" : typeof v === "object" ? JSON.stringify(v) : String(v); return /[",\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s; };
+  return [cols.join(",")].concat(rows.map(r => cols.map(c => cell(r[c])).join(","))).join("\n");
+}

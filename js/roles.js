@@ -13,6 +13,15 @@ export const STORE_LEVELS = [
   { id: "gm", label: "Senior Management" },
 ];
 
+// Rank used when assigning a to-do. A person can assign to their own rank or lower.
+export const ROLE_RANK = {
+  team: 1,
+  trainer: 2,
+  manager: 3,
+  gm: 4,
+  admin: 5,
+};
+
 // What each store level can do. Admin can do everything in ADMIN_CAPABILITIES.
 //
 // To let Team Member or Trainer use another feature later, add the capability
@@ -69,7 +78,6 @@ export const SCREEN_CAPABILITIES = {
   audit: "audits",
   todos: "audits",
   start: "audits",
-  mytodos: "todos",
   logs: "logs",
   "logs-fill": "logs",
   "logs-open": "logs",
@@ -106,6 +114,23 @@ export function isAdmin(user) {
 
 export function roleLabel(role) {
   return ROLE_LABELS[String(role || "").toLowerCase()] || "";
+}
+
+export function roleRank(role) {
+  return ROLE_RANK[String(role || "").toLowerCase()] || 0;
+}
+
+export function roleAtStore(user, store) {
+  if (!user) return "";
+  if (isAdmin(user)) return "admin";
+  const code = String(store || "").toUpperCase();
+  const roles = user.storeRoles && typeof user.storeRoles === "object" ? user.storeRoles : {};
+  if (roles[code]) return String(roles[code] || "").toLowerCase();
+  return String(user.role || "").toLowerCase();
+}
+
+export function rankAtStore(user, store) {
+  return roleRank(roleAtStore(user, store));
 }
 
 function levelsHeld(user) {
