@@ -22,7 +22,7 @@ https://app.b6management.com/
 | `js/api.js` | The website. Sends each action to the script. Do not put secrets here. |
 | `js/view-as.js` | The website. The admin "View as" preview. |
 | `js/app.js` | The website. Login, audits, to-dos, users, past due, certifications. |
-| `js/todo-create.js` | The website. The Add To-Do form on the To-Dos page, including who can be assigned. |
+| `js/todo-create.js` | The website. The Add To-Do form on the To-Dos page, including stores, assignees, and who can finish the task. |
 | `js/logs.js` | The website. Food-safety checklists: today's list, filling a log, history, and the template editor. |
 | `js/log-rules.js` | The website. Safe temperature ranges, waste dollars, and due times. |
 | `js/install.js` | The website. The Add to Home Screen button and the short instructions. |

@@ -3241,22 +3241,69 @@ function listAssignees_(body, user) {
   return { ok: true, store: meta.store, users: listEligibleAssigneesForStore_(meta.store) };
 }
 
-function roleRankAtStore_(user, storeCode) {
-  if (!user) return 0;
-  if (isAdmin_(user) && userCanAccessStore_(user, storeCode)) return 5;
-  var role = roleAtStore_(user, storeCode);
-  if (role === 'admin') return 5;
-  return STORE_LEVEL_RANK_[role] || 0;
+function splitTodoList_(raw) {
+  if (raw == null || raw === '') return [];
+  var parts = Array.isArray(raw) ? raw : String(raw).split(/[,|]/);
+  var out = [];
+  var seen = {};
+  for (var i = 0; i < parts.length; i++) {
+    var item = String(parts[i] == null ? '' : parts[i]).trim();
+    if (!item) continue;
+    var key = item.toLowerCase();
+    if (seen[key]) continue;
+    seen[key] = true;
+    out.push(item);
+  }
+  return out;
+}
+
+function todoStoreCodes_(raw) {
+  return splitTodoList_(raw).map(function (code) {
+    return String(code || '').trim().toUpperCase();
+  }).filter(Boolean);
+}
+
+function todoAssigneeEmails_(raw) {
+  return splitTodoList_(raw);
+}
+
+function todoAssigneeKeys_(raw) {
+  return todoAssigneeEmails_(raw).map(normalizeEmailKey_).filter(Boolean);
+}
+
+function todoHasAssignee_(todo, email) {
+  var me = normalizeEmailKey_(email);
+  if (!me) return false;
+  return todoAssigneeKeys_(todo && todo.assignedTo).indexOf(me) !== -1;
+}
+
+function joinTodoValues_(list) {
+  return (list || []).filter(Boolean).join(',');
+}
+
+function userCanAccessAnyTodoStore_(user, todo) {
+  var stores = todoStoreCodes_(todo && todo.store);
+  if (!stores.length) return true;
+  if (isAdmin_(user)) return true;
+  for (var i = 0; i < stores.length; i++) {
+    if (userCanAccessStore_(user, stores[i])) return true;
+  }
+  return false;
+}
+
+function userHasTodosAtAnyStore_(user, stores) {
+  if (!stores || !stores.length) return userHasCapability_(user, 'todos');
+  for (var i = 0; i < stores.length; i++) {
+    if (userHasCapabilityAtStore_(user, stores[i], 'todos')) return true;
+  }
+  return false;
 }
 
 function listStandaloneAssigneesForStore_(caller, physicalStore) {
   var storeCode = assertPhysicalStore_(physicalStore);
-  var callerRank = roleRankAtStore_(caller, storeCode);
   return listUsers().filter(function (person) {
     if (!isTruthyActive_(person.active)) return false;
-    if (!userCanAccessStore_(person, storeCode)) return false;
-    var rank = roleRankAtStore_(person, storeCode);
-    return rank > 0 && rank <= callerRank;
+    return userCanAccessStore_(person, storeCode);
   }).map(function (person) {
     return {
       email: String(person.email || ''),
@@ -3270,35 +3317,112 @@ function listStandaloneAssigneesForStore_(caller, physicalStore) {
   });
 }
 
-function assertStandaloneAssignee_(email, physicalStore, caller) {
+function personCanAccessAnyStore_(person, stores) {
+  for (var i = 0; i < (stores || []).length; i++) {
+    if (userCanAccessStore_(person, stores[i])) return true;
+  }
+  return false;
+}
+
+function storesPersonCanAccess_(person, stores) {
+  return (stores || []).filter(function (store) {
+    return userCanAccessStore_(person, store);
+  });
+}
+
+function assertStandaloneAssignee_(email, stores, caller) {
   var needle = normalizeEmailKey_(email);
   if (!needle) return '';
-  var storeCode = assertPhysicalStore_(physicalStore);
+  var storeCodes = todoStoreCodes_(Array.isArray(stores) ? stores.join(',') : stores);
+  if (!storeCodes.length) throw fail_('Pick at least one store.', 'bad-request');
   var person = findUserByEmail_(email);
+  var storeLabel = storeCodes.join(', ');
   if (!person || !isTruthyActive_(person.active)) {
     throw fail_(
-      'Cannot assign to ' + email + ' for store ' + storeCode + '. That person is inactive or their store access does not include this location.',
+      'Cannot assign to ' + email + ' for store ' + storeLabel + '. That person is inactive or their store access does not include this location.',
       'bad-assignee'
     );
   }
-  if (!userCanAccessStore_(person, storeCode)) {
+  if (!personCanAccessAnyStore_(person, storeCodes)) {
     throw fail_(
-      'Cannot assign to ' + email + ' for store ' + storeCode + '. That person is inactive or their store access does not include this location.',
-      'bad-assignee'
-    );
-  }
-  var callerRank = roleRankAtStore_(caller, storeCode);
-  var targetRank = roleRankAtStore_(person, storeCode);
-  if (!targetRank || targetRank > callerRank) {
-    var targetLabel = storeLevelLabel_(roleAtStore_(person, storeCode)) || (isAdmin_(person) ? 'Admin' : 'that person');
-    var callerLabel = isAdmin_(caller) ? 'Admin' : (storeLevelLabel_(roleAtStore_(caller, storeCode)) || 'your level');
-    throw fail_(
-      'You can only assign a to-do to someone at your level or below. ' +
-        (person.name || email) + ' is ' + targetLabel + ', and you are ' + callerLabel + '.',
+      'Cannot assign to ' + email + ' for store ' + storeLabel + '. That person is inactive or their store access does not include this location.',
       'bad-assignee'
     );
   }
   return String(person.email || '');
+}
+
+function parseStandaloneStores_(body, user) {
+  var raw = body && body.stores != null ? body.stores : (body && body.store);
+  var requested = todoStoreCodes_(Array.isArray(raw) ? raw.join(',') : raw);
+  if (!requested.length) throw fail_('Pick at least one store.', 'bad-request');
+  return requested.map(function (code) {
+    return requireCapabilityAtStore_(user, code, 'todos');
+  });
+}
+
+function parseStandaloneAssignees_(body, stores) {
+  var raw = body && body.assignees != null ? body.assignees : (body && body.assignedTo);
+  var requested = todoAssigneeEmails_(Array.isArray(raw) ? raw.join(',') : raw);
+  return requested.map(function (email) {
+    return assertStandaloneAssignee_(email, stores);
+  });
+}
+
+function standalonePeopleMode_(raw, assigneeCount) {
+  if (assigneeCount < 2) return 'anyone';
+  var mode = String(raw || 'anyone').toLowerCase().replace(/[_-]+/g, ' ').trim();
+  if (mode === 'everyone' || mode === 'each' || mode === 'all' || mode === 'separate') return 'everyone';
+  return 'anyone';
+}
+
+function standaloneStoreMode_(raw, storeCount) {
+  if (storeCount < 2) return 'any';
+  var mode = String(raw || 'each').toLowerCase().replace(/[_-]+/g, ' ').trim();
+  if (mode === 'any' || mode === 'anyone' || mode === 'shared') return 'any';
+  return 'each';
+}
+
+function standaloneCreatePlan_(stores, assignees, peopleMode, storeMode) {
+  var rows = [];
+  function peopleAtStore(store) {
+    return assignees.filter(function (email) {
+      var person = findUserByEmail_(email);
+      return person && userCanAccessStore_(person, store);
+    });
+  }
+  if (storeMode === 'each') {
+    stores.forEach(function (store) {
+      var here = peopleAtStore(store);
+      if (!assignees.length) {
+        rows.push({ store: store, assignedTo: '' });
+        return;
+      }
+      if (!here.length) return;
+      if (peopleMode === 'everyone') {
+        here.forEach(function (email) {
+          rows.push({ store: store, assignedTo: email });
+        });
+      } else {
+        rows.push({ store: store, assignedTo: joinTodoValues_(here) });
+      }
+    });
+  } else if (!assignees.length) {
+    rows.push({ store: joinTodoValues_(stores), assignedTo: '' });
+  } else if (peopleMode === 'everyone') {
+    assignees.forEach(function (email) {
+      var person = findUserByEmail_(email);
+      var mine = storesPersonCanAccess_(person, stores);
+      if (!mine.length) return;
+      rows.push({ store: joinTodoValues_(mine), assignedTo: email });
+    });
+  } else {
+    rows.push({ store: joinTodoValues_(stores), assignedTo: joinTodoValues_(assignees) });
+  }
+  if (!rows.length) {
+    throw fail_('None of the selected people have access to the selected stores.', 'bad-assignee');
+  }
+  return rows;
 }
 
 function storesForTodoCreate_(user) {
@@ -3332,7 +3456,7 @@ function publicCreatedTodo_(row) {
 }
 
 function createStandaloneTodo_(body, user) {
-  var store = requireCapabilityAtStore_(user, body.store, 'todos');
+  var stores = parseStandaloneStores_(body, user);
   var title = clipText_(body.title, 140, 'Task');
   if (!title) throw fail_('A task title is required.', 'bad-request');
   var details = clipText_(body.details, 4000, 'Details');
@@ -3340,47 +3464,68 @@ function createStandaloneTodo_(body, user) {
     throw fail_('That due date was not understood.', 'bad-request');
   }
   var dueKey = resolveTodoDueKey_(body.dueDate);
-  var assignedTo = assertStandaloneAssignee_(body.assignedTo || '', store, user);
+  var assignees = parseStandaloneAssignees_(body, stores);
+  var peopleMode = standalonePeopleMode_(body.peopleMode || body.assignMode, assignees.length);
+  var storeMode = standaloneStoreMode_(body.storeMode, stores.length);
+  var plan = standaloneCreatePlan_(stores, assignees, peopleMode, storeMode);
   ensureNamedColumns_('Todos', TODO_MARKER_COLUMNS);
-  var todoId = Utilities.getUuid();
-  var row = {
-    todoId: todoId,
-    auditId: '',
-    questionId: '',
-    title: title,
-    details: details,
-    assignedTo: assignedTo,
-    assignedBy: user.email,
-    store: store,
-    dueDate: dueKey,
-    status: 'todo',
-    mediaUrls: '',
-    createdAt: now_().toISOString(),
-    completedAt: '',
-    lastDueDateChange: '',
-    kind: 'manual'
-  };
-  appendRowByHeaders_(getSheet_('Todos'), row);
-  var created = [{
-    todoId: todoId,
-    title: title,
-    details: details,
-    assignedTo: assignedTo,
-    store: store,
-    dueDate: dueKey,
-    mediaUrls: ''
-  }];
-  var mail = { attempted: 0, sent: 0, failed: [], skippedUnassigned: assignedTo ? 0 : 1 };
-  if (assignedTo) {
-    mail = notifyAssignmentDigests_(created, store, function (email, storeCode) {
-      assertStandaloneAssignee_(email, storeCode, user);
+  var createdRows = [];
+  var notifyRows = [];
+  plan.forEach(function (item) {
+    var todoId = Utilities.getUuid();
+    var row = {
+      todoId: todoId,
+      auditId: '',
+      questionId: '',
+      title: title,
+      details: details,
+      assignedTo: item.assignedTo,
+      assignedBy: user.email,
+      store: item.store,
+      dueDate: dueKey,
+      status: 'todo',
+      mediaUrls: '',
+      createdAt: now_().toISOString(),
+      completedAt: '',
+      lastDueDateChange: '',
+      kind: 'manual'
+    };
+    appendRowByHeaders_(getSheet_('Todos'), row);
+    createdRows.push(row);
+    var emails = todoAssigneeEmails_(item.assignedTo);
+    if (!emails.length) {
+      notifyRows.push({
+        todoId: todoId,
+        title: title,
+        details: details,
+        assignedTo: '',
+        store: item.store,
+        dueDate: dueKey,
+        mediaUrls: ''
+      });
+      return;
+    }
+    emails.forEach(function (email) {
+      notifyRows.push({
+        todoId: todoId,
+        title: title,
+        details: details,
+        assignedTo: email,
+        store: item.store,
+        dueDate: dueKey,
+        mediaUrls: ''
+      });
     });
-  }
+  });
+  var mail = notifyAssignmentDigests_(notifyRows, stores[0], function (email, storeCode) {
+    assertStandaloneAssignee_(email, storeCode);
+  });
+  var assignedAny = createdRows.some(function (row) { return !!String(row.assignedTo || '').trim(); });
   var emailStatus = 'none';
-  var emailMessage = assignedTo ? '' : 'No assignment email (left unassigned).';
+  var emailMessage = assignedAny ? '' : 'No assignment email (left unassigned).';
   if (mail.attempted > 0 && mail.failed.length === 0) {
     emailStatus = 'ok';
-    emailMessage = 'Assignment email sent.';
+    emailMessage = mail.sent === 1 ? 'Assignment email sent.' : 'Assignment emails sent.';
   } else if (mail.attempted > 0 && mail.sent > 0) {
     emailStatus = 'partial';
     emailMessage = 'To-do saved. The assignment email failed. Do not create it again.';
@@ -3388,9 +3533,12 @@ function createStandaloneTodo_(body, user) {
     emailStatus = 'failed';
     emailMessage = 'To-do saved, but the assignment email failed. Do not create it again.';
   }
+  var created = createdRows.map(publicCreatedTodo_);
   return {
     ok: true,
-    todo: publicCreatedTodo_(row),
+    todo: created[0],
+    created: created,
+    count: created.length,
     todos: listMyTodos_(user),
     emailStatus: emailStatus,
     emailMessage: emailMessage
@@ -3400,18 +3548,18 @@ function createStandaloneTodo_(body, user) {
 function userCanTouchTodo_(todo, user) {
   if (isAdmin_(user)) return true;
   if (String(todo.assignedRole || '').toLowerCase() === 'admin' || String(todo.kind || '') === 'cert_report') return false;
-  var store = String(todo.store || '').toUpperCase();
-  var assignee = normalizeEmailKey_(todo.assignedTo);
+  var stores = todoStoreCodes_(todo.store);
+  var assignees = todoAssigneeKeys_(todo.assignedTo);
   var me = normalizeEmailKey_(user.email);
   // The person who owns the task can work it, even if their level cannot open
   // the rest of the To-Dos tools.
-  if (assignee && assignee === me) {
-    if (store && !userCanAccessStore_(user, store)) return false;
+  if (assignees.length && assignees.indexOf(me) !== -1) {
+    if (stores.length && !userCanAccessAnyTodoStore_(user, todo)) return false;
     return true;
   }
-  if (store && !userHasCapabilityAtStore_(user, store, 'todos')) return false;
-  if (!store && !userHasCapability_(user, 'todos')) return false;
-  if (!assignee && store && userCanAccessStore_(user, store)) return true;
+  if (stores.length && !userHasTodosAtAnyStore_(user, stores)) return false;
+  if (!stores.length && !userHasCapability_(user, 'todos')) return false;
+  if (!assignees.length && stores.length && userCanAccessAnyTodoStore_(user, todo)) return true;
   return false;
 }
 
@@ -3494,9 +3642,8 @@ function listMyTodos_(user) {
   var today = calendarTodayParts_();
   return rowsToObjects_(getSheet_('Todos')).filter(function (t) {
     if (isClosedTodoStatus_(t.status)) return false;
-    if (normalizeEmailKey_(t.assignedTo) === email) {
-      var store = String(t.store || '').toUpperCase();
-      if (store && !isAdmin_(user) && !userCanAccessStore_(user, store)) return false;
+    if (todoHasAssignee_(t, email)) {
+      if (!userCanAccessAnyTodoStore_(user, t)) return false;
       return true;
     }
     return isAdmin_(user) && String(t.assignedRole || '').toLowerCase() === 'admin';
@@ -3701,7 +3848,7 @@ function notifyAssignmentDigests_(createdRows, storeCode, eligibleFn) {
       return;
     }
     try {
-      if (eligibleFn) eligibleFn(email, storeCode);
+      if (eligibleFn) eligibleFn(email, row.store || storeCode);
       else assertAssigneeEligibleForStore_(email, storeCode);
     } catch (err) {
       result.failed.push({ email: email, error: err.message || String(err) });
@@ -3779,8 +3926,10 @@ function sendTodoRemindersBody_() {
   var byEmail = {};
   todos.forEach(function (t) {
     if (isClosedTodoStatus_(t.status)) return;
-    var email = String(t.assignedTo || '').trim();
-    if (!email || email.indexOf('@') === -1) return;
+    var emails = todoAssigneeEmails_(t.assignedTo).filter(function (email) {
+      return email.indexOf('@') !== -1;
+    });
+    if (!emails.length) return;
     var dueParts = parseDueCalendarDay_(t.dueDate);
     if (!dueParts) return;
     var delta = daysFromToCalendar_(today, dueParts);
@@ -3807,9 +3956,11 @@ function sendTodoRemindersBody_() {
     var line = '• [' + label + '] ' + (t.title || 'To-do') +
       ' (' + (t.store || '') + ') — due ' + formatDueLabel_(dueParts) +
       (t.details ? ('\n  ' + String(t.details)) : '');
-    if (!byEmail[email]) byEmail[email] = { lines: [], marks: [] };
-    byEmail[email].lines.push(line);
-    byEmail[email].marks.push({ todoId: t.todoId, field: markField, value: today.key });
+    emails.forEach(function (email) {
+      if (!byEmail[email]) byEmail[email] = { lines: [], marks: [] };
+      byEmail[email].lines.push(line);
+      byEmail[email].marks.push({ todoId: t.todoId, field: markField, value: today.key });
+    });
   });
   var checklists = { skipped: true };
   try {
@@ -3885,20 +4036,34 @@ function pastDue_(admin) {
     var dueParts = parseDueCalendarDay_(t.dueDate);
     var delta = dueParts ? daysFromToCalendar_(today, dueParts) : null;
     var emailRaw = String(t.assignedTo || '').trim();
+    var assigneeEmails = todoAssigneeEmails_(emailRaw);
     var roleAssigned = !emailRaw && String(t.assignedRole || '').toLowerCase() === 'admin';
-    var known = emailRaw ? (usersByEmail[normalizeEmailKey_(emailRaw)] || personRecord_(emailRaw)) : null;
-    var personKey = emailRaw
-      ? normalizeEmailKey_(known && known.email ? known.email : emailRaw)
-      : (roleAssigned ? '__admins__' : '__unassigned__');
-    var shownEmail = known && known.email ? known.email : (emailRaw.indexOf('@') !== -1 ? emailRaw : '');
-    var shownName = roleAssigned ? 'Admins' : (emailRaw ? displayPersonName_(emailRaw, '') : 'Unassigned');
+    var known = assigneeEmails.length === 1
+      ? (usersByEmail[normalizeEmailKey_(assigneeEmails[0])] || personRecord_(assigneeEmails[0]))
+      : null;
+    var personKey = assigneeEmails.length === 1
+      ? normalizeEmailKey_(known && known.email ? known.email : assigneeEmails[0])
+      : (assigneeEmails.length > 1
+        ? assigneeEmails.map(normalizeEmailKey_).filter(Boolean).sort().join(',')
+        : (roleAssigned ? '__admins__' : '__unassigned__'));
+    var shownEmail = assigneeEmails.length > 1
+      ? assigneeEmails.join(',')
+      : (known && known.email ? known.email : (emailRaw.indexOf('@') !== -1 ? emailRaw : ''));
+    var shownName = roleAssigned
+      ? 'Admins'
+      : (assigneeEmails.length
+        ? assigneeEmails.map(function (email) { return displayPersonName_(email, ''); }).join(', ')
+        : 'Unassigned');
     var status = canonicalTodoStatus_(t.status) || 'todo';
-    if (emailRaw && !peopleMap[personKey]) {
-      peopleMap[personKey] = {
-        email: shownEmail,
-        name: shownName
+    assigneeEmails.forEach(function (email) {
+      var key = normalizeEmailKey_(email);
+      if (!key || peopleMap[key]) return;
+      var person = usersByEmail[key] || personRecord_(email);
+      peopleMap[key] = {
+        email: person && person.email ? person.email : email,
+        name: displayPersonName_(email, '')
       };
-    }
+    });
     items.push({
       todoId: String(t.todoId || ''),
       title: String(t.title || 'To-do'),

@@ -326,7 +326,7 @@ export function buildHomeModel(input) {
       code,
       label: store.label || code,
       brand: storeBrand(code),
-      pastDue: pastDue.filter((item) => item.store === code).length,
+      pastDue: pastDue.filter((item) => String(item.store || "").toUpperCase().split(/[,|]/).map((part) => part.trim()).indexOf(code) !== -1).length,
       logOpen: logs.filter((item) => item.store === code && (item.status === "due" || item.status === "overdue")).length,
       lastScore: latest ? latest.score : null,
       lastCert: latest ? latest.cert : "",
@@ -384,5 +384,5 @@ export function buildHomeModel(input) {
 export function filterByStore(items, storeCode) {
   const code = String(storeCode || "").toUpperCase();
   if (!code || code === "ALL") return items || [];
-  return (items || []).filter((item) => String(item.store || "").toUpperCase() === code);
+  return (items || []).filter((item) => String(item.store || "").toUpperCase().split(/[,|]/).map((part) => part.trim()).indexOf(code) !== -1);
 }

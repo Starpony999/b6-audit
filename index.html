@@ -506,13 +506,24 @@
   <div id="todoCreateModal" class="modal" hidden>
     <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="todoCreateHeading">
       <h2 id="todoCreateHeading">Add a to-do</h2>
-      <p class="muted">This task is not tied to an audit. Assign it to someone at your level or below.</p>
+      <p class="muted">This task is not tied to an audit. Assign it to anyone who works at the selected store.</p>
       <form id="todoCreateForm">
         <p id="todoCreateStoreWrap">
-          <label for="todoCreateStore">Store</label>
-          <select id="todoCreateStore"></select>
+          <span class="todo-create-label" id="todoCreateStoreLabel">Stores</span>
+          <span id="todoCreateStore" class="todo-create-chips" role="group" aria-labelledby="todoCreateStoreLabel"></span>
           <span id="todoCreateStoreStatic" class="todo-create-store" hidden></span>
         </p>
+        <fieldset id="todoCreateStoreMode" class="todo-create-mode" hidden>
+          <legend>When more than one store is selected</legend>
+          <label class="todo-create-choice">
+            <input type="radio" name="todoCreateStoreMode" value="any">
+            <span><strong>Any store can finish it</strong> — One shared to-do across these stores. Once completed, it's done.</span>
+          </label>
+          <label class="todo-create-choice">
+            <input type="radio" name="todoCreateStoreMode" value="each" checked>
+            <span><strong>Each store must finish it</strong> — Creates a separate to-do for each selected store.</span>
+          </label>
+        </fieldset>
         <p>
           <label for="todoCreateTitleInput">Task</label>
           <input type="text" id="todoCreateTitleInput" maxlength="140" required>
@@ -522,9 +533,21 @@
           <input type="text" id="todoCreateDetails" maxlength="4000" placeholder="Optional notes">
         </p>
         <p>
-          <label for="todoCreateAssign">Assign to</label>
-          <select id="todoCreateAssign"></select>
+          <span class="todo-create-label" id="todoCreateAssignLabel">Assign to</span>
+          <span id="todoCreateAssign" class="todo-create-chips" role="group" aria-labelledby="todoCreateAssignLabel"></span>
+          <span class="muted todo-create-hint">Leave everyone unchecked to keep this unassigned.</span>
         </p>
+        <fieldset id="todoCreatePeopleMode" class="todo-create-mode" hidden>
+          <legend>When more than one person is selected</legend>
+          <label class="todo-create-choice">
+            <input type="radio" name="todoCreatePeopleMode" value="anyone" checked>
+            <span><strong>Anyone can finish it</strong> — One shared to-do. Once anyone assigned checks it off, it's done.</span>
+          </label>
+          <label class="todo-create-choice">
+            <input type="radio" name="todoCreatePeopleMode" value="everyone">
+            <span><strong>Everyone must finish it</strong> — Creates a separate to-do for each person to finish.</span>
+          </label>
+        </fieldset>
         <p>
           <label for="todoCreateDue">Due date</label>
           <input type="date" id="todoCreateDue">

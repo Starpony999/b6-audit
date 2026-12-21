@@ -139,6 +139,26 @@ test("the list and the counts stay on the same todos", () => {
   assert.deepEqual(oneStore.counts, { open: 1, past: 1, today: 0 });
 });
 
+test("a shared multi-store to-do shows under each of its stores", () => {
+  const stores = storesForUser({ store: "ALL" });
+  const shared = SAMPLE.concat([{ store: "WPR,CPR", dueState: "upcoming", title: "Shared poster" }]);
+  assert.deepEqual(
+    filterTodosByStore(shared, "WPR", stores).map((todo) => todo.title),
+    ["Mats", "Shared poster"],
+  );
+  assert.deepEqual(
+    filterTodosByStore(shared, "CPR", stores).map((todo) => todo.title),
+    ["Glass", "Sauce", "Shared poster"],
+  );
+  assert.equal(filterTodosByStore(shared, "SPZ", stores).some((todo) => todo.title === "Shared poster"), false);
+  assert.equal(filterTodosByStore(shared, "ranch", stores).some((todo) => todo.title === "Shared poster"), true);
+  installDom();
+  const marks = todoMarksRow({ store: "WPR,CPR", dueState: "today" });
+  assert.equal(marks.querySelectorAll(".store-badge").length, 2);
+  assert.match(marks.textContent, /WPR/);
+  assert.match(marks.textContent, /CPR/);
+});
+
 test("empty copy follows the company and the store choice", () => {
   assert.equal(emptyTodoMessage({ allCount: 0, scopedCount: 0, choice: "all" }), "No open to-dos.");
   assert.equal(emptyTodoMessage({

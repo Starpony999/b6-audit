@@ -7,10 +7,13 @@ import { canOpenScreen } from "../js/roles.js";
 import {
   canAssignTodoTo,
   canCreateStandaloneTodo,
-  fillAssigneeSelect,
   filterTodoAssignees,
   paintTodoCreateForm,
+  peopleForSelectedStores,
+  readTodoCreateForm,
+  refreshTodoCreateAssignees,
   storesForTodoCreate,
+  toggleTodoCreateChip,
 } from "../js/todo-create.js";
 import { VIEW_AS_BLOCKED_MESSAGE, viewAsBlocks } from "../js/view-as.js";
 
@@ -71,6 +74,67 @@ function setupPeople() {
   };
 }
 
+function makeCreateForm() {
+  installDom();
+  const form = document.createElement("form");
+  const wrap = document.createElement("p");
+  wrap.id = "todoCreateStoreWrap";
+  const storeRoot = document.createElement("span");
+  storeRoot.id = "todoCreateStore";
+  const storeStatic = document.createElement("span");
+  storeStatic.id = "todoCreateStoreStatic";
+  storeStatic.hidden = true;
+  wrap.append(storeRoot, storeStatic);
+  const storeMode = document.createElement("fieldset");
+  storeMode.id = "todoCreateStoreMode";
+  storeMode.hidden = true;
+  const storeAny = document.createElement("input");
+  storeAny.type = "radio";
+  storeAny.name = "todoCreateStoreMode";
+  storeAny.value = "any";
+  const storeEach = document.createElement("input");
+  storeEach.type = "radio";
+  storeEach.name = "todoCreateStoreMode";
+  storeEach.value = "each";
+  storeEach.checked = true;
+  storeMode.append(storeAny, storeEach);
+  const title = document.createElement("input");
+  title.id = "todoCreateTitleInput";
+  const details = document.createElement("input");
+  details.id = "todoCreateDetails";
+  const assign = document.createElement("span");
+  assign.id = "todoCreateAssign";
+  const peopleMode = document.createElement("fieldset");
+  peopleMode.id = "todoCreatePeopleMode";
+  peopleMode.hidden = true;
+  const peopleAny = document.createElement("input");
+  peopleAny.type = "radio";
+  peopleAny.name = "todoCreatePeopleMode";
+  peopleAny.value = "anyone";
+  peopleAny.checked = true;
+  const peopleEach = document.createElement("input");
+  peopleEach.type = "radio";
+  peopleEach.name = "todoCreatePeopleMode";
+  peopleEach.value = "everyone";
+  peopleMode.append(peopleAny, peopleEach);
+  const due = document.createElement("input");
+  due.id = "todoCreateDue";
+  form.append(wrap, storeMode, title, details, assign, peopleMode, due);
+  document.body.appendChild(form);
+  return form;
+}
+
+function chipValues(root, attr) {
+  return Array.from(root.querySelectorAll("[data-" + attr + "]")).map((node) => node.getAttribute("data-" + attr));
+}
+
+function pressChip(root, attr, value) {
+  const chip = Array.from(root.querySelectorAll("[data-" + attr + "]"))
+    .find((node) => node.getAttribute("data-" + attr) === value);
+  toggleTodoCreateChip(chip);
+  return chip;
+}
+
 test("the To-Dos page has an Add To-Do button and a create form", () => {
   const html = fs.readFileSync(new URL("../index.html", import.meta.url), "utf8");
   const app = fs.readFileSync(new URL("../js/app.js", import.meta.url), "utf8");
@@ -79,6 +143,11 @@ test("the To-Dos page has an Add To-Do button and a create form", () => {
   assert.match(html, /id="todoCreateModal"/);
   assert.match(html, /id="todoCreateStore"/);
   assert.match(html, /id="todoCreateAssign"/);
+  assert.match(html, /Anyone can finish it/);
+  assert.match(html, /Everyone must finish it/);
+  assert.match(html, /Any store can finish it/);
+  assert.match(html, /Each store must finish it/);
+  assert.equal(html.includes("level or below"), false);
   assert.match(app, /createStandaloneTodo/);
   assert.match(app, /listTodoCreateForm/);
   assert.equal(canOpenScreen({ role: "team", storeRoles: { WPR: "team" } }, "mytodos"), true);
@@ -89,11 +158,8 @@ test("the To-Dos page has an Add To-Do button and a create form", () => {
   assert.match(VIEW_AS_BLOCKED_MESSAGE, /looking at the app as someone else/);
 });
 
-test("assignee filtering follows role rank and the selected store", () => {
+test("assignee filtering keeps anyone at the selected store, including higher levels", () => {
   const manager = { role: "manager", storeRoles: { WPR: "manager", CPR: "manager" } };
-  const senior = { role: "gm", storeRoles: { WPR: "gm" } };
-  const admin = { role: "admin", admin: true, storeRoles: {} };
-  const mixed = { role: "gm", storeRoles: { WPR: "manager", CPR: "gm" } };
   const people = [
     { name: "Pat", email: "pat@example.com", roleAtStore: "team" },
     { name: "Tess", email: "tess@example.com", roleAtStore: "trainer" },
@@ -105,19 +171,18 @@ test("assignee filtering follows role rank and the selected store", () => {
     "pat@example.com",
     "tess@example.com",
     "brian@example.com",
-  ]);
-  assert.equal(canAssignTodoTo(manager, people[3], "WPR"), false);
-  assert.equal(canAssignTodoTo(manager, people[4], "WPR"), false);
-  assert.deepEqual(filterTodoAssignees(senior, people, "WPR").map((person) => person.email), [
-    "pat@example.com",
-    "tess@example.com",
-    "brian@example.com",
     "gina@example.com",
+    "cassidy@example.com",
   ]);
-  assert.equal(canAssignTodoTo(senior, people[4], "WPR"), false);
-  assert.equal(filterTodoAssignees(admin, people, "WPR").length, 5);
-  assert.equal(canAssignTodoTo(mixed, people[3], "WPR"), false);
-  assert.equal(canAssignTodoTo(mixed, people[3], "CPR"), true);
+  assert.equal(canAssignTodoTo(manager, people[3], "WPR"), true);
+  assert.equal(canAssignTodoTo(manager, people[4], "WPR"), true);
+  assert.deepEqual(
+    peopleForSelectedStores({
+      WPR: [people[0], people[3]],
+      CPR: [people[0], people[4]],
+    }, ["WPR", "CPR"]).map((person) => person.email),
+    ["cassidy@example.com", "gina@example.com", "pat@example.com"],
+  );
   assert.deepEqual(
     storesForTodoCreate(manager, [{ code: "WPR" }, { code: "SPZ" }]).map((store) => store.code),
     ["WPR"],
@@ -125,26 +190,7 @@ test("assignee filtering follows role rank and the selected store", () => {
 });
 
 test("the create form locks a single store and refreshes assignees", () => {
-  installDom();
-  const form = document.createElement("form");
-  const wrap = document.createElement("p");
-  wrap.id = "todoCreateStoreWrap";
-  const storeSelect = document.createElement("select");
-  storeSelect.id = "todoCreateStore";
-  const storeStatic = document.createElement("span");
-  storeStatic.id = "todoCreateStoreStatic";
-  storeStatic.hidden = true;
-  wrap.append(storeSelect, storeStatic);
-  const title = document.createElement("input");
-  title.id = "todoCreateTitleInput";
-  const details = document.createElement("input");
-  details.id = "todoCreateDetails";
-  const assign = document.createElement("select");
-  assign.id = "todoCreateAssign";
-  const due = document.createElement("input");
-  due.id = "todoCreateDue";
-  form.append(wrap, title, details, assign, due);
-  document.body.appendChild(form);
+  const form = makeCreateForm();
   const manager = { role: "manager", storeRoles: { SPZ: "manager" } };
   paintTodoCreateForm(form, {
     user: manager,
@@ -159,8 +205,10 @@ test("the create form locks a single store and refreshes assignees", () => {
   assert.equal(form.querySelector("#todoCreateStore").hidden, true);
   assert.equal(form.querySelector("#todoCreateStoreStatic").hidden, false);
   assert.match(form.querySelector("#todoCreateStoreStatic").textContent, /SPZ/);
-  const emails = form.querySelector("#todoCreateAssign").querySelectorAll("option").map((option) => option.value);
-  assert.deepEqual(emails, ["", "omar@example.com"]);
+  assert.deepEqual(chipValues(form.querySelector("#todoCreateAssign"), "email"), [
+    "cassidy@example.com",
+    "omar@example.com",
+  ]);
 
   paintTodoCreateForm(form, {
     user: { role: "admin", admin: true },
@@ -171,35 +219,68 @@ test("the create form locks a single store and refreshes assignees", () => {
     },
   });
   assert.equal(form.querySelector("#todoCreateStore").hidden, false);
-  form.querySelector("#todoCreateStore").value = "CPR";
-  fillAssigneeSelect(
-    form.querySelector("#todoCreateAssign"),
-    filterTodoAssignees(
-      { role: "admin", admin: true },
-      [{ name: "Gina", email: "gina@example.com", roleAtStore: "gm" }],
-      "CPR",
-    ),
-    "",
-  );
-  assert.equal(form.querySelector("#todoCreateAssign").querySelectorAll("option")[1].value, "gina@example.com");
+  pressChip(form.querySelector("#todoCreateStore"), "store", "WPR");
+  pressChip(form.querySelector("#todoCreateStore"), "store", "CPR");
+  refreshTodoCreateAssignees(form, {
+    assigneesByStore: {
+      WPR: [{ name: "Brian", email: "brian@example.com", roleAtStore: "manager" }],
+      CPR: [{ name: "Gina", email: "gina@example.com", roleAtStore: "gm" }],
+    },
+  });
+  assert.deepEqual(chipValues(form.querySelector("#todoCreateAssign"), "email"), ["gina@example.com"]);
+  assert.equal(form.querySelector("#todoCreateStoreMode").hidden, true);
 });
 
-test("managers cannot assign above their level, and store scope is enforced", () => {
+test("choosing two people or two stores shows the plain-language finish choice", () => {
+  const form = makeCreateForm();
+  const spec = {
+    user: { role: "admin", admin: true },
+    stores: [{ code: "WPR", label: "Pizza Ranch Wentzville" }, { code: "CPR", label: "Pizza Ranch Cottleville" }],
+    assigneesByStore: {
+      WPR: [
+        { name: "Pat", email: "pat@example.com", roleAtStore: "team" },
+        { name: "Tess", email: "tess@example.com", roleAtStore: "trainer" },
+      ],
+      CPR: [
+        { name: "Pat", email: "pat@example.com", roleAtStore: "team" },
+        { name: "Gina", email: "gina@example.com", roleAtStore: "gm" },
+      ],
+    },
+  };
+  paintTodoCreateForm(form, spec);
+  pressChip(form.querySelector("#todoCreateStore"), "store", "CPR");
+  refreshTodoCreateAssignees(form, spec);
+  assert.equal(form.querySelector("#todoCreateStoreMode").hidden, false);
+  pressChip(form.querySelector("#todoCreateAssign"), "email", "pat@example.com");
+  pressChip(form.querySelector("#todoCreateAssign"), "email", "gina@example.com");
+  refreshTodoCreateAssignees(form, spec);
+  assert.equal(form.querySelector("#todoCreatePeopleMode").hidden, false);
+  const fields = readTodoCreateForm(form);
+  assert.deepEqual(fields.stores.sort(), ["CPR", "WPR"]);
+  assert.equal(fields.storeMode, "each");
+});
+
+test("managers can assign to Senior Management and admins, and store scope is enforced", () => {
   const { h, admin, brian, gina, pat } = setupPeople();
   const form = h.call({ action: "listTodoCreateForm", token: brian.token });
   assert.equal(form.ok, true, form.message);
   assert.deepEqual(form.stores.map((store) => store.code).sort(), ["CPR", "WPR"]);
   const wpr = form.assigneesByStore.WPR.map((person) => person.email).sort();
-  assert.deepEqual(wpr, ["brian@example.com", "pat@example.com", "riley@example.com", "tess@example.com"]);
-  assert.equal(wpr.includes("gina@example.com"), false);
-  assert.equal(wpr.includes("cassidy@example.com"), false);
+  assert.deepEqual(wpr, [
+    "brian@example.com",
+    "cassidy@example.com",
+    "gina@example.com",
+    "pat@example.com",
+    "riley@example.com",
+    "tess@example.com",
+  ]);
   assert.equal(wpr.includes("idle@example.com"), false);
   assert.equal(wpr.includes("omar@example.com"), false);
 
   const seniorForm = h.call({ action: "listTodoCreateForm", token: gina.token });
   const seniorWpr = seniorForm.assigneesByStore.WPR.map((person) => person.email);
   assert.equal(seniorWpr.includes("gina@example.com"), true);
-  assert.equal(seniorWpr.includes("cassidy@example.com"), false);
+  assert.equal(seniorWpr.includes("cassidy@example.com"), true);
 
   const adminForm = h.call({ action: "listTodoCreateForm", token: admin.token });
   assert.equal(adminForm.stores.length, 4);
@@ -235,32 +316,29 @@ test("managers cannot assign above their level, and store scope is enforced", ()
     action: "createStandaloneTodo",
     token: brian.token,
     store: "WPR",
-    title: "Nope",
+    title: "Ask Gina",
     assignedTo: "gina@example.com",
   });
-  assert.equal(toSenior.ok, false);
-  assert.match(toSenior.message, /level or below/);
-  assert.match(toSenior.message, /Senior Management/);
+  assert.equal(toSenior.ok, true, toSenior.message);
+  assert.equal(toSenior.todo.assignedTo, "gina@example.com");
 
   const toAdmin = h.call({
     action: "createStandaloneTodo",
     token: brian.token,
     store: "WPR",
-    title: "Nope",
+    title: "Ask Cassidy",
     assignedTo: "cassidy@example.com",
   });
-  assert.equal(toAdmin.ok, false);
-  assert.match(toAdmin.message, /Admin/);
+  assert.equal(toAdmin.ok, true, toAdmin.message);
 
   const seniorToAdmin = h.call({
     action: "createStandaloneTodo",
     token: gina.token,
     store: "WPR",
-    title: "Nope",
+    title: "Senior asks admin",
     assignedTo: "cassidy@example.com",
   });
-  assert.equal(seniorToAdmin.ok, false);
-  assert.match(seniorToAdmin.message, /level or below/);
+  assert.equal(seniorToAdmin.ok, true, seniorToAdmin.message);
 
   const adminOk = h.call({
     action: "createStandaloneTodo",
@@ -299,6 +377,146 @@ test("managers cannot assign above their level, and store scope is enforced", ()
   assert.equal(teamCreate.error, "forbidden");
 });
 
+test("shared and separate multi-person to-dos save and complete as chosen", () => {
+  const { h, brian, pat, tess } = setupPeople();
+  const shared = h.call({
+    action: "createStandaloneTodo",
+    token: brian.token,
+    stores: ["WPR"],
+    title: "Wipe the glass",
+    assignees: ["pat@example.com", "tess@example.com"],
+    peopleMode: "anyone",
+  });
+  assert.equal(shared.ok, true, shared.message);
+  assert.equal(shared.count, 1);
+  assert.equal(shared.todo.assignedTo, "pat@example.com,tess@example.com");
+  const patSees = h.call({ action: "listMyTodos", token: pat.token });
+  const tessSees = h.call({ action: "listMyTodos", token: tess.token });
+  assert.equal(patSees.todos.some((todo) => todo.title === "Wipe the glass"), true);
+  assert.equal(tessSees.todos.some((todo) => todo.title === "Wipe the glass"), true);
+  const finished = h.call({ action: "markTodoDone", token: tess.token, todoId: shared.todo.todoId });
+  assert.equal(finished.ok, true, finished.message);
+  const patAfter = h.call({ action: "listMyTodos", token: pat.token });
+  assert.equal(patAfter.todos.some((todo) => todo.title === "Wipe the glass"), false);
+
+  const separate = h.call({
+    action: "createStandaloneTodo",
+    token: brian.token,
+    store: "WPR",
+    title: "Count the till",
+    assignees: ["pat@example.com", "tess@example.com"],
+    peopleMode: "everyone",
+  });
+  assert.equal(separate.ok, true, separate.message);
+  assert.equal(separate.count, 2);
+  const rows = objectsFrom(h.sheets.Todos).filter((todo) => todo.title === "Count the till");
+  assert.deepEqual(rows.map((todo) => todo.assignedTo).sort(), ["pat@example.com", "tess@example.com"]);
+  const patOwn = h.call({ action: "listMyTodos", token: pat.token }).todos.find((todo) => todo.title === "Count the till");
+  const tessOwn = h.call({ action: "listMyTodos", token: tess.token }).todos.find((todo) => todo.title === "Count the till");
+  assert.equal(patOwn.assignedTo, "pat@example.com");
+  assert.equal(tessOwn.assignedTo, "tess@example.com");
+  assert.notEqual(patOwn.todoId, tessOwn.todoId);
+});
+
+test("shared and separate multi-store to-dos follow the finish choice", () => {
+  const { h, brian, pat } = setupPeople();
+  const shared = h.call({
+    action: "createStandaloneTodo",
+    token: brian.token,
+    stores: ["WPR", "CPR"],
+    title: "Update the poster",
+    assignees: ["pat@example.com"],
+    storeMode: "any",
+    peopleMode: "anyone",
+  });
+  assert.equal(shared.ok, true, shared.message);
+  assert.equal(shared.count, 1);
+  assert.equal(shared.todo.store, "WPR,CPR");
+  const listed = h.call({ action: "listMyTodos", token: pat.token });
+  const sharedRow = listed.todos.find((todo) => todo.title === "Update the poster");
+  assert.equal(sharedRow.store, "WPR,CPR");
+
+  const separate = h.call({
+    action: "createStandaloneTodo",
+    token: brian.token,
+    stores: ["WPR", "CPR"],
+    title: "Check the safe",
+    assignees: ["pat@example.com"],
+    storeMode: "each",
+  });
+  assert.equal(separate.ok, true, separate.message);
+  assert.equal(separate.count, 2);
+  assert.deepEqual(separate.created.map((todo) => todo.store).sort(), ["CPR", "WPR"]);
+});
+
+test("combined store and people modes create the matching rows", () => {
+  const { h, brian } = setupPeople();
+  const eachStoreAnyone = h.call({
+    action: "createStandaloneTodo",
+    token: brian.token,
+    stores: ["WPR", "CPR"],
+    title: "Sweep lobby",
+    assignees: ["pat@example.com", "tess@example.com"],
+    storeMode: "each",
+    peopleMode: "anyone",
+  });
+  assert.equal(eachStoreAnyone.ok, true, eachStoreAnyone.message);
+  assert.equal(eachStoreAnyone.count, 2);
+  const sweep = objectsFrom(h.sheets.Todos).filter((todo) => todo.title === "Sweep lobby");
+  const wprSweep = sweep.find((todo) => todo.store === "WPR");
+  const cprSweep = sweep.find((todo) => todo.store === "CPR");
+  assert.equal(wprSweep.assignedTo, "pat@example.com,tess@example.com");
+  assert.equal(cprSweep.assignedTo, "pat@example.com");
+
+  const eachStoreEveryone = h.call({
+    action: "createStandaloneTodo",
+    token: brian.token,
+    stores: ["WPR", "CPR"],
+    title: "Reset pastry case",
+    assignees: ["pat@example.com", "tess@example.com"],
+    storeMode: "each",
+    peopleMode: "everyone",
+  });
+  assert.equal(eachStoreEveryone.ok, true, eachStoreEveryone.message);
+  assert.equal(eachStoreEveryone.count, 3);
+  const pastry = objectsFrom(h.sheets.Todos).filter((todo) => todo.title === "Reset pastry case");
+  assert.deepEqual(
+    pastry.map((todo) => todo.store + ":" + todo.assignedTo).sort(),
+    ["CPR:pat@example.com", "WPR:pat@example.com", "WPR:tess@example.com"],
+  );
+
+  const anyStoreEveryone = h.call({
+    action: "createStandaloneTodo",
+    token: brian.token,
+    stores: ["WPR", "CPR"],
+    title: "Read the memo",
+    assignees: ["pat@example.com", "tess@example.com"],
+    storeMode: "any",
+    peopleMode: "everyone",
+  });
+  assert.equal(anyStoreEveryone.ok, true, anyStoreEveryone.message);
+  assert.equal(anyStoreEveryone.count, 2);
+  const memo = objectsFrom(h.sheets.Todos).filter((todo) => todo.title === "Read the memo");
+  const patMemo = memo.find((todo) => todo.assignedTo === "pat@example.com");
+  const tessMemo = memo.find((todo) => todo.assignedTo === "tess@example.com");
+  assert.equal(patMemo.store, "WPR,CPR");
+  assert.equal(tessMemo.store, "WPR");
+
+  const anyStoreAnyone = h.call({
+    action: "createStandaloneTodo",
+    token: brian.token,
+    stores: ["WPR", "CPR"],
+    title: "Shared close",
+    assignees: ["pat@example.com", "tess@example.com"],
+    storeMode: "any",
+    peopleMode: "anyone",
+  });
+  assert.equal(anyStoreAnyone.ok, true, anyStoreAnyone.message);
+  assert.equal(anyStoreAnyone.count, 1);
+  assert.equal(anyStoreAnyone.todo.store, "WPR,CPR");
+  assert.equal(anyStoreAnyone.todo.assignedTo, "pat@example.com,tess@example.com");
+});
+
 test("view as can load the create form and cannot save a standalone to-do", () => {
   const { h, admin, brian } = setupPeople();
   const previewForm = h.call({
@@ -307,7 +525,7 @@ test("view as can load the create form and cannot save a standalone to-do", () =
     viewAs: { userId: brian.user.userId },
   });
   assert.equal(previewForm.ok, true, previewForm.message);
-  assert.equal(previewForm.assigneesByStore.WPR.some((person) => person.email === "gina@example.com"), false);
+  assert.equal(previewForm.assigneesByStore.WPR.some((person) => person.email === "gina@example.com"), true);
   const blocked = h.call({
     action: "createStandaloneTodo",
     token: admin.token,
@@ -321,22 +539,22 @@ test("view as can load the create form and cannot save a standalone to-do", () =
   assert.equal(objectsFrom(h.sheets.Todos).length, 0);
 });
 
-test("a mixed-level manager uses the rank at the chosen store", () => {
+test("a mixed-level manager can assign across levels at either store", () => {
   const { h, riley } = setupPeople();
   const form = h.call({ action: "listTodoCreateForm", token: riley.token });
   assert.equal(form.ok, true, form.message);
   const wpr = form.assigneesByStore.WPR.map((person) => person.email);
   const cpr = form.assigneesByStore.CPR.map((person) => person.email);
-  assert.equal(wpr.includes("gina@example.com"), false);
+  assert.equal(wpr.includes("gina@example.com"), true);
   assert.equal(cpr.includes("gina@example.com"), true);
-  const blocked = h.call({
+  const atWpr = h.call({
     action: "createStandaloneTodo",
     token: riley.token,
     store: "WPR",
-    title: "Nope",
+    title: "WPR follow-up",
     assignedTo: "gina@example.com",
   });
-  assert.equal(blocked.ok, false);
+  assert.equal(atWpr.ok, true, atWpr.message);
   const allowed = h.call({
     action: "createStandaloneTodo",
     token: riley.token,

@@ -136,9 +136,16 @@ function contactEmail(value) {
   return text.indexOf("@") !== -1 ? text : "";
 }
 
+function personKeys(item) {
+  if (!item || item.unassigned) return ["__unassigned__"];
+  const raw = String(item.assignedTo || item.email || "").trim();
+  if (!raw) return ["__unassigned__"];
+  return raw.split(/[,|]/).map((part) => part.trim().toLowerCase()).filter(Boolean);
+}
+
 function personKey(item) {
-  if (!item || item.unassigned || !String(item.assignedTo || item.email || "").trim()) return "__unassigned__";
-  return String(item.email || item.assignedTo).toLowerCase();
+  const keys = personKeys(item);
+  return keys.length === 1 ? keys[0] : keys.slice().sort().join(",");
 }
 
 function matchesDue(item, filters, todayKey) {
@@ -164,7 +171,7 @@ export function filterPastDueItems(items, filters, todayKey) {
     const status = normalizeTodoStatus(item && item.status);
     if (active.hideClosed && isClosedStatus(status)) return false;
     if (active.statuses.length && active.statuses.indexOf(status) === -1) return false;
-    if (active.people.length && active.people.indexOf(personKey(item)) === -1) return false;
+    if (active.people.length && !personKeys(item).some((key) => active.people.indexOf(key) !== -1)) return false;
     return matchesDue(item, active, todayKey);
   });
 }
