@@ -945,7 +945,15 @@ async function loadSavedAudits(store) {
   if (!store || !isAdmin(state.user)) return;
   try {
     const data = await api("listSavedAudits", { store });
-    host.appendChild(savedAuditList(data.audits || [], state.user, () => loadTemplates()));
+    const draw = (audits) => {
+      host.innerHTML = "";
+      host.appendChild(savedAuditList(audits, state.user, (result) => {
+        const id = result && result.auditId;
+        if (!id) return;
+        draw((audits || []).filter((row) => row.auditId !== id));
+      }));
+    };
+    draw(data.audits || []);
   } catch (err) {
     host.textContent = err.message;
   }
@@ -1696,7 +1704,9 @@ function renderMyTodos(all) {
       alsoReport: todo.kind === "cert_report",
       action: "deleteTodo",
       payload: { todoId: todo.todoId },
-    }, () => loadMyTodos());
+    }, () => {
+      renderMyTodos(all.filter((row) => row.todoId !== todo.todoId));
+    });
     String(todo.mediaUrls || "").split("|").filter(Boolean).forEach((key) => {
       const open = document.createElement("button");
       open.type = "button";
@@ -1741,6 +1751,22 @@ async function completeTodo(todoId) {
 let pastDueReport = null;
 let pastDueFilters = null;
 let pastDueOpenPanel = "";
+
+function forgetPastDueTodo(todoId) {
+  if (!pastDueReport) return;
+  const id = String(todoId || "");
+  const keep = (row) => String(row && row.todoId || "") !== id;
+  const groups = Array.isArray(pastDueReport.groups)
+    ? pastDueReport.groups.map((group) => {
+      const items = (group.items || []).filter(keep);
+      return Object.assign({}, group, { items, count: items.length });
+    }).filter((group) => group.items.length)
+    : pastDueReport.groups;
+  pastDueReport = Object.assign({}, pastDueReport, {
+    items: Array.isArray(pastDueReport.items) ? pastDueReport.items.filter(keep) : pastDueReport.items,
+    groups,
+  });
+}
 
 function statusMenu(todo, afterChange) {
   const wrap = document.createElement("div");
@@ -1929,7 +1955,10 @@ function renderPastDuePage() {
           alsoReport: item.kind === "cert_report",
           action: "deleteTodo",
           payload: { todoId: item.todoId },
-        }, () => loadPastDue());
+        }, () => {
+          forgetPastDueTodo(item.todoId);
+          renderPastDuePage();
+        });
       }
       card.appendChild(row);
     });

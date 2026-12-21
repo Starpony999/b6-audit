@@ -19,12 +19,13 @@ import {
   statusLabel,
   wasteDollars,
 } from "./log-rules.js";
-import { appendRecordDelete, canDeleteRecords } from "./record-delete.js";
+import { appendRecordDelete, canDeleteRecords, setHashQuiet } from "./record-delete.js";
 import { hasCapability, hasCapabilityAtStore, isAdmin } from "./roles.js";
 import { hashForRoute } from "./routes.js";
 import { logOpenUrl, storeLabel } from "./start-link.js";
 
 let renderToken = 0;
+let lastLogsToday = null;
 
 function el(tag, className, text) {
   const node = document.createElement(tag);
@@ -147,6 +148,25 @@ export async function renderBuilderChecklists(route, user, extras) {
   }
 }
 
+function todayWithoutEntry(data, entryId) {
+  const id = String(entryId || "");
+  if (!data || !Array.isArray(data.items)) return null;
+  return Object.assign({}, data, {
+    items: data.items.map((item) => {
+      if (!id || String(item.entryId || "") !== id) return item;
+      const status = item.status === "done" || item.status === "done_issues" ? "due" : item.status;
+      return Object.assign({}, item, { entryId: "", completedByName: "", completedAt: "", status });
+    }),
+  });
+}
+
+function showLogsToday(root, data, user, store) {
+  renderToken += 1;
+  setHashQuiet(hashForRoute({ name: "logs", store }));
+  const stores = (data && data.stores) || [];
+  drawToday(root, data, user, { stores, storage: localStorage }, store);
+}
+
 async function paintToday(root, route, user, extras, token) {
   const stores = pageStores(extras);
   const store = pickStore(route, stores, extras && extras.storage, user && user.email);
@@ -157,7 +177,13 @@ async function paintToday(root, route, user, extras, token) {
   }
   const data = await api("listLogsToday", { store });
   if (token !== renderToken) return;
-  root.innerHTML = "";
+  lastLogsToday = data;
+  drawToday(root, data, user, extras, store);
+}
+
+function drawToday(root, data, user, extras, store) {
+  const stores = pageStores(extras);
+  root.textContent = "";
   root.appendChild(back("#/home", "← Home"));
   root.appendChild(el("h1", "", "Checklists"));
   root.appendChild(el("p", "muted", "Today's logs for this store. These are separate from scored audits."));
@@ -287,7 +313,17 @@ function drawFill(root, data, user, store) {
       label: [data.template && data.template.name, data.store, data.dayKey].filter(Boolean).join(" · "),
       action: "deleteLogEntry",
       payload: { entryId: data.occurrence.entryId },
-    }, () => go({ name: "logs", store: data.store || store }));
+    }, (saved) => {
+      const storeCode = data.store || store;
+      const entryId = data.occurrence && data.occurrence.entryId;
+      const next = (saved && Array.isArray(saved.items)) ? saved : todayWithoutEntry(lastLogsToday, entryId);
+      if (!next) {
+        go({ name: "logs", store: storeCode });
+        return;
+      }
+      lastLogsToday = next;
+      showLogsToday(root, next, user, storeCode);
+    });
   }
   form.addEventListener("submit", async (event) => {
     event.preventDefault();
@@ -548,7 +584,7 @@ async function paintHistory(root, route, user, extras, token) {
   root.appendChild(el("h2", "", "Completed logs"));
   const done = (data.entries || []).filter((row) => row.status === "done" || row.status === "done_issues");
   if (!done.length) root.appendChild(el("p", "muted", "Nothing completed in this range."));
-  done.forEach((row) => root.appendChild(logRunCard(row, user, route)));
+  done.forEach((row) => root.appendChild(logRunCard(row, user)));
   if (canDeleteRecords(user)) {
     const other = (data.entries || []).filter((row) => {
       return row.entryId && row.status !== "done" && row.status !== "done_issues";
@@ -556,12 +592,12 @@ async function paintHistory(root, route, user, extras, token) {
     if (other.length) {
       root.appendChild(el("h2", "", "Other saved runs"));
       root.appendChild(el("p", "muted", "Started, but not marked done. An admin can delete a test run here."));
-      other.forEach((row) => root.appendChild(logRunCard(row, user, route)));
+      other.forEach((row) => root.appendChild(logRunCard(row, user)));
     }
   }
 }
 
-function logRunCard(row, user, route) {
+function logRunCard(row, user) {
   const card = el("article", "log-card");
   const open = el("a", "log-card-open");
   open.href = hashForRoute({
@@ -583,13 +619,10 @@ function logRunCard(row, user, route) {
     label: [row.name || "checklist", row.store, row.dayKey].filter(Boolean).join(" · "),
     action: "deleteLogEntry",
     payload: { entryId: row.entryId },
-  }, () => go({
-    name: "logs-history",
-    store: route.store,
-    templateId: route.templateId,
-    from: route.from,
-    to: route.to,
-  }));
+  }, () => {
+    // Already on this history page. The run card is gone, so don't reload
+    // the report and sit on Loading while the sheet finishes the delete.
+  });
   return card;
 }
 

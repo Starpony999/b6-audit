@@ -16,7 +16,7 @@ import {
 import { scopeViewData } from "./profile.js";
 import { announceStoreFocus } from "./theme.js";
 import { fillBuilderAreaNav } from "./builder.js";
-import { appendRecordDelete } from "./record-delete.js";
+import { appendRecordDelete, setHashQuiet } from "./record-delete.js";
 import { canUseCerts, hasCapability, isAdmin, storeChoiceLabel } from "./roles.js";
 
 export { canUseCerts };
@@ -26,6 +26,8 @@ export function canManageCerts(user) {
 }
 
 let runState = { answers: {}, index: 0 };
+let certListEpoch = 0;
+let lastCertHome = null;
 
 function box(id) {
   return document.getElementById(id);
@@ -50,86 +52,135 @@ export async function renderCerts(route, user) {
   return renderList(root, user);
 }
 
+function showCertList(user, data) {
+  certListEpoch += 1;
+  lastCertHome = data;
+  setHashQuiet("#/certifications");
+  const root = box("certsBox");
+  if (!root) return;
+  paintCertList(root, user, data);
+}
+
+function certListFromDelete(user, saved, sessionId) {
+  if (saved && Array.isArray(saved.sessions)) return scopeViewData(localStorage, user, saved);
+  if (!lastCertHome) return null;
+  const id = String(sessionId || "");
+  return Object.assign({}, lastCertHome, {
+    sessions: (lastCertHome.sessions || []).filter((row) => String(row.sessionId || "") !== id),
+  });
+}
+
 async function renderList(root, user) {
+  const epoch = ++certListEpoch;
   root.innerHTML = "<h1>Certifications</h1><p class=\"muted\">Loading…</p>";
   try {
     const data = scopeViewData(localStorage, user, await api("listCertHome"));
-    const sessions = data.sessions || [];
-    root.innerHTML = "";
-    const head = document.createElement("div");
-    head.className = "nav-row";
-    const title = document.createElement("h1");
-    title.textContent = "Certifications";
-    title.style.marginRight = "auto";
-    const start = document.createElement("button");
-    start.type = "button";
-    start.textContent = "Start Certification";
-    start.addEventListener("click", () => goHash("#/certifications/start"));
-    head.append(title, start);
-    if (canManageCerts(user)) {
-      const manage = document.createElement("a");
-      manage.className = "button secondary";
-      manage.href = "#/builder/certifications";
-      manage.textContent = "Manage Certifications";
-      manage.dataset.nav = "cert-builder";
-      head.appendChild(manage);
-    }
-    root.appendChild(head);
-    const filters = document.createElement("div");
-    filters.className = "card filter-controls";
-    filters.innerHTML =
-      '<label>Store <select id="certStoreFilter"><option value="">All stores</option></select></label>' +
-      '<label>Status <select id="certStatusFilter"><option value="">All</option><option value="needs_retake">Needs Retake</option><option value="passed">Passed</option></select></label>' +
-      '<label>Employee <input id="certNameFilter" type="text" placeholder="Search name"></label>';
-    root.appendChild(filters);
-    (data.stores || []).forEach((store) => {
-      const option = document.createElement("option");
-      option.value = store.code;
-      option.textContent = storeChoiceLabel(store);
-      filters.querySelector("#certStoreFilter").appendChild(option);
-    });
-    const list = document.createElement("div");
-    root.appendChild(list);
-    const draw = () => {
-      const store = filters.querySelector("#certStoreFilter").value;
-      const status = filters.querySelector("#certStatusFilter").value;
-      const query = filters.querySelector("#certNameFilter").value.trim().toLowerCase();
-      const shown = sessions.filter((session) => {
-        if (store && session.store !== store) return false;
-        if (status && session.status !== status) return false;
-        const name = (session.employeeFirst + " " + session.employeeLast).toLowerCase();
-        if (query && name.indexOf(query) === -1) return false;
-        return true;
-      });
-      list.innerHTML = "";
-      ["needs_retake", "passed"].forEach((kind) => {
-        const group = shown.filter((session) => session.status === kind);
-        const heading = document.createElement("h2");
-        heading.textContent = kind === "passed" ? "Passed" : "Needs Retake";
-        list.appendChild(heading);
-        if (!group.length) {
-          const empty = document.createElement("p");
-          empty.className = "muted";
-          empty.textContent = "None in this list.";
-          list.appendChild(empty);
-          return;
-        }
-        group.forEach((session) => list.appendChild(sessionCard(session, user, () => {
-          const index = sessions.indexOf(session);
-          if (index >= 0) sessions.splice(index, 1);
-          draw();
-        })));
-      });
-    };
-    filters.addEventListener("input", draw);
-    filters.addEventListener("change", () => {
-      announceStoreFocus(filters.querySelector("#certStoreFilter").value);
-      draw();
-    });
-    draw();
+    if (epoch !== certListEpoch) return;
+    lastCertHome = data;
+    paintCertList(root, user, data);
   } catch (err) {
+    if (epoch !== certListEpoch) return;
     root.innerHTML = "<h1>Certifications</h1><p class=\"error\">" + escapeHtml(err.message) + "</p>";
   }
+}
+
+function filterLabel(text, control) {
+  const label = document.createElement("label");
+  label.append(document.createTextNode(text + " "), control);
+  return label;
+}
+
+function selectOption(value, text) {
+  const option = document.createElement("option");
+  option.value = value;
+  option.textContent = text;
+  return option;
+}
+
+function paintCertList(root, user, data) {
+  const sessions = data.sessions || [];
+  root.textContent = "";
+  const head = document.createElement("div");
+  head.className = "nav-row";
+  const title = document.createElement("h1");
+  title.textContent = "Certifications";
+  title.style.marginRight = "auto";
+  const start = document.createElement("button");
+  start.type = "button";
+  start.textContent = "Start Certification";
+  start.addEventListener("click", () => goHash("#/certifications/start"));
+  head.append(title, start);
+  if (canManageCerts(user)) {
+    const manage = document.createElement("a");
+    manage.className = "button secondary";
+    manage.href = "#/builder/certifications";
+    manage.textContent = "Manage Certifications";
+    manage.dataset.nav = "cert-builder";
+    head.appendChild(manage);
+  }
+  root.appendChild(head);
+  const storeSelect = document.createElement("select");
+  storeSelect.id = "certStoreFilter";
+  storeSelect.appendChild(selectOption("", "All stores"));
+  const statusSelect = document.createElement("select");
+  statusSelect.id = "certStatusFilter";
+  [["", "All"], ["needs_retake", "Needs Retake"], ["passed", "Passed"]].forEach((pair) => {
+    statusSelect.appendChild(selectOption(pair[0], pair[1]));
+  });
+  const nameInput = document.createElement("input");
+  nameInput.id = "certNameFilter";
+  nameInput.type = "text";
+  nameInput.placeholder = "Search name";
+  const filters = document.createElement("div");
+  filters.className = "card filter-controls";
+  filters.append(
+    filterLabel("Store", storeSelect),
+    filterLabel("Status", statusSelect),
+    filterLabel("Employee", nameInput),
+  );
+  root.appendChild(filters);
+  (data.stores || []).forEach((store) => {
+    storeSelect.appendChild(selectOption(store.code, storeChoiceLabel(store)));
+  });
+  const list = document.createElement("div");
+  root.appendChild(list);
+  const draw = () => {
+    const store = storeSelect.value;
+    const status = statusSelect.value;
+    const query = nameInput.value.trim().toLowerCase();
+    const shown = sessions.filter((session) => {
+      if (store && session.store !== store) return false;
+      if (status && session.status !== status) return false;
+      const name = (session.employeeFirst + " " + session.employeeLast).toLowerCase();
+      if (query && name.indexOf(query) === -1) return false;
+      return true;
+    });
+    list.textContent = "";
+    ["needs_retake", "passed"].forEach((kind) => {
+      const group = shown.filter((session) => session.status === kind);
+      const heading = document.createElement("h2");
+      heading.textContent = kind === "passed" ? "Passed" : "Needs Retake";
+      list.appendChild(heading);
+      if (!group.length) {
+        const empty = document.createElement("p");
+        empty.className = "muted";
+        empty.textContent = "None in this list.";
+        list.appendChild(empty);
+        return;
+      }
+      group.forEach((session) => list.appendChild(sessionCard(session, user, () => {
+        const index = sessions.indexOf(session);
+        if (index >= 0) sessions.splice(index, 1);
+        draw();
+      })));
+    });
+  };
+  filters.addEventListener("input", draw);
+  filters.addEventListener("change", () => {
+    announceStoreFocus(storeSelect.value);
+    draw();
+  });
+  draw();
 }
 
 export function sessionCard(session, user, onDeleted) {
@@ -681,7 +732,14 @@ async function renderResults(root, sessionId, user) {
       label: (person || "this employee") + (session.certName ? " · " + session.certName : ""),
       action: "deleteCertSession",
       payload: { sessionId: session.sessionId },
-    }, () => goHash("#/certifications"));
+    }, (saved) => {
+      const next = certListFromDelete(user, saved, session.sessionId);
+      if (!next) {
+        goHash("#/certifications");
+        return;
+      }
+      showCertList(user, next);
+    });
     card.appendChild(row);
     root.appendChild(card);
   } catch (err) {
@@ -1357,7 +1415,10 @@ function reportsPanel(template, user) {
         editorIsDirty = () => false;
         return true;
       },
-    }, () => stayOnCert(template.certId, editorQuestionId));
+    }, () => {
+      // The report row is already gone. Reloading Manage certifications here
+      // replaced the page with Loading and waited on another sheet read.
+    });
     wrap.appendChild(item);
   });
   return wrap;

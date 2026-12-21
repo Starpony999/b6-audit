@@ -319,4 +319,303 @@ test('issue detail, equipment, and checklist history show Delete only to an admi
   assert.match(calls.find((item) => item.confirm).confirm, /Pizza Ranch Opening/);
   assert.match(calls.find((item) => item.confirm).confirm, /line answers/);
 });
+
+test('deleting a certification paints the list without another list fetch', async () => {
+  resetCalls();
+  document.body.textContent = '';
+  const root = document.createElement('div');
+  root.id = 'certsBox';
+  document.body.appendChild(root);
+  location.hash = '#/certifications/session/sess-karak/results';
+  const pushed = [];
+  globalThis.history = {
+    pushState(_state, _title, url) {
+      pushed.push(String(url));
+      location.hash = String(url);
+    },
+  };
+  const keeper = Object.assign({}, session, {
+    sessionId: 'sess-sam',
+    employeeFirst: 'Sam',
+    employeeLast: 'Lee',
+  });
+  globalThis.fetch = async (_url, opts) => {
+    const body = JSON.parse(opts.body);
+    calls.push(body);
+    if (body.action === 'deleteCertSession') {
+      return {
+        text: async () => JSON.stringify({
+          ok: true,
+          sessionId: session.sessionId,
+          sessions: [keeper],
+          stores: [{ code: 'WPR', label: 'Pizza Ranch Wentzville' }],
+          templates: [],
+        }),
+      };
+    }
+    return {
+      text: async () => JSON.stringify({
+        ok: true,
+        session,
+        attempts: [],
+        missed: [],
+        questions: [],
+      }),
+    };
+  };
+  await renderCerts({ certScreen: 'results', sessionId: session.sessionId }, admin);
+  const before = calls.length;
+  confirmYes = true;
+  buttons(root)[0].click();
+  await settle();
+  const sent = calls.slice(before);
+  assert.equal(sent.some((item) => item.action === 'deleteCertSession'), true);
+  assert.equal(sent.some((item) => item.action === 'listCertHome'), false);
+  assert.equal(root.textContent.includes('Loading'), false);
+  assert.match(root.textContent, /Certifications/);
+  const html = Array.from(root.querySelectorAll('.card')).map((card) => String(card.innerHTML || '')).join('\n');
+  assert.match(html, /Sam Lee/);
+  assert.equal(html.includes('Karak'), false);
+  assert.equal(root.textContent.includes('100%'), false);
+  assert.deepEqual(pushed, ['#/certifications']);
+  delete globalThis.history;
+});
+
+test('a certification delete still paints the list when the script omits it', async () => {
+  resetCalls();
+  document.body.textContent = '';
+  const root = document.createElement('div');
+  root.id = 'certsBox';
+  document.body.appendChild(root);
+  const keeper = Object.assign({}, session, {
+    sessionId: 'sess-sam',
+    employeeFirst: 'Sam',
+    employeeLast: 'Lee',
+  });
+  globalThis.fetch = async (_url, opts) => {
+    const body = JSON.parse(opts.body);
+    calls.push(body);
+    if (body.action === 'listCertHome') {
+      return {
+        text: async () => JSON.stringify({
+          ok: true,
+          sessions: [session, keeper],
+          stores: [{ code: 'WPR', label: 'Pizza Ranch Wentzville' }],
+          templates: [],
+        }),
+      };
+    }
+    if (body.action === 'deleteCertSession') {
+      return { text: async () => JSON.stringify({ ok: true, sessionId: session.sessionId }) };
+    }
+    return {
+      text: async () => JSON.stringify({
+        ok: true,
+        session,
+        attempts: [],
+        missed: [],
+        questions: [],
+      }),
+    };
+  };
+  await renderCerts({ certScreen: 'list' }, admin);
+  root.textContent = '';
+  await renderCerts({ certScreen: 'results', sessionId: session.sessionId }, admin);
+  const before = calls.length;
+  confirmYes = true;
+  buttons(root)[0].click();
+  await settle();
+  const sent = calls.slice(before);
+  assert.equal(sent.some((item) => item.action === 'listCertHome'), false);
+  assert.equal(root.textContent.includes('Loading'), false);
+  const html = Array.from(root.querySelectorAll('.card')).map((card) => String(card.innerHTML || '')).join('\n');
+  assert.match(html, /Sam Lee/);
+  assert.equal(html.includes('Karak'), false);
+  assert.equal(root.textContent.includes('100%'), false);
+});
+
+test('deleting an issue paints the issues list without another list fetch', async () => {
+  resetCalls();
+  document.body.textContent = '';
+  const root = document.createElement('div');
+  root.id = 'issuesRoot';
+  document.body.appendChild(root);
+  location.hash = '#/issues/iss-1';
+  const pushed = [];
+  globalThis.history = {
+    pushState(_state, _title, url) {
+      pushed.push(String(url));
+      location.hash = String(url);
+    },
+  };
+  const gone = {
+    issueId: 'iss-1',
+    title: 'Walk-in door not closing',
+    store: 'WPR',
+    status: 'open',
+    urgency: 'High',
+    category: 'Maintenance',
+    description: 'Seal is torn',
+    reportedBy: 'brian@example.com',
+    reportedByName: 'Brian',
+  };
+  const kept = {
+    issueId: 'iss-2',
+    title: 'Keep this report',
+    store: 'WPR',
+    status: 'open',
+    urgency: 'Low',
+    category: 'Safety',
+    reportedByName: 'Brian',
+  };
+  globalThis.fetch = async (_url, opts) => {
+    const body = JSON.parse(opts.body);
+    calls.push(body);
+    if (body.action === 'deleteIssue') {
+      return { text: async () => JSON.stringify({ ok: true, issueId: 'iss-1' }) };
+    }
+    return {
+      text: async () => JSON.stringify({
+        ok: true,
+        issues: [gone, kept],
+        equipment: [],
+        stores: [{ code: 'WPR', label: 'Pizza Ranch Wentzville' }],
+        assignees: [],
+        canManage: true,
+      }),
+    };
+  };
+  await renderIssues({ name: 'issues', issueId: 'iss-1' }, admin);
+  const before = calls.length;
+  confirmYes = true;
+  buttons(root)[0].click();
+  await settle();
+  const sent = calls.slice(before);
+  assert.equal(sent.some((item) => item.action === 'deleteIssue'), true);
+  assert.equal(sent.some((item) => item.action === 'listIssues'), false);
+  assert.equal(root.textContent.includes('Loading'), false);
+  assert.match(root.textContent, /Issues/);
+  assert.match(root.textContent, /Keep this report/);
+  assert.equal(root.textContent.includes('Walk-in door not closing'), false);
+  assert.deepEqual(pushed, ['#/issues']);
+  delete globalThis.history;
+});
+
+test('an issue delete uses the list returned with the delete', async () => {
+  resetCalls();
+  document.body.textContent = '';
+  const root = document.createElement('div');
+  root.id = 'issuesRoot';
+  document.body.appendChild(root);
+  const gone = {
+    issueId: 'iss-1',
+    title: 'Walk-in door not closing',
+    store: 'WPR',
+    status: 'open',
+    urgency: 'High',
+    reportedByName: 'Brian',
+  };
+  globalThis.fetch = async (_url, opts) => {
+    const body = JSON.parse(opts.body);
+    calls.push(body);
+    if (body.action === 'deleteIssue') {
+      return {
+        text: async () => JSON.stringify({
+          ok: true,
+          issueId: 'iss-1',
+          issues: [{
+            issueId: 'iss-9',
+            title: 'Fresh from the delete',
+            store: 'WPR',
+            status: 'open',
+            urgency: 'Low',
+            reportedByName: 'Brian',
+          }],
+          equipment: [],
+          stores: [{ code: 'WPR' }],
+          canManage: true,
+        }),
+      };
+    }
+    return {
+      text: async () => JSON.stringify({
+        ok: true,
+        issues: [gone],
+        equipment: [],
+        stores: [{ code: 'WPR' }],
+        assignees: [],
+        canManage: true,
+      }),
+    };
+  };
+  await renderIssues({ name: 'issues', issueId: 'iss-1' }, admin);
+  confirmYes = true;
+  buttons(root)[0].click();
+  await settle();
+  assert.match(root.textContent, /Fresh from the delete/);
+  assert.equal(root.textContent.includes('Walk-in door not closing'), false);
+  assert.equal(root.textContent.includes('Loading'), false);
+});
+
+test('deleting a checklist run paints today without another list fetch', async () => {
+  resetCalls();
+  document.body.textContent = '';
+  const root = document.createElement('div');
+  root.id = 'logsRoot';
+  document.body.appendChild(root);
+  globalThis.fetch = async (_url, opts) => {
+    const body = JSON.parse(opts.body);
+    calls.push(body);
+    if (body.action === 'deleteLogEntry') {
+      return {
+        text: async () => JSON.stringify({
+          ok: true,
+          entryId: 'entry-1',
+          items: [{
+            templateId: 'tpl-1',
+            name: 'Pizza Ranch Closing',
+            store: 'WPR',
+            dayKey: '2026-04-01',
+            slotKey: 'daily',
+            status: 'due',
+            kind: 'closing',
+          }],
+          stores: [{ code: 'WPR', label: 'Pizza Ranch Wentzville' }],
+          followUps: [],
+          waste: {},
+        }),
+      };
+    }
+    return {
+      text: async () => JSON.stringify({
+        ok: true,
+        template: { templateId: 'tpl-1', name: 'Pizza Ranch Opening', kind: 'opening', logType: 'check' },
+        store: 'WPR',
+        storeLabel: 'Pizza Ranch Wentzville',
+        dayKey: '2026-04-01',
+        slotKey: 'daily',
+        slotLabel: 'Due 10:00 AM',
+        occurrence: { entryId: 'entry-1', completedByName: 'Brian' },
+        items: [],
+      }),
+    };
+  };
+  await renderLogs({
+    name: 'logs-fill',
+    templateId: 'tpl-1',
+    store: 'WPR',
+    dayKey: '2026-04-01',
+    slotKey: 'daily',
+  }, admin, { stores: [{ code: 'WPR' }] });
+  const before = calls.length;
+  confirmYes = true;
+  buttons(root)[0].click();
+  await settle();
+  const sent = calls.slice(before);
+  assert.equal(sent.some((item) => item.action === 'deleteLogEntry'), true);
+  assert.equal(sent.some((item) => item.action === 'listLogsToday'), false);
+  assert.equal(root.textContent.includes('Loading'), false);
+  assert.match(root.textContent, /Checklists/);
+  assert.match(root.textContent, /Pizza Ranch Closing/);
+});
 });

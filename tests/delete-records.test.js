@@ -137,6 +137,9 @@ test('only an admin can delete a certification, and the answers go with it', () 
   const removed = h.call({ action: 'deleteCertSession', token: admin.token, sessionId: karak.session.sessionId });
   assert.equal(removed.ok, true, removed.message);
   assert.equal(removed.sessionId, karak.session.sessionId);
+  assert.equal(Array.isArray(removed.sessions), true);
+  assert.equal(removed.sessions.some((row) => row.sessionId === karak.session.sessionId), false);
+  assert.equal(removed.sessions.some((row) => row.sessionId === sam.session.sessionId), true);
   const sessions = objectsFrom(h.sheets.CertSessions);
   assert.equal(sessions.length, 1);
   assert.equal(sessions[0].employee_first, 'Sam');
@@ -312,6 +315,9 @@ test('only an admin can delete a checklist run and its line answers', () => {
   assert.equal(denied.error, 'forbidden');
   const removed = h.call({ action: 'deleteLogEntry', token: admin.token, entryId: yesterdayId });
   assert.equal(removed.ok, true, removed.message);
+  assert.equal(removed.entryId, yesterdayId);
+  assert.equal(Array.isArray(removed.items), true);
+  assert.equal(removed.items.some((item) => item.entryId === yesterdayId), false);
   assert.equal(objectsFrom(h.sheets.LogEntries).some((row) => row.entryId === yesterdayId), false);
   assert.equal(objectsFrom(h.sheets.LogAnswers).some((row) => row.entryId === yesterdayId), false);
   assert.equal(objectsFrom(h.sheets.LogEntries).some((row) => row.entryId === todayId), true);
@@ -413,6 +419,10 @@ test('only an admin can delete equipment, an issue, and a to-do, and linked rows
 
   const droppedIssue = h.call({ action: 'deleteIssue', token: admin.token, issueId });
   assert.equal(droppedIssue.ok, true, droppedIssue.message);
+  assert.equal(droppedIssue.issueId, issueId);
+  assert.equal(Array.isArray(droppedIssue.issues), true);
+  assert.equal(droppedIssue.issues.some((row) => row.issueId === issueId), false);
+  assert.equal(droppedIssue.issues.some((row) => row.issueId === otherIssue), true);
   assert.equal(objectsFrom(h.sheets.Issues).some((row) => row.id === issueId), false);
   assert.equal(objectsFrom(h.sheets.Todos).some((row) => row.todoId === todoId), false);
   assert.equal(objectsFrom(h.sheets.Issues).some((row) => row.id === otherIssue), true);
