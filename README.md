@@ -165,7 +165,16 @@ That workflow needs three GitHub secrets (the repo’s **Settings → Secrets an
 
 Until those three secrets exist, the workflow stops and names the ones that are missing. **Run workflow** only works from the `main` branch. A run started from any other branch stops before it uses the login or changes the live script.
 
-The certification export uses Google Docs and Drive. The web app runs as `noreply.b6ranch@gmail.com`, and that account creates each document in [the certifications folder](https://drive.google.com/drive/folders/1EuV1XUXXlrhv2o7MzumQXARJOXrVGz37). Share that folder with `noreply.b6ranch@gmail.com` as an Editor. If that account cannot open the folder, Export says so and does not leave the document somewhere else. The first time that version of the script runs, Google asks the script owner to allow Docs and Drive. Open the Apps Script project, run any function or use **Export to Google Doc** once, and click Allow. After that, exports work for everyone.
+The certification export uses Google Docs and Drive. The web app runs as `noreply.b6ranch@gmail.com`, and that account creates each document in [the certifications folder](https://drive.google.com/drive/folders/1EuV1XUXXlrhv2o7MzumQXARJOXrVGz37). Share that folder with `noreply.b6ranch@gmail.com` as an Editor. If that account cannot open the folder, Export says so and does not leave the document somewhere else.
+
+Clicking **Export to Google Doc** on the website does not show Google's Allow screen. The script runs as the owner, with only the permissions that account already granted. If Export says it cannot call `DocumentApp.create`, that account still needs to allow Google Docs once:
+
+1. Sign in to Google as `noreply.b6ranch@gmail.com` (the account that owns the script).
+2. Open the audit spreadsheet, then **Extensions → Apps Script**.
+3. If `appsscript.json` is hidden, open **Project Settings** and turn on **Show "appsscript.json" manifest file**. Confirm it lists `https://www.googleapis.com/auth/documents` and `https://www.googleapis.com/auth/drive`. If those lines are missing, paste `apps-script/appsscript.json` from this repo and save.
+4. At the top of the editor, choose the function **authorizeGoogleDocs** and click **Run**.
+5. Google asks that account to allow creating documents. Click **Allow**.
+6. Come back to the website and export again. The web app address does not change, and no other person has to do this.
 
 ### 6. Create the first admin (no default password)
 

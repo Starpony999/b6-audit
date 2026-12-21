@@ -570,10 +570,15 @@ footer p { font-size: 13px; line-height: 1.55; color: var(--foot-fg); }
   border-radius: 16px;
   padding: 12px;
   background: #FFFDF8;
+  overflow: auto;
 }
+.chart-dialog[hidden] { display: none; }
 .chart-dialog::backdrop { background: rgba(43, 33, 24, 0.72); }
 .chart-dialog img { display: block; width: 100%; height: auto; max-height: calc(100vh - 92px); object-fit: contain; }
 .chart-close {
+  position: sticky;
+  top: 0;
+  z-index: 2;
   margin: 0 0 8px auto;
   display: block;
   background: var(--brand, #AD1F2A);

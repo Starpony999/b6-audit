@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
-import { installDom } from "./dom-harness.js";
+import { installDom, keydown } from "./dom-harness.js";
 import {
   BRANDS,
   COMING_SOON_NOTE,
@@ -106,6 +106,14 @@ test("uniform, pricing, pay, and FunZone render their special content", () => {
   chart.click();
   assert.equal(doc.getElementById("chartFull").getAttribute("src"), "assets/faq/uniform-guide.webp");
   assert.notEqual(doc.getElementById("chartDialog").getAttribute("open"), null);
+  doc.getElementById("chartClose").click();
+  assert.equal(doc.getElementById("chartDialog").getAttribute("open"), null);
+  assert.equal(doc.getElementById("chartDialog").hidden, true);
+  chart.click();
+  assert.notEqual(doc.getElementById("chartDialog").getAttribute("open"), null);
+  keydown("Escape");
+  assert.equal(doc.getElementById("chartDialog").getAttribute("open"), null);
+  assert.equal(doc.getElementById("chartDialog").hidden, true);
 
   const pricing = articleNamed(doc, "How Can I Get Another Shirt or Hat/Visor?").querySelector("table");
   assert.equal(pricing.getAttribute("data-header"), "false");

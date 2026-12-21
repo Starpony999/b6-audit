@@ -178,13 +178,18 @@ function syncTheme(route) {
   }
   const company = currentCompany();
   const store = storeForTheme(current);
-  const themeId = themeForAccount(state.user, viewingStores(), { company, store });
+  const themeId = themeForAccount(state.user, viewingStores(), {
+    company,
+    store,
+    routeName: current.name,
+  });
   applyBrandTheme(themeId);
   const memory = {
     company,
     layout: readHomeLayout(localStorage, state.user, viewingStores()),
-    theme: themeId,
   };
+  // A Ziggi's equipment report must not repaint the next Pizza Ranch page.
+  if (current.name !== "report") memory.theme = themeId;
   if (current.name === "home") memory.homeStore = store;
   saveThemeMemory(localStorage, memory);
 }
@@ -2312,6 +2317,10 @@ async function init() {
     closeSiteNav();
     closeAccountMenu();
     if (!state.user) {
+      if (getToken()) {
+        resumeSignedIn();
+        return;
+      }
       go({ name: "login" });
       return;
     }
@@ -2375,6 +2384,8 @@ async function init() {
   }
   const requested = routeFromHash(location.hash || "#/home");
   showShell(requested.name === "login" ? "home" : requested.name);
+  const loginBtn = document.getElementById("logoutBtn");
+  if (loginBtn) loginBtn.textContent = "Signing in…";
   try {
     let me;
     try {
@@ -2387,36 +2398,10 @@ async function init() {
         throw err;
       }
     }
-    applyMe(me);
-    state.ready = true;
-    if (shouldForceLoginSteps(me.user, me.viewingAs)) {
-      const requested = routeFromHash(location.hash || "#/home");
-      if (requested.name !== "password" && requested.name !== "login") rememberDestination(requested);
-      go({ name: "password" }, { replace: true });
-      return;
-    }
-    if (!me.viewingAs && needsProfilePhoto(me.user)) {
-      const requested = routeFromHash(location.hash || "#/home");
-      if (requested.name !== "photo" && requested.name !== "login" && requested.name !== "password") {
-        rememberDestination(requested);
-      }
-      go({ name: "photo" }, { replace: true });
-      return;
-    }
-    const next = readDestination();
-    if (next) {
-      clearDestination();
-      history.replaceState(null, "", next);
-      applyRoute(routeFromHash(next));
-      return;
-    }
-    if (!location.hash || location.hash === "#/login") {
-      go({ name: "home" }, { replace: true });
-      return;
-    }
-    openCurrentRoute();
+    enterSignedIn(me);
   } catch (err) {
     state.ready = true;
+    if (loginBtn) loginBtn.textContent = "Login";
     const expired = err.code === "unauthorized" || err.code === "session-expired";
     if (expired) {
       clearToken();
@@ -2429,6 +2414,8 @@ async function init() {
       setStatus("loginStatus", err.message, true);
       return;
     }
+    // A busy or timed-out "me" does not mean the saved sign-in is gone.
+    // The header stays Login so the next click tries that saved sign-in again.
     const root = document.getElementById("homeRoot");
     if (root && (requested.name === "home" || requested.name === "login" || !location.hash)) {
       root.innerHTML = "<p class=\"error\">" + escapeHtml(err.message || "Couldn't open home.") + "</p>";
@@ -2436,11 +2423,68 @@ async function init() {
   }
 }
 
+function enterSignedIn(me) {
+  applyMe(me);
+  state.ready = true;
+  if (shouldForceLoginSteps(me.user, me.viewingAs)) {
+    const requested = routeFromHash(location.hash || "#/home");
+    if (requested.name !== "password" && requested.name !== "login") rememberDestination(requested);
+    go({ name: "password" }, { replace: true });
+    return;
+  }
+  if (!me.viewingAs && needsProfilePhoto(me.user)) {
+    const requested = routeFromHash(location.hash || "#/home");
+    if (requested.name !== "photo" && requested.name !== "login" && requested.name !== "password") {
+      rememberDestination(requested);
+    }
+    go({ name: "photo" }, { replace: true });
+    return;
+  }
+  const next = readDestination();
+  if (next) {
+    clearDestination();
+    history.replaceState(null, "", next);
+    applyRoute(routeFromHash(next));
+    return;
+  }
+  if (!location.hash || location.hash === "#/login") {
+    go({ name: "home" }, { replace: true });
+    return;
+  }
+  openCurrentRoute();
+}
+
+async function resumeSignedIn() {
+  const loginBtn = document.getElementById("logoutBtn");
+  if (loginBtn) loginBtn.textContent = "Signing in…";
+  try {
+    enterSignedIn(await loadSession());
+  } catch (err) {
+    state.ready = true;
+    if (loginBtn) loginBtn.textContent = "Login";
+    const expired = err.code === "unauthorized" || err.code === "session-expired";
+    if (expired) {
+      clearToken();
+      clearViewAs(sessionStorage);
+      resetThemeMemory();
+      state.user = null;
+      state.stores = [];
+      paintLinks();
+      go({ name: "login" }, { replace: true });
+      setStatus("loginStatus", err.message, true);
+      return;
+    }
+    setStatus("loginStatus", err.message, true);
+    const root = document.getElementById("homeRoot");
+    if (root) root.innerHTML = "<p class=\"error\">" + escapeHtml(err.message || "Couldn't open home.") + "</p>";
+  }
+}
+
 async function loadSession() {
   try {
     return await api("me");
   } catch (err) {
-    if (err.code !== "busy" && err.code !== "offline") throw err;
+    if (err.code !== "busy" && err.code !== "offline" && err.code !== "bad-response") throw err;
     await new Promise((resolve) => setTimeout(resolve, 700));
     return api("me");
   }

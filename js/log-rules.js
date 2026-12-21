@@ -35,6 +35,10 @@ export function logTypeLabel(template) {
 
 export function parseClock(value) {
   const text = String(value || "").trim().toLowerCase();
+  // Sheets stores a time-only cell as a date in 1899. The clock in that
+  // timestamp is the checklist time, not a moment on the calendar.
+  const epoch = /^1899-12-3[01][t ](\d{2}):(\d{2})/.exec(text);
+  if (epoch) return Number(epoch[1]) * 60 + Number(epoch[2]);
   const match = /^(\d{1,2})(?::(\d{2}))?\s*(am|pm)?$/.exec(text);
   if (!match) return null;
   let hour = Number(match[1]);
@@ -49,6 +53,22 @@ export function parseClock(value) {
     return null;
   }
   return hour * 60 + minute;
+}
+
+export function friendlyClock(value) {
+  const minutes = parseClock(value);
+  if (minutes == null) return "";
+  return formatClock(minutes);
+}
+
+export function scheduleSummary(template) {
+  const item = template || {};
+  if (String(item.scheduleKind || "") === "windows") {
+    const from = friendlyClock(item.windowFrom) || String(item.windowFrom || "");
+    const to = friendlyClock(item.windowTo) || String(item.windowTo || "");
+    return "Every " + (item.windowEveryHours || "") + " hours, " + from + "–" + to;
+  }
+  return "Due by " + (friendlyClock(item.dueTime) || String(item.dueTime || ""));
 }
 
 export function formatClock(minutes) {

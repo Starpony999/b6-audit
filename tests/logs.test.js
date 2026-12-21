@@ -472,3 +472,32 @@ test("a GM edits checklists for their stores, and history keeps the waste total"
   assert.ok(h.sheets.LogAnswers);
   assert.ok(h.sheets.LogDigests);
 });
+
+test("sheet times stay as clock times, and page reads do not take the script lock", () => {
+  const h = createHarness();
+  assert.equal(h.context.serializeValue_(new Date("1899-12-30T21:00:00.000Z")), "21:00");
+  assert.equal(h.context.serializeValue_(new Date("1899-12-30T10:00:00.000Z")), "10:00");
+  assert.equal(h.context.serializeValue_(new Date("1899-12-30T20:00:00.000Z")), "20:00");
+  assert.equal(h.context.serializeValue_(new Date("2026-12-18T06:00:00.000Z")), "2026-12-18");
+  assert.equal(h.context.isReadAction_("me"), true);
+  assert.equal(h.context.isReadAction_("getHome"), true);
+  assert.equal(h.context.isReadAction_("listCertHome"), true);
+  assert.equal(h.context.isReadAction_("listCertBuilder"), true);
+  assert.equal(h.context.isReadAction_("deleteTodo"), false);
+  assert.equal(h.context.isReadAction_("exportCertDoc"), false);
+  assert.equal(h.context.isReadAction_("listLogsToday"), false);
+  h.context.DocumentApp.create = () => {
+    throw new Error("You do not have permission to call DocumentApp.create. Required permissions: https://www.googleapis.com/auth/documents.");
+  };
+  let caught = null;
+  try {
+    h.context.createCertDoc_("Karak");
+  } catch (err) {
+    caught = err;
+  }
+  assert.ok(caught);
+  assert.equal(caught.code, "docs-auth");
+  assert.match(caught.message, /authorizeGoogleDocs/);
+  assert.match(caught.message, /Allow/);
+  assert.match(caught.message, /noreply\.b6ranch@gmail\.com/);
+});

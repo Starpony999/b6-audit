@@ -174,6 +174,11 @@ test("an admin switching company or store gets that brand, and All companies sta
   assert.equal(themeForAccount(admin, BOTH, { company: "all", store: "SPZ" }), "ziggis");
   assert.equal(themeForAccount(admin, BOTH, { company: "ranch", store: "SPZ" }), "pizza-ranch");
   assert.equal(themeForAccount(admin, BOTH, { company: "ziggis", store: "WPR" }), "ziggis");
+  assert.equal(themeForAccount(admin, BOTH, { company: "ranch", store: "WZ", routeName: "report" }), "ziggis");
+  assert.equal(themeForAccount(admin, BOTH, { company: "ranch", store: "SPZ", routeName: "report" }), "ziggis");
+  assert.equal(themeForAccount(admin, BOTH, { company: "ziggis", store: "WPR", routeName: "report" }), "pizza-ranch");
+  assert.equal(themeForAccount(admin, BOTH, { company: "ziggis", store: "CPR", routeName: "report" }), "pizza-ranch");
+  assert.equal(themeForAccount(admin, BOTH, { company: "ranch", store: "WZ", routeName: "home" }), "pizza-ranch");
   assert.equal(themeForAccount(admin, BOTH, { company: "all", store: "" }), "b6");
   assert.equal(themeForAccount(admin, [{ code: "WPR" }], { company: "all" }), "b6");
 
@@ -298,7 +303,8 @@ test("the first paint uses the same brand colors as the theme module", () => {
   assert.match(html, /setAttribute\("data-theme", theme\)/);
   assert.ok(html.indexOf("#\\/report") !== -1 && html.indexOf("#\\/report") < html.indexOf('company === "ranch"'));
   const app = fs.readFileSync(new URL("../js/app.js", import.meta.url), "utf8");
-  assert.match(app, /themeForAccount\(state\.user, viewingStores\(\), \{ company, store \}\)/);
+  assert.match(app, /themeForAccount\(state\.user, viewingStores\(\), \{/);
+  assert.match(app, /routeName: current\.name/);
   assert.match(app, /b6-store-focus/);
   assert.match(app, /resetThemeMemory\(\)/);
   const root = css.match(/:root \{([^}]+)\}/);

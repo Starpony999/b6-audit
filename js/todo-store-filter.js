@@ -150,9 +150,9 @@ export function emptyTodoMessage(state) {
   const scopedCount = Number(info.scopedCount) || 0;
   const choice = String(info.choice || "all");
   const label = String(info.label || "").trim();
-  if (!allCount || !scopedCount && !info.companyNarrowed) return "No open to-dos.";
-  if (!scopedCount && info.companyNarrowed) return "No open to-dos for this company.";
   if (choice !== "all") return "No open to-dos for " + (label || "this store") + ".";
+  if (!scopedCount && info.companyNarrowed) return "No open to-dos for this company.";
+  if (!allCount || !scopedCount) return "No open to-dos.";
   return "No open to-dos.";
 }
 
@@ -305,10 +305,47 @@ export function paintTodoStoreFilter(root, model) {
       menu.appendChild(choiceButton);
     });
 
+    function optionNodes() {
+      return Array.from(menu.querySelectorAll("[role=option]"));
+    }
+    function focusOption(index) {
+      const nodes = optionNodes();
+      if (!nodes.length) return;
+      const next = Math.max(0, Math.min(nodes.length - 1, index));
+      nodes.forEach((node, i) => {
+        node.classList.toggle("is-active", i === next);
+        node.tabIndex = i === next ? 0 : -1;
+      });
+      if (nodes[next].focus) nodes[next].focus();
+    }
+    function moveOption(event, index) {
+      if (event.preventDefault) event.preventDefault();
+      if (menu.hidden) setOpen(true);
+      focusOption(index);
+    }
     function setOpen(open) {
       menu.hidden = !open;
       button.setAttribute("aria-expanded", open ? "true" : "false");
+      if (!open) return;
+      const nodes = optionNodes();
+      const current = nodes.findIndex((node) => node.getAttribute("aria-selected") === "true");
+      focusOption(current >= 0 ? current : 0);
     }
+    function onMenuKey(event) {
+      if (!event) return;
+      const nodes = optionNodes();
+      const active = nodes.findIndex((node) => node === (event.target && event.target.ownerDocument ? event.target.ownerDocument.activeElement : null) || node.classList.contains("is-active"));
+      if (event.key === "ArrowDown") moveOption(event, (active < 0 ? 0 : active + 1));
+      else if (event.key === "ArrowUp") moveOption(event, (active < 0 ? nodes.length - 1 : active - 1));
+      else if (event.key === "Home") moveOption(event, 0);
+      else if (event.key === "End") moveOption(event, nodes.length - 1);
+    }
+    button.addEventListener("keydown", (event) => {
+      if (!event) return;
+      if (event.key !== "ArrowDown" && event.key !== "ArrowUp" && event.key !== "Home" && event.key !== "End") return;
+      onMenuKey(event);
+    });
+    menu.addEventListener("keydown", onMenuKey);
     button.addEventListener("click", () => setOpen(menu.hidden));
     stops.push(listen(filter, "click", (event) => {
       if (event && event.stopPropagation) event.stopPropagation();

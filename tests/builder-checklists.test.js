@@ -110,6 +110,31 @@ test("Checklists and Builder open the same template list", () => {
   assert.match(onRoot.querySelector("#incompleteChecklistEmailStatus").textContent, /^On\./);
 });
 
+test("checklist templates show friendly times instead of sheet timestamps", () => {
+  const root = document.createElement("div");
+  drawLogTemplateList(root, [
+    template({ name: "Ziggi's Closing", dueTime: "1899-12-30T21:00:00.000Z" }),
+    template({
+      templateId: "temps",
+      name: "Buffet / Line Temps",
+      scheduleKind: "windows",
+      windowEveryHours: 2,
+      windowFrom: "1899-12-30T10:00:00.000Z",
+      windowTo: "1899-12-30T20:00:00.000Z",
+    }),
+  ], admin, { stores: [] }, { name: "builder-checklists" });
+  assert.match(root.textContent, /Due by 9:00 PM/);
+  assert.match(root.textContent, /Every 2 hours, 10:00 AM–8:00 PM/);
+  assert.equal(root.textContent.includes("1899"), false);
+
+  const editor = mountEditor(template({ dueTime: "1899-12-30T21:00:00.000Z", windowFrom: "1899-12-30T10:00:00.000Z", windowTo: "1899-12-30T20:00:00.000Z" }), {
+    name: "builder-checklist",
+    templateId: "tpl-1",
+  });
+  const times = Array.from(editor.querySelectorAll("input")).filter((input) => input.type === "time").map((input) => input.value);
+  assert.deepEqual(times, ["21:00", "10:00", "20:00"]);
+});
+
 test("the shared editor renames, reorders, removes a line, and archives", () => {
   const root = mountEditor(template(), { name: "builder-checklist", templateId: "tpl-1" });
   assert.equal(root.querySelector("input").value, "Opening");

@@ -98,6 +98,7 @@ test('a certification card shows Delete only for an admin, and only after confir
 
   let removed = false;
   const card = sessionCard(session, admin, () => { removed = true; });
+  document.body.appendChild(card);
   const button = buttons(card)[0];
   assert.equal(button.textContent, 'Delete');
   assert.equal(button.className, 'danger');
@@ -106,6 +107,7 @@ test('a certification card shows Delete only for an admin, and only after confir
   assert.equal(calls.some((item) => item.action === 'deleteCertSession'), false);
   assert.match(calls.find((item) => item.confirm).confirm, /Karak Test · Dish/);
   assert.equal(removed, false);
+  assert.equal(card.parentElement, document.body);
 
   confirmYes = true;
   button.click();
@@ -114,6 +116,7 @@ test('a certification card shows Delete only for an admin, and only after confir
   assert.equal(sent.payload == null, true);
   assert.equal(sent.sessionId, 'sess-karak');
   assert.equal(removed, true);
+  assert.equal(card.parentElement, null);
 });
 
 test('certification results and reported questions offer the same admin Delete', async () => {
