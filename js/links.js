@@ -6,6 +6,8 @@ import { isAdmin } from "./roles.js";
 // stores: "RANCH" is Pizza Ranch only (WPR and CPR).
 // stores: "ZIGGIS" is Ziggi's only (WZ and SPZ).
 // A store code such as "WPR", or a list such as "WPR,SPZ", works too.
+// homeQuickLink: true also shows that card as a square button on the signed-in Home page.
+// Home uses homeQuickLinks(), which keeps the same store rules as this page.
 const FORM = "https://docs.google.com/forms/d/e/1FAIpQLSfTtLq1g46gHuJmjVOQACQf6borQ-U-Gmp5nxNovkAsyvf_iA/viewform?usp=sharing&ouid=105390389904437266502";
 const FUNZONE = "https://starpony999.github.io/funzone-inventory/";
 
@@ -22,19 +24,23 @@ export const USEFUL_LINKS = [
   {
     label: "7shifts",
     href: "https://app.7shifts.com/",
+    homeQuickLink: true,
   },
   {
     label: "WhatsApp",
     href: "https://web.whatsapp.com/",
+    homeQuickLink: true,
   },
   {
-    label: "IPS",
+    label: "Payroll/HR",
     href: "https://secure.ipsonline.net/",
+    homeQuickLink: true,
   },
   {
     label: "PRU",
     href: "https://pizzaranch.discoverlink.com",
     stores: "RANCH",
+    homeQuickLink: true,
   },
   {
     label: "RanchNet",
@@ -203,6 +209,22 @@ export function visibleLinks(user, stores) {
   return USEFUL_LINKS.filter((item) => linkVisible(item, access));
 }
 
+// Home shows these in a fixed order. Anything else flagged homeQuickLink
+// follows, still filtered by the same store rules as the Links page.
+const HOME_QUICK_LABELS = ["Payroll/HR", "7shifts", "PRU", "WhatsApp"];
+
+function homeQuickRank(label) {
+  const index = HOME_QUICK_LABELS.indexOf(label);
+  return index === -1 ? HOME_QUICK_LABELS.length : index;
+}
+
+export function homeQuickLinks(user, stores) {
+  const access = accessForLinks(user, stores);
+  return USEFUL_LINKS.filter((item) => item.homeQuickLink && linkVisible(item, access))
+    .slice()
+    .sort((a, b) => homeQuickRank(a.label) - homeQuickRank(b.label));
+}
+
 export function orderedSocials(user, stores) {
   const access = accessForLinks(user, stores);
   const mine = !access.signedIn || access.seesAll ? [] : access.codes;
@@ -230,7 +252,7 @@ function setCardContents(el, doc, label, mark) {
   el.appendChild(text);
 }
 
-function siteMark(doc, label, href) {
+export function createLinkMark(doc, label, href) {
   const mark = doc.createElement("span");
   mark.className = "link-mark";
   mark.setAttribute("aria-hidden", "true");
@@ -341,7 +363,7 @@ export function renderUsefulLinks(root, context) {
         link.href = item.href;
         link.target = "_blank";
         link.rel = "noopener";
-        setCardContents(link, doc, item.label, siteMark(doc, item.label, item.href));
+        setCardContents(link, doc, item.label, createLinkMark(doc, item.label, item.href));
         root.appendChild(link);
       });
       const install = createInstallLink(doc);

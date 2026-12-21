@@ -12,6 +12,7 @@ import {
   writeHomeLayout,
   writeHomeStore,
 } from "./home-layout.js";
+import { createLinkMark, homeQuickLinks } from "./links.js";
 import { filterToStores } from "./profile.js";
 
 let viewState = { filter: "ALL" };
@@ -104,6 +105,23 @@ function accessOf(model) {
 
 function linksCallout() {
   return actionCard("#/links", "links", "Links", "Forms and pages", "");
+}
+
+function quickLinks(user, stores) {
+  if (!user) return null;
+  const items = homeQuickLinks(user, stores);
+  if (!items.length) return null;
+  const nav = el("nav", "home-apps");
+  nav.setAttribute("aria-label", "Apps");
+  items.forEach((item) => {
+    const link = el("a", "home-app");
+    link.setAttribute("href", item.href);
+    link.setAttribute("target", "_blank");
+    link.setAttribute("rel", "noopener");
+    link.append(createLinkMark(document, item.label, item.href), el("span", "home-app-label", item.label));
+    nav.appendChild(link);
+  });
+  return nav;
 }
 
 function todoRow(item, model, ctx) {
@@ -481,6 +499,8 @@ export function paintHome(root, model, ctx) {
   const picker = storeSelect(model, pageCtx, redraw);
   if (picker && pageCtx.layout !== "scorecard") top.appendChild(picker);
   page.appendChild(top);
+  const apps = quickLinks(pageCtx.user, pageCtx.stores || model.stores);
+  if (apps) page.appendChild(apps);
   if (accessOf(model).issues) page.appendChild(reportButton());
   if (pageCtx.layout === "launcher") page.appendChild(launcherView(model, pageCtx));
   else if (pageCtx.layout === "feed") {
@@ -607,6 +627,7 @@ export async function renderHome(root, ctx) {
   });
   paintHome(root, model, {
     user: ctx.user,
+    stores: ctx.stores,
     storage: ctx.storage,
     layout,
     resume: ctx.resume,

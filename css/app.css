@@ -893,6 +893,66 @@ button.cert-picked { outline: 3px solid var(--accent); }
 .home-head { justify-content: space-between; align-items: flex-start; flex-wrap: wrap; }
 .home-tools { flex-wrap: wrap; justify-content: flex-end; }
 .home-greeting h1 { margin: 0 0 4px; }
+.home-apps {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+  margin: 4px 0 18px;
+}
+a.home-app {
+  aspect-ratio: 1 / 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-width: 0;
+  padding: 12px 8px;
+  box-sizing: border-box;
+  background: var(--card);
+  color: var(--brand-text);
+  border: 2px solid var(--maroon);
+  border-radius: 16px;
+  text-decoration: none;
+  text-align: center;
+  font-weight: 700;
+}
+.home-app-label {
+  display: block;
+  max-width: 100%;
+  font-size: 0.92rem;
+  font-weight: 700;
+  line-height: 1.15;
+  overflow-wrap: anywhere;
+}
+a.home-app .link-mark {
+  width: 48px;
+  height: 48px;
+  flex-basis: 48px;
+  border-radius: 12px;
+}
+a.home-app .link-mark img {
+  width: 32px;
+  height: 32px;
+}
+a.home-app:hover,
+a.home-app:active,
+a.home-app:focus-visible {
+  background: var(--maroon);
+  color: var(--on-brand);
+}
+a.home-app:hover .link-mark,
+a.home-app:active .link-mark,
+a.home-app:focus-visible .link-mark {
+  background: #fff;
+  color: var(--maroon);
+}
+@media (min-width: 700px) {
+  .home-apps {
+    grid-template-columns: repeat(4, minmax(0, 160px));
+    justify-content: start;
+  }
+}
 .home-tiles, .score-cards, .home-actions {
   display: grid;
   gap: 12px;
