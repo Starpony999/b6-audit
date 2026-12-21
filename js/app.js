@@ -75,12 +75,13 @@ import {
 } from "./todo-store-filter.js";
 import {
   canCreateStandaloneTodo,
-  fillAssigneeSelect,
-  filterTodoAssignees,
+  formatTodoAssignees,
   paintTodoCreateForm,
   readTodoCreateForm,
-  selectedTodoCreateStore,
+  refreshTodoCreateAssignees as refreshTodoCreatePeople,
+  refreshTodoCreateModes,
   storesForTodoCreate,
+  toggleTodoCreateChip,
 } from "./todo-create.js";
 import { detectPhotoEnvironment, mountRequiredPhoto } from "./profile-photo.js";
 import { bindPhotoModal, renderSettings } from "./settings.js";
@@ -1688,6 +1689,7 @@ function renderMyTodos(all) {
     card.innerHTML =
       "<strong>" + escapeHtml(todo.title) + "</strong>" +
       '<p class="muted todo-details">' + escapeHtml(todo.details || "") + "</p>" +
+      '<p class="muted">Assigned to: ' + escapeHtml(formatTodoAssignees(todo.assignedTo)) + "</p>" +
       '<p class="muted">Due: ' + escapeHtml(formatCalendarDay(todo.dueDate) || "No due date") + "</p>" +
       '<p><input type="date" id="due-' + todo.todoId + '" value="' + escapeHtml(dateInputValue(todo.dueDate)) + '"></p>' +
       '<p id="status-' + todo.todoId + '" class="muted"></p>';
@@ -1763,13 +1765,7 @@ function closeTodoCreateModal() {
 function refreshTodoCreateAssignees() {
   const form = document.getElementById("todoCreateForm");
   if (!form || !todoCreateFormData) return;
-  const store = selectedTodoCreateStore(form);
-  const people = filterTodoAssignees(
-    state.user,
-    (todoCreateFormData.assigneesByStore && todoCreateFormData.assigneesByStore[store]) || [],
-    store,
-  );
-  fillAssigneeSelect(form.querySelector("#todoCreateAssign"), people, form.querySelector("#todoCreateAssign").value);
+  refreshTodoCreatePeople(form, todoCreateFormData);
 }
 
 async function openTodoCreateModal() {
@@ -1819,6 +1815,13 @@ async function submitTodoCreate(event) {
     }
     return;
   }
+  if (!fields.stores.length) {
+    if (status) {
+      status.textContent = "Pick at least one store.";
+      status.className = "error";
+    }
+    return;
+  }
   if (button) button.disabled = true;
   if (status) {
     status.textContent = "Creating…";
@@ -1828,8 +1831,13 @@ async function submitTodoCreate(event) {
     const payload = await api("createStandaloneTodo", fields);
     closeTodoCreateModal();
     const notice = document.getElementById("myTodosNotice");
-    let message = "Created “" + (payload.todo && payload.todo.title ? payload.todo.title : fields.title) + "”.";
-    if (payload.todo && payload.todo.assignedTo) message += " Assigned to " + payload.todo.assignedTo + ".";
+    const createdCount = Number(payload.count) || ((payload.created && payload.created.length) || 1);
+    let message = createdCount > 1
+      ? "Created " + createdCount + " to-dos for “" + fields.title + "”."
+      : "Created “" + (payload.todo && payload.todo.title ? payload.todo.title : fields.title) + "”.";
+    if (payload.todo && payload.todo.assignedTo && createdCount === 1) {
+      message += " Assigned to " + formatTodoAssignees(payload.todo.assignedTo) + ".";
+    }
     if (payload.emailMessage) message += " " + payload.emailMessage;
     if (notice) {
       notice.hidden = false;
@@ -1853,11 +1861,18 @@ function bindTodoCreate() {
   const form = document.getElementById("todoCreateForm");
   const cancel = document.getElementById("todoCreateCancel");
   const modal = todoCreateModal();
-  const store = document.getElementById("todoCreateStore");
   if (add) add.addEventListener("click", () => openTodoCreateModal());
   if (form) form.addEventListener("submit", submitTodoCreate);
   if (cancel) cancel.addEventListener("click", () => closeTodoCreateModal());
-  if (store) store.addEventListener("change", () => refreshTodoCreateAssignees());
+  if (form) {
+    form.addEventListener("click", (event) => {
+      const chip = event.target && event.target.closest && event.target.closest("button.todo-create-chip");
+      if (!chip || !form.contains(chip)) return;
+      toggleTodoCreateChip(chip);
+      if (chip.getAttribute("data-store")) refreshTodoCreateAssignees();
+      else refreshTodoCreateModes(form);
+    });
+  }
   if (modal) {
     modal.addEventListener("click", (event) => {
       if (event.target === modal) closeTodoCreateModal();

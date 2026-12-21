@@ -13,7 +13,7 @@ export const STORE_LEVELS = [
   { id: "gm", label: "Senior Management" },
 ];
 
-// Rank used when assigning a to-do. A person can assign to their own rank or lower.
+// Rank used for store levels. Creating a to-do still needs Manager or higher.
 export const ROLE_RANK = {
   team: 1,
   trainer: 2,

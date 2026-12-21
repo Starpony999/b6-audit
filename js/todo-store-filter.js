@@ -105,6 +105,13 @@ export function writeTodoStoreFilter(storage, email, choice, stores) {
   return id;
 }
 
+export function todoItemStoreCodes(item) {
+  return String(item && item.store || "")
+    .split(/[,|]/)
+    .map((code) => code.trim().toUpperCase())
+    .filter(Boolean);
+}
+
 export function filterTodosByStore(todos, choice, stores) {
   const list = Array.isArray(todos) ? todos : [];
   const id = resolveTodoStoreFilter(choice, stores);
@@ -112,14 +119,14 @@ export function filterTodosByStore(todos, choice, stores) {
   if (id === "all") {
     if (!allowed.size) return list.slice();
     return list.filter((item) => {
-      const code = String(item && item.store || "").trim().toUpperCase();
-      return !code || allowed.has(code);
+      const codes = todoItemStoreCodes(item);
+      return !codes.length || codes.some((code) => allowed.has(code));
     });
   }
   if (id === "ranch" || id === "ziggis") {
-    return list.filter((item) => storeBrand(item && item.store) === id);
+    return list.filter((item) => todoItemStoreCodes(item).some((code) => storeBrand(code) === id));
   }
-  return list.filter((item) => String(item && item.store || "").trim().toUpperCase() === id);
+  return list.filter((item) => todoItemStoreCodes(item).indexOf(id) !== -1);
 }
 
 export function todoPageCounts(todos) {
@@ -157,18 +164,18 @@ export function emptyTodoMessage(state) {
 }
 
 export function todoMarksRow(todo) {
-  const store = String(todo && todo.store || "").trim().toUpperCase();
+  const stores = todoItemStoreCodes(todo);
   const dueState = String(todo && todo.dueState || "");
   const due = dueState === "past" ? "Past due" : (dueState === "today" ? "Due today" : "");
-  if (!store && !due) return null;
+  if (!stores.length && !due) return null;
   const row = document.createElement("div");
   row.className = "todo-card-badges";
-  if (store) {
+  stores.forEach((store) => {
     const badge = document.createElement("span");
     badge.className = "store-badge " + storeBrand(store);
     badge.textContent = store;
     row.appendChild(badge);
-  }
+  });
   if (due) {
     const pill = document.createElement("span");
     pill.className = "todo-count " + (dueState === "past" ? "past" : "today");

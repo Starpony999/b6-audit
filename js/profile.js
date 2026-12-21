@@ -100,12 +100,19 @@ export function visibleStores(storage, email, stores) {
   return list.filter((store) => allowed.has(storeCode(store)));
 }
 
+export function itemStoreCodes(item) {
+  return String(item && item.store || "")
+    .split(/[,|]/)
+    .map((code) => code.trim().toUpperCase())
+    .filter(Boolean);
+}
+
 export function filterToStores(items, stores) {
   const allowed = new Set((stores || []).map(storeCode).filter(Boolean));
   if (!allowed.size) return items || [];
   return (items || []).filter((item) => {
-    const code = String(item && item.store || "").toUpperCase();
-    return !code || allowed.has(code);
+    const codes = itemStoreCodes(item);
+    return !codes.length || codes.some((code) => allowed.has(code));
   });
 }
 
@@ -132,8 +139,10 @@ export function scopeViewData(storage, user, data, options) {
   ["issues", "sessions", "todos", "items", "paused", "equipment"].forEach((key) => {
     if (!Array.isArray(data[key])) return;
     next[key] = data[key].filter((item) => {
-      const code = String(item && item.store || "").toUpperCase();
-      return !code || allowed.has(code) || (key === "equipment" && pin && code === pin);
+      const codes = itemStoreCodes(item);
+      if (!codes.length) return true;
+      if (codes.some((code) => allowed.has(code))) return true;
+      return key === "equipment" && pin && codes.indexOf(pin) !== -1;
     });
   });
   if (Array.isArray(data.schedules)) {
