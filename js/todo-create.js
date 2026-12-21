@@ -78,6 +78,45 @@ export function assigneeOptionLabel(person) {
   return role ? who + " · " + role : who;
 }
 
+export function personPickerName(person) {
+  return String((person && person.name) || (person && person.email) || "").trim();
+}
+
+export function personPickerMeta(person) {
+  const role = roleLabel(person && (person.roleAtStore || person.role)) || "";
+  const store = String((person && (person.storeLabel || person.store)) || "").trim();
+  return [role, store].filter(Boolean).join(" · ");
+}
+
+export function filterTodoCreatePeople(people, query) {
+  const needle = String(query || "").trim().toLowerCase();
+  const list = people || [];
+  if (!needle) return list.slice();
+  return list.filter((person) => {
+    const hay = [
+      personPickerName(person),
+      person && person.email,
+      personPickerMeta(person),
+      person && person.roleAtStore,
+      person && person.role,
+      person && person.store,
+      person && person.storeLabel,
+    ].join(" ").toLowerCase();
+    return hay.indexOf(needle) !== -1;
+  });
+}
+
+export function todoCreatePeopleSummary(selected, people) {
+  const emails = (selected || []).map((email) => String(email || "").trim()).filter(Boolean);
+  if (!emails.length) return "Anyone at store (optional)";
+  if (emails.length === 1) {
+    const needle = emails[0].toLowerCase();
+    const person = (people || []).find((item) => String((item && item.email) || "").toLowerCase() === needle);
+    return personPickerName(person) || emails[0];
+  }
+  return emails.length + " people selected";
+}
+
 export function formatTodoAssignees(raw) {
   const emails = todoAssigneeEmails(raw);
   if (!emails.length) return "Unassigned";
@@ -142,6 +181,398 @@ function setModeVisible(wrap, visible) {
   wrap.hidden = !visible;
 }
 
+function pickerState(root) {
+  if (!root) return null;
+  if (!root._todoPeople) {
+    root._todoPeople = [];
+    root._todoSelected = [];
+    root._todoQuery = "";
+  }
+  return root;
+}
+
+function selectedEmails(root) {
+  const state = pickerState(root);
+  return state ? state._todoSelected.slice() : [];
+}
+
+function setSelectedEmails(root, emails) {
+  const state = pickerState(root);
+  if (!state) return;
+  const seen = new Set();
+  const next = [];
+  (emails || []).forEach((email) => {
+    const value = String(email || "").trim();
+    const key = value.toLowerCase();
+    if (!value || seen.has(key)) return;
+    seen.add(key);
+    next.push(value);
+  });
+  state._todoSelected = next;
+}
+
+function personByEmail(root, email) {
+  const needle = String(email || "").toLowerCase();
+  return ((root && root._todoPeople) || []).find((person) => String((person && person.email) || "").toLowerCase() === needle) || null;
+}
+
+function ensurePeoplePicker(root) {
+  if (!root) return null;
+  pickerState(root);
+  if (root.querySelector("#todoCreatePeopleTrigger")) return root;
+  clearNode(root);
+  root.classList.remove("todo-create-chips");
+  root.classList.add("todo-people-picker");
+
+  const trigger = document.createElement("button");
+  trigger.type = "button";
+  trigger.id = "todoCreatePeopleTrigger";
+  trigger.className = "todo-people-trigger";
+  trigger.setAttribute("aria-haspopup", "listbox");
+  trigger.setAttribute("aria-expanded", "false");
+  trigger.setAttribute("aria-controls", "todoCreatePeoplePanel");
+  const triggerText = document.createElement("span");
+  triggerText.id = "todoCreatePeopleTriggerText";
+  triggerText.className = "todo-people-trigger-text";
+  triggerText.textContent = "Anyone at store (optional)";
+  const caret = document.createElement("span");
+  caret.className = "todo-people-caret";
+  caret.setAttribute("aria-hidden", "true");
+  trigger.append(triggerText, caret);
+
+  const chips = document.createElement("div");
+  chips.id = "todoCreatePeopleChips";
+  chips.className = "todo-people-chips";
+  chips.hidden = true;
+
+  const panel = document.createElement("div");
+  panel.id = "todoCreatePeoplePanel";
+  panel.className = "todo-people-panel";
+  panel.hidden = true;
+  panel.setAttribute("role", "group");
+  panel.setAttribute("aria-labelledby", "todoCreateAssignLabel");
+
+  const head = document.createElement("div");
+  head.className = "todo-people-panel-head";
+  const search = document.createElement("input");
+  search.type = "search";
+  search.id = "todoCreatePeopleSearch";
+  search.setAttribute("type", "search");
+  search.setAttribute("placeholder", "Search people…");
+  search.setAttribute("autocomplete", "off");
+  search.setAttribute("aria-label", "Search people");
+  const clear = document.createElement("button");
+  clear.type = "button";
+  clear.id = "todoCreatePeopleClear";
+  clear.className = "todo-people-clear";
+  clear.textContent = "Clear";
+  clear.hidden = true;
+  head.append(search, clear);
+
+  const list = document.createElement("div");
+  list.id = "todoCreatePeopleList";
+  list.className = "todo-people-list";
+  list.setAttribute("role", "listbox");
+  list.setAttribute("aria-multiselectable", "true");
+
+  panel.append(head, list);
+  root.append(trigger, chips, panel);
+  return root;
+}
+
+function paintPeopleList(root) {
+  const list = root && root.querySelector("#todoCreatePeopleList");
+  if (!list) return;
+  const selected = new Set(selectedEmails(root).map((email) => email.toLowerCase()));
+  const matches = filterTodoCreatePeople(root._todoPeople, root._todoQuery);
+  clearNode(list);
+  if (!matches.length) {
+    const empty = document.createElement("p");
+    empty.className = "muted todo-people-empty";
+    empty.textContent = (root._todoPeople || []).length ? "No one matches that search." : "No one at this store to assign.";
+    list.appendChild(empty);
+    return;
+  }
+  matches.forEach((person) => {
+    const email = String(person.email || "");
+    if (!email) return;
+    const row = document.createElement("label");
+    row.className = "todo-people-option" + (selected.has(email.toLowerCase()) ? " is-checked" : "");
+    row.setAttribute("data-email", email);
+    const box = document.createElement("input");
+    box.type = "checkbox";
+    box.setAttribute("type", "checkbox");
+    box.setAttribute("data-email", email);
+    box.checked = selected.has(email.toLowerCase());
+    const copy = document.createElement("span");
+    copy.className = "todo-people-copy";
+    const name = document.createElement("span");
+    name.className = "todo-people-name";
+    name.textContent = personPickerName(person) || email;
+    copy.appendChild(name);
+    const meta = personPickerMeta(person);
+    if (meta) {
+      const detail = document.createElement("span");
+      detail.className = "todo-people-meta";
+      detail.textContent = meta;
+      copy.appendChild(detail);
+    }
+    row.append(box, copy);
+    list.appendChild(row);
+  });
+}
+
+function paintPeopleChips(root) {
+  const chips = root && root.querySelector("#todoCreatePeopleChips");
+  if (!chips) return;
+  const selected = selectedEmails(root);
+  clearNode(chips);
+  chips.hidden = !selected.length;
+  selected.forEach((email) => {
+    const person = personByEmail(root, email);
+    const chip = document.createElement("span");
+    chip.className = "todo-people-chip";
+    chip.setAttribute("data-email", email);
+    const label = document.createElement("span");
+    label.textContent = personPickerName(person) || email;
+    const remove = document.createElement("button");
+    remove.type = "button";
+    remove.className = "todo-people-chip-remove";
+    remove.setAttribute("data-email", email);
+    remove.setAttribute("aria-label", "Remove " + (personPickerName(person) || email));
+    remove.textContent = "×";
+    chip.append(label, remove);
+    chips.appendChild(chip);
+  });
+}
+
+function paintPeopleTrigger(root) {
+  const text = root && root.querySelector("#todoCreatePeopleTriggerText");
+  if (text) text.textContent = todoCreatePeopleSummary(selectedEmails(root), root._todoPeople);
+  const clear = root && root.querySelector("#todoCreatePeopleClear");
+  if (clear) clear.hidden = !selectedEmails(root).length;
+}
+
+function syncPeopleChecks(root) {
+  if (!root) return;
+  const selected = new Set(selectedEmails(root).map((email) => email.toLowerCase()));
+  Array.from(root.querySelectorAll("#todoCreatePeopleList input")).forEach((box) => {
+    const email = String(box.getAttribute("data-email") || "").toLowerCase();
+    const on = selected.has(email);
+    box.checked = on;
+    const row = box.closest ? box.closest(".todo-people-option") : box.parentElement;
+    if (row && row.classList) row.classList.toggle("is-checked", on);
+  });
+}
+
+function paintPeoplePicker(root, people, selected) {
+  const picker = ensurePeoplePicker(root);
+  if (!picker) return;
+  picker._todoPeople = (people || []).slice();
+  const allowed = new Set(picker._todoPeople.map((person) => String((person && person.email) || "").toLowerCase()));
+  setSelectedEmails(picker, (selected || []).filter((email) => allowed.has(String(email || "").toLowerCase())));
+  paintPeopleList(picker);
+  paintPeopleChips(picker);
+  paintPeopleTrigger(picker);
+}
+
+function peopleRoot(form) {
+  return form && form.querySelector("#todoCreateAssign");
+}
+
+export function isTodoCreatePeoplePickerOpen(form) {
+  const panel = form && form.querySelector("#todoCreatePeoplePanel");
+  return !!(panel && !panel.hidden);
+}
+
+export function setTodoCreatePeoplePickerOpen(form, open) {
+  const root = ensurePeoplePicker(peopleRoot(form));
+  if (!root) return false;
+  const panel = root.querySelector("#todoCreatePeoplePanel");
+  const trigger = root.querySelector("#todoCreatePeopleTrigger");
+  const search = root.querySelector("#todoCreatePeopleSearch");
+  const next = !!open;
+  if (panel) panel.hidden = !next;
+  if (trigger) trigger.setAttribute("aria-expanded", next ? "true" : "false");
+  if (root.classList) root.classList.toggle("is-open", next);
+  if (next && search && search.focus) search.focus();
+  return next;
+}
+
+export function openTodoCreatePeoplePicker(form) {
+  return setTodoCreatePeoplePickerOpen(form, true);
+}
+
+export function closeTodoCreatePeoplePicker(form) {
+  return setTodoCreatePeoplePickerOpen(form, false);
+}
+
+export function toggleTodoCreatePeoplePicker(form) {
+  return setTodoCreatePeoplePickerOpen(form, !isTodoCreatePeoplePickerOpen(form));
+}
+
+export function searchTodoCreatePeople(form, query) {
+  const root = ensurePeoplePicker(peopleRoot(form));
+  if (!root) return [];
+  root._todoQuery = String(query || "");
+  const search = root.querySelector("#todoCreatePeopleSearch");
+  if (search && search.value !== root._todoQuery) search.value = root._todoQuery;
+  paintPeopleList(root);
+  return filterTodoCreatePeople(root._todoPeople, root._todoQuery);
+}
+
+export function setTodoCreatePersonSelected(form, email, selected) {
+  const root = ensurePeoplePicker(peopleRoot(form));
+  if (!root) return selectedEmails(root);
+  const value = String(email || "").trim();
+  if (!value) return selectedEmails(root);
+  const allowed = new Set((root._todoPeople || []).map((person) => String((person && person.email) || "").toLowerCase()));
+  if (!allowed.has(value.toLowerCase())) return selectedEmails(root);
+  const current = selectedEmails(root);
+  const key = value.toLowerCase();
+  const has = current.some((item) => item.toLowerCase() === key);
+  let next = current;
+  if (selected && !has) next = current.concat([value]);
+  if (!selected && has) next = current.filter((item) => item.toLowerCase() !== key);
+  setSelectedEmails(root, next);
+  syncPeopleChecks(root);
+  paintPeopleChips(root);
+  paintPeopleTrigger(root);
+  refreshTodoCreateModes(form);
+  return selectedEmails(root);
+}
+
+export function toggleTodoCreatePerson(form, email) {
+  const current = selectedTodoCreateAssignees(form);
+  const on = current.some((item) => item.toLowerCase() === String(email || "").toLowerCase());
+  return setTodoCreatePersonSelected(form, email, !on);
+}
+
+export function removeTodoCreatePerson(form, email) {
+  return setTodoCreatePersonSelected(form, email, false);
+}
+
+export function clearTodoCreatePeople(form) {
+  const root = ensurePeoplePicker(peopleRoot(form));
+  if (!root) return [];
+  setSelectedEmails(root, []);
+  syncPeopleChecks(root);
+  paintPeopleChips(root);
+  paintPeopleTrigger(root);
+  refreshTodoCreateModes(form);
+  return [];
+}
+
+function nodeContains(root, node) {
+  if (!root || !node) return false;
+  if (typeof root.contains === "function") return root.contains(node);
+  let current = node;
+  while (current) {
+    if (current === root) return true;
+    current = current.parentElement;
+  }
+  return false;
+}
+
+function eventInside(root, event) {
+  if (!root || !event) return false;
+  if (typeof event.composedPath === "function") {
+    const path = event.composedPath() || [];
+    if (path.indexOf(root) !== -1) return true;
+  }
+  return nodeContains(root, event.target);
+}
+
+export function handleTodoCreatePeopleEvent(form, event) {
+  if (!form || !event) return false;
+  const root = peopleRoot(form);
+  if (!root) return false;
+  ensurePeoplePicker(root);
+  const target = event.target;
+  if (event.type === "keydown" && event.key === "Escape" && isTodoCreatePeoplePickerOpen(form)) {
+    closeTodoCreatePeoplePicker(form);
+    if (event.preventDefault) event.preventDefault();
+    if (event.stopPropagation) event.stopPropagation();
+    return true;
+  }
+  if (event.type === "input" && target && target.id === "todoCreatePeopleSearch") {
+    searchTodoCreatePeople(form, target.value);
+    return true;
+  }
+  if (event.type === "change" && target && target.getAttribute && target.getAttribute("data-email") && target.type === "checkbox") {
+    setTodoCreatePersonSelected(form, target.getAttribute("data-email"), !!target.checked);
+    return true;
+  }
+  if (event.type !== "click") return false;
+  if (eventInside(root, event) && event.stopPropagation) event.stopPropagation();
+  if (target && target.closest) {
+    const trigger = target.closest("#todoCreatePeopleTrigger") || (target.id === "todoCreatePeopleTrigger" ? target : null);
+    if (trigger && nodeContains(root, trigger)) {
+      toggleTodoCreatePeoplePicker(form);
+      return true;
+    }
+    const remove = target.closest(".todo-people-chip-remove");
+    if (remove && nodeContains(root, remove)) {
+      removeTodoCreatePerson(form, remove.getAttribute("data-email"));
+      return true;
+    }
+    const clear = target.closest("#todoCreatePeopleClear") || (target.id === "todoCreatePeopleClear" ? target : null);
+    if (clear && nodeContains(root, clear)) {
+      clearTodoCreatePeople(form);
+      return true;
+    }
+    const option = target.closest(".todo-people-option");
+    if (option && nodeContains(root, option) && String(target.tagName || "").toUpperCase() !== "INPUT") {
+      if (event.preventDefault) event.preventDefault();
+      toggleTodoCreatePerson(form, option.getAttribute("data-email"));
+      return true;
+    }
+  }
+  if (isTodoCreatePeoplePickerOpen(form) && !eventInside(root, event)) {
+    closeTodoCreatePeoplePicker(form);
+    return true;
+  }
+  return false;
+}
+
+export function bindTodoCreatePeoplePicker(form) {
+  const root = ensurePeoplePicker(peopleRoot(form));
+  if (!root || root._todoPeopleBound) return root;
+  root._todoPeopleBound = true;
+  root.addEventListener("click", (event) => {
+    handleTodoCreatePeopleEvent(form, event);
+  });
+  root.addEventListener("input", (event) => {
+    handleTodoCreatePeopleEvent(form, event);
+  });
+  root.addEventListener("change", (event) => {
+    handleTodoCreatePeopleEvent(form, event);
+  });
+  const search = root.querySelector("#todoCreatePeopleSearch");
+  if (search) {
+    search.addEventListener("input", (event) => {
+      handleTodoCreatePeopleEvent(form, event);
+    });
+  }
+  const list = root.querySelector("#todoCreatePeopleList");
+  if (list) {
+    list.addEventListener("change", (event) => {
+      handleTodoCreatePeopleEvent(form, event);
+    });
+  }
+  if (typeof document !== "undefined" && document.addEventListener) {
+    document.addEventListener("click", (event) => {
+      if (!isTodoCreatePeoplePickerOpen(form)) return;
+      if (eventInside(root, event)) return;
+      closeTodoCreatePeoplePicker(form);
+    });
+    document.addEventListener("keydown", (event) => {
+      handleTodoCreatePeopleEvent(form, event);
+    });
+  }
+  return root;
+}
+
 export function selectedTodoCreateStores(form) {
   const storeStatic = form && form.querySelector("#todoCreateStoreStatic");
   if (storeStatic && !storeStatic.hidden && storeStatic.textContent) {
@@ -155,7 +586,9 @@ export function selectedTodoCreateStore(form) {
 }
 
 export function selectedTodoCreateAssignees(form) {
-  return selectedChipValues(form && form.querySelector("#todoCreateAssign"), "email");
+  const root = peopleRoot(form);
+  if (root && root._todoSelected) return selectedEmails(root);
+  return selectedChipValues(root, "email");
 }
 
 export function paintTodoCreateForm(form, spec) {
@@ -183,7 +616,14 @@ export function paintTodoCreateForm(form, spec) {
   if (storeWrap) storeWrap.hidden = !stores.length;
   const selectedStores = only ? [only.code] : selectedTodoCreateStores(form);
   const people = peopleForSelectedStores(info.assigneesByStore, selectedStores);
-  paintChips(assign, people, [], "email", assigneeOptionLabel);
+  const picker = ensurePeoplePicker(assign);
+  if (picker) {
+    picker._todoQuery = "";
+    const search = picker.querySelector("#todoCreatePeopleSearch");
+    if (search) search.value = "";
+    closeTodoCreatePeoplePicker(form);
+  }
+  paintPeoplePicker(assign, people, []);
   refreshTodoCreateModes(form);
   return selectedStores[0] || "";
 }
@@ -193,9 +633,7 @@ export function refreshTodoCreateAssignees(form, spec) {
   const selectedStores = selectedTodoCreateStores(form);
   const previous = selectedTodoCreateAssignees(form);
   const people = peopleForSelectedStores(info.assigneesByStore, selectedStores);
-  const allowed = new Set(people.map((person) => String(person.email || "").toLowerCase()));
-  const keep = previous.filter((email) => allowed.has(String(email || "").toLowerCase()));
-  paintChips(form.querySelector("#todoCreateAssign"), people, keep, "email", assigneeOptionLabel);
+  paintPeoplePicker(form.querySelector("#todoCreateAssign"), people, previous);
   refreshTodoCreateModes(form);
 }
 

@@ -600,6 +600,150 @@ button.todo-create-chip.is-current {
   display: block;
   margin-top: 6px;
 }
+.todo-people-picker {
+  display: block;
+  position: relative;
+  margin-top: 8px;
+}
+button.todo-people-trigger {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  width: 100%;
+  margin: 0;
+  padding: 8px 12px;
+  min-height: 44px;
+  border: 1px solid #b7a48a;
+  border-radius: 6px;
+  background: #fff;
+  color: var(--ink);
+  font-weight: 400;
+  text-align: left;
+  box-shadow: none;
+}
+.todo-people-trigger-text {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.todo-people-caret {
+  width: 0;
+  height: 0;
+  border-left: 5px solid transparent;
+  border-right: 5px solid transparent;
+  border-top: 6px solid currentColor;
+  flex: 0 0 auto;
+}
+button.todo-people-trigger[aria-expanded="true"] .todo-people-caret { transform: scaleY(-1); }
+.todo-people-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 8px;
+}
+.todo-people-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 6px 4px 10px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--cream);
+  color: var(--ink);
+  font-size: 0.92rem;
+  line-height: 1.2;
+}
+button.todo-people-chip-remove {
+  margin: 0;
+  padding: 0 6px;
+  min-height: 28px;
+  min-width: 28px;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--brand-text);
+  font-size: 1.1rem;
+  font-weight: 700;
+  line-height: 1;
+  box-shadow: none;
+}
+.todo-people-panel {
+  display: block;
+  margin-top: 8px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--card);
+  box-shadow: 0 8px 20px rgba(69, 28, 29, 0.12);
+  overflow: hidden;
+}
+.todo-people-panel-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  padding: 8px;
+  border-bottom: 1px solid var(--line);
+  background: var(--card);
+}
+#todoCreatePeopleSearch {
+  flex: 1 1 auto;
+  width: auto;
+  min-width: 0;
+  margin: 0;
+  min-height: 44px;
+}
+button.todo-people-clear {
+  margin: 0;
+  padding: 8px 10px;
+  min-height: 44px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--brand-text);
+  font-weight: 700;
+  box-shadow: none;
+  flex: 0 0 auto;
+}
+.todo-people-list {
+  display: block;
+  max-height: 240px;
+  overflow: auto;
+  padding: 4px;
+}
+.todo-people-empty {
+  margin: 8px 10px;
+}
+#todoCreateForm label.todo-people-option,
+label.todo-people-option {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 0;
+  padding: 8px 10px;
+  min-height: 44px;
+  border-radius: 8px;
+  font-weight: 400;
+  cursor: pointer;
+}
+label.todo-people-option.is-checked {
+  background: var(--cream);
+}
+label.todo-people-option input {
+  width: auto;
+  margin: 0;
+  flex: 0 0 auto;
+}
+.todo-people-copy {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.todo-people-name { font-weight: 700; }
+.todo-people-meta {
+  color: var(--accent);
+  font-size: 0.85rem;
+  font-weight: 400;
+}
 .todo-create-mode {
   margin: 12px 0 0;
   padding: 10px 12px;
@@ -621,7 +765,25 @@ button.todo-create-chip.is-current {
 #todoCreateForm label { display: block; margin-top: 8px; }
 #todoCreateForm input[type="text"],
 #todoCreateForm input[type="date"],
+#todoCreateForm input[type="search"],
+#todoCreateForm textarea,
 #todoCreateForm select { width: 100%; }
+#todoCreateForm #todoCreatePeopleSearch { width: auto; }
+#todoCreateDetails {
+  display: block;
+  min-height: 140px;
+  margin-top: 8px;
+  padding: 8px;
+  overflow-y: auto;
+  resize: vertical;
+  font: inherit;
+  font-size: 16px;
+  box-sizing: border-box;
+  border: 1px solid #b7a48a;
+  border-radius: 6px;
+  background: #fff;
+  color: var(--ink);
+}
 .todo-store-filter { position: relative; flex: 1 1 220px; min-width: 0; max-width: 100%; }
 button.todo-store-btn {
   display: flex;
