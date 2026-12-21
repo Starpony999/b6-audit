@@ -12,7 +12,7 @@ import {
   writeHomeLayout,
   writeHomeStore,
 } from "./home-layout.js";
-import { createLinkMark, homeQuickLinks } from "./links.js";
+import { createLinkMark, homeQuickLinks, payrollBrand } from "./links.js";
 import { filterToStores } from "./profile.js";
 
 let viewState = { filter: "ALL" };
@@ -113,6 +113,7 @@ function quickLinks(user, stores) {
   if (!user) return null;
   const items = homeQuickLinks(user, stores);
   if (!items.length) return null;
+  const brand = payrollBrand(user, stores);
   const nav = el("nav", "home-apps");
   nav.setAttribute("aria-label", "Apps");
   items.forEach((item) => {
@@ -120,7 +121,7 @@ function quickLinks(user, stores) {
     link.setAttribute("href", item.href);
     link.setAttribute("target", "_blank");
     link.setAttribute("rel", "noopener");
-    link.append(createLinkMark(document, item.label, item.href), el("span", "home-app-label", item.label));
+    link.append(createLinkMark(document, item.label, item.href, brand), el("span", "home-app-label", item.label));
     nav.appendChild(link);
   });
   return nav;

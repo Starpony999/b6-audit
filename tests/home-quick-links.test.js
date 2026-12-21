@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import { paintHome } from "../js/home.js";
 import { HOME_LAYOUTS, buildHomeModel } from "../js/home-layout.js";
-import { faviconSrc, isAppNavClick } from "../js/links.js";
+import { faviconSrc, HR_BADGE, isAppNavClick, PAYROLL_HREF } from "../js/links.js";
 import { installDom } from "./dom-harness.js";
 
 function memory() {
@@ -63,7 +63,7 @@ function labels(root) {
 
 const RANCH = [{ code: "WPR", label: "Pizza Ranch Wentzville" }];
 const ZIGGIS = [{ code: "SPZ", label: "Ziggi's Coffee St. Peters" }];
-const APPS = ["Payroll/HR", "7shifts", "PRU", "WhatsApp"];
+const APPS = ["Payroll/HR", "7shifts", "WhatsApp", "PRU"];
 
 test("signed-in home shows square app buttons for every layout and role", () => {
   installDom();
@@ -113,7 +113,7 @@ test("Payroll/HR, 7shifts, and WhatsApp show for Ziggi's, and PRU stays on Pizza
   const admin = paint(person("admin", "SPZ"), ZIGGIS, "scorecard");
   assert.deepEqual(labels(admin), APPS);
   const payroll = admin.querySelectorAll("a.home-app").find((link) => link.querySelector(".home-app-label").textContent === "Payroll/HR");
-  assert.equal(payroll.getAttribute("href"), "https://secure.ipsonline.net/");
+  assert.equal(payroll.getAttribute("href"), PAYROLL_HREF.default);
   const seven = admin.querySelectorAll("a.home-app").find((link) => link.querySelector(".home-app-label").textContent === "7shifts");
   const img = seven.querySelector("img");
   assert.equal(img.src, faviconSrc("https://app.7shifts.com/"));
@@ -123,6 +123,62 @@ test("Payroll/HR, 7shifts, and WhatsApp show for Ziggi's, and PRU stays on Pizza
   assert.equal(pru.getAttribute("href"), "https://pizzaranch.discoverlink.com");
 });
 
+test("Home Payroll/HR uses the viewed person's brand login and HR badge", () => {
+  installDom();
+  function payrollButton(root) {
+    return root.querySelectorAll("a.home-app").find((link) => link.querySelector(".home-app-label").textContent === "Payroll/HR");
+  }
+  function assertHr(link, brand) {
+    const mark = link.querySelector(".link-mark");
+    const badge = HR_BADGE[brand];
+    assert.match(mark.innerHTML, />HR</);
+    assert.equal(mark.innerHTML.includes('fill="' + badge.fill + '"'), true);
+    assert.equal(mark.innerHTML.includes('fill="' + badge.text + '"'), true);
+    assert.equal(link.querySelector("img"), null);
+  }
+
+  const ziggis = paint(person("manager", "SPZ"), ZIGGIS, "today");
+  const ziggisPayroll = payrollButton(ziggis);
+  assert.equal(ziggisPayroll.getAttribute("href"), PAYROLL_HREF.ziggis);
+  assertHr(ziggisPayroll, "ziggis");
+
+  const ranch = paint(person("manager", "WPR"), RANCH, "launcher");
+  const ranchPayroll = payrollButton(ranch);
+  assert.equal(ranchPayroll.getAttribute("href"), PAYROLL_HREF.default);
+  assertHr(ranchPayroll, "pizza-ranch");
+
+  const admin = paint(person("admin", "WPR"), RANCH, "feed");
+  const adminPayroll = payrollButton(admin);
+  assert.equal(adminPayroll.getAttribute("href"), PAYROLL_HREF.default);
+  assertHr(adminPayroll, "b6");
+
+  const previewZiggis = {
+    userId: "view-as-role",
+    role: "team",
+    name: "Team Member",
+    email: "preview@example.com",
+    store: "WZ",
+    storeRoles: { WZ: "team" },
+  };
+  const viewedZiggis = paint(previewZiggis, [{ code: "WZ", label: "Ziggi's Coffee Wentzville" }], "scorecard");
+  const viewedZiggisPayroll = payrollButton(viewedZiggis);
+  assert.equal(viewedZiggisPayroll.getAttribute("href"), PAYROLL_HREF.ziggis);
+  assertHr(viewedZiggisPayroll, "ziggis");
+
+  const previewRanch = {
+    userId: "view-as-user",
+    role: "manager",
+    name: "Ranch Manager",
+    email: "ranch@example.com",
+    store: "CPR",
+    storeRoles: { CPR: "manager" },
+  };
+  const viewedRanch = paint(previewRanch, [{ code: "CPR", label: "Pizza Ranch Cottleville" }], "today");
+  const viewedRanchPayroll = payrollButton(viewedRanch);
+  assert.equal(viewedRanchPayroll.getAttribute("href"), PAYROLL_HREF.default);
+  assertHr(viewedRanchPayroll, "pizza-ranch");
+});
+
 test("the logged-out home page does not show the app buttons", () => {
   const html = fs.readFileSync(new URL("../index.html", import.meta.url), "utf8");
   const login = html.slice(html.indexOf('id="view-login"'), html.indexOf('id="view-settings"'));
@@ -130,6 +186,7 @@ test("the logged-out home page does not show the app buttons", () => {
   assert.equal(login.includes("home-app"), false);
   assert.equal(login.includes("Payroll/HR"), false);
   assert.equal(login.includes("secure.ipsonline.net"), false);
+  assert.equal(login.includes("yourpayrollhr.com"), false);
   assert.equal(home.includes("home-app"), false);
   assert.equal(home.includes("Payroll/HR"), false);
 
