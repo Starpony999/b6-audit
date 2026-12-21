@@ -109,7 +109,8 @@ test("Sign in disables immediately, shows Signing in, and ignores a second submi
 
   const first = submitLogin(submitEvent(), deps);
   assertBusy(ui.button);
-  assert.equal(ui.doc.getElementById("loginStatus").textContent, "Signing in…");
+  assert.equal(ui.doc.getElementById("loginStatus").textContent, "");
+  assert.equal(ui.doc.getElementById("loginStatus").textContent.includes("Signing in"), false);
   await Promise.resolve();
   assert.equal(calls, 1);
 
@@ -122,6 +123,39 @@ test("Sign in disables immediately, shows Signing in, and ignores a second submi
   const result = await first;
   assert.equal(result.ok, true);
   assert.equal(calls, 1);
+});
+
+test("while signing in, Signing in appears only in the button, not below it", async () => {
+  const ui = mountLoginForm();
+  ui.email.value = "cassidy@example.com";
+  ui.password.value = "correct-horse";
+  ui.status.textContent = "Email or password is wrong.";
+  ui.status.className = "error";
+  let release;
+  const pending = new Promise((resolve) => { release = resolve; });
+  const first = submitLogin(submitEvent(), {
+    document: ui.doc,
+    setStatus: statusSetter(ui.doc),
+    acceptSession() {},
+    api: async () => {
+      await pending;
+      return { token: "t", user: { email: "cassidy@example.com" } };
+    },
+  });
+
+  assertBusy(ui.button);
+  assert.equal(ui.button.querySelector(".login-submit-label").textContent, "Signing in…");
+  assert.equal(ui.status.textContent, "");
+  assert.equal(ui.status.textContent.includes("Signing in"), false);
+  const source = read("js/login-submit.js");
+  assert.equal(source.includes('setStatus("loginStatus", "Signing in…"'), false);
+  assert.match(source, /setStatus\("loginStatus", ""\)/);
+
+  release();
+  const result = await first;
+  assert.equal(result.ok, true);
+  assertBusy(ui.button);
+  assert.equal(ui.status.textContent.includes("Signing in"), false);
 });
 
 test("missing email or password restores the Sign in button", async () => {
@@ -143,6 +177,7 @@ test("missing email or password restores the Sign in button", async () => {
   assert.equal(calls, 0);
   assertIdle(ui.button);
   assert.equal(ui.doc.getElementById("loginStatus").textContent, "Enter your email and password.");
+  assert.equal(ui.doc.getElementById("loginStatus").className, "error");
 });
 
 test("a wrong password or network error restores the Sign in button", async () => {
@@ -162,6 +197,7 @@ test("a wrong password or network error restores the Sign in button", async () =
   assert.equal(bad.ok, false);
   assertIdle(ui.button);
   assert.equal(ui.doc.getElementById("loginStatus").textContent, "Email or password is wrong.");
+  assert.equal(ui.doc.getElementById("loginStatus").className, "error");
 
   ui.password.value = "correct-horse";
   const offline = await submitLogin(submitEvent(), {
