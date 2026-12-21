@@ -552,6 +552,14 @@ button.status-option { display: block; width: 100%; margin: 4px 0; }
   gap: 10px;
   margin: 4px 0 16px;
 }
+.todo-create-store {
+  display: block;
+  margin-top: 4px;
+  font-weight: 700;
+}
+#todoCreateForm label { display: block; margin-top: 8px; }
+#todoCreateForm input,
+#todoCreateForm select { width: 100%; }
 .todo-store-filter { position: relative; flex: 1 1 220px; min-width: 0; max-width: 100%; }
 button.todo-store-btn {
   display: flex;

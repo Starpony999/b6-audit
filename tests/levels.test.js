@@ -77,7 +77,8 @@ const BLOCKED = [
   ["listTemplatesForStore", { store: "WPR" }],
   ["beginAudit", { templateId: "x", store: "WPR" }],
   ["listPausedAudits", {}],
-  ["listMyTodos", {}],
+  ["listTodoCreateForm", {}],
+  ["createStandaloneTodo", { store: "WPR", title: "Nope" }],
   ["listSchedules", {}],
   ["saveSchedule", { kind: "task", title: "List", stores: "WPR", frequency: "daily" }],
   ["listIssues", {}],
@@ -135,6 +136,9 @@ test("a team member can sign in and cannot open audits, certs, or other tools", 
   assert.equal(cert.error, "forbidden");
   const audit = h.call({ action: "beginAudit", token: pat.token, templateId, store: "CPR" });
   assert.equal(audit.error, "forbidden");
+  const mine = h.call({ action: "listMyTodos", token: pat.token });
+  assert.equal(mine.ok, true, mine.message);
+  assert.deepEqual(mine.todos, []);
 });
 
 test("a trainer can certify their stores and cannot change certifications or use other tools", () => {
