@@ -58,6 +58,12 @@ var SALES_DASH_MAX_BODY_CHARS = 500000;
 var PROP_SALES_DASH_FILE_ID = 'SALES_DASH_FILE_ID';
 var PROP_SALES_DASH_INGEST_KEY = 'SALES_DASH_INGEST_KEY';
 var GUEST_COMMENTS_SHEET = 'GuestComments';
+var SALES_DASH_CACHE_PREFIX = 'salesDash:v1:';
+var SALES_DASH_CACHE_CHUNK_SIZE = 80000;
+var SALES_DASH_CACHE_TTL_SEC = 600;
+var GUEST_COMMENTS_CACHE_KEY = 'guestComments:v1';
+var GUEST_COMMENTS_CACHE_TTL_SEC = 300;
+var GUEST_COMMENTS_CACHE_MAX_CHARS = 90000;
 var GUEST_COMMENTS_HEADERS_ = [
   'commentId',
   'store',
@@ -256,7 +262,8 @@ var READ_ACTIONS_ = {
   getLogForm: true,
   openLog: true,
   listLogReport: true,
-  listLogTemplates: true
+  listLogTemplates: true,
+  getSalesDashboard: true
 };
 
 function isReadAction_(action) {
@@ -9306,14 +9313,100 @@ function validateSalesPayload_(payload) {
   return keys;
 }
 
-function readSalesDashboardFile_() {
+// The Sales & Labor snapshot lives in one private Drive file. Reading that file
+// on every Home load was slow, so the raw JSON is kept in the script cache in
+// chunks (each well under the 100 KB per-key limit) for a few minutes.
+function getCachedSalesDashboardJson_() {
+  try {
+    var cache = CacheService.getScriptCache();
+    var meta = cache.get(SALES_DASH_CACHE_PREFIX + 'meta');
+    if (meta == null || meta === '') return null;
+    var count = parseInt(String(meta), 10);
+    if (!isFinite(count) || count < 1 || count > 10 || String(count) !== String(meta).trim()) return null;
+    var keys = [];
+    for (var i = 0; i < count; i++) keys.push(SALES_DASH_CACHE_PREFIX + i);
+    var parts = [];
+    for (var j = 0; j < count; j++) {
+      var part = cache.get(keys[j]);
+      if (part == null) return null;
+      parts.push(String(part));
+    }
+    return parts.join('');
+  } catch (err) {
+    return null;
+  }
+}
+
+function clearCachedSalesDashboardJson_() {
+  try {
+    var cache = CacheService.getScriptCache();
+    var metaKey = SALES_DASH_CACHE_PREFIX + 'meta';
+    var keys = [metaKey];
+    var meta = null;
+    try { meta = cache.get(metaKey); } catch (e0) { meta = null; }
+    var count = parseInt(String(meta == null ? '' : meta), 10);
+    if (!isFinite(count) || count < 1 || count > 10) count = 10;
+    for (var i = 0; i < count; i++) keys.push(SALES_DASH_CACHE_PREFIX + i);
+    // Drop the meta first so a reader never joins half-replaced chunks.
+    for (var k = 0; k < keys.length; k++) cache.remove(keys[k]);
+  } catch (err) {}
+}
+
+function putCachedSalesDashboardJson_(json) {
+  try {
+    var text = String(json == null ? '' : json);
+    if (!text) return;
+    clearCachedSalesDashboardJson_();
+    if (text.length > SALES_DASH_CACHE_CHUNK_SIZE * 10) return;
+    var cache = CacheService.getScriptCache();
+    var chunks = {};
+    var count = 0;
+    for (var start = 0; start < text.length; start += SALES_DASH_CACHE_CHUNK_SIZE) {
+      chunks[SALES_DASH_CACHE_PREFIX + count] = text.slice(start, start + SALES_DASH_CACHE_CHUNK_SIZE);
+      count++;
+    }
+    for (var c = 0; c < count; c++) {
+      cache.put(SALES_DASH_CACHE_PREFIX + c, chunks[SALES_DASH_CACHE_PREFIX + c], SALES_DASH_CACHE_TTL_SEC);
+    }
+    // Meta goes last: it is only written once every chunk is stored.
+    cache.put(SALES_DASH_CACHE_PREFIX + 'meta', String(count), SALES_DASH_CACHE_TTL_SEC);
+  } catch (err) {
+    try { clearCachedSalesDashboardJson_(); } catch (e1) {}
+  }
+}
+
+function salesDashboardFileId_() {
   var props = PropertiesService.getScriptProperties();
   var fileId = String(props.getProperty(PROP_SALES_DASH_FILE_ID) || '').trim();
+  if (fileId) return fileId;
+  // Fall back to the file ID recorded in SalesDashMeta row 2, column 5.
+  try {
+    var ss = activeSpreadsheet_();
+    var sheet = ss ? ss.getSheetByName('SalesDashMeta') : null;
+    if (sheet && sheet.getLastRow() >= 2) {
+      fileId = String(sheet.getRange(2, 5).getValues()[0][0] || '').trim();
+    }
+  } catch (err) {
+    fileId = '';
+  }
+  return fileId;
+}
+
+function readSalesDashboardFile_() {
+  var cached = getCachedSalesDashboardJson_();
+  if (cached) {
+    try {
+      return JSON.parse(cached);
+    } catch (err) {}
+  }
+  var fileId = salesDashboardFileId_();
   if (!fileId) return null;
   var file = DriveApp.getFileById(fileId);
   var raw = String(file.getBlob().getDataAsString() || '').trim();
   if (!raw) return null;
-  return JSON.parse(raw);
+  var parsed = JSON.parse(raw);
+  putCachedSalesDashboardJson_(raw);
+  return parsed;
 }
 
 function writeSalesDashboardMeta_(meta) {
@@ -9397,6 +9490,8 @@ function ingestSalesDashboard_(body) {
       fileId = created.getId();
       props.setProperty(PROP_SALES_DASH_FILE_ID, fileId);
     }
+    // Fresh pushes show up right away instead of waiting for the cache to expire.
+    putCachedSalesDashboardJson_(json);
 
     var storeCodes = PHYSICAL_STORE_CODES.filter(function (c) { return !!mergedStores[c]; });
     var throughDates = {};
@@ -9562,6 +9657,7 @@ function ingestGuestComments_(body) {
 
   if (added > 0) {
     forgetSheet_(GUEST_COMMENTS_SHEET);
+    try { CacheService.getScriptCache().remove(GUEST_COMMENTS_CACHE_KEY); } catch (cacheErr) {}
   }
 
   return {
@@ -9573,14 +9669,41 @@ function ingestGuestComments_(body) {
   };
 }
 
-function readGuestCommentsForStores_(allowedStores) {
-  if (!allowedStores || !allowedStores.length) return [];
+// Raw GuestComments rows (every store) are cached briefly as JSON. Dates become
+// ISO strings, which the row reader below already understands. Callers still
+// scope the rows to the viewer's allowed stores after this returns.
+function readGuestCommentRows_() {
+  try {
+    var hit = CacheService.getScriptCache().get(GUEST_COMMENTS_CACHE_KEY);
+    if (hit) {
+      var parsed = JSON.parse(hit);
+      if (Array.isArray(parsed)) return parsed;
+    }
+  } catch (err) {}
   var ss = activeSpreadsheet_();
   if (!ss) return [];
   var sheet = ss.getSheetByName(GUEST_COMMENTS_SHEET);
   if (!sheet) return [];
   var values = sheet.getDataRange().getValues();
-  if (values.length < 2) return [];
+  try {
+    var plain = values.map(function (row) {
+      return row.map(function (cell) {
+        if (cell instanceof Date) return isNaN(cell.getTime()) ? '' : cell.toISOString();
+        return cell;
+      });
+    });
+    var json = JSON.stringify(plain);
+    if (json.length <= GUEST_COMMENTS_CACHE_MAX_CHARS) {
+      CacheService.getScriptCache().put(GUEST_COMMENTS_CACHE_KEY, json, GUEST_COMMENTS_CACHE_TTL_SEC);
+    }
+  } catch (cacheErr) {}
+  return values;
+}
+
+function readGuestCommentsForStores_(allowedStores) {
+  if (!allowedStores || !allowedStores.length) return [];
+  var values = readGuestCommentRows_();
+  if (!values || values.length < 2) return [];
 
   var headers = values[0].map(function (h) { return String(h || '').trim(); });
   var idx = {};
@@ -9656,7 +9779,12 @@ function getSalesDashboard_(user) {
   if (!allowed.length) {
     throw fail_('No authorized stores for Sales & Labor.', 'forbidden');
   }
-  var comments = readGuestCommentsForStores_(allowed);
+  var comments = [];
+  try {
+    comments = readGuestCommentsForStores_(allowed) || [];
+  } catch (commentsErr) {
+    comments = [];
+  }
   var data = null;
   try {
     data = readSalesDashboardFile_();
