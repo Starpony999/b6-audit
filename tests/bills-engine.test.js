@@ -570,3 +570,56 @@ test("skip rules: if every step is skipped the final step still decides", () => 
   const b = E.submitBill(base({ vendorName: "Abbey Brenneman" }), "sam", undefined, wf);
   assert.equal(E.canApprove(b, "josh"), true);
 });
+
+// ---------- reimbursement: reimbursed person auto-filled from the signed-in user ----------
+const reimb = (o = {}) => base(Object.assign({ shortcut: "reimbursement", invoiceNumber: "", dueDate: "", reimbursementType: "supplies", reimbursementMethod: "Check", memo: "Store supplies" }, o));
+
+test("reimbursement defaults the reimbursed person (payee + employee) to the signed-in user", () => {
+  assert.equal(E.userFullName("josh"), "Josh Juengel");
+  assert.equal(E.reimbursementPerson({ forOther: false }, "josh", "WPR"), "Josh Juengel");
+  assert.equal(E.reimbursementPerson(null, "sam", "CPR"), "Sam Obernuefemann");
+  assert.equal(E.reimbursementPerson({ forOther: false }, "chad", "WPR"), "Chad Brenneman");
+  // No manual name entry: a reimbursement with the auto-filled person validates with receipt + amount + date + purpose + type.
+  const name = E.reimbursementPerson({ forOther: false }, "josh", "WPR");
+  const v = E.validateBill(reimb({ vendorName: name, employeeName: name, attachment: { name: "receipt.jpg", type: "image/jpeg" } }), {});
+  assert.equal(v.ok, true, v.errors.join("; "));
+  // Nothing about vendor, invoice #, due date, address or W-9 is required.
+  assert.ok(!v.errors.some(e => /vendor|invoice|due date|address|W-9/i.test(e)));
+  const none = E.validateBill(reimb({ vendorName: "", employeeName: "" }), {});
+  assert.ok(none.errors.some(e => /who is being reimbursed/.test(e)));
+  assert.ok(!none.errors.some(e => /vendor or payee/.test(e)), "no vendor-picker error on reimbursements");
+});
+
+test("reimbursement for someone else (incl. Abbey Brenneman and Other person) sets payee/employee and triggers skipVendors", () => {
+  const people = E.reimbursementPeople("WPR", "josh");
+  assert.ok(people.some(p => p.name === "Abbey Brenneman"));
+  assert.ok(!people.some(p => p.name === "Josh Juengel"), "signed-in user is not listed under someone else");
+  const abbey = people.find(p => p.name === "Abbey Brenneman");
+  const picked = E.reimbursementPerson({ forOther: true, pick: abbey.key }, "josh", "WPR");
+  assert.equal(picked, "Abbey Brenneman");
+  assert.equal(E.reimbursementPerson({ forOther: true, pick: E.REIMBURSE_OTHER, other: "  Pat   Lee " }, "josh", "WPR"), "Pat Lee");
+  assert.equal(E.reimbursementPerson({ forOther: true, pick: "" }, "josh", "WPR"), "");
+  const b = E.submitBill(reimb({ vendorName: picked, employeeName: picked }), "josh", undefined, E.defaultWorkflows());
+  assert.equal(b.status, "pending_cfo");
+  assert.ok(b.audit.some(a => /Payee is Abbey Brenneman/.test(a.action)));
+  const p = E.evanPayload(b);
+  assert.equal(p.vendor_name, "Abbey Brenneman");
+  assert.equal(p.employee_name, "Abbey Brenneman");
+});
+
+test("GM submitting their own reimbursement skips GM Approval; another employee submitting goes to GM first", () => {
+  const wf = E.defaultWorkflows();
+  const josh = E.userFullName("josh");
+  let b = E.submitBill(reimb({ vendorName: josh, employeeName: josh }), "josh", undefined, wf);
+  assert.equal(b.status, "pending_cfo");
+  assert.ok(b.audit.some(a => /Submitter is the approver/.test(a.action)));
+  // Sam (CPR GM) entering a WPR receipt? Use a non-GM submitter: Evan submits Josh's WPR reimbursement.
+  const evan = E.userFullName("evan");
+  b = E.submitBill(reimb({ vendorName: evan, employeeName: evan }), "evan", undefined, wf);
+  assert.equal(b.status, "pending_gm");
+  assert.deepEqual(E.currentStep(b).approvers, ["josh"]);
+  // Another manager's receipt submitted for someone else still goes to the GM first.
+  b = E.submitBill(reimb({ entity: "CPR", storeClass: "", vendorName: "Pat Lee", employeeName: "Pat Lee" }), "evan", undefined, wf);
+  assert.equal(b.status, "pending_gm");
+  assert.deepEqual(E.currentStep(b).approvers, ["sam"]);
+});
