@@ -272,7 +272,7 @@ Use a bucket name with only lowercase letters, numbers, and dashes. Dots in the 
 
 ## Screen addresses
 
-Each screen has its own address after the `#`. The host cannot route paths like `/past-due` (that would 404), so the address lives in the hash and the same `index.html` stays loaded. On the custom domain that is `https://app.b6management.com/#/past-due`. Refresh stays on that screen. The browser Back and Forward buttons move between screens. You can bookmark one.
+Each screen has its own address after the `#`. The host cannot route paths like `/reports` (that would 404), so the address lives in the hash and the same `index.html` stays loaded. On the custom domain that is `https://app.b6management.com/#/reports`. Refresh stays on that screen. The browser Back and Forward buttons move between screens. You can bookmark one.
 
 | Screen | Address |
 | --- | --- |
@@ -286,7 +286,7 @@ Each screen has its own address after the `#`. The host cannot route paths like 
 | Template builder | `#/builder` |
 | Checklist editor | `#/builder/<checklist id>` |
 | Users | `#/users` |
-| Past due | `#/past-due` |
+| Reports | `#/reports` (old `#/past-due` bookmarks still open it) |
 | Checklists | `#/logs` |
 | Fill a checklist | `#/logs/fill?template=…&store=WPR&day=2026-12-15&slot=daily` |
 | Checklist history | `#/logs/history` |
@@ -300,7 +300,7 @@ The sign-in token stays in this phone's local storage until you log out or the s
 
 Answers, notes, and attached file names for the audit you are in are saved on the phone as you go, including the section you are on. A refresh keeps them. Photo previews may disappear after a refresh; the file is still attached if the upload finished. That saved copy is removed when the to-dos are created, or when you log out. It is not removed at "Save answers & continue", because that is the copy the phone needs for Fix answers and for refreshing the review screen. The sheet does not send those in-progress answers back.
 
-A manager who opens `#/builder`, `#/builder/<id>`, or `#/past-due` sees "Only an admin can do that." The server does not send the checklist or the past-due rows. Someone set to Senior Management can open `#/users` and set Manager or Senior Management for the stores where they have that level. A manager cannot. Senior Management can open `#/builder/checklists` to edit food-safety checklist templates.
+A manager who opens `#/builder`, `#/builder/<id>`, or `#/reports` sees "Only an admin can do that." The server does not send the checklist or the past-due rows. Someone set to Senior Management can open `#/users` and set Manager or Senior Management for the stores where they have that level. A manager cannot. Senior Management can open `#/builder/checklists` to edit food-safety checklist templates.
 
 ## How sign-in and passwords work
 
@@ -334,7 +334,7 @@ New to-dos default to **30 days** out. Reminders go out **7 days before**, **the
 
 ## Looking at the app as someone else
 
-An admin can open the account menu, or Settings, and choose **View as**. They can preview a level — Team Member, Trainer, Manager, or Senior Management — and, if they want, only some stores. A level preview uses that level's usual permissions. They can also search for a person, such as Brian, and see that person's stores, menu, links, certifications, food-safety checklists, scored audits, and any custom permissions saved on that person. Pizza Ranch links, such as the Fun Zone inventory, show only when that person can open a Pizza Ranch store. A Team Member does not see Checklists. A Trainer sees today's checklists for their stores.
+Users, Builder, and Reports sit under **Admin** in the account menu and on Settings. They are not in the top bar. An admin can open the account menu, or Settings, and choose **View as**. They can preview a level — Team Member, Trainer, Manager, or Senior Management — and, if they want, only some stores. A level preview uses that level's usual permissions. They can also search for a person, such as Brian, and see that person's stores, menu, links, certifications, food-safety checklists, scored audits, and any custom permissions saved on that person. Pizza Ranch links, such as the Fun Zone inventory, show only when that person can open a Pizza Ranch store. A Team Member does not see Checklists. A Trainer sees today's checklists for their stores.
 
 A bar stays at the top, for example "Viewing as Brian (Trainer, WPR)", with **Exit**. Exit returns to the admin's own view. Refresh keeps the preview. Signing out clears it.
 

@@ -36,7 +36,7 @@ function mountTodosHeader() {
   const pastDue = document.createElement("a");
   pastDue.id = "myTodosPastDue";
   pastDue.className = "button secondary";
-  pastDue.setAttribute("href", "#/past-due");
+  pastDue.setAttribute("href", "#/reports");
   pastDue.setAttribute("data-nav", "pastdue");
   pastDue.setAttribute("data-cap", "pastdue");
   pastDue.hidden = true;
@@ -57,17 +57,17 @@ function headerAfterPaint(user) {
   };
 }
 
-test("the To-Dos page has a Reports link beside Add To-Do that points at #/past-due", () => {
+test("the To-Dos page has a Reports link beside Add To-Do that points at #/reports", () => {
   const html = fs.readFileSync(new URL("../index.html", import.meta.url), "utf8");
   const app = fs.readFileSync(new URL("../js/app.js", import.meta.url), "utf8");
   const css = fs.readFileSync(new URL("../css/app.css", import.meta.url), "utf8");
   assert.match(html, /id="myTodosActions"[\s\S]*id="addTodoBtn"[\s\S]*id="myTodosPastDue"/);
-  assert.match(html, /id="myTodosPastDue"[^>]*href="#\/past-due"/);
+  assert.match(html, /id="myTodosPastDue"[^>]*href="#\/reports"/);
   assert.match(html, /id="myTodosPastDue"[^>]*data-cap="pastdue"/);
   assert.match(html, /id="myTodosPastDue"[^>]*>Reports</);
   assert.doesNotMatch(html, /id="myTodosPastDue"[^>]*>Past Due</);
   assert.match(html, /class="button secondary"[^>]*id="myTodosPastDue"|id="myTodosPastDue"[^>]*class="button secondary"/);
-  assert.equal(hashForRoute({ name: "pastdue" }), "#/past-due");
+  assert.equal(hashForRoute({ name: "pastdue" }), "#/reports");
   assert.match(app, /paintMyTodosHeader\(state\.user\)/);
   assert.match(css, /#myTodosActions \{[^}]*align-items:\s*center/);
   assert.match(css, /\.nav-row \{[^}]*flex-wrap:\s*wrap/);
@@ -85,7 +85,7 @@ test("an admin sees the Reports link on To-Dos and it uses the past-due route", 
   const painted = headerAfterPaint(admin);
   assert.equal(painted.pastDue.hidden, false);
   assert.equal(painted.actions.hidden, false);
-  assert.equal(painted.pastDue.getAttribute("href"), "#/past-due");
+  assert.equal(painted.pastDue.getAttribute("href"), "#/reports");
   assert.equal(painted.pastDue.textContent, "Reports");
 });
 
