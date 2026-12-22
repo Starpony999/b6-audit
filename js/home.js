@@ -14,7 +14,7 @@ import {
 } from "./home-layout.js";
 import { filterToStores } from "./profile.js";
 import { mineTodos } from "./todos.js";
-import { renderSalesDashboard } from "./sales-dashboard.js";
+import { renderGuestCommentsOnly, renderSalesDashboard } from "./sales-dashboard.js";
 
 let viewState = { filter: "ALL" };
 let homeEpoch = 0;
@@ -483,6 +483,15 @@ export function paintHome(root, model, ctx) {
       api: pageCtx.api,
       activeStore: viewState.filter !== "ALL" ? viewState.filter : "",
       data: pageCtx.salesData || null,
+    });
+  } else if (pageCtx.api || pageCtx.guestCommentsData) {
+    const commentsHost = el("section", "home-panel sales-dash-panel");
+    commentsHost.id = "homeGuestComments";
+    page.appendChild(commentsHost);
+    renderGuestCommentsOnly(commentsHost, {
+      api: pageCtx.api,
+      activeStore: viewState.filter !== "ALL" ? viewState.filter : "",
+      data: pageCtx.guestCommentsData || null,
     });
   }
   if (pageCtx.layout === "launcher") page.appendChild(launcherView(model, pageCtx));

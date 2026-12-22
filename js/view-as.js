@@ -51,6 +51,7 @@ export const VIEW_AS_READ_ACTIONS = [
   "listLogReport",
   "listLogTemplates",
   "getSalesDashboard",
+  "getGuestComments",
 ];
 
 const OPEN_ACTIONS = { login: true, logout: true, bootstrapAdmin: true, ping: true, listHomeTips: true };
