@@ -264,6 +264,49 @@ test("the backend rejects a short Can't do comment and saves a long one", () => 
   assert.equal(String(objectsFrom(h.sheets.Todos)[0].status), "in_progress");
 });
 
+test("undoing Complete on a reported-question to-do reopens the linked report", () => {
+  const { h, admin } = setupPeople();
+  h.call({ action: "listMyTodos", token: admin.token });
+  if (!h.sheets.CertReports) {
+    h.sheets.CertReports = h.seed("CertReports", [
+      "report_id", "cert_id", "cert_name", "question_id", "question_text", "answer_key",
+      "reason", "details", "reporter_email", "reporter_name", "store", "created_at",
+      "status", "resolved_by", "resolved_at", "todo_id",
+    ]);
+  }
+  const headers = h.sheets.Todos._rows[0];
+  ["kind", "reportId", "assignedRole"].forEach((name) => {
+    if (headers.indexOf(name) === -1) headers.push(name);
+  });
+  const row = headers.map(() => "");
+  const set = (name, value) => { row[headers.indexOf(name)] = value; };
+  set("todoId", "cert-todo-1");
+  set("title", "Review reported question");
+  set("assignedRole", "admin");
+  set("store", "WPR");
+  set("status", "todo");
+  set("kind", "cert_report");
+  set("reportId", "report-1");
+  h.sheets.Todos._rows.push(row);
+  const reportHeaders = h.sheets.CertReports._rows[0];
+  const report = reportHeaders.map(() => "");
+  const setReport = (name, value) => { report[reportHeaders.indexOf(name)] = value; };
+  setReport("report_id", "report-1");
+  setReport("status", "open");
+  setReport("todo_id", "cert-todo-1");
+  h.sheets.CertReports._rows.push(report);
+
+  const done = h.call({ action: "setTodoStatus", token: admin.token, todoId: "cert-todo-1", status: "complete" });
+  assert.equal(done.ok, true, done.message);
+  assert.equal(objectsFrom(h.sheets.CertReports)[0].status, "resolved");
+
+  const undone = h.call({ action: "setTodoStatus", token: admin.token, todoId: "cert-todo-1", status: "todo" });
+  assert.equal(undone.ok, true, undone.message);
+  assert.equal(String(objectsFrom(h.sheets.Todos).find((item) => item.todoId === "cert-todo-1").status), "todo");
+  assert.equal(objectsFrom(h.sheets.CertReports)[0].status, "open");
+  assert.equal(String(objectsFrom(h.sheets.CertReports)[0].resolved_by || ""), "");
+});
+
 test("Complete still saves without a Can't do comment", () => {
   const { h, pat, brian } = setupPeople();
   const todo = createTodo(h, brian.token, {

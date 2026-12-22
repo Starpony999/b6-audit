@@ -4077,6 +4077,7 @@ function writeTodoStatus_(todo, user, rawStatus, rawComment) {
     var update = null;
     if (status === 'cant_do') update = appendCantDoUpdate_(todo, user, comment);
     if (status === 'complete') resolveReportForCompletedTodo_(todo, user);
+    else if (!isClosedTodoStatus_(status)) reopenReportForOpenTodo_(todo);
     return {
       ok: true,
       status: status,
@@ -6275,6 +6276,23 @@ function resolveReportForCompletedTodo_(todo, user) {
     status: 'resolved',
     resolved_by: String(user && user.email || ''),
     resolved_at: now_().toISOString()
+  });
+}
+
+function reopenReportForOpenTodo_(todo) {
+  if (!todo || String(todo.kind || '') !== 'cert_report') return;
+  var reportId = String(todo.reportId || '').trim();
+  if (!reportId) return;
+  if (!SpreadsheetApp.getActiveSpreadsheet().getSheetByName('CertReports')) return;
+  var found = null;
+  rowsToObjects_(getSheet_('CertReports')).forEach(function (row) {
+    if (String(row.report_id) === reportId) found = row;
+  });
+  if (!found || String(found.status || '').toLowerCase() !== 'resolved') return;
+  writeSheetFields_('CertReports', 'report_id', found.report_id, {
+    status: 'open',
+    resolved_by: '',
+    resolved_at: ''
   });
 }
 
