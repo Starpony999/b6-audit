@@ -13,6 +13,33 @@ export function canCreateStandaloneTodo(user) {
   return hasCapability(user, "todos");
 }
 
+export function canSeePastDuePage(user) {
+  return hasCapability(user, "pastdue");
+}
+
+export function myTodosHeaderState(user) {
+  const showAdd = canCreateStandaloneTodo(user);
+  const showPastDue = canSeePastDuePage(user);
+  return {
+    showAdd,
+    showPastDue,
+    showActions: showAdd || showPastDue,
+  };
+}
+
+export function paintMyTodosHeader(user, doc) {
+  const root = doc || (typeof document !== "undefined" ? document : null);
+  if (!root) return myTodosHeaderState(user);
+  const actions = root.getElementById("myTodosActions");
+  const add = root.getElementById("addTodoBtn");
+  const pastDue = root.getElementById("myTodosPastDue");
+  const header = myTodosHeaderState(user);
+  if (add) add.hidden = !header.showAdd;
+  if (pastDue) pastDue.hidden = !header.showPastDue;
+  if (actions) actions.hidden = !header.showActions;
+  return header;
+}
+
 export function storesForTodoCreate(user, stores) {
   return (stores || []).filter((store) => {
     const code = String((store && store.code) || store || "").toUpperCase();
