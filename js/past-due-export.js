@@ -79,7 +79,7 @@ export function reportExportRow(item) {
     email: item && item.unassigned ? "" : cellText(item && item.email),
     store: cellText(item && item.store),
     task: cellText((item && item.title) || "To-do"),
-    details: cellText(item && item.details),
+    details: [cellText(item && item.details), item && item.cantDoReason ? ("Can't do: " + cellText(item.cantDoReason)) : ""].filter(Boolean).join("\n"),
     dueDate: cellText((item && (item.dueDate || item.dueLabel)) || ""),
     daysOverdue: Number.isFinite(overdue) ? String(overdue) : "0",
     status: cellText((item && item.statusLabel) || statusLabel(item && item.status)),

@@ -809,6 +809,70 @@ button.status-option { display: block; width: 100%; margin: 4px 0; }
 .status-in_progress { background: #2f3f86; color: #f0e5d1; }
 .status-complete { background: #1b5e20; color: #f0e5d1; }
 .status-cant_do { background: #8f1020; color: #f0e5d1; }
+.cant-do-prompt {
+  flex: 1 1 100%;
+  width: 100%;
+  max-width: 100%;
+  margin-top: 10px;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--cream);
+  box-sizing: border-box;
+}
+.cant-do-prompt-title {
+  margin: 0 0 8px;
+  font-weight: 700;
+  color: var(--brand-text);
+  overflow-wrap: anywhere;
+}
+.cant-do-prompt label {
+  display: block;
+  font-weight: 700;
+}
+.cant-do-prompt textarea {
+  width: 100%;
+  max-width: 100%;
+  min-height: 96px;
+  box-sizing: border-box;
+}
+.cant-do-count { margin: 6px 0 0; overflow-wrap: anywhere; }
+.cant-do-error { margin: 6px 0 0; }
+.cant-do-actions { margin-top: 10px; }
+.todo-closed-notice {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  min-width: 0;
+  max-width: 100%;
+  box-sizing: border-box;
+}
+.todo-closed-name {
+  flex: 1 1 10rem;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.todo-closed-status {
+  font-weight: 700;
+  overflow-wrap: anywhere;
+}
+.todo-closed-notice .todo-closed-undo {
+  min-height: 44px;
+  height: auto;
+}
+.todo-closed-error {
+  flex: 1 1 100%;
+  margin: 0;
+}
+.todo-cant-do-reason {
+  margin: 4px 0 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+#view-pastdue .past-due-item.todo-closed-notice {
+  align-items: center;
+}
 .todo-store-bar {
   display: flex;
   flex-wrap: wrap;
