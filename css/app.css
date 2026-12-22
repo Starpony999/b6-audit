@@ -536,6 +536,42 @@ button.filter-chip {
 button.filter-reset { min-height: 36px; }
 .past-due-item { margin: 10px 0; padding-top: 8px; border-top: 1px solid var(--line); }
 .past-due-empty strong { display: block; font-size: 1.2rem; margin-bottom: 6px; }
+#view-pastdue .past-due-item {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 12px;
+  margin: 0;
+  padding: 6px 0;
+}
+#view-pastdue .past-due-copy {
+  flex: 1 1 12rem;
+  min-width: 0;
+}
+#view-pastdue .past-due-copy p { margin: 2px 0 0; }
+#view-pastdue .past-due-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+  flex: 0 1 auto;
+  margin-left: auto;
+}
+#view-pastdue .past-due-actions .status-control { margin-top: 0; }
+#view-pastdue .past-due-actions button,
+#view-pastdue .past-due-actions .button {
+  min-height: 36px;
+  padding: 6px 10px;
+}
+@media (max-width: 420px) {
+  #view-pastdue .past-due-actions {
+    width: 100%;
+    justify-content: flex-start;
+    margin-left: 0;
+  }
+}
 .status-control { position: relative; display: inline-block; margin-top: 8px; }
 button.status-pill, button.status-option {
   border: 0;
@@ -544,6 +580,10 @@ button.status-pill, button.status-option {
   min-height: 40px;
   padding: 8px 12px;
   text-align: left;
+}
+#view-pastdue .past-due-actions button.status-pill {
+  min-height: 36px;
+  padding: 6px 10px;
 }
 button.status-option { display: block; width: 100%; margin: 4px 0; }
 .status-menu {

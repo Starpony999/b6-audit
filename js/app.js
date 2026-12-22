@@ -2097,7 +2097,7 @@ function changePastDueFilters(next) {
 }
 
 async function loadPastDue() {
-  setStatus("pastDueAuth", "Loading Past due…");
+  setStatus("pastDueAuth", "Loading Reports…");
   document.getElementById("pastDueBox").textContent = "";
   const filters = document.getElementById("pastDueFilters");
   if (filters) filters.innerHTML = "";
@@ -2166,6 +2166,8 @@ function renderPastDuePage() {
     (group.items || []).forEach((item) => {
       const row = document.createElement("div");
       row.className = "past-due-item";
+      const copy = document.createElement("div");
+      copy.className = "past-due-copy";
       const title = document.createElement("div");
       const name = document.createElement("strong");
       name.textContent = item.title || "To-do";
@@ -2176,30 +2178,32 @@ function renderPastDuePage() {
         ? (item.daysOverdue + " day" + (item.daysOverdue === 1 ? "" : "s") + " overdue")
         : (formatCalendarDay(item.dueDate) || item.dueLabel || "No due date");
       meta.textContent = "Store: " + (item.store || "—") + " · Due: " + (formatCalendarDay(item.dueDate) || item.dueLabel || "No due date") + " · " + when;
-      row.append(title, meta);
+      copy.append(title, meta);
       if (item.details) {
         const details = document.createElement("p");
         details.className = "muted todo-details";
         details.textContent = item.details;
-        row.appendChild(details);
+        copy.appendChild(details);
       }
+      const actions = document.createElement("div");
+      actions.className = "past-due-actions";
       if (item.kind === "audit" && item.templateId) {
         const start = document.createElement("button");
         start.type = "button";
         start.textContent = "Start audit";
         start.addEventListener("click", () => startScheduledAudit(item.templateId, item.store));
-        row.appendChild(start);
+        actions.appendChild(start);
       }
       if (item.builderLink) {
         const openQuestion = document.createElement("a");
         openQuestion.className = "button secondary";
         openQuestion.href = item.builderLink;
         openQuestion.textContent = "Open question";
-        row.appendChild(openQuestion);
+        actions.appendChild(openQuestion);
       }
-      row.appendChild(statusMenu(item, loadPastDue));
+      actions.appendChild(statusMenu(item, loadPastDue));
       if (item.todoId) {
-        appendRecordDelete(row, state.user, {
+        appendRecordDelete(actions, state.user, {
           kind: "todo",
           label: item.title || "this task",
           alsoReport: item.kind === "cert_report",
@@ -2210,6 +2214,7 @@ function renderPastDuePage() {
           renderPastDuePage();
         });
       }
+      row.append(copy, actions);
       card.appendChild(row);
     });
     box.appendChild(card);

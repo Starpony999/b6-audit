@@ -91,7 +91,7 @@ export function routeFromHash(hash) {
     }
   }
   if (head === "users") return { name: "users" };
-  if (head === "past-due") return { name: "pastdue" };
+  if (head === "past-due" || head === "pastdue" || head === "reports") return { name: "pastdue" };
   if (head === "schedules") return { name: "schedules" };
   if (head === "report") {
     return {
