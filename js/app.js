@@ -95,6 +95,7 @@ import {
   paintTodoTabs,
   resolveTodoStatusFilter,
   resolveTodoTab,
+  formatTodoCreatedLine,
   showAssignedByYou,
   todoDueDateCanEdit,
   todoDueDateLockedHtml,
@@ -1788,12 +1789,14 @@ function renderMyTodos(all) {
     const assignedByYou = myTodosTab === "other" && showAssignedByYou(todo, email)
       ? ' <span class="todo-assigned-by">Assigned by you</span>'
       : "";
+    const createdLine = formatTodoCreatedLine(todo);
     const dueLocked = isTodoDueDateLocked(todo);
     const dueText = formatCalendarDay(todo.dueDate) || "No due date";
     card.innerHTML =
       "<strong>" + escapeHtml(todo.title) + "</strong>" +
       '<p class="muted todo-details">' + escapeHtml(todo.details || "") + "</p>" +
       '<p class="muted">Assigned to: ' + escapeHtml(formatTodoAssignees(todo.assignedTo)) + assignedByYou + "</p>" +
+      (createdLine ? '<p class="muted todo-created">' + escapeHtml(createdLine) + "</p>" : "") +
       (dueLocked
         ? todoDueDateLockedHtml(todo, dueText, escapeHtml)
         : '<p class="muted">Due: ' + escapeHtml(dueText) + "</p>" +
