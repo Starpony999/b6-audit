@@ -4,10 +4,16 @@ import { createHarness } from "./gas-harness.js";
 import { installDom } from "./dom-harness.js";
 import {
   computeMetrics,
+  computeQualtricsMetricContext,
+  computeRollingYearSummary,
+  evaluateLaborPctTarget,
+  evaluateSpmhTarget,
+  filterGuestComments,
   formatDeltaPct,
   formatHours,
   formatInt,
   formatPct,
+  formatStars,
   formatUsd,
   formatUsd2,
   renderSalesDashboard,
@@ -530,4 +536,382 @@ test("Home page mounts Sales & Labor for authorized users and hides store switch
     });
     assert.equal(root2.querySelector("#homeSalesDashboard"), null, "Unauthorized user must not see Sales & Labor panel");
 
+});
+
+test("computeRollingYearSummary calculates YoY headline, 3-mo/4-wk momentum, and no-LY yoyStarts note", () => {
+  // Monthly series with 6 months (last 3 vs prior 3 -> Improving) and overlapping LY
+  const monthly = computeRollingYearSummary({
+    granularity: "monthly",
+    series: [
+      { period: "2026-06", label: "Jun", netSales: 100000, lyNetSales: 95000 },
+      { period: "2026-07", label: "Jul", netSales: 100000, lyNetSales: 95000 },
+      { period: "2026-08", label: "Aug", netSales: 100000, lyNetSales: 95000 },
+      { period: "2026-09", label: "Sep", netSales: 110000, lyNetSales: 100000 },
+      { period: "2026-10", label: "Oct", netSales: 110000, lyNetSales: 100000 },
+      { period: "2026-11", label: "Nov", netSales: 110000, lyNetSales: null },
+    ],
+  });
+  assert.equal(monthly.overlapCount, 5);
+  // Overlap: cur = 520,000, ly = 485,000 -> +7.216%
+  assert.ok(Math.abs(monthly.yoyPct - ((520000 / 485000 - 1) * 100)) < 1e-6);
+  assert.equal(monthly.momentum.label, "Improving");
+  assert.equal(monthly.momentum.direction, "up");
+  assert.equal(monthly.momentum.periodLabel, "3-mo");
+  assert.ok(Math.abs(monthly.momentum.pct - 10) < 1e-6);
+
+  // Weekly series with no LY (Ziggi's WZ opened Jan 2026) and softening 4-wk trend
+  const weeklyNoLy = computeRollingYearSummary({
+    granularity: "weekly",
+    yoyStarts: "Jan 2027",
+    note: "Opened Jan 2026 — YoY starts Jan 2027",
+    series: [
+      { period: "W1", netSales: 10000, lyNetSales: null },
+      { period: "W2", netSales: 10000, lyNetSales: null },
+      { period: "W3", netSales: 10000, lyNetSales: null },
+      { period: "W4", netSales: 10000, lyNetSales: null },
+      { period: "W5", netSales: 9500, lyNetSales: null },
+      { period: "W6", netSales: 9500, lyNetSales: null },
+      { period: "W7", netSales: 9500, lyNetSales: null },
+      { period: "W8", netSales: 9500, lyNetSales: null },
+    ],
+  });
+  assert.equal(weeklyNoLy.overlapCount, 0);
+  assert.equal(weeklyNoLy.yoyPct, null);
+  assert.equal(weeklyNoLy.note, "Opened Jan 2026 — YoY starts Jan 2027");
+  assert.equal(weeklyNoLy.momentum.label, "Softening");
+  assert.equal(weeklyNoLy.momentum.direction, "down");
+  assert.equal(weeklyNoLy.momentum.periodLabel, "4-wk");
+  assert.ok(Math.abs(weeklyNoLy.momentum.pct - (-5)) < 1e-6);
+
+  // Fallback yoyStarts label when note omitted
+  const wzFallback = computeRollingYearSummary({
+    granularity: "weekly",
+    yoyStarts: "Jan 2027",
+    series: [{ period: "W1", netSales: 8000, lyNetSales: null }],
+  });
+  assert.equal(wzFallback.yoyPct, null);
+  assert.equal(wzFallback.note, "YoY starts Jan 2027");
+  assert.equal(wzFallback.momentum, null);
+});
+
+test("evaluateLaborPctTarget and evaluateSpmhTarget enforce green/amber/red thresholds and omit null targets", () => {
+  // Labor % (lower is better)
+  assert.equal(evaluateLaborPctTarget(21.5, null), null);
+  assert.equal(evaluateLaborPctTarget(null, 22), null);
+  const lpGood = evaluateLaborPctTarget(21.4, 22);
+  assert.equal(lpGood.status, "good");
+  assert.ok(lpGood.label.includes("On target"));
+
+  const lpWarn = evaluateLaborPctTarget(23.2, 22);
+  assert.equal(lpWarn.status, "warn");
+  assert.equal(lpWarn.label, "+1.2 pts vs 22.0%");
+
+  const lpBad = evaluateLaborPctTarget(24.0, 22);
+  assert.equal(lpBad.status, "bad");
+  assert.equal(lpBad.label, "+2.0 pts vs 22.0%");
+
+  // SPMH (higher is better)
+  assert.equal(evaluateSpmhTarget(68, null), null);
+  assert.equal(evaluateSpmhTarget(null, 65), null);
+  const sGood = evaluateSpmhTarget(68.5, 65);
+  assert.equal(sGood.status, "good");
+  assert.equal(sGood.label, "Above $65 goal");
+
+  const sWarn = evaluateSpmhTarget(62.6, 65);
+  assert.equal(sWarn.status, "warn");
+  assert.equal(sWarn.label, "-$2.40 vs $65");
+
+  const sBad = evaluateSpmhTarget(60.0, 65);
+  assert.equal(sBad.status, "bad");
+  assert.equal(sBad.label, "-$5.00 vs $65");
+});
+
+test("computeQualtricsMetricContext merges peerAvg, ranks, peerCount, and storeAvg null-safely", () => {
+  const qualtrics = {
+    peerGroupLabel: "23-store peer avg",
+    peerCount: 23,
+    storeAvg: { gli: 80.1, osat: 81.0 },
+  };
+  const preset = {
+    ranks: { gli: 1 },
+    peerAvg: { gli: 77.4, osat: null },
+  };
+
+  const gli = computeQualtricsMetricContext("gli", 94.9, preset, qualtrics);
+  assert.equal(gli.rank, 1);
+  assert.equal(gli.peerCount, 23);
+  assert.equal(gli.peerGroupLabel, "23-store peer avg");
+  assert.equal(gli.peerAvg, 77.4);
+  assert.ok(Math.abs(gli.peerDeltaPts - 17.5) < 1e-6);
+  assert.equal(gli.storeAvg, 80.1);
+  assert.ok(Math.abs(gli.storeDeltaPts - 14.8) < 1e-6);
+
+  // Null peerAvg stays null (never 0% or NaN)
+  const osat = computeQualtricsMetricContext("osat", 82.0, preset, qualtrics);
+  assert.equal(osat.rank, null);
+  assert.equal(osat.peerAvg, null);
+  assert.equal(osat.peerDeltaPts, null);
+  assert.equal(osat.storeAvg, 81.0);
+  assert.ok(Math.abs(osat.storeDeltaPts - 1.0) < 1e-6);
+});
+
+test("filterGuestComments filters by store, selected day/week, and provides recent fallback", () => {
+  const comments = [
+    { commentId: "c1", store: "WPR", date: "2026-12-20", source: "Qualtrics", rating: 5, ratingMax: 5, comment: "Hot pizza and super clean buffet." },
+    { commentId: "c2", store: "WPR", date: "2026-12-16", source: "Google", rating: 4, ratingMax: 5, comment: "Friendly team, quick refill on chicken." },
+    { commentId: "c3", store: "WPR", date: "2026-12-05", source: "Facebook", rating: 5, ratingMax: 5, comment: "Great family night." },
+    { commentId: "c4", store: "CPR", date: "2026-12-20", source: "Qualtrics", rating: 5, ratingMax: 5, comment: "Cottleville comment must not bleed into WPR." },
+  ];
+
+  // Daily match
+  const daily = filterGuestComments(comments, "WPR", "daily", { date: "2026-12-20" });
+  assert.equal(daily.period.length, 1);
+  assert.equal(daily.period[0].commentId, "c1");
+  assert.equal(daily.recent.length, 3);
+  assert.ok(daily.recent.every((c) => c.store === "WPR"));
+
+  // Weekly match (Dec 14..20)
+  const weekly = filterGuestComments(comments, "WPR", "weekly", { weekStart: "2026-12-14", weekEnd: "2026-12-20" });
+  assert.equal(weekly.period.length, 2);
+  assert.deepEqual(weekly.period.map((c) => c.commentId), ["c1", "c2"]);
+
+  // Day with 0 comments -> period empty, recent populated
+  const emptyDay = filterGuestComments(comments, "WPR", "daily", { date: "2026-12-19" });
+  assert.equal(emptyDay.period.length, 0);
+  assert.equal(emptyDay.recent.length, 3);
+
+  // Stars formatting
+  assert.equal(formatStars(5, 5), "★★★★★ 5/5");
+  assert.equal(formatStars(3, 5), "★★★☆☆ 3/5");
+  assert.equal(formatStars(null, 5), "");
+});
+
+test("GuestComments Sheet setup is idempotent and ingestGuestComments enforces auth, blank skip, PII stripping, dedupe, and sentiment", () => {
+  const h = createHarness();
+
+  // 1. setupSheet creates GuestComments with exact headers and is idempotent
+  const setup1 = h.context.setupSheet();
+  assert.equal(setup1.ok, true);
+  assert.ok(h.sheets.GuestComments, "GuestComments tab should exist");
+  assert.deepEqual(h.sheets.GuestComments.getDataRange().getValues()[0], [
+    "commentId",
+    "store",
+    "date",
+    "source",
+    "rating",
+    "ratingMax",
+    "comment",
+    "reviewerName",
+    "employeeMentioned",
+    "sentiment",
+    "ingestedAt",
+  ]);
+
+  // 2. Auth checks on ingestGuestComments
+  const noKey = h.raw({ action: "ingestGuestComments", comments: [] });
+  assert.equal(noKey.ok, false);
+  assert.equal(noKey.error, "ingest-not-configured");
+
+  h.props.SALES_DASH_INGEST_KEY = "comments-secret-key-999";
+  const badKey = h.raw({ action: "ingestGuestComments", ingestKey: "wrong", comments: [] });
+  assert.equal(badKey.ok, false);
+  assert.equal(badKey.error, "unauthorized");
+
+  // 3. Ingest with blank text, PII (email & phone), duplicate in same batch, and sentiment inference
+  const res1 = h.raw({
+    action: "ingestGuestComments",
+    ingestKey: h.props.SALES_DASH_INGEST_KEY,
+    comments: [
+      {
+        store: "WPR",
+        date: "2026-12-20",
+        source: "Qualtrics",
+        rating: 5,
+        ratingMax: 5,
+        comment: "Awesome buffet! Reach me at guest@example.com or 636-555-1234.",
+        reviewerName: "Alex (alex@test.org)",
+        employeeMentioned: "Jordan",
+      },
+      {
+        store: "WPR",
+        date: "2026-12-20",
+        source: "Qualtrics",
+        rating: 5,
+        ratingMax: 5,
+        // Exact duplicate of first entry -> should be deduped
+        comment: "Awesome buffet! Reach me at guest@example.com or 636-555-1234.",
+      },
+      {
+        store: "WPR",
+        date: "2026-12-19",
+        source: "Google",
+        rating: 5,
+        comment: "   ", // Blank text -> skippedBlank
+      },
+      {
+        store: "CPR",
+        date: "2026-12-20",
+        source: "Google",
+        rating: 2,
+        ratingMax: 5,
+        comment: "Wait was a bit long at dinner.",
+        reviewerName: "Sam R.",
+      },
+      {
+        store: "WZ",
+        date: "2026-12-18",
+        source: "Google",
+        rating: 3,
+        ratingMax: 5,
+        comment: "Coffee was good, drive-thru moved okay.",
+      },
+    ],
+  });
+  assert.equal(res1.ok, true);
+  assert.equal(res1.added, 3);
+  assert.equal(res1.skippedDuplicates, 1);
+  assert.equal(res1.skippedBlank, 1);
+  assert.equal(res1.total, 3);
+
+  // Verify PII stripped and sentiment inferred in stored sheet rows
+  const storedRows = h.sheets.GuestComments.getDataRange().getValues().slice(1);
+  assert.equal(storedRows.length, 3);
+  assert.ok(!storedRows[0][6].includes("guest@example.com"), "Email must be redacted from comment");
+  assert.ok(!storedRows[0][6].includes("636-555-1234"), "Phone must be redacted from comment");
+  assert.ok(!storedRows[0][7].includes("alex@test.org"), "Email must be redacted from reviewerName");
+  assert.equal(storedRows[0][9], "positive");
+  assert.equal(storedRows[1][9], "negative");
+  assert.equal(storedRows[2][9], "neutral");
+
+  // 4. Re-running setupSheet must NEVER wipe existing rows
+  h.context.setupSheet();
+  assert.equal(h.sheets.GuestComments.getDataRange().getValues().length, 4, "Header + 3 rows preserved");
+
+  // 5. Re-ingesting the same commentId is skipped cleanly
+  const res2 = h.raw({
+    action: "ingestGuestComments",
+    ingestKey: h.props.SALES_DASH_INGEST_KEY,
+    comments: [
+      {
+        store: "CPR",
+        date: "2026-12-20",
+        source: "Google",
+        rating: 2,
+        ratingMax: 5,
+        comment: "Wait was a bit long at dinner.",
+      },
+    ],
+  });
+  assert.equal(res2.ok, true);
+  assert.equal(res2.added, 0);
+  assert.equal(res2.skippedDuplicates, 1);
+  assert.equal(res2.total, 3);
+});
+
+test("getSalesDashboard scopes GuestComments strictly to authorized stores on the server", () => {
+  const h = createHarness();
+  const users = bootstrapAndCreateUsers(h);
+  h.props.SALES_DASH_INGEST_KEY = "scope-secret-key";
+
+  h.raw({
+    action: "ingestSalesDashboard",
+    ingestKey: h.props.SALES_DASH_INGEST_KEY,
+    payload: makeSyntheticPayload(),
+  });
+  h.raw({
+    action: "ingestGuestComments",
+    ingestKey: h.props.SALES_DASH_INGEST_KEY,
+    comments: [
+      { store: "WPR", date: "2026-12-20", source: "Qualtrics", rating: 5, comment: "WPR comment" },
+      { store: "CPR", date: "2026-12-20", source: "Google", rating: 4, comment: "CPR comment" },
+      { store: "WZ", date: "2026-12-19", source: "Google", rating: 5, comment: "WZ comment" },
+    ],
+  });
+
+  // Admin gets all 3 comments
+  const adminRes = h.call({ action: "getSalesDashboard", token: users.adminToken });
+  assert.equal(adminRes.ok, true);
+  assert.equal(adminRes.comments.length, 3);
+
+  // WPR GM gets ONLY WPR comments (never CPR or WZ!)
+  const wprRes = h.call({ action: "getSalesDashboard", token: users.wprGmToken });
+  assert.equal(wprRes.ok, true);
+  assert.equal(wprRes.comments.length, 1);
+  assert.equal(wprRes.comments[0].store, "WPR");
+  assert.equal(wprRes.comments[0].comment, "WPR comment");
+
+  // CPR GM gets ONLY CPR comments
+  const cprRes = h.call({ action: "getSalesDashboard", token: users.cprGmToken });
+  assert.equal(cprRes.ok, true);
+  assert.equal(cprRes.comments.length, 1);
+  assert.equal(cprRes.comments[0].store, "CPR");
+});
+
+test("renderSalesDashboard renders target pills, YoY headline, Qualtrics peer ticks/ranks, and Guest Comments carousel", () => {
+  installDom();
+  const payload = makeSyntheticPayload();
+  // Enrich WPR with context benchmarks
+  payload.stores.WPR.targets = { spmh: 65, laborPct: 22 };
+  payload.stores.WPR.rollingYear = {
+    granularity: "monthly",
+    series: [
+      { period: "2026-06", label: "Jun", netSales: 100000, lyNetSales: 94000 },
+      { period: "2026-07", label: "Jul", netSales: 102000, lyNetSales: 96000 },
+      { period: "2026-08", label: "Aug", netSales: 104000, lyNetSales: 98000 },
+      { period: "2026-09", label: "Sep", netSales: 110000, lyNetSales: 102000 },
+      { period: "2026-10", label: "Oct", netSales: 112000, lyNetSales: 105000 },
+      { period: "2026-11", label: "Nov", netSales: 115000, lyNetSales: 108000 },
+    ],
+  };
+  payload.stores.WPR.qualtrics.peerGroupLabel = "23-store peer avg";
+  payload.stores.WPR.qualtrics.peerCount = 23;
+  payload.stores.WPR.qualtrics.storeAvg = { gli: 81.0, osat: 80.5 };
+  payload.stores.WPR.qualtrics.presets.mtd.ranks = { gli: 1, osat: 2 };
+  payload.stores.WPR.qualtrics.presets.mtd.peerAvg = { gli: 77.4, osat: 79.6 };
+
+  const host = document.createElement("section");
+  const ctrl = renderSalesDashboard(host, {
+    initialExpanded: true,
+    data: {
+      ok: true,
+      configured: true,
+      updatedAt: payload.updatedAt,
+      authorizedStores: ["WPR", "WZ"],
+      stores: { WPR: payload.stores.WPR, WZ: payload.stores.WZ },
+      comments: [
+        { commentId: "gc1", store: "WPR", date: "2026-12-20", source: "Qualtrics", rating: 5, ratingMax: 5, comment: "Spotless buffet and warm staff!", reviewerName: "Taylor M." },
+        { commentId: "gc2", store: "WPR", date: "2026-12-20", source: "Google", rating: 4, ratingMax: 5, comment: "Quick service and hot pizza.", reviewerName: "Casey P." },
+      ],
+    },
+  });
+
+  // Target status pills on Labor % & SPMH
+  const pills = host.querySelectorAll(".sales-target-pill");
+  assert.equal(pills.length, 2, "Should render Labor % and SPMH target pills");
+
+  // YoY headline & momentum on Rolling-Year chart
+  assert.ok(host.querySelector(".sales-ry-yoy"), "YoY headline pill should render");
+  assert.ok(host.querySelector(".sales-ry-momentum"), "Momentum badge should render");
+
+  // Qualtrics rank chip & peer tick markers
+  assert.ok(host.querySelector(".sales-q-rank-chip"), "Qualtrics rank chip should render");
+  assert.ok(host.querySelector(".sales-q-peer-tick"), "Qualtrics peer avg tick mark should render");
+
+  // Guest Comments carousel
+  assert.ok(host.querySelector(".sales-comments-card"), "Guest Comments carousel should render");
+  assert.equal(host.querySelector(".sales-comments-count").textContent, "1 of 2");
+  assert.ok(host.querySelector(".sales-comment-quote").textContent.includes("Spotless buffet"));
+
+  // Next button advances to comment 2
+  const nextBtn = host.querySelectorAll(".sales-comment-btn")[1];
+  nextBtn.click();
+  assert.equal(host.querySelector(".sales-comments-count").textContent, "2 of 2");
+  assert.ok(host.querySelector(".sales-comment-quote").textContent.includes("Quick service"));
+
+  // Switch to WZ (no comments, null laborPct target) -> clean empty state & no fabricated laborPct pill
+  const wzChip = host.querySelectorAll(".sales-store-chip")[1];
+  wzChip.click();
+  assert.ok(host.querySelector(".sales-comments-empty").textContent.includes("No guest comments loaded"));
+
+  ctrl.destroy();
 });
