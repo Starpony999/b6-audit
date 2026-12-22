@@ -14,6 +14,7 @@ import {
 } from "./home-layout.js";
 import { filterToStores } from "./profile.js";
 import { mineTodos } from "./todos.js";
+import { renderSalesDashboard } from "./sales-dashboard.js";
 
 let viewState = { filter: "ALL" };
 let homeEpoch = 0;
@@ -474,6 +475,16 @@ export function paintHome(root, model, ctx) {
   const picker = storeSelect(model, pageCtx, redraw);
   if (picker && pageCtx.layout !== "scorecard") top.appendChild(picker);
   page.appendChild(top);
+  if (pageCtx.canSales) {
+    const salesHost = el("section", "home-panel sales-dash-panel");
+    salesHost.id = "homeSalesDashboard";
+    page.appendChild(salesHost);
+    renderSalesDashboard(salesHost, {
+      api: pageCtx.api,
+      activeStore: viewState.filter !== "ALL" ? viewState.filter : "",
+      data: pageCtx.salesData || null,
+    });
+  }
   if (pageCtx.layout === "launcher") page.appendChild(launcherView(model, pageCtx));
   else if (pageCtx.layout === "feed") {
     const feed = feedView(model, pageCtx);
@@ -589,6 +600,9 @@ export async function renderHome(root, ctx) {
     resume: ctx.resume,
     startAudit: ctx.startAudit,
     canCerts: ctx.canCerts,
+    canSales: ctx.canSales,
+    api: ctx.api,
+    salesData: ctx.salesData || null,
     onStore: ctx.onStore,
   });
 }

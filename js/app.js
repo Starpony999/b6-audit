@@ -774,6 +774,7 @@ function showHome() {
     canLogs: hasCapability(state.user, "logs"),
     canPastDue: hasCapability(state.user, "pastdue"),
     canBuilder: hasCapability(state.user, "builder"),
+    canSales: hasCapability(state.user, "sales"),
     resume: resumePaused,
     startAudit: startScheduledAudit,
     onStore: () => refreshTheme(),

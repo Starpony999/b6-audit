@@ -32,14 +32,14 @@ export const LEVEL_CAPABILITIES = {
   team: ["home", "links", "profile"],
   trainer: ["home", "links", "profile", "certs", "logs"],
   manager: ["home", "links", "profile", "certs", "certs.override", "certs.export", "audits", "todos", "logs", "logs.report"],
-  gm: ["home", "links", "profile", "certs", "certs.override", "certs.export", "audits", "todos", "people", "logs", "logs.report", "logs.edit"],
+  gm: ["home", "links", "profile", "certs", "certs.override", "certs.export", "audits", "todos", "people", "logs", "logs.report", "logs.edit", "sales"],
 };
 
 export const ADMIN_CAPABILITIES = [
   "home", "links", "profile", "certs", "certs.override", "certs.export",
   "audits", "todos", "people",
   "builder", "pastdue", "certs.edit",
-  "logs", "logs.report", "logs.edit",
+  "logs", "logs.report", "logs.edit", "sales",
 ];
 
 // Always on. A custom permission cannot take these away.
@@ -64,6 +64,7 @@ export const CAPABILITY_COPY = {
   builder: { label: "Audit templates", description: "Edit scored audit checklists." },
   pastdue: { label: "Reports", description: "Open the Reports page." },
   "certs.edit": { label: "Manage certifications", description: "Edit certification templates and reported questions." },
+  sales: { label: "Sales & Labor", description: "See daily and weekly sales, labor, and guest sentiment for their stores." },
 };
 
 // Screens that need a capability. Home, Links, Settings, and password
