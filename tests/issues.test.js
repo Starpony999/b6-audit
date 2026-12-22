@@ -34,6 +34,7 @@ function setup() {
   setRole(h, 'sam@example.com', 'employee');
   const brian = h.call({ action: 'login', email: 'brian@example.com', password: 'shared-secret' });
   const sam = h.call({ action: 'login', email: 'sam@example.com', password: 'shared-secret' });
+  h.emails.length = 0;
   return { h, admin, brian, sam };
 }
 

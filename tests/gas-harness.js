@@ -26,6 +26,7 @@ export function createHarness() {
   const spreadsheets = [];
   let lockHeld = false;
   let uuidN = 0;
+  let mailError = null;
 
   function lastCol(rows) {
     let max = 1;
@@ -253,7 +254,10 @@ export function createHarness() {
       }),
     },
     MailApp: {
-      sendEmail(msg) { emails.push({ to: msg.to, subject: msg.subject, body: msg.body }); },
+      sendEmail(msg) {
+        if (mailError) throw mailError;
+        emails.push({ to: msg.to, subject: msg.subject, body: msg.body, htmlBody: msg.htmlBody || '' });
+      },
     },
     Session: { getScriptTimeZone: () => 'America/Chicago' },
     ContentService: {
@@ -400,6 +404,7 @@ export function createHarness() {
     seed('Answers', ['answerId', 'auditId', 'questionId', 'answer', 'pointsEarned', 'note', 'mediaUrls']);
     seed('Todos', ['todoId', 'auditId', 'questionId', 'title', 'details', 'assignedTo', 'assignedBy', 'store', 'dueDate', 'status', 'mediaUrls', 'createdAt', 'completedAt', 'lastDueDateChange']);
     emails.length = 0;
+    mailError = null;
     docs.length = 0;
     spreadsheets.length = 0;
     cache.clear();
@@ -411,7 +416,11 @@ export function createHarness() {
   props.BOOTSTRAP_SECRET = 'setup-phrase-for-tests-only';
   props.APP_URL = 'https://app.b6management.com/';
 
-  return { context, sheets, props, emails, docs, spreadsheets, cache, seed, call, raw, resetSheets };
+  return {
+    context, sheets, props, emails, docs, spreadsheets, cache, seed, call, raw, resetSheets,
+    failMail(message) { mailError = new Error(message || 'mailbox unavailable'); },
+    clearMailFail() { mailError = null; },
+  };
 }
 
 export function objectsFrom(sheet) {

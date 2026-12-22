@@ -1718,7 +1718,7 @@ async function createReviewedTodos() {
 }
 
 async function loadUsers() {
-  await renderUsers(document.getElementById("usersList"), state.user);
+  await renderUsers(document.getElementById("usersList"), state.user, { viewingAs: !!state.viewingAs });
 }
 
 let myTodosRequest = 0;

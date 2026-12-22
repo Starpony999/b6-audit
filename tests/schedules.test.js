@@ -26,6 +26,7 @@ function setup() {
     action: 'createTemplate', token: admin.token, name: 'Opening', appliesTo: 'RANCH',
   });
   const brian = h.call({ action: 'login', email: 'brian@example.com', password: 'shared-secret' });
+  h.emails.length = 0;
   return { h, admin, brian, templateId: template.template.templateId };
 }
 

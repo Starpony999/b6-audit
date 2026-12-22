@@ -377,6 +377,7 @@ test("overdue logs email managers once, and the morning note includes yesterday"
   const setting = h.call({ action: "setIncompleteChecklistEmails", token: admin.token, enabled: true });
   assert.equal(setting.ok, true, setting.message);
   addUser(h, admin.token, { name: "Morgan", email: "morgan@example.com", storeRoles: { WPR: "manager" } });
+  h.emails.length = 0;
   h.call({ action: "listLogsToday", token: admin.token, store: "WPR" });
   assert.equal(h.emails.length, 0);
   at(h, LATE);

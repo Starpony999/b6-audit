@@ -1,4 +1,5 @@
 import { api } from "./api.js";
+import { formatChicagoCreatedWhen } from "./dates.js";
 import { fileToAvatarDataUrl, initialsFor, isAvatarDataUrl } from "./profile.js";
 import {
   CAPABILITY_COPY,
@@ -433,16 +434,121 @@ function note(id) {
   return node;
 }
 
-function setNote(id, message, failed) {
+function setNote(id, message, failed, warning) {
   const node = document.getElementById(id);
   if (!node) return;
   node.textContent = message || "";
-  node.className = failed ? "error" : "muted";
+  node.className = failed ? "error" : (warning ? "warning" : "muted");
+}
+
+export function lastSignedInLabel(person) {
+  const stamp = formatChicagoCreatedWhen(person && person.last_login_at);
+  return stamp ? "Last signed in: " + stamp : "Never signed in";
+}
+
+export function addUserInviteNote(result, name, email) {
+  const who = String(name || "").trim() || "This person";
+  const address = String(email || (result && result.user && result.user.email) || "").trim();
+  if (result && result.invite_sent === false) {
+    let text = who + " was added, but the invite email could not be sent";
+    if (address) text += " to " + address;
+    text += ".";
+    if (result.temporaryPassword) {
+      text += " Temporary password (shown once): " + result.temporaryPassword + ".";
+    } else {
+      text += " Share the temporary password with them so they can sign in.";
+    }
+    if (result.invite_error) text += " " + result.invite_error;
+    return { text, warning: true };
+  }
+  let text = who + " was added.";
+  if (address) text += " An invite email was sent to " + address + ".";
+  return { text, warning: false };
+}
+
+export function resendInviteConfirm(name) {
+  const who = String(name || "").trim() || "this person";
+  return "Send a new invite email to " + who + " with a fresh temporary password? This will replace their current password.";
+}
+
+export function resendInviteNote(result, email) {
+  const address = String(email || (result && result.user && result.user.email) || "").trim();
+  if (result && result.invite_sent === false) {
+    let text = "The password was reset, but the invite email could not be sent";
+    if (address) text += " to " + address;
+    text += ".";
+    if (result.temporaryPassword) {
+      text += " Temporary password (shown once): " + result.temporaryPassword + ".";
+    }
+    if (result.invite_error) text += " " + result.invite_error;
+    return { text, warning: true };
+  }
+  return { text: address ? "Invite resent to " + address : "Invite resent.", warning: false };
+}
+
+function passwordModeField() {
+  const box = document.createElement("fieldset");
+  box.className = "password-mode";
+  const legend = document.createElement("legend");
+  legend.textContent = "Temporary password";
+  box.appendChild(legend);
+
+  const generateLabel = document.createElement("label");
+  generateLabel.className = "password-mode-choice";
+  const generate = document.createElement("input");
+  generate.type = "radio";
+  generate.name = "newUserPasswordMode";
+  generate.value = "generate";
+  generate.checked = true;
+  const generateText = document.createElement("span");
+  generateText.textContent = "Generate a temporary password";
+  generateLabel.append(generate, generateText);
+
+  const chooseLabel = document.createElement("label");
+  chooseLabel.className = "password-mode-choice";
+  const choose = document.createElement("input");
+  choose.type = "radio";
+  choose.name = "newUserPasswordMode";
+  choose.value = "choose";
+  const chooseText = document.createElement("span");
+  chooseText.textContent = "Choose a temporary password";
+  chooseLabel.append(choose, chooseText);
+
+  const hint = document.createElement("p");
+  hint.className = "muted";
+  hint.textContent = "The app can make a password and email it with their sign-in instructions.";
+
+  const password = document.createElement("input");
+  password.type = "text";
+  password.placeholder = "Temporary password (10+ characters)";
+  password.autocomplete = "off";
+  password.setAttribute("aria-label", "Temporary password");
+  const passwordWrap = fieldWrap(password);
+  passwordWrap.hidden = true;
+  password.required = false;
+
+  function sync() {
+    const custom = choose.checked;
+    passwordWrap.hidden = !custom;
+    password.required = custom;
+    if (!custom) password.value = "";
+  }
+  generate.addEventListener("change", sync);
+  choose.addEventListener("change", sync);
+  box.append(generateLabel, chooseLabel, hint, passwordWrap);
+  return {
+    root: box,
+    generate,
+    choose,
+    password,
+    isCustom() { return choose.checked; },
+  };
 }
 
 export function renderPeople(box, data, reload, options) {
   const request = (options && options.request) || api;
   const readFile = options && options.readFile;
+  const viewingAs = !!(options && options.viewingAs);
   const editor = data.editor || { admin: false, stores: [] };
   box.innerHTML = "";
   const form = document.createElement("form");
@@ -467,12 +573,8 @@ export function renderPeople(box, data, reload, options) {
   email.placeholder = "Email";
   email.autocomplete = "off";
   email.required = true;
-  const password = document.createElement("input");
-  password.type = "text";
-  password.placeholder = "Temporary password (10+ characters)";
-  password.autocomplete = "off";
-  password.required = true;
-  form.append(fieldWrap(name), fieldWrap(email), fieldWrap(password));
+  const passwordMode = passwordModeField();
+  form.append(fieldWrap(name), fieldWrap(email), passwordMode.root);
 
   let photoField = null;
   if (canSetProfilePhoto(editor)) {
@@ -526,16 +628,18 @@ export function renderPeople(box, data, reload, options) {
       const payload = {
         name: name.value.trim(),
         email: email.value.trim(),
-        password: password.value,
+        generate_temp_password: !passwordMode.isCustom(),
         mustChangePassword: mustBox.checked,
         storeRoles: readStoreRoles(form),
       };
+      if (passwordMode.isCustom()) payload.password = passwordMode.password.value;
       if (adminBox) payload.admin = adminBox.checked;
       Object.assign(payload, permissionPayload(addPermissions));
       Object.assign(payload, profilePhotoPayload(editor, photoField && photoField.read()));
-      await request("addUser", payload);
-      setNote("userStatus", "Saved.");
+      const result = await request("addUser", payload);
+      const flash = addUserInviteNote(result, payload.name, payload.email);
       await reload();
+      setNote("userStatus", flash.text, false, flash.warning);
     } catch (err) {
       setNote("userStatus", err.message, true);
       save.disabled = false;
@@ -543,7 +647,7 @@ export function renderPeople(box, data, reload, options) {
   });
   box.appendChild(form);
 
-  (data.users || []).forEach((person) => paintPerson(box, person, editor, reload, request, readFile));
+  (data.users || []).forEach((person) => paintPerson(box, person, editor, reload, request, readFile, viewingAs));
 }
 
 function fieldWrap(input) {
@@ -591,7 +695,7 @@ function personIdentity(person, heading, email) {
   return row;
 }
 
-function paintPerson(box, person, editor, reload, request, readFile) {
+function paintPerson(box, person, editor, reload, request, readFile, viewingAs) {
   const call = request || api;
   const card = document.createElement("div");
   card.className = "card";
@@ -606,7 +710,10 @@ function paintPerson(box, person, editor, reload, request, readFile) {
     person.locked ? "Sign-in locked" : "",
   ].filter(Boolean).join(" · ");
   email.textContent = person.email + (flags ? " · " + flags : "");
-  card.append(personIdentity(person, heading, email), badgeRow(person));
+  const lastLogin = document.createElement("p");
+  lastLogin.className = "muted last-login";
+  lastLogin.textContent = lastSignedInLabel(person);
+  card.append(personIdentity(person, heading, email), lastLogin, badgeRow(person));
 
   const actions = document.createElement("p");
   actions.className = "schedule-actions";
@@ -617,11 +724,19 @@ function paintPerson(box, person, editor, reload, request, readFile) {
   reset.type = "button";
   reset.className = "secondary";
   reset.textContent = "Reset password";
+  const resend = document.createElement("button");
+  resend.type = "button";
+  resend.className = "secondary";
+  resend.textContent = "Resend invite";
+  if (viewingAs) {
+    resend.disabled = true;
+    resend.hidden = true;
+  }
   const toggle = document.createElement("button");
   toggle.type = "button";
   toggle.className = "secondary";
   toggle.textContent = person.active ? "Deactivate" : "Activate";
-  actions.append(edit, reset, toggle);
+  actions.append(edit, reset, resend, toggle);
   if (canShowDelete(editor, person)) {
     const remove = document.createElement("button");
     remove.type = "button";
@@ -715,6 +830,21 @@ function paintPerson(box, person, editor, reload, request, readFile) {
       setNote(statusId, "Temporary password (shown once): " + result.temporaryPassword + ". Tell them in person. It is not saved in the sheet.");
     } catch (err) {
       setNote(statusId, err.message, true);
+    }
+  });
+  resend.addEventListener("click", async () => {
+    if (viewingAs || resend.disabled) return;
+    if (!window.confirm(resendInviteConfirm(person.name))) return;
+    const statusId = "user-note-" + person.userId;
+    resend.disabled = true;
+    try {
+      const result = await call("resendUserInvite", { userId: person.userId });
+      const flash = resendInviteNote(result, person.email);
+      setNote(statusId, flash.text, false, flash.warning);
+    } catch (err) {
+      setNote(statusId, err.message, true);
+    } finally {
+      if (!viewingAs) resend.disabled = false;
     }
   });
   toggle.addEventListener("click", async () => {
@@ -816,16 +946,16 @@ function openDeleteDialog(person, reload, request) {
   title.focus();
 }
 
-export async function renderUsers(box, user) {
+export async function renderUsers(box, user, options) {
   if (!box) return;
   if (!canManagePeople(user)) {
     box.innerHTML = "<p class=\"muted\">Only an admin, or " + (roleLabel("gm") || "Senior Management") + " for their stores, can change people.</p>";
     return;
   }
   box.textContent = "Loading people…";
-  const reload = () => renderUsers(box, user);
+  const reload = () => renderUsers(box, user, options);
   try {
-    renderPeople(box, await api("listUsers"), reload);
+    renderPeople(box, await api("listUsers"), reload, options);
   } catch (err) {
     box.textContent = err.message || "People could not be loaded.";
   }
