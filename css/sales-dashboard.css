@@ -203,27 +203,36 @@
 
 .sales-kpi-sub {
   font-size: 0.8rem;
-  opacity: 0.85;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 4px;
 }
 
-.sales-delta {
+.sales-delta,
+.sales-target-pill {
   display: inline-block;
-  padding: 1px 6px;
+  padding: 2px 7px;
   border-radius: 999px;
-  font-size: 0.75rem;
+  font-size: 0.73rem;
   font-weight: 700;
+  line-height: 1.25;
+  max-width: 100%;
 }
 
-.sales-delta.is-up {
+.sales-delta.is-up,
+.sales-target-pill.is-good {
   background: rgba(24, 121, 78, 0.16);
   color: #14633e;
 }
 
-.sales-delta.is-down {
+.sales-target-pill.is-warn {
+  background: rgba(180, 114, 9, 0.18);
+  color: #8a5300;
+}
+
+.sales-delta.is-down,
+.sales-target-pill.is-bad {
   background: rgba(173, 31, 42, 0.14);
   color: #9b1b24;
 }
@@ -238,6 +247,221 @@
   color: var(--on-brand);
 }
 
+/* Guest Comments Carousel */
+.sales-comments-card {
+  background: var(--cream);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 12px 14px;
+  margin-bottom: 14px;
+  min-width: 0;
+}
+
+.sales-comments-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+  margin-bottom: 10px;
+}
+
+.sales-comments-title-wrap {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 8px;
+  min-width: 0;
+}
+
+.sales-comments-title-wrap h3 {
+  margin: 0;
+  font-size: 0.96rem;
+}
+
+.sales-comments-hint {
+  font-size: 0.78rem;
+  color: var(--ink);
+  opacity: 0.72;
+}
+
+.sales-comments-scope {
+  display: inline-flex;
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  padding: 2px;
+  gap: 2px;
+  max-width: 100%;
+}
+
+.sales-comments-scope button {
+  margin: 0;
+  min-height: 28px;
+  padding: 3px 10px;
+  border-radius: 999px;
+  border: 0;
+  background: transparent;
+  color: var(--ink);
+  font-size: 0.78rem;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.sales-comments-scope button.is-active {
+  background: var(--maroon);
+  color: var(--on-brand);
+}
+
+.sales-comment-body {
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 11px 12px;
+  min-width: 0;
+}
+
+.sales-comment-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+  margin-bottom: 7px;
+  font-size: 0.8rem;
+}
+
+.sales-comment-source {
+  display: inline-block;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 0.72rem;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+}
+
+.sales-comment-source.is-qualtrics {
+  background: rgba(122, 26, 40, 0.14);
+  color: var(--brand-text);
+}
+
+.sales-comment-source.is-google {
+  background: rgba(26, 115, 232, 0.14);
+  color: #1558b0;
+}
+
+.sales-comment-source.is-facebook {
+  background: rgba(24, 119, 242, 0.14);
+  color: #135bb5;
+}
+
+.sales-comment-source.is-other {
+  background: var(--cream);
+  color: var(--ink);
+  border: 1px solid var(--line);
+}
+
+.sales-comment-stars {
+  font-weight: 700;
+  color: #a66a00;
+  letter-spacing: 0.03em;
+}
+
+.sales-comment-date,
+.sales-comment-reviewer {
+  color: var(--ink);
+  opacity: 0.74;
+}
+
+.sales-comment-quote {
+  margin: 0;
+  font-size: 0.92rem;
+  line-height: 1.45;
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+
+.sales-comments-footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 9px;
+}
+
+.sales-comments-nav {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.sales-comment-btn,
+.sales-comment-pause {
+  margin: 0;
+  min-height: 32px;
+  padding: 4px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+  background: var(--card);
+  color: var(--ink);
+  font-size: 0.82rem;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.sales-comment-btn {
+  min-width: 32px;
+  padding: 4px 9px;
+}
+
+.sales-comment-btn:disabled,
+.sales-comment-pause:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.sales-comments-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.sales-comments-count {
+  font-size: 0.78rem;
+  font-weight: 700;
+  opacity: 0.75;
+}
+
+.sales-comments-dots {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.sales-comment-dot {
+  margin: 0;
+  padding: 0;
+  width: 8px;
+  height: 8px;
+  min-height: 8px;
+  min-width: 8px;
+  border-radius: 999px;
+  border: 0;
+  background: var(--line);
+  cursor: pointer;
+}
+
+.sales-comment-dot.is-active {
+  background: var(--maroon);
+  width: 16px;
+}
+
+.sales-comments-empty {
+  margin: 0;
+  font-size: 0.86rem;
+}
+
+/* Expandable Trends & Sentiment */
 .sales-dash-expand-bar {
   display: flex;
   align-items: center;
@@ -287,6 +511,63 @@
 .sales-subcard-head h3 {
   margin: 0;
   font-size: 1rem;
+}
+
+.sales-ry-context {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+  margin-bottom: 10px;
+}
+
+.sales-ry-yoy {
+  display: inline-block;
+  padding: 3px 10px;
+  border-radius: 999px;
+  font-size: 0.84rem;
+  font-weight: 700;
+}
+
+.sales-ry-yoy.is-up {
+  background: rgba(24, 121, 78, 0.16);
+  color: #14633e;
+}
+
+.sales-ry-yoy.is-down {
+  background: rgba(173, 31, 42, 0.14);
+  color: #9b1b24;
+}
+
+.sales-ry-momentum {
+  display: inline-block;
+  padding: 3px 9px;
+  border-radius: 999px;
+  font-size: 0.78rem;
+  font-weight: 700;
+  background: var(--card);
+  border: 1px solid var(--line);
+  color: var(--ink);
+}
+
+.sales-ry-momentum.is-up {
+  color: #14633e;
+}
+
+.sales-ry-momentum.is-down {
+  color: #9b1b24;
+}
+
+.sales-ry-note {
+  display: inline-block;
+  padding: 3px 10px;
+  border-radius: 999px;
+  font-size: 0.8rem;
+  font-weight: 700;
+  background: var(--card);
+  border: 1px solid var(--line);
+  color: var(--ink);
+  opacity: 0.85;
 }
 
 .sales-legend {
@@ -345,6 +626,31 @@
   align-items: center;
   justify-content: space-between;
   gap: 6px;
+}
+
+/* Qualtrics Benchmarks & History */
+.sales-q-head-title {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+}
+
+.sales-q-rank-chip {
+  display: inline-block;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: rgba(122, 26, 40, 0.13);
+  color: var(--brand-text);
+  font-size: 0.74rem;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.sales-q-rank-chip.is-sm {
+  padding: 1px 6px;
+  font-size: 0.7rem;
+  margin-left: 6px;
 }
 
 .sales-qualtrics-controls {
@@ -412,9 +718,36 @@
   opacity: 0.8;
 }
 
+.sales-q-stat-sub {
+  display: block;
+  margin-top: 2px;
+  font-style: normal;
+  font-size: 0.72rem;
+  font-weight: 700;
+  color: var(--brand-text);
+}
+
+.sales-q-bench-legend {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.76rem;
+  color: var(--ink);
+  opacity: 0.78;
+  margin-bottom: 8px;
+}
+
+.sales-q-tick-sample {
+  display: inline-block;
+  width: 3px;
+  height: 12px;
+  border-radius: 2px;
+  background: var(--ink);
+}
+
 .sales-q-bars {
   display: grid;
-  gap: 7px;
+  gap: 10px;
 }
 
 .sales-q-bar-row {
@@ -425,19 +758,67 @@
   font-size: 0.84rem;
 }
 
+.sales-q-label {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  min-width: 0;
+}
+
+.sales-q-val-wrap {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+}
+
 .sales-q-track {
+  position: relative;
   grid-column: 1 / -1;
-  height: 7px;
+  height: 8px;
   background: var(--card);
   border: 1px solid var(--line);
   border-radius: 999px;
-  overflow: hidden;
+  overflow: visible;
 }
 
 .sales-q-fill {
   height: 100%;
   background: var(--maroon);
   border-radius: 999px;
+}
+
+.sales-q-peer-tick {
+  position: absolute;
+  top: -3px;
+  bottom: -3px;
+  width: 3px;
+  margin-left: -1.5px;
+  border-radius: 2px;
+  background: var(--ink);
+  box-shadow: 0 0 0 1px var(--card);
+  pointer-events: none;
+}
+
+.sales-q-meta {
+  grid-column: 1 / -1;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  font-size: 0.74rem;
+  color: var(--ink);
+  opacity: 0.78;
+}
+
+.sales-q-meta-item.is-up {
+  color: #14633e;
+  opacity: 1;
+}
+
+.sales-q-meta-item.is-down {
+  color: #9b1b24;
+  opacity: 1;
 }
 
 .sales-q-note {
