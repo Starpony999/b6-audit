@@ -24,12 +24,10 @@ import {
   filterPastDueItems,
   groupPastDueItems,
   loadPastDueFilters,
-  normalizeTodoStatus,
   removeFilterChip,
   savePastDueFilters,
   savedViewMatches,
   serializeSavedViewFilters,
-  statusLabel,
 } from "./past-due-filters.js";
 import {
   buildReportsExport,
@@ -87,6 +85,7 @@ import {
 } from "./todo-store-filter.js";
 import {
   canSeeOtherTodos,
+  createTodoStatusControl,
   emptyTodoTabMessage,
   filterTodosByStatus,
   isMineTodo,
@@ -98,6 +97,10 @@ import {
   todoTabCounts,
   todosForTab,
 } from "./todos.js";
+import {
+  createPastDueStatusControl,
+  rememberPastDueTodoStatus,
+} from "./pastdue.js";
 import {
   bindTodoCreatePeoplePicker,
   bindTodoCreateStorePicker,
@@ -1820,7 +1823,9 @@ function renderMyTodos(all) {
       openQuestion.textContent = "Open question";
       actions.appendChild(openQuestion);
     }
-    actions.appendChild(statusMenu(todo, () => loadMyTodos()));
+    actions.appendChild(createTodoStatusControl(todo, {
+      save: (row, status) => api("setTodoStatus", { todoId: row.todoId, status }),
+    }));
     appendRecordDelete(actions, state.user, {
       kind: "todo",
       label: todo.title || "this task",
@@ -2038,52 +2043,6 @@ function forgetPastDueTodo(todoId) {
   });
 }
 
-function statusMenu(todo, afterChange) {
-  const wrap = document.createElement("div");
-  wrap.className = "status-control";
-  const current = normalizeTodoStatus(todo.status);
-  const button = document.createElement("button");
-  button.type = "button";
-  button.className = "status-pill status-" + current;
-  button.textContent = statusLabel(current);
-  button.setAttribute("aria-haspopup", "listbox");
-  button.setAttribute("aria-expanded", "false");
-  const menu = document.createElement("div");
-  menu.className = "status-menu";
-  menu.hidden = true;
-  menu.setAttribute("role", "listbox");
-  TODO_STATUSES.forEach((status) => {
-    const option = document.createElement("button");
-    option.type = "button";
-    option.className = "status-option status-" + status.id;
-    option.textContent = status.label;
-    option.setAttribute("role", "option");
-    option.addEventListener("click", async () => {
-      menu.hidden = true;
-      button.setAttribute("aria-expanded", "false");
-      if (status.id === current) return;
-      try {
-        await api("setTodoStatus", { todoId: todo.todoId, status: status.id });
-        if (afterChange) await afterChange();
-      } catch (err) {
-        const note = document.getElementById("status-" + todo.todoId);
-        if (note) {
-          note.textContent = err.message;
-          note.className = "error";
-        } else window.alert(err.message);
-      }
-    });
-    menu.appendChild(option);
-  });
-  button.addEventListener("click", (event) => {
-    event.stopPropagation();
-    menu.hidden = !menu.hidden;
-    button.setAttribute("aria-expanded", menu.hidden ? "false" : "true");
-  });
-  wrap.append(button, menu);
-  return wrap;
-}
-
 function pastDueItems(report) {
   if (report && Array.isArray(report.items)) return report.items;
   const items = [];
@@ -2273,6 +2232,12 @@ function renderPastDuePage() {
         details.textContent = item.details;
         copy.appendChild(details);
       }
+      if (item.todoId) {
+        const note = document.createElement("p");
+        note.id = "status-" + item.todoId;
+        note.className = "muted past-due-status-note";
+        copy.appendChild(note);
+      }
       const actions = document.createElement("div");
       actions.className = "past-due-actions";
       if (item.kind === "audit" && item.templateId) {
@@ -2289,7 +2254,17 @@ function renderPastDuePage() {
         openQuestion.textContent = "Open question";
         actions.appendChild(openQuestion);
       }
-      actions.appendChild(statusMenu(item, loadPastDue));
+      actions.appendChild(createPastDueStatusControl(item, {
+        save: (row, status) => api("setTodoStatus", { todoId: row.todoId, status }),
+        onSaved(row, status) {
+          rememberPastDueTodoStatus(pastDueReport, row.todoId, status);
+          pastDueExportPayload = buildReportsExport(pastDueReport || {}, pastDueFilters, {
+            company: currentCompany(),
+            stores: viewingStores(),
+            storeLabel: currentCompany() === "all" ? "" : companyLabel(currentCompany()),
+          });
+        },
+      }));
       if (item.todoId) {
         appendRecordDelete(actions, state.user, {
           kind: "todo",
