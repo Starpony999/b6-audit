@@ -644,7 +644,15 @@ button.is-view-as-blocked { opacity: 0.6; }
 .past-due-item { margin: 10px 0; padding-top: 8px; border-top: 1px solid var(--line); }
 .past-due-empty strong { display: block; font-size: 1.2rem; margin-bottom: 6px; }
 .past-due-toolbar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
-.past-due-toolbar button { margin: 0; }
+.past-due-toolbar button,
+.past-due-toolbar .button { margin: 0; max-width: 100%; }
+@media (max-width: 699px) {
+  .past-due-toolbar .button,
+  .past-due-toolbar button {
+    flex: 1 1 140px;
+    text-align: center;
+  }
+}
 .export-menu { position: relative; display: inline-block; }
 .export-menu-list {
   position: absolute;
