@@ -23,6 +23,8 @@ https://app.b6management.com/
 | `js/view-as.js` | The website. The admin "View as" preview. |
 | `js/app.js` | The website. Login, audits, to-dos, users, past due, certifications. |
 | `js/todo-create.js` | The website. The Add To-Do form on the To-Dos page, including stores, assignees, and who can finish the task. |
+| `js/todos.js` | The website. My To-Dos and Other To-Dos tabs, plus the status pills on that page. |
+| `js/todo-updates.js` | The website. Dated progress updates on a to-do. Assigned people can post; posted notes stay read-only. |
 | `js/logs.js` | The website. Food-safety checklists: today's list, filling a log, history, and the template editor. |
 | `js/log-rules.js` | The website. Safe temperature ranges, waste dollars, and due times. |
 | `js/install.js` | The website. The Add to Home Screen button and the short instructions. |
@@ -80,7 +82,7 @@ Do these in order. Skip a step only if it is already done.
 
 The script has to be **bound to that spreadsheet** (Extensions → Apps Script from the sheet). A standalone script will not see the tabs.
 
-The tabs stay named: **Users, Templates, Questions, Audits, Answers, Todos**. A **Sessions** tab is created the first time someone signs in. A **PausedAudits** tab and a **PausedAnswers** tab are created the first time someone pauses an audit or opens a list of paused audits. The first time a manager opens Certifications, the script adds **CertTemplates**, **CertQuestions**, **CertSessions**, and **CertAnswers** if they are missing. An existing **Certifications** tab is left alone. You do not type those by hand. Each saved answer is its own row, so a long audit is not squeezed into one spreadsheet cell.
+The tabs stay named: **Users, Templates, Questions, Audits, Answers, Todos**. A **Sessions** tab is created the first time someone signs in. A **TodoUpdates** tab is created the first time someone opens To-Dos or posts a progress update. Each posted update is its own row and is not edited later. A **PausedAudits** tab and a **PausedAnswers** tab are created the first time someone pauses an audit or opens a list of paused audits. The first time a manager opens Certifications, the script adds **CertTemplates**, **CertQuestions**, **CertSessions**, and **CertAnswers** if they are missing. An existing **Certifications** tab is left alone. You do not type those by hand. Each saved answer is its own row, so a long audit is not squeezed into one spreadsheet cell.
 
 Do not insert a new column in front of column A on any tab. Column A is the id. New columns go at the end. The "Add missing columns" button does that and does not rewrite existing cells.
 
