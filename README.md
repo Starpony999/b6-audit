@@ -25,6 +25,7 @@ https://app.b6management.com/
 | `js/todo-create.js` | The website. The Add To-Do form on the To-Dos page, including stores, assignees, who can finish the task, Repeat, and scheduled audits. |
 | `js/todos.js` | The website. My To-Dos, Other To-Dos, and Recurring tabs, plus the status pills on that page. |
 | `js/todo-updates.js` | The website. Dated progress updates on a to-do. Assigned people can post; posted notes stay read-only. |
+| `js/todo-status.js` | The website. The Can't do reason prompt and the Undo line after Complete or Can't do. |
 | `js/schedules.js` | The website. The Recurring tab list, with edit, pause, generate, and delete. |
 | `js/logs.js` | The website. Food-safety checklists: today's list, filling a log, history, and the template editor. |
 | `js/log-rules.js` | The website. Safe temperature ranges, waste dollars, and due times. |
@@ -112,6 +113,7 @@ On **Todos**, add these if they are not there. They stay blank until an email ac
 - `assignmentNotifiedAt`
 - `reminderDueSoonSentOn`
 - `reminderDueDaySentOn`
+- `cantDoReason` — filled when someone marks a to-do Can't do. The script adds this column.
 
 `Answers.mediaUrls` and `Todos.mediaUrls` should already exist. New rows store a private file key such as `audits/…/photo.jpg`, not a Google Drive link. Old Drive links already in the sheet are left alone.
 
@@ -412,9 +414,13 @@ This change is in `apps-script/Code.gs`. After it is on `main`, the Deploy Apps 
 
 A to-do can be **To do**, **In progress**, **Complete**, or **Can't do**. New audit to-dos start as To do. Old sheet values still work: `open` is To do, and `done` is Complete. Nothing rewrites those old cells until someone changes that to-do.
 
-Complete and Can't do are closed. Reminder emails and the default Past due list skip them. Past due stays admin-only. Its filters can also show due today, the next 7 days, or another date range. Dates use the Chicago calendar day.
+Complete and Can't do are closed. Reminder emails and the default Reports list skip them. Reports stays admin-only. Its filters can also show due today, the next 7 days, or another date range. Dates use the Chicago calendar day.
 
-This change **is** in `apps-script/Code.gs`. After it is on `main`, paste that whole file over the script and deploy **Manage deployments → pencil → New version**. Until that deploy, changing a status says the action is unknown. The website updates from GitHub Pages when `main` changes.
+Changing a to-do to **Can't do** asks for a reason of at least 50 characters. The page will not save a shorter note, and the script rejects one too. The reason is stored in `Todos.cantDoReason` and also posted as a dated TodoUpdates row, so it shows on Reports and on the closed task.
+
+When a to-do is marked Complete or Can't do and leaves the open list, that card is replaced in place with the task name, the status, and **Undo**. Undo puts the previous status back and brings the card back without reloading the page.
+
+This change **is** in `apps-script/Code.gs`. After it is on `main`, the Deploy Apps Script workflow uploads that file. Until that deploy, a Can't do save can fail because the live script still accepts a blank reason. The website updates from GitHub Pages when `main` changes.
 
 ## What the automatic tests actually check
 
