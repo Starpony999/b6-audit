@@ -84,6 +84,7 @@ export function renderSettings(root, ctx) {
   if (companies.length > 1) root.appendChild(companyCard(user, stores, companies, ctx));
   root.appendChild(layoutCard(user, ctx));
   root.appendChild(passwordCard(previous, ctx));
+  root.appendChild(feedbackCard());
   const logout = document.createElement("button");
   logout.type = "button";
   logout.className = "secondary settings-logout";
@@ -102,6 +103,27 @@ export function renderSettings(root, ctx) {
     if (card && card.scrollIntoView) card.scrollIntoView({ block: "start" });
     if (field) field.focus();
   }
+}
+
+function feedbackCard() {
+  const card = document.createElement("section");
+  card.className = "card";
+  card.id = "settings-feedback";
+  const title = document.createElement("h2");
+  title.textContent = "Feedback";
+  const note = document.createElement("p");
+  note.className = "muted";
+  note.textContent = "Send a suggestion, a visual note, a bug, or anything else. Your username and email are saved with it.";
+  const actions = document.createElement("p");
+  actions.className = "nav-row";
+  const link = document.createElement("a");
+  link.className = "button";
+  link.setAttribute("href", "#/feedback");
+  link.setAttribute("data-nav", "feedback");
+  link.textContent = "Send feedback";
+  actions.appendChild(link);
+  card.append(title, note, actions);
+  return card;
 }
 
 function photoCard(user, ctx) {
