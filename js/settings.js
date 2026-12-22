@@ -8,6 +8,7 @@ import {
   isAvatarDataUrl,
   readCompany,
 } from "./profile.js";
+import { renderAdminSettingsCard } from "./admin-nav.js";
 import { renderViewAsCard } from "./view-as.js";
 
 function clear(node) {
@@ -76,6 +77,8 @@ export function renderSettings(root, ctx) {
     const doc = root.ownerDocument || (typeof document !== "undefined" ? document : null);
     if (doc) root.appendChild(renderViewAsCard(doc, ctx));
   }
+  const adminCard = renderAdminSettingsCard(user);
+  if (adminCard) root.appendChild(adminCard);
   root.appendChild(photoCard(user, ctx));
   const companies = companyChoices(stores);
   if (companies.length > 1) root.appendChild(companyCard(user, stores, companies, ctx));

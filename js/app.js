@@ -67,6 +67,7 @@ import {
   themeForAccount,
   themeStoreCode,
 } from "./theme.js";
+import { markAdminNavCurrent } from "./admin-nav.js";
 import { bindAccountMenu, closeAccountMenu, paintAccountMenu } from "./account-menu.js";
 import {
   companyLabel,
@@ -115,6 +116,7 @@ import { detectPhotoEnvironment, mountRequiredPhoto } from "./profile-photo.js";
 import { bindPhotoModal, renderSettings } from "./settings.js";
 import {
   NEXT_KEY,
+  canonicalReportsHash,
   clearDraft,
   draftForUser,
   forcedSessionRoute,
@@ -310,12 +312,8 @@ const autosave = createAutosaveController({
 function closeSiteNav() {
   const nav = document.getElementById("siteNav");
   const toggle = document.getElementById("navToggle");
-  const menu = document.getElementById("adminMenu");
-  const adminBtn = document.getElementById("adminMenuBtn");
   if (nav) nav.classList.remove("open");
   if (toggle) toggle.setAttribute("aria-expanded", "false");
-  if (menu) menu.hidden = true;
-  if (adminBtn) adminBtn.setAttribute("aria-expanded", "false");
 }
 
 function rememberDestination(route) {
@@ -394,6 +392,7 @@ function activate(name) {
     else link.removeAttribute("aria-current");
   });
   paintHome();
+  markAdminNavCurrent(viewName);
   document.documentElement.classList.toggle("is-guest", viewName === "login");
   if (viewName === "login") {
     restoreLoginSubmitForLoginScreen(document, !!state.user);
@@ -402,7 +401,16 @@ function activate(name) {
   window.scrollTo(0, 0);
 }
 
+function rewriteLegacyReportsHash() {
+  const current = String(location.hash || "");
+  if (!current) return;
+  const canonical = canonicalReportsHash(current);
+  if (!canonical || current === canonical) return;
+  history.replaceState(null, "", canonical);
+}
+
 function applyRoute(route) {
+  rewriteLegacyReportsHash();
   state.focusedStore = "";
   state.storeFocusSet = false;
   const forced = forcedSessionRoute(state.user, route, state.viewingAs);
@@ -767,6 +775,7 @@ async function renderSettingsPage(route) {
       if (err && (err.code === "unauthorized" || err.code === "session-expired")) showView("login");
     },
   });
+  markAdminNavCurrent("settings");
 }
 
 function setCompany(companyId) {
@@ -950,16 +959,6 @@ function paintHome() {
   });
   const todosLink = document.querySelector('#siteNav a[data-nav="mytodos"]');
   if (todosLink) todosLink.hidden = !state.user;
-  const builderLink = document.querySelector('#siteNav a[data-nav="builder"]');
-  if (builderLink && state.user) {
-    const canBuild = hasCapability(state.user, "builder");
-    const canEditLogs = hasCapability(state.user, "logs.edit");
-    if (canBuild) builderLink.setAttribute("href", "#/builder");
-    else if (canEditLogs) {
-      builderLink.hidden = false;
-      builderLink.setAttribute("href", "#/builder/checklists");
-    }
-  }
   paintMyTodosHeader(state.user);
 }
 
@@ -2753,6 +2752,7 @@ async function logout() {
 }
 
 function openCurrentRoute() {
+  rewriteLegacyReportsHash();
   const route = routeFromHash(location.hash || "#/home");
   if (!location.hash) {
     history.replaceState(null, "", hashForRoute(route));
@@ -2768,6 +2768,7 @@ function leaveForFaqPage() {
 
 async function init() {
   if (leaveForFaqPage()) return;
+  rewriteLegacyReportsHash();
   startInstallOffer(window);
   if (!getToken()) paintLinks();
   document.body.addEventListener("click", (event) => {
@@ -2783,19 +2784,14 @@ async function init() {
       showView(nav.dataset.nav);
       return;
     }
-    if (!event.target.closest(".nav-drop")) {
-      const menu = document.getElementById("adminMenu");
-      const adminBtn = document.getElementById("adminMenuBtn");
-      if (menu) menu.hidden = true;
-      if (adminBtn) adminBtn.setAttribute("aria-expanded", "false");
-    }
     if (!event.target.closest(".profile-menu") && !event.target.closest("#photoModal")) {
       closeAccountMenu();
     }
   });
   window.addEventListener("hashchange", () => {
-    if (!state.ready) return;
     if (leaveForFaqPage()) return;
+    rewriteLegacyReportsHash();
+    if (!state.ready) return;
     applyRoute(routeFromHash(location.hash));
   });
   window.addEventListener("b6-needs-photo", () => {
@@ -2884,12 +2880,6 @@ async function init() {
     const nav = document.getElementById("siteNav");
     const open = nav.classList.toggle("open");
     document.getElementById("navToggle").setAttribute("aria-expanded", open ? "true" : "false");
-  });
-  document.getElementById("adminMenuBtn").addEventListener("click", (event) => {
-    event.stopPropagation();
-    const menu = document.getElementById("adminMenu");
-    menu.hidden = !menu.hidden;
-    event.currentTarget.setAttribute("aria-expanded", menu.hidden ? "false" : "true");
   });
   document.getElementById("showBootstrap").addEventListener("click", () => {
     document.getElementById("bootstrapForm").hidden = false;

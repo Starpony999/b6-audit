@@ -85,8 +85,8 @@ test("header, todos, reports, home, and people rows wrap instead of colliding", 
 
 test("long names, emails, and badges can shrink and wrap inside cards", () => {
   assert.match(appCss, /overflow-wrap:\s*(break-word|anywhere)/);
-  assert.match(rule(appCss, ".site-nav a,\nbutton.nav-drop-btn"), /white-space:\s*normal/);
-  assert.doesNotMatch(rule(appCss, ".site-nav a,\nbutton.nav-drop-btn"), /white-space:\s*nowrap/);
+  assert.match(rule(appCss, ".site-nav a"), /white-space:\s*normal/);
+  assert.doesNotMatch(rule(appCss, ".site-nav a"), /white-space:\s*nowrap/);
   assert.match(rule(appCss, "#view-pastdue .past-due-copy"), /min-width:\s*0/);
   assert.match(rule(appCss, "#view-pastdue .past-due-copy"), /overflow-wrap:\s*anywhere/);
   assert.match(rule(appCss, ".person-id"), /min-width:\s*0/);
@@ -98,7 +98,6 @@ test("long names, emails, and badges can shrink and wrap inside cards", () => {
 });
 
 test("dropdowns, modals, and wide tables stay inside the screen", () => {
-  assert.match(rule(appCss, ".nav-drop-menu"), /max-width:\s*min\(280px,\s*calc\(100vw - 24px\)\)/);
   assert.match(rule(appCss, ".filter-pop-menu"), /max-width:\s*min\(320px,\s*calc\(100vw - 32px\)\)/);
   assert.match(rule(appCss, ".export-menu-list"), /max-width:\s*min\(280px,\s*calc\(100vw - 32px\)\)/);
   assert.match(rule(appCss, ".status-menu"), /max-width:\s*min\(240px,\s*calc\(100vw - 32px\)\)/);
