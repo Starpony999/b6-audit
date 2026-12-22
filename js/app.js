@@ -90,12 +90,16 @@ import {
   emptyTodoTabMessage,
   filterTodosByStatus,
   isMineTodo,
+  isTodoDueDateLocked,
   paintTodoStatusFilter,
   paintTodoTabs,
   resolveTodoStatusFilter,
   resolveTodoTab,
   formatTodoCreatedLine,
   showAssignedByYou,
+  todoDueDateCanEdit,
+  todoDueDateLockedHtml,
+  todoDueDateText,
   todoTabCounts,
   todosForTab,
 } from "./todos.js";
@@ -1786,13 +1790,17 @@ function renderMyTodos(all) {
       ? ' <span class="todo-assigned-by">Assigned by you</span>'
       : "";
     const createdLine = formatTodoCreatedLine(todo);
+    const dueLocked = isTodoDueDateLocked(todo);
+    const dueText = formatCalendarDay(todo.dueDate) || "No due date";
     card.innerHTML =
       "<strong>" + escapeHtml(todo.title) + "</strong>" +
       '<p class="muted todo-details">' + escapeHtml(todo.details || "") + "</p>" +
       '<p class="muted">Assigned to: ' + escapeHtml(formatTodoAssignees(todo.assignedTo)) + assignedByYou + "</p>" +
       (createdLine ? '<p class="muted todo-created">' + escapeHtml(createdLine) + "</p>" : "") +
-      '<p class="muted">Due: ' + escapeHtml(formatCalendarDay(todo.dueDate) || "No due date") + "</p>" +
-      '<div class="todo-due-edit"><input type="date" id="due-' + todo.todoId + '" value="' + escapeHtml(dateInputValue(todo.dueDate)) + '"></div>' +
+      (dueLocked
+        ? todoDueDateLockedHtml(todo, dueText, escapeHtml)
+        : '<p class="muted">Due: ' + escapeHtml(dueText) + "</p>" +
+          '<div class="todo-due-edit"><input type="date" id="due-' + todo.todoId + '" value="' + escapeHtml(dateInputValue(todo.dueDate)) + '"></div>') +
       '<p id="status-' + todo.todoId + '" class="muted"></p>';
     const marks = todoMarksRow(todo);
     if (marks) card.insertBefore(marks, card.firstChild);
@@ -1804,11 +1812,13 @@ function renderMyTodos(all) {
     }
     const actions = document.createElement("div");
     actions.className = "todo-card-actions";
-    const dueBtn = document.createElement("button");
-    dueBtn.type = "button";
-    dueBtn.textContent = "Update due date";
-    dueBtn.addEventListener("click", () => saveDueDate(todo.todoId));
-    actions.appendChild(dueBtn);
+    if (todoDueDateCanEdit(todo)) {
+      const dueBtn = document.createElement("button");
+      dueBtn.type = "button";
+      dueBtn.textContent = "Update due date";
+      dueBtn.addEventListener("click", () => saveDueDate(todo.todoId));
+      actions.appendChild(dueBtn);
+    }
     if (todo.kind === "audit" && todo.templateId) {
       const start = document.createElement("button");
       start.type = "button";
@@ -1996,9 +2006,14 @@ function bindTodoCreate() {
 }
 
 async function saveDueDate(todoId) {
+  const input = document.getElementById("due-" + todoId);
+  if (!input) {
+    setStatus("status-" + todoId, "This To-Do's due date is locked and cannot be edited.", true);
+    return;
+  }
   setStatus("status-" + todoId, "Saving…");
   try {
-    await api("updateTodoDueDate", { todoId, dueDate: document.getElementById("due-" + todoId).value });
+    await api("updateTodoDueDate", { todoId, dueDate: input.value });
     setStatus("status-" + todoId, "Due date updated.");
     await loadMyTodos();
   } catch (err) {
@@ -2277,10 +2292,20 @@ function renderPastDuePage() {
       title.appendChild(name);
       const meta = document.createElement("p");
       meta.className = "muted";
+      const dueText = formatCalendarDay(item.dueDate) || item.dueLabel || "No due date";
       const when = item.daysFromToday < 0
         ? (item.daysOverdue + " day" + (item.daysOverdue === 1 ? "" : "s") + " overdue")
-        : (formatCalendarDay(item.dueDate) || item.dueLabel || "No due date");
-      meta.textContent = "Store: " + (item.store || "—") + " · Due: " + (formatCalendarDay(item.dueDate) || item.dueLabel || "No due date") + " · " + when;
+        : dueText;
+      if (isTodoDueDateLocked(item)) {
+        meta.classList.add("todo-due-locked");
+        const lock = document.createElement("span");
+        lock.className = "todo-due-lock-icon";
+        lock.setAttribute("aria-hidden", "true");
+        meta.appendChild(lock);
+        meta.appendChild(document.createTextNode("Store: " + (item.store || "—") + " · " + todoDueDateText(item, dueText) + " · " + when));
+      } else {
+        meta.textContent = "Store: " + (item.store || "—") + " · " + todoDueDateText(item, dueText) + " · " + when;
+      }
       copy.append(title, meta);
       if (item.details) {
         const details = document.createElement("p");

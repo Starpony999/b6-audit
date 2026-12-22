@@ -109,7 +109,7 @@ test("To-Do cards place the Created line right above the due date", () => {
   const app = fs.readFileSync(new URL("../js/app.js", import.meta.url), "utf8");
   const css = fs.readFileSync(new URL("../css/app.css", import.meta.url), "utf8");
   const start = app.indexOf("const createdLine = formatTodoCreatedLine(todo);");
-  const due = app.indexOf("'<p class=\"muted\">Due: '", start);
+  const due = app.indexOf("Due:", start);
   const created = app.indexOf("todo-created", start);
   assert.ok(start > 0, "card render should format the Created line");
   assert.ok(created > start && created < due, "Created line should sit right above Due");

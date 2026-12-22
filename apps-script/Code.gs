@@ -106,7 +106,8 @@ var AVATAR_MAX_CHARS = 48000;
 var TODO_MARKER_COLUMNS = [
   'assignmentNotifiedAt',
   'reminderDueSoonSentOn',
-  'reminderDueDaySentOn'
+  'reminderDueDaySentOn',
+  'due_date_locked'
 ];
 var TODO_CREATED_COLUMNS = [
   'created_by',
@@ -649,6 +650,22 @@ function rowsToObjectsSkipping_(sheet, skipHeaders) {
 function isTruthyActive_(value) {
   if (value === true || value === 1) return true;
   return String(value == null ? '' : value).trim().toLowerCase() === 'true';
+}
+
+function todoDueDateLocked_(row) {
+  var value = row && (row.due_date_locked != null && row.due_date_locked !== ''
+    ? row.due_date_locked
+    : row.dueDateLocked);
+  if (value === true || value === 1) return true;
+  var text = String(value == null ? '' : value).trim().toLowerCase();
+  return text === 'true' || text === 'yes' || text === '1' || text === 'locked';
+}
+
+function dueDateLockedFromBody_(body) {
+  if (!body) return false;
+  if (body.due_date_locked != null && body.due_date_locked !== '') return todoDueDateLocked_({ due_date_locked: body.due_date_locked });
+  if (body.dueDateLocked != null && body.dueDateLocked !== '') return todoDueDateLocked_({ due_date_locked: body.dueDateLocked });
+  return false;
 }
 
 // --- calendar (script timezone, default America/Chicago) ---
@@ -3613,6 +3630,7 @@ function publicCreatedTodo_(row) {
     assignedTo: String(row.assignedTo || ''),
     store: String(row.store || ''),
     dueDate: due ? due.key : String(row.dueDate || ''),
+    due_date_locked: todoDueDateLocked_(row),
     status: canonicalTodoStatus_(row.status) || 'todo',
     kind: String(row.kind || ''),
     auditId: String(row.auditId || ''),
@@ -3632,6 +3650,7 @@ function createStandaloneTodo_(body, user) {
     throw fail_('That due date was not understood.', 'bad-request');
   }
   var dueKey = resolveTodoDueKey_(body.dueDate);
+  var dueDateLocked = dueDateLockedFromBody_(body);
   var assignees = parseStandaloneAssignees_(body, stores);
   var peopleMode = standalonePeopleMode_(body.peopleMode || body.assignMode, assignees.length);
   var storeMode = standaloneStoreMode_(body.storeMode, stores.length);
@@ -3652,6 +3671,7 @@ function createStandaloneTodo_(body, user) {
       assignedBy: creator.assignedBy,
       store: item.store,
       dueDate: dueKey,
+      due_date_locked: dueDateLocked,
       status: 'todo',
       mediaUrls: '',
       createdAt: creator.createdAt,
@@ -3809,6 +3829,7 @@ function homeIssues_(user) {
 }
 
 function listMyTodos_(user) {
+  ensureNamedColumns_('Todos', TODO_MARKER_COLUMNS);
   var today = calendarTodayParts_();
   var people = usersByEmailMap_();
   return rowsToObjects_(getSheet_('Todos')).filter(function (t) {
@@ -3834,6 +3855,7 @@ function listMyTodos_(user) {
       assignedByName: displayPersonName_(assignedBy, ''),
       store: String(t.store || ''),
       dueDate: due ? due.key : '',
+      due_date_locked: todoDueDateLocked_(t),
       dueState: dueState,
       status: canonicalTodoStatus_(t.status) || 'todo',
       mediaUrls: String(t.mediaUrls || ''),
@@ -3851,8 +3873,10 @@ function listMyTodos_(user) {
 }
 
 function updateDue_(body, user) {
+  ensureNamedColumns_('Todos', TODO_MARKER_COLUMNS);
   var todo = findTodo_(body.todoId);
   if (!userCanTouchTodo_(todo, user)) throw fail_('You cannot change that to-do.', 'forbidden');
+  if (todoDueDateLocked_(todo)) throw fail_("This To-Do's due date is locked and cannot be edited.", 'due-date-locked');
   var key = resolveTodoDueKey_(body.dueDate);
   if (!String(body.dueDate || '').trim()) throw fail_('Pick a due date.', 'bad-request');
   var parsed = parseDueCalendarDay_(body.dueDate);
@@ -3864,7 +3888,7 @@ function updateDue_(body, user) {
     if (info.map.lastDueDateChange == null) ensureColumn_(info.sheet, 'lastDueDateChange');
     info = sheetIndex_(getSheet_('Todos'));
     writeCell_(info, i, 'lastDueDateChange', now_().toISOString());
-    return { ok: true, dueDate: parsed.key };
+    return { ok: true, dueDate: parsed.key, due_date_locked: false };
   }
   throw fail_('To-do not found.', 'not-found');
 }
@@ -3952,6 +3976,7 @@ function createTodos_(body, user) {
       assignedBy: creator.assignedBy,
       store: meta.store,
       dueDate: dueKey,
+      due_date_locked: false,
       status: 'todo',
       mediaUrls: mediaUrls,
       createdAt: creator.createdAt,
@@ -3967,6 +3992,7 @@ function createTodos_(body, user) {
       assignedTo: assignedTo,
       store: meta.store,
       dueDate: dueKey,
+      due_date_locked: false,
       mediaUrls: mediaUrls
     });
   });
@@ -4196,6 +4222,7 @@ function removeTodoReminderTrigger() {
 }
 
 function pastDue_(admin) {
+  ensureNamedColumns_('Todos', TODO_MARKER_COLUMNS);
   var today = calendarTodayParts_();
   var usersByEmail = {};
   listUsers().forEach(function (u) {
@@ -4247,6 +4274,7 @@ function pastDue_(admin) {
       title: String(t.title || 'To-do'),
       store: String(t.store || ''),
       dueDate: dueParts ? dueParts.key : '',
+      due_date_locked: todoDueDateLocked_(t),
       dueLabel: dueParts ? formatDueLabel_(dueParts) : '',
       daysFromToday: delta,
       daysOverdue: delta != null && delta < 0 ? Math.abs(delta) : 0,
@@ -4288,6 +4316,7 @@ function pastDue_(admin) {
       title: String(t.title || 'To-do'),
       store: String(t.store || ''),
       dueDate: dueParts.key,
+      due_date_locked: todoDueDateLocked_(t),
       dueLabel: formatDueLabel_(dueParts),
       daysOverdue: Math.abs(delta),
       details: String(t.details || ''),
@@ -6028,6 +6057,7 @@ function reportCertQuestion_(body, user) {
     assignedBy: certCreator.assignedBy,
     store: String(session.store || ''),
     dueDate: certToday_(),
+    due_date_locked: false,
     status: 'todo',
     mediaUrls: '',
     createdAt: certCreator.createdAt,
@@ -6508,6 +6538,7 @@ function createScheduledTodo_(schedule, store, runParts, assignee) {
     assignedBy: scheduledCreator.assignedBy,
     store: store,
     dueDate: due.key,
+    due_date_locked: false,
     status: 'todo',
     mediaUrls: '',
     createdAt: scheduledCreator.createdAt,
@@ -6527,6 +6558,7 @@ function createScheduledTodo_(schedule, store, runParts, assignee) {
     assignedTo: assignee,
     store: store,
     dueDate: due.key,
+    due_date_locked: false,
     mediaUrls: ''
   };
 }
@@ -6759,10 +6791,11 @@ function linkedTodoSummary_(todoId) {
         var due = parseDueCalendarDay_(rows[i].dueDate);
         return due ? due.key : '';
       })(),
+      due_date_locked: todoDueDateLocked_(rows[i]),
       status: canonicalTodoStatus_(rows[i].status) || 'todo'
     };
   }
-  return { todoId: id, title: '', assignedTo: '', dueDate: '', status: '' };
+  return { todoId: id, title: '', assignedTo: '', dueDate: '', due_date_locked: false, status: '' };
 }
 
 function publicIssue_(row) {
@@ -6977,6 +7010,7 @@ function issueToTodo_(body, user) {
     assignedBy: issueCreator.assignedBy,
     store: row.store,
     dueDate: dueKey,
+    due_date_locked: false,
     status: 'todo',
     mediaUrls: '',
     createdAt: issueCreator.createdAt,
@@ -6994,6 +7028,7 @@ function issueToTodo_(body, user) {
     assignedTo: assignee,
     store: row.store,
     dueDate: dueKey,
+    due_date_locked: false,
     mediaUrls: ''
   }];
   if (assignee) notifyAssignmentDigests_(created, row.store);

@@ -143,6 +143,32 @@ export function formatTodoCreatedLine(todo) {
   return "";
 }
 
+export function isTodoDueDateLocked(todo) {
+  const value = todo && (todo.due_date_locked != null && todo.due_date_locked !== ""
+    ? todo.due_date_locked
+    : todo.dueDateLocked);
+  if (value === true || value === 1) return true;
+  const text = String(value == null ? "" : value).trim().toLowerCase();
+  return text === "true" || text === "yes" || text === "1" || text === "locked";
+}
+
+export function todoDueDateCanEdit(todo) {
+  return !isTodoDueDateLocked(todo);
+}
+
+export function todoDueDateText(todo, formattedDue) {
+  const due = formattedDue || "No due date";
+  if (!isTodoDueDateLocked(todo)) return "Due: " + due;
+  return "Due: " + due + " · Due date locked";
+}
+
+export function todoDueDateLockedHtml(todo, formattedDue, escapeHtml) {
+  const due = formattedDue || "No due date";
+  const safe = typeof escapeHtml === "function" ? escapeHtml(due) : String(due);
+  return '<p class="muted todo-due-locked"><span class="todo-due-lock-icon" aria-hidden="true"></span>' +
+    "Due: " + safe + " · Due date locked</p>";
+}
+
 function tabButton(tab, selected, count) {
   const button = document.createElement("button");
   button.type = "button";
