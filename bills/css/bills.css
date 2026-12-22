@@ -383,3 +383,17 @@ input[type="date"]::-webkit-calendar-picker-indicator{margin-left:auto}
 .rw-role{white-space:nowrap}
 .rw .rw-toggle{align-self:flex-start;padding:4px 0}
 .rw .field{margin:0}
+
+/* live mode user pill + B6 Hub login gate */
+.live-user{display:flex;align-items:center;gap:8px;flex-wrap:wrap;justify-content:flex-end}
+.hub-link{font-size:13px;font-weight:600;color:var(--slate);padding:6px 10px;border-radius:10px;border:1px solid var(--line-strong);background:#fff;white-space:nowrap}
+.hub-link:hover{background:#F8FAFC}
+.auth-gate{min-height:calc(100vh - 110px);display:flex;align-items:center;justify-content:center;padding:24px 16px}
+.auth-card{max-width:420px;width:100%;text-align:center;align-items:center;padding:28px 22px;gap:14px}
+.auth-logo{height:44px;width:auto}
+.auth-badge{display:inline-flex;align-items:center;gap:6px;padding:4px 10px;border-radius:999px;background:#F1F5F9;color:var(--slate);font-size:12px;font-weight:700}
+.auth-badge .ic{width:15px;height:15px}
+.auth-card h1{margin:0;font-size:22px;line-height:1.25}
+.auth-card p{margin:0;font-size:15px;line-height:1.45}
+.auth-actions{display:flex;flex-direction:column;gap:10px;width:100%;margin-top:6px}
+.auth-actions .btn{width:100%;justify-content:center}
