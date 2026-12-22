@@ -92,7 +92,9 @@ export const STATUS = {
   ready_to_pay: "Ready to Pay", paid: "Paid", rejected: "Rejected", pending: "Pending approval"
 };
 
-export const PAYMENT_METHODS = ["Check", "Store Hand-Written Check", "ACH / Bill Pay", "Card"];
+export const PAYMENT_METHODS = ["Check", "Store Hand-Written Check", "Card"];
+// Reimbursement pay-back methods ("How should they be paid back?").
+export const REIMBURSEMENT_METHODS = ["Check", "Added to paycheck", "Already reimbursed from store cash"];
 
 export const APP_URL = "https://app.b6management.com/bills/";
 

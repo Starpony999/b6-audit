@@ -407,7 +407,7 @@ function reimbursementSection() {
     '<div class="field"><span class="fl">Reimbursement type <i class="req">*</i></span><div class="seg wrap">' + Object.values(E.REIMBURSEMENT_TYPES).map(t => '<button type="button" class="' + (form.reimbursementType === t.id ? "on" : "") + '" data-rtype="' + t.id + '">' + esc(t.name) + '</button>').join("") + '</div>' +
     (form.reimbursementType && E.REIMBURSEMENT_TYPES[form.reimbursementType].account ? '<span class="hint">Suggested account: ' + esc(E.REIMBURSEMENT_TYPES[form.reimbursementType].account) + '</span>' : "") + '</div>' +
     field("Business purpose", '<textarea class="inp" data-f="memo" rows="2" placeholder="What was it for?">' + esc(form.memo) + '</textarea>', "", true) +
-    field("How should they be paid back?", '<select class="inp" data-f="reimbursementMethod"><option value="">Choose…</option>' + ["Check", "ACH / direct deposit", "Added to paycheck", "Already reimbursed from store cash"].map(x => '<option' + (form.reimbursementMethod === x ? " selected" : "") + '>' + x + '</option>').join("") + '</select>', "", true) +
+    field("How should they be paid back?", '<select class="inp" data-f="reimbursementMethod"><option value="">Choose…</option>' + E.REIMBURSEMENT_METHODS.map(x => '<option' + (form.reimbursementMethod === x ? " selected" : "") + '>' + x + '</option>').join("") + '</select>', "", true) +
     '</section>';
 }
 
