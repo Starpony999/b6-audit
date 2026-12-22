@@ -109,8 +109,11 @@ var TODO_MARKER_COLUMNS = [
   'assignmentNotifiedAt',
   'reminderDueSoonSentOn',
   'reminderDueDaySentOn',
-  'due_date_locked'
+  'due_date_locked',
+  'cantDoReason'
 ];
+var CANT_DO_MIN_CHARS_ = 50;
+var CANT_DO_MAX_CHARS_ = 2000;
 var TODO_CREATED_COLUMNS = [
   'created_by',
   'created_by_name'
@@ -3907,6 +3910,7 @@ function listMyTodos_(user) {
       created_at: created.created_at,
       created_by: created.created_by,
       created_by_name: created.created_by_name,
+      cantDoReason: String(t.cantDoReason || ''),
       updates: updatesByTodo[todoId] || [],
       canPostUpdate: userCanPostTodoUpdate_(t, user)
     };
@@ -4015,10 +4019,47 @@ function updateDue_(body, user) {
   throw fail_('To-do not found.', 'not-found');
 }
 
-function writeTodoStatus_(todo, user, rawStatus) {
+function cantDoComment_(raw) {
+  var text = String(raw == null ? '' : raw).trim();
+  if (text.length < CANT_DO_MIN_CHARS_) {
+    throw fail_("Write at least 50 characters explaining why this can't be done.", 'bad-request');
+  }
+  if (text.length > CANT_DO_MAX_CHARS_) {
+    throw fail_('That reason is too long.', 'bad-request');
+  }
+  return text;
+}
+
+function todoStatusComment_(body) {
+  if (!body) return '';
+  if (body.comment != null && String(body.comment).trim()) return body.comment;
+  if (body.cantDoReason != null && String(body.cantDoReason).trim()) return body.cantDoReason;
+  if (body.statusComment != null && String(body.statusComment).trim()) return body.statusComment;
+  if (body.status_comment != null && String(body.status_comment).trim()) return body.status_comment;
+  return body.comment || body.cantDoReason || body.statusComment || body.status_comment || '';
+}
+
+function appendCantDoUpdate_(todo, user, comment) {
+  ensureTodoUpdatesSheet_();
+  var update = {
+    id: Utilities.getUuid(),
+    todo_id: String(todo.todoId || ''),
+    author_email: String(user && user.email || ''),
+    author_name: displayPersonName_(user && user.email, user && user.name),
+    text: "Can't do: " + comment,
+    created_at: now_().toISOString()
+  };
+  appendRowByHeaders_(getSheet_('TodoUpdates'), update);
+  return publicTodoUpdate_(update);
+}
+
+function writeTodoStatus_(todo, user, rawStatus, rawComment) {
   if (!userCanTouchTodo_(todo, user)) throw fail_('You cannot change that to-do.', 'forbidden');
   var status = canonicalTodoStatus_(rawStatus);
   if (!status) throw fail_("Pick To do, In progress, Complete, or Can't do.", 'bad-request');
+  var comment = '';
+  if (status === 'cant_do') comment = cantDoComment_(rawComment);
+  ensureNamedColumns_('Todos', TODO_MARKER_COLUMNS);
   var info = sheetIndex_(getSheet_('Todos'));
   for (var i = 1; i < info.data.length; i++) {
     if (String(info.data[i][info.map.todoId]) !== String(todo.todoId)) continue;
@@ -4028,8 +4069,22 @@ function writeTodoStatus_(todo, user, rawStatus) {
       info = sheetIndex_(getSheet_('Todos'));
     }
     writeCell_(info, i, 'completedAt', isClosedTodoStatus_(status) ? now_().toISOString() : '');
+    if (info.map.cantDoReason == null) {
+      ensureColumn_(info.sheet, 'cantDoReason');
+      info = sheetIndex_(getSheet_('Todos'));
+    }
+    if (status === 'cant_do') writeCell_(info, i, 'cantDoReason', comment);
+    var update = null;
+    if (status === 'cant_do') update = appendCantDoUpdate_(todo, user, comment);
     if (status === 'complete') resolveReportForCompletedTodo_(todo, user);
-    return { ok: true, status: status, label: todoStatusLabel_(status) };
+    else if (!isClosedTodoStatus_(status)) reopenReportForOpenTodo_(todo);
+    return {
+      ok: true,
+      status: status,
+      label: todoStatusLabel_(status),
+      cantDoReason: status === 'cant_do' ? comment : String(todo.cantDoReason || ''),
+      update: update
+    };
   }
   throw fail_('To-do not found.', 'not-found');
 }
@@ -4039,7 +4094,7 @@ function markDone_(body, user) {
 }
 
 function setTodoStatus_(body, user) {
-  return writeTodoStatus_(findTodo_(body.todoId), user, body.status);
+  return writeTodoStatus_(findTodo_(body.todoId), user, body.status, todoStatusComment_(body));
 }
 
 function detachTodo_(todo) {
@@ -4420,6 +4475,7 @@ function pastDue_(admin) {
       created_at: todoCreatedAtValue_(t),
       created_by: todoCreatedByValue_(t),
       created_by_name: todoCreatedByNameValue_(t),
+      cantDoReason: String(t.cantDoReason || ''),
       updates: updatesByTodo[String(t.todoId || '')] || []
     });
     if (isClosedTodoStatus_(status)) return;
@@ -6220,6 +6276,23 @@ function resolveReportForCompletedTodo_(todo, user) {
     status: 'resolved',
     resolved_by: String(user && user.email || ''),
     resolved_at: now_().toISOString()
+  });
+}
+
+function reopenReportForOpenTodo_(todo) {
+  if (!todo || String(todo.kind || '') !== 'cert_report') return;
+  var reportId = String(todo.reportId || '').trim();
+  if (!reportId) return;
+  if (!SpreadsheetApp.getActiveSpreadsheet().getSheetByName('CertReports')) return;
+  var found = null;
+  rowsToObjects_(getSheet_('CertReports')).forEach(function (row) {
+    if (String(row.report_id) === reportId) found = row;
+  });
+  if (!found || String(found.status || '').toLowerCase() !== 'resolved') return;
+  writeSheetFields_('CertReports', 'report_id', found.report_id, {
+    status: 'open',
+    resolved_by: '',
+    resolved_at: ''
   });
 }
 
