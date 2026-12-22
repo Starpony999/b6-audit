@@ -28,6 +28,45 @@ export const USERS = {
 export const USER_IDS = Object.keys(USERS);
 export const CFO_IDS = ["chad", "joel"];
 
+// Full names used on reimbursements (the reimbursed person is the payee in QuickBooks).
+export const USER_FULL_NAMES = {
+  chad: "Chad Brenneman", joel: "Joel Brenneman", josh: "Josh Juengel", sam: "Sam Obernuefemann",
+  trey: "Trey Sample", carter: "Carter Sample", evan: "Evan"
+};
+export function userFullName(id) { return USER_FULL_NAMES[id] || (USERS[id] ? USERS[id].name : ""); }
+
+// Short role note shown next to a person, e.g. "WPR GM" from "Josh (WPR GM)".
+export function userRoleNote(id) {
+  const u = USERS[id];
+  if (!u) return "";
+  const m = /\(([^)]+)\)/.exec(u.label || "");
+  return m ? m[1] : u.label || "";
+}
+
+// ---------- reimbursement: who is being paid back ----------
+export const REIMBURSE_OTHER = "__other__";
+// Known team members for "Submitting for someone else?": the app users (role switcher list),
+// plus owners who are reimbursed but don't sign in (Abbey / Chad Brenneman) at the Pizza Ranch stores.
+export function reimbursementPeople(entity, signedInId) {
+  const out = [];
+  const push = (name, note, key) => { if (name && !out.some(p => norm(p.name) === norm(name))) out.push({ key, name, note }); };
+  for (const id of USER_IDS) {
+    if (id === signedInId) continue;
+    push(userFullName(id), userRoleNote(id), id);
+  }
+  if (!entity || entity === "WPR" || entity === "CPR") for (const n of OWNER_PAYEES) push(n, "Owner", "owner:" + n);
+  return out;
+}
+// Keep vendorName (payee) and employeeName in sync with the reimbursed person.
+// sel: { forOther: bool, pick: userId | "owner:<name>" | REIMBURSE_OTHER, other: string }
+export function reimbursementPerson(sel, signedInId, entity) {
+  sel = sel || {};
+  if (!sel.forOther) return userFullName(signedInId);
+  if (sel.pick === REIMBURSE_OTHER) return String(sel.other || "").trim().replace(/\s+/g, " ");
+  const p = reimbursementPeople(entity, null).find(x => x.key === sel.pick);
+  return p ? p.name : "";
+}
+
 // Payees whose bills skip the GM step at the Pizza Ranch stores (owner reimbursements).
 export const OWNER_PAYEES = ["Abbey Brenneman", "Chad Brenneman"];
 
@@ -633,12 +672,12 @@ export function validateBill(bill, ctx) {
   else if (e && !sc.entities.includes(bill.entity)) errors.push(sc.name + " is only for the Pizza Ranch stores.");
 
   if (bill.shortcut === "reimbursement") {
-    if (!String(bill.employeeName || "").trim()) errors.push("Enter the employee's name.");
+    if (!String(bill.employeeName || "").trim()) errors.push(String(bill.vendorName || "").trim() ? "Enter the employee's name." : "Choose who is being reimbursed.");
     if (!bill.reimbursementType) errors.push("Choose the reimbursement type.");
     if (!String(bill.memo || "").trim()) errors.push("Enter the business purpose.");
     if (!bill.reimbursementMethod) errors.push("Choose how the employee should be paid back.");
   }
-  if (!String(bill.vendorName || "").trim()) errors.push("Choose or add the vendor or payee.");
+  if (bill.shortcut !== "reimbursement" && !String(bill.vendorName || "").trim()) errors.push("Choose or add the vendor or payee.");
 
   const splitBill = bill.shortcut === "split" || hasSplitLines(bill);
   if (e && e.classRequired && !splitBill) {
@@ -741,7 +780,8 @@ export function evanPayload(bill) {
     entity: e.legal ? e.name + " (" + e.legal + ")" : bill.entity,
     store_class: bill.shortcut === "split" || hasSplitLines(bill) ? splitSummary(bill) : (classes[0] || ""),
     splits: bill.shortcut === "split" || hasSplitLines(bill) ? (bill.splits || []).map(s => ({ store_class: s.storeClass, percent: linePct(bill, s), amount: round2(s.amount) })) : [],
-    vendor_name: bill.vendorName || "",
+    vendor_name: bill.vendorName || (bill.shortcut === "reimbursement" ? bill.employeeName || "" : ""),
+    employee_name: bill.shortcut === "reimbursement" ? (bill.employeeName || bill.vendorName || "") : "",
     vendor_address: bill.vendorAddress || "",
     invoice_number: bill.invoiceNumber || "",
     invoice_date: bill.invoiceDate || "",

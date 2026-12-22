@@ -187,6 +187,7 @@ function blankForm(shortcut) {
     id: null, shortcut: shortcut || null, entity, vendorId: "", vendorName: "", vendorAddress: "", newVendor: false, newVendor1099: false,
     storeClass: E.defaultClassFor(u, entity), invoiceNumber: "", invoiceDate: todayISO(), dueDate: "", eventDate: "", serviceDate: "", amount: "",
     memo: "", account: "", employeeName: "", reimbursementType: "", reimbursementMethod: "",
+    reimbursingForOther: false, reimbursingPick: "", reimbursingOtherName: "",
     splitMode: "percent", splits: [{ storeClass: "", value: "" }, { storeClass: "", value: "" }],
     splitPreset: null, splitOn: false, cifnSplitOn: false,
     alreadyPaid: false, paymentChoice: "", payment: { method: "", account: "", date: todayISO(), ref: "", photo: null },
@@ -370,10 +371,39 @@ function paymentSection() {
     '<div class="field"><span class="fl">Photo of check (optional)</span>' + fileBox("check", p.photo, "Check photo") + '</div></section>';
 }
 
+// Reimbursements: the reimbursed person defaults to whoever is signed in (no name typing, no vendor picker).
+function syncReimbursement() {
+  if (!form || form.shortcut !== "reimbursement") return;
+  const name = E.reimbursementPerson({ forOther: form.reimbursingForOther, pick: form.reimbursingPick, other: form.reimbursingOtherName }, db.role, form.entity);
+  form.employeeName = name; form.vendorName = name; form.vendorId = ""; form.vendorAddress = ""; form.newVendor = false;
+  const v = name ? db.vendorsFor(form.entity).find(x => E.normalizeName(x.name) === E.normalizeName(name)) : null;
+  if (v) { form.vendorId = v.id; form.vendorAddress = v.address || ""; }
+}
+function reimbursingCard() {
+  if (form.shortcut !== "reimbursement") return "";
+  syncReimbursement();
+  const other = !!form.reimbursingForOther;
+  const people = E.reimbursementPeople(form.entity, db.role);
+  let body;
+  if (!other) {
+    body = '<div class="rw-row"><div class="rw-main"><span class="rw-k">Reimbursing:</span> <b class="rw-n">' + esc(E.userFullName(db.role)) + '</b> <span class="rw-you">(you)</span></div>' +
+      '<span class="pill soft rw-role">' + esc(E.userRoleNote(db.role)) + '</span></div>' +
+      '<button type="button" class="linklike small rw-toggle" data-act="reimbOther">Submitting for someone else?</button>';
+  } else {
+    const isOtherPerson = form.reimbursingPick === E.REIMBURSE_OTHER;
+    body = '<div class="rw-row"><span class="rw-k">Reimbursing someone else</span></div>' +
+      '<label class="field"><span class="fl">Who is being reimbursed? <i class="req">*</i></span><select class="inp" id="reimbPick" data-reimbpick="1"><option value="">Choose a person…</option>' +
+      people.map(p => '<option value="' + esc(p.key) + '"' + (form.reimbursingPick === p.key ? " selected" : "") + '>' + esc(p.name) + (p.note ? " – " + esc(p.note) : "") + '</option>').join("") +
+      '<option value="' + E.REIMBURSE_OTHER + '"' + (isOtherPerson ? " selected" : "") + '>Other person…</option></select></label>' +
+      (isOtherPerson ? '<label class="field"><span class="fl">Person\'s name <i class="req">*</i></span><input class="inp" id="reimbOtherName" data-reimbother="1" value="' + esc(form.reimbursingOtherName) + '" placeholder="Full name" autocomplete="off"></label>' : "") +
+      '<button type="button" class="linklike small rw-toggle" data-act="reimbMe">Back to me</button>';
+  }
+  return '<section class="card sub rw" id="reimbursingCard">' + body + '</section>';
+}
+
 function reimbursementSection() {
   if (form.shortcut !== "reimbursement") return "";
   return '<section class="card sub"><div class="sec-h"><h3>Reimbursement details</h3></div>' +
-    field("Employee name", input("employeeName", form.employeeName, 'placeholder="Who is being paid back?"'), "", true) +
     '<div class="field"><span class="fl">Reimbursement type <i class="req">*</i></span><div class="seg wrap">' + Object.values(E.REIMBURSEMENT_TYPES).map(t => '<button type="button" class="' + (form.reimbursementType === t.id ? "on" : "") + '" data-rtype="' + t.id + '">' + esc(t.name) + '</button>').join("") + '</div>' +
     (form.reimbursementType && E.REIMBURSEMENT_TYPES[form.reimbursementType].account ? '<span class="hint">Suggested account: ' + esc(E.REIMBURSEMENT_TYPES[form.reimbursementType].account) + '</span>' : "") + '</div>' +
     field("Business purpose", '<textarea class="inp" data-f="memo" rows="2" placeholder="What was it for?">' + esc(form.memo) + '</textarea>', "", true) +
@@ -414,9 +444,10 @@ function viewNew() {
       ? '<div class="seg wrap">' + allowedEntities.map(id => '<button type="button" class="' + (form.entity === id ? "on" : "") + '" data-ent="' + id + '">' + esc(E.ENTITIES[id].short) + '</button>').join("") + '</div>'
       : '<div class="static-company"><span class="chip ent-' + form.entity + '">' + esc(e.name) + '</span></div>') + '<span class="hint">' + esc(e.legal) + '</span></div>' +
     reimbursementSection() +
-    '<div class="field"><span class="fl">' + (isReimb ? "Payee (employee)" : form.shortcut === "cifn" ? "Organization / payee" : "Vendor") + ' <i class="req">*</i></span>' + vendorPicker() +
-      (form.vendorName && !form.newVendor && form.vendorAddress ? '<span class="hint">Mailing address filled in from QuickBooks.</span>' : "") + '</div>' +
-    (form.vendorName && (form.newVendor || !form.vendorAddress) && !form.newVendor ? field("Mailing address", '<textarea class="inp" data-f="vendorAddress" rows="2" placeholder="Street, City, State ZIP">' + esc(form.vendorAddress) + '</textarea>', "Not in QuickBooks yet – please add it.", form.shortcut === "cifn") : "") +
+    reimbursingCard() +
+    (isReimb ? "" : '<div class="field"><span class="fl">' + (form.shortcut === "cifn" ? "Organization / payee" : "Vendor") + ' <i class="req">*</i></span>' + vendorPicker() +
+      (form.vendorName && !form.newVendor && form.vendorAddress ? '<span class="hint">Mailing address filled in from QuickBooks.</span>' : "") + '</div>') +
+    (!isReimb && form.vendorName && (form.newVendor || !form.vendorAddress) && !form.newVendor ? field("Mailing address", '<textarea class="inp" data-f="vendorAddress" rows="2" placeholder="Street, City, State ZIP">' + esc(form.vendorAddress) + '</textarea>', "Not in QuickBooks yet – please add it.", form.shortcut === "cifn") : "") +
     classPicker() +
     '<div class="two">' + field("Amount", '<div class="money-in"><span>$</span><input class="inp" inputmode="decimal" data-f="amount" value="' + esc(form.amount) + '" placeholder="0.00"></div>', "", true) +
       (form.shortcut !== "reimbursement" && form.shortcut !== "receipt" ? field("Invoice #", input("invoiceNumber", form.invoiceNumber), "", true) : field("Reference (optional)", input("invoiceNumber", form.invoiceNumber))) + '</div>' +
@@ -452,13 +483,13 @@ function detailRows(b) {
   const rows = [
     ["Company", e.name + " · " + e.legal],
     ["Type", (E.SHORTCUTS[b.shortcut] || {}).name],
-    [b.shortcut === "reimbursement" ? "Payee (employee)" : "Vendor / payee", b.vendorName],
-    ["Mailing address", b.vendorAddress || "—"],
+    [b.shortcut === "reimbursement" ? "Reimbursing" : "Vendor / payee", b.vendorName || b.employeeName || "—"],
+    b.shortcut === "reimbursement" && !b.vendorAddress ? null : ["Mailing address", b.vendorAddress || "—"],
     b.shortcut === "split" || E.hasSplitLines(b) ? ["Split", '<div class="split-summary">' + esc(E.splitPctLabel(b)) + '</div>' + (b.splits || []).map(s => '<div class="split-line"><span>' + esc(s.storeClass) + '</span><b>' + money(s.amount) + '</b></div>').join(""), true] : ["Store / class", b.storeClass || "—"],
     ["Amount", money(b.amount)],
-    ["Invoice #", b.invoiceNumber || "—"],
+    b.shortcut === "reimbursement" && !b.invoiceNumber ? null : ["Invoice #", b.invoiceNumber || "—"],
     ["Invoice date", fmtDate(b.invoiceDate)],
-    ["Due date", fmtDate(b.dueDate)],
+    b.shortcut === "reimbursement" && !b.dueDate ? null : ["Due date", fmtDate(b.dueDate)],
     b.eventDate ? ["Event date", fmtDate(b.eventDate)] : null,
     b.serviceDate ? ["Service date", fmtDate(b.serviceDate)] : null,
     b.shortcut === "reimbursement" ? ["Reimbursement type", (E.REIMBURSEMENT_TYPES[b.reimbursementType] || {}).name || "—"] : null,
@@ -789,8 +820,11 @@ function setPath(obj, path, val) { const ks = path.split("."); let o = obj; for 
 
 // ---------- submit ----------
 function buildBillFromForm() {
+  syncReimbursement();
   const b = structuredClone(form);
   delete b.errors; delete b.showErrors;
+  delete b.reimbursingForOther; delete b.reimbursingPick; delete b.reimbursingOtherName;
+  if (b.shortcut === "reimbursement" && !b.employeeName && b.vendorName) b.employeeName = b.vendorName;
   b.amount = E.round2(String(b.amount).replace(/[^0-9.]/g, ""));
   if (b.splitPreset && E.presetSplitAvailable(b.entity, b.shortcut, b.cifnSplitOn)) {
     b.splits = E.recalcPresetSplit(b);
@@ -871,10 +905,12 @@ document.addEventListener("change", async ev => {
     db.setRole(t.value); linkCard = null; wfDraft = null; wfEntity = null;
     entityFilter = E.clampEntity(db.role, entityFilter, true);
     if (form) {
+      form.submittedBy = db.role;
       const sc = E.SHORTCUTS[form.shortcut];
       const ok = E.allowedEntities(db.role).filter(id => !sc || sc.entities.includes(id));
       if (ok.length && !ok.includes(form.entity)) switchFormEntity(ok[0]);
       else if (!form.storeClass) form.storeClass = E.defaultClassFor(db.role, form.entity);
+      syncReimbursement();
     }
     render(); return;
   }
@@ -900,6 +936,7 @@ document.addEventListener("change", async ev => {
     wfErrors = []; render(); return;
   }
   if (t.dataset && t.dataset.wfskipself !== undefined && wfDraft) { wfDraft.steps[+t.dataset.wfskipself].skipIfSubmitterIsApprover = t.checked; render(); return; }
+  if (t.dataset && t.dataset.reimbpick !== undefined && form) { form.reimbursingPick = t.value; syncReimbursement(); render(); if (form.reimbursingPick === E.REIMBURSE_OTHER) { const o = document.getElementById("reimbOtherName"); if (o) o.focus(); } return; }
   if (t.dataset && t.dataset.pref !== undefined) {
     const p = Object.assign({ emailOn: false, email: "", smsOn: false, phone: "", digest: false }, db.prefs[db.role]);
     p[t.dataset.pref] = t.type === "checkbox" ? t.checked : t.value.trim();
@@ -925,6 +962,13 @@ document.addEventListener("input", ev => {
   if (t.dataset && t.dataset.wf === "skip" && wfDraft) { wfDraft.steps[+t.dataset.i].skipVendors = t.value.split(",").map(x => x.trim()).filter(Boolean); return; }
   if (t.id === "vendorSearch") { vendorQuery = t.value; const pos = t.selectionStart; render(); const s = document.getElementById("vendorSearch"); if (s) { s.focus(); s.setSelectionRange(pos, pos); } return; }
   if (!form) return;
+  if (t.dataset && t.dataset.reimbother !== undefined) {
+    form.reimbursingOtherName = t.value; syncReimbursement();
+    // Keep the approval-path preview current without re-rendering (which would drop focus).
+    const rp = document.querySelector(".route");
+    if (rp) { const tmp = document.createElement("div"); tmp.innerHTML = routePreview(); rp.replaceWith(tmp.firstElementChild); }
+    return;
+  }
   if (t.dataset && t.dataset.f && t.type !== "checkbox") setPath(form, t.dataset.f, t.value);
   if (t.dataset && /^w9\.line/.test(t.dataset.f || "") && form.w9 && form.w9.file) updateMatchBox();
   if (t.dataset && t.dataset.split !== undefined) form.splits[+t.dataset.split][t.dataset.k] = t.value;
@@ -952,6 +996,7 @@ function refreshPresetPreview() {
 
 function switchFormEntity(id) {
   form.entity = id; form.vendorId = ""; form.vendorName = ""; form.vendorAddress = ""; form.newVendor = false;
+  syncReimbursement();
   form.storeClass = E.defaultClassFor(db.role, id); form.splitPreset = null; form.splitOn = false; form.cifnSplitOn = false;
   if (form.shortcut === "split") form.splits = [{ storeClass: "", value: "" }, { storeClass: "", value: "" }];
 }
@@ -966,7 +1011,7 @@ document.addEventListener("click", ev => {
   if (d.filter) { listFilter = d.filter; render(); return; }
   if (d.entity) { entityFilter = d.entity; render(); return; }
   if (d.book) { bookSel = d.book; render(); return; }
-  if (d.shortcut) { form = blankForm(d.shortcut); vendorQuery = ""; vendorOpen = false; render(); window.scrollTo(0, 0); return; }
+  if (d.shortcut) { form = blankForm(d.shortcut); vendorQuery = ""; vendorOpen = false; syncReimbursement(); render(); window.scrollTo(0, 0); return; }
   if (d.ent && form) { if (E.canAccessEntity(db.role, d.ent)) switchFormEntity(d.ent); render(); return; }
   if (d["class"] && form) { form.storeClass = d["class"]; form.splitPreset = null; form.splitOn = false; if (form.shortcut === "split") form.splits = [{ storeClass: "", value: "" }, { storeClass: "", value: "" }]; render(); return; }
   if (d.preset && form) {
@@ -1010,6 +1055,8 @@ document.addEventListener("click", ev => {
   }
   if (act === "wfDiscard") { wfDraft = null; wfErrors = []; render(); return; }
   if (act === "backShortcut") { form = null; render(); return; }
+  if (act === "reimbOther" && form) { form.reimbursingForOther = true; form.reimbursingPick = ""; syncReimbursement(); render(); return; }
+  if (act === "reimbMe" && form) { form.reimbursingForOther = false; form.reimbursingPick = ""; form.reimbursingOtherName = ""; syncReimbursement(); render(); return; }
   if (act === "changeVendor") { vendorOpen = true; render(); setTimeout(() => { const s = document.getElementById("vendorSearch"); if (s) s.focus(); }, 0); return; }
   if (act === "newVendor" && form) { form.newVendor = true; form.vendorId = ""; form.vendorName = vendorQuery; form.vendorAddress = ""; vendorOpen = true; render(); return; }
   if (act === "matchW9" && form) { form.vendorName = d.name; if (form.shortcut === "reimbursement") form.employeeName = d.name; const v = db.vendorsFor(form.entity).find(x => E.normalizeName(x.name) === E.normalizeName(d.name)); if (v) { form.vendorId = v.id; form.newVendor = false; if (v.address) form.vendorAddress = v.address; } render(); return; }
