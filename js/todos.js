@@ -338,24 +338,30 @@ export function createTodoStatusControl(todo, options) {
     return normalizeTodoStatus(todo && todo.status);
   }
 
-  async function choose(nextId) {
+  async function choose(nextId, extra) {
     const previous = currentStatus();
     const next = normalizeTodoStatus(nextId);
+    const detail = extra || {};
     closeStatusMenu(wrap);
-    if (busy || next === previous) return;
+    if (busy || (next === previous && !detail.confirmed)) return;
+    if (next === "cant_do" && !detail.confirmed) {
+      if (info.requestCantDo) info.requestCantDo(todo, previous, wrap);
+      return;
+    }
     busy = true;
     button.disabled = true;
     applyTodoStatus(todo, next);
     paintTodoStatusButton(button, next, { saving: true });
     if (info.onSaving) info.onSaving(todo, next, previous);
     try {
-      if (info.saveStatus) await info.saveStatus(todo && todo.todoId, next, todo);
+      if (info.saveStatus) await info.saveStatus(todo && todo.todoId, next, todo, detail);
       paintTodoStatusButton(button, next);
-      if (info.onApplied) info.onApplied(todo, next, previous);
+      if (info.onApplied) info.onApplied(todo, next, previous, detail);
     } catch (err) {
       applyTodoStatus(todo, previous);
       paintTodoStatusButton(button, previous);
       if (info.onError) info.onError(err, todo, previous);
+      if (detail.confirmed) throw err;
     } finally {
       busy = false;
       button.disabled = false;
