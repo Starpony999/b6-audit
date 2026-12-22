@@ -360,12 +360,14 @@
 
     <section id="view-mytodos" class="view">
       <p><a class="button" href="#/home" data-nav="home">← Home</a></p>
-      <h1>My to-dos</h1>
+      <h1>To-Dos</h1>
+      <div id="myTodosTabs" class="nav-row builder-area-nav todo-view-tabs" aria-label="To-Dos"></div>
       <p class="nav-row" id="myTodosActions" hidden>
         <button type="button" id="addTodoBtn">+ Add To-Do</button>
         <a class="button secondary" id="myTodosPastDue" href="#/past-due" data-nav="pastdue" data-cap="pastdue" hidden>Past Due</a>
       </p>
       <p id="myTodosNotice" class="muted" hidden></p>
+      <div id="myTodosStatus" class="todo-status-bar"></div>
       <div id="myTodosStore" class="todo-store-bar"></div>
       <div id="myTodosList">Loading…</div>
     </section>

@@ -74,6 +74,19 @@ import {
   writeTodoStoreFilter,
 } from "./todo-store-filter.js";
 import {
+  canSeeOtherTodos,
+  emptyTodoTabMessage,
+  filterTodosByStatus,
+  isMineTodo,
+  paintTodoStatusFilter,
+  paintTodoTabs,
+  resolveTodoStatusFilter,
+  resolveTodoTab,
+  showAssignedByYou,
+  todoTabCounts,
+  todosForTab,
+} from "./todos.js";
+import {
   bindTodoCreatePeoplePicker,
   bindTodoCreateStorePicker,
   canCreateStandaloneTodo,
@@ -866,7 +879,11 @@ function invalidateSignedInViews() {
   myTodosRequest += 1;
   const todosBox = document.getElementById("myTodosList");
   const todosBar = document.getElementById("myTodosStore");
+  const todosTabs = document.getElementById("myTodosTabs");
+  const todosStatus = document.getElementById("myTodosStatus");
   if (todosBar) todosBar.textContent = "";
+  if (todosTabs) todosTabs.textContent = "";
+  if (todosStatus) todosStatus.textContent = "";
   if (todosBox) todosBox.textContent = "Loading…";
   const homeRoot = document.getElementById("homeRoot");
   if (homeRoot) homeRoot.innerHTML = "<p class=\"muted\">Loading home…</p>";
@@ -1657,13 +1674,19 @@ async function loadUsers() {
 }
 
 let myTodosRequest = 0;
+let myTodosTab = "mine";
+let myTodosStatus = "all";
 
 async function loadMyTodos() {
   const box = document.getElementById("myTodosList");
   const bar = document.getElementById("myTodosStore");
+  const tabs = document.getElementById("myTodosTabs");
+  const statusBar = document.getElementById("myTodosStatus");
   const request = ++myTodosRequest;
   paintMyTodosHeader(state.user);
   if (bar) bar.textContent = "";
+  if (tabs) tabs.textContent = "";
+  if (statusBar) statusBar.textContent = "";
   box.textContent = "Loading…";
   try {
     const data = await api("listMyTodos");
@@ -1672,6 +1695,8 @@ async function loadMyTodos() {
   } catch (err) {
     if (request !== myTodosRequest) return;
     if (bar) bar.textContent = "";
+    if (tabs) tabs.textContent = "";
+    if (statusBar) statusBar.textContent = "";
     box.textContent = err.message;
   }
 }
@@ -1679,13 +1704,43 @@ async function loadMyTodos() {
 function renderMyTodos(all) {
   const box = document.getElementById("myTodosList");
   const bar = document.getElementById("myTodosStore");
+  const tabs = document.getElementById("myTodosTabs");
+  const statusBar = document.getElementById("myTodosStatus");
   if (!box) return;
   const company = currentCompany();
   const stores = viewingStores();
   const scoped = company === "all" ? all : filterToStores(all, stores);
   const email = state.user && state.user.email;
+  myTodosTab = resolveTodoTab(myTodosTab, state.user);
+  myTodosStatus = resolveTodoStatusFilter(myTodosStatus);
+  const tabList = todosForTab(scoped, myTodosTab, email);
   const choice = readTodoStoreFilter(localStorage, email, stores);
-  const view = applyTodoStoreFilter(scoped, stores, choice);
+  const view = applyTodoStoreFilter(tabList, stores, choice);
+  const todos = filterTodosByStatus(view.todos, myTodosStatus);
+  const counts = todoTabCounts(
+    applyTodoStoreFilter(scoped, stores, choice).todos,
+    email,
+  );
+  if (tabs) {
+    paintTodoTabs(tabs, {
+      user: state.user,
+      tab: myTodosTab,
+      counts,
+      onChange(next) {
+        myTodosTab = next;
+        renderMyTodos(all);
+      },
+    });
+  }
+  if (statusBar) {
+    paintTodoStatusFilter(statusBar, {
+      choice: myTodosStatus,
+      onChange(next) {
+        myTodosStatus = next;
+        renderMyTodos(all);
+      },
+    });
+  }
   if (bar) {
     paintTodoStoreFilter(bar, {
       stores,
@@ -1699,25 +1754,28 @@ function renderMyTodos(all) {
       },
     });
   }
-  const todos = view.todos;
   if (!todos.length) {
-    box.innerHTML = '<p class="muted">' + escapeHtml(emptyTodoMessage({
-      allCount: all.length,
-      scopedCount: scoped.length,
+    const fallback = emptyTodoMessage({
+      allCount: tabList.length,
+      scopedCount: tabList.length,
       companyNarrowed: company !== "all",
       choice: view.choice,
       label: view.label,
-    })) + "</p>";
+    });
+    box.innerHTML = '<p class="muted">' + escapeHtml(emptyTodoTabMessage(myTodosTab, fallback, tabList.length)) + "</p>";
     return;
   }
   box.innerHTML = "";
   todos.forEach((todo) => {
     const card = document.createElement("div");
     card.className = "card";
+    const assignedByYou = myTodosTab === "other" && showAssignedByYou(todo, email)
+      ? ' <span class="todo-assigned-by">Assigned by you</span>'
+      : "";
     card.innerHTML =
       "<strong>" + escapeHtml(todo.title) + "</strong>" +
       '<p class="muted todo-details">' + escapeHtml(todo.details || "") + "</p>" +
-      '<p class="muted">Assigned to: ' + escapeHtml(formatTodoAssignees(todo.assignedTo)) + "</p>" +
+      '<p class="muted">Assigned to: ' + escapeHtml(formatTodoAssignees(todo.assignedTo)) + assignedByYou + "</p>" +
       '<p class="muted">Due: ' + escapeHtml(formatCalendarDay(todo.dueDate) || "No due date") + "</p>" +
       '<p><input type="date" id="due-' + todo.todoId + '" value="' + escapeHtml(dateInputValue(todo.dueDate)) + '"></p>' +
       '<p id="status-' + todo.todoId + '" class="muted"></p>';
@@ -1871,8 +1929,13 @@ async function submitTodoCreate(event) {
       notice.textContent = message;
       notice.className = payload.emailStatus === "failed" || payload.emailStatus === "partial" ? "error" : "muted";
     }
-    if (payload.todos) renderMyTodos(payload.todos);
-    else await loadMyTodos();
+    if (payload.todos) {
+      const email = state.user && state.user.email;
+      if (payload.todo && canSeeOtherTodos(state.user) && !isMineTodo(payload.todo, email)) {
+        myTodosTab = "other";
+      }
+      renderMyTodos(payload.todos);
+    } else await loadMyTodos();
   } catch (err) {
     if (status) {
       status.textContent = err.message;

@@ -901,6 +901,39 @@ button.todo-store-option.is-current .store-badge {
   align-items: center;
   margin-bottom: 8px;
 }
+.todo-view-tabs { margin: 8px 0 4px; }
+.todo-status-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 4px 0 10px;
+}
+button.todo-status-pill {
+  margin: 0;
+  padding: 6px 12px;
+  border: 1px solid var(--maroon);
+  border-radius: 999px;
+  background: var(--card);
+  color: var(--brand-text);
+  font-weight: 700;
+  line-height: 1.25;
+}
+button.todo-status-pill.is-current {
+  background: var(--maroon);
+  color: var(--on-brand);
+}
+.todo-assigned-by {
+  display: inline-flex;
+  align-items: center;
+  margin-left: 6px;
+  padding: 1px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: var(--card);
+  color: var(--brand-text);
+  font-size: 0.8rem;
+  font-weight: 700;
+}
 @media (min-width: 700px) {
   .todo-store-filter { flex: 0 1 420px; }
 }
@@ -1120,9 +1153,9 @@ button.cert-picked { outline: 3px solid var(--accent); }
   text-decoration-color: var(--accent);
   outline-color: var(--accent);
 }
-[data-theme="pizza-ranch"] button:not(.secondary):not(.login-pill):not(.install-text):not(.link-card):not(.todo-store-option):hover,
+[data-theme="pizza-ranch"] button:not(.secondary):not(.login-pill):not(.install-text):not(.link-card):not(.todo-store-option):not(.todo-status-pill):hover,
 [data-theme="pizza-ranch"] .button:not(.secondary):not(.link-card):hover,
-[data-theme="pizza-ranch"] button:not(.secondary):not(.login-pill):not(.install-text):not(.link-card):not(.todo-store-option):focus-visible,
+[data-theme="pizza-ranch"] button:not(.secondary):not(.login-pill):not(.install-text):not(.link-card):not(.todo-store-option):not(.todo-status-pill):focus-visible,
 [data-theme="pizza-ranch"] .button:not(.secondary):not(.link-card):focus-visible {
   box-shadow: inset 0 -4px 0 var(--accent);
 }
@@ -2051,10 +2084,12 @@ dialog.install-dialog.install-dialog-fallback .install-dialog-card {
 .log-edit-tools button { margin: 0; }
 .builder-area-nav { align-items: stretch; }
 @media (max-width: 699px) {
-  .builder-area-nav .button {
+  .builder-area-nav .button,
+  .todo-view-tabs .button {
     flex: 1 1 140px;
     text-align: center;
   }
+  button.todo-status-pill { flex: 1 1 calc(50% - 8px); }
   .log-edit-tools button { flex: 1 1 calc(50% - 8px); }
   .log-editor .log-toolbar button,
   .log-editor .log-toolbar .button {
