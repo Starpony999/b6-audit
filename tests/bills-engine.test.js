@@ -639,3 +639,23 @@ test("ACH / Direct Deposit is not an available payment or reimbursement method",
     assert.ok(!/\bACH\b|direct[\s_-]?deposit|bill pay/i.test(src), f + " mentions ACH / Direct Deposit");
   }
 });
+
+test("mapHubUser maps WPR GM, CPR GM, Ziggi's GM, Admin/ALL, and respects Users entities override", () => {
+  assert.deepEqual(E.mapHubUser({ userId: "u1", name: "Alex", role: "gm", store: "WPR", admin: false, active: true }, ["WPR"]).entities, ["WPR"]);
+  assert.deepEqual(E.mapHubUser({ userId: "u2", name: "Blake", role: "gm", store: "CPR", admin: false, active: true }, ["CPR"]).entities, ["CPR"]);
+  assert.deepEqual(E.mapHubUser({ userId: "u3", name: "Casey", role: "gm", store: "WZ", admin: false, active: true }, ["WZ"]).entities, ["ZIG"]);
+  assert.deepEqual(E.mapHubUser({ userId: "u4", name: "Drew", role: "gm", store: "SPZ", admin: false, active: true }, ["SPZ"]).entities, ["ZIG"]);
+  assert.deepEqual(E.mapHubUser({ userId: "u5", name: "Chad", role: "admin", store: "ALL", admin: true, active: true }, ["WPR", "CPR", "WZ", "SPZ"]).entities, ["WPR", "CPR", "ZIG", "B6"]);
+  assert.deepEqual(E.mapHubUser({ userId: "u6", name: "Jordan", role: "dm", store: "ALL", admin: false, active: true }, ["WPR", "CPR", "WZ", "SPZ"]).entities, ["WPR", "CPR", "ZIG", "B6"]);
+  assert.deepEqual(E.mapHubUser({ userId: "u1", name: "Alex", role: "gm", store: "WPR", admin: false, active: true }, ["WPR"], { id: "alex", entities: "WPR,ZIG" }).entities, ["WPR", "ZIG"]);
+  assert.equal(E.mapHubUser({ userId: "u7", name: "Off", role: "gm", store: "WPR", active: false }, ["WPR"]), null);
+});
+
+test("Evan's CSV export includes employee_name column for reimbursements", () => {
+  const b = ({ id: 'B-9991', entity: 'WPR', invoiceDate: '2026-12-10', dueDate: '2026-12-24', amount: 42.5, storeClass: 'Restaurant', audit: [],  shortcut: "reimbursement", vendorName: "Josh Juengel", employeeName: "Josh Juengel", reimbursementType: "mileage", reimbursementMethod: "Check", status: "ready_to_pay" });
+  const p = E.evanPayload(b);
+  assert.equal(p.employee_name, "Josh Juengel");
+  const csv = E.toCsv([p]);
+  assert.ok(csv.split("\n")[0].includes("employee_name"));
+  assert.ok(csv.includes("Josh Juengel"));
+});
