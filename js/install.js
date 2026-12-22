@@ -146,10 +146,15 @@ function hideInstallOffers(doc) {
 }
 
 function closeNav(doc) {
-  const nav = doc.getElementById("siteNav");
+  const drawer = doc.getElementById("navDrawer");
+  const backdrop = doc.getElementById("navDrawerBackdrop");
   const toggle = doc.getElementById("navToggle");
-  if (nav && nav.classList) nav.classList.remove("open");
+  if (drawer) drawer.hidden = true;
+  if (backdrop) backdrop.hidden = true;
   if (toggle) toggle.setAttribute("aria-expanded", "false");
+  if (doc.documentElement && doc.documentElement.classList) {
+    doc.documentElement.classList.remove("nav-drawer-open");
+  }
 }
 
 function closeInstallDialog(doc) {
