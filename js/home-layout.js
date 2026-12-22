@@ -215,7 +215,6 @@ export function buildHomeModel(input) {
     audits: input.canAudits !== false,
     todos: input.canTodos !== false,
     certs: !!canCerts,
-    schedules: input.canSchedules != null ? !!input.canSchedules : !!canCerts && role !== "trainer",
     issues: input.canIssues != null ? !!input.canIssues : input.canAudits !== false,
     people: input.canManageUsers === true,
     links: true,
