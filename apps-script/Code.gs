@@ -3303,6 +3303,79 @@ function userHasTodosAtAnyStore_(user, stores) {
   return false;
 }
 
+function todoRoleRank_(role) {
+  var r = String(role || '').toLowerCase().trim();
+  if (r === 'admin') return 5;
+  return STORE_LEVEL_RANK_[r] || 0;
+}
+
+function todoIsAdminOnly_(todo) {
+  return String(todo && todo.assignedRole || '').toLowerCase() === 'admin' ||
+    String(todo && todo.kind || '') === 'cert_report';
+}
+
+function todoAssignedByUser_(todo, user) {
+  var by = normalizeEmailKey_(todo && todo.assignedBy);
+  var me = normalizeEmailKey_(user && user.email);
+  return !!(by && me && by === me);
+}
+
+function usersByEmailMap_() {
+  var map = {};
+  listUsers().forEach(function (person) {
+    var key = normalizeEmailKey_(person && person.email);
+    if (key) map[key] = person;
+  });
+  return map;
+}
+
+function todoHasLowerAssigneeAtViewerStores_(todo, user, people) {
+  var stores = todoStoreCodes_(todo && todo.store);
+  var assignees = todoAssigneeKeys_(todo && todo.assignedTo);
+  if (!stores.length || !assignees.length) return false;
+  var lookup = people || usersByEmailMap_();
+  for (var s = 0; s < stores.length; s++) {
+    var store = stores[s];
+    if (!userCanAccessStore_(user, store)) continue;
+    if (!isAdmin_(user) && !userHasCapabilityAtStore_(user, store, 'todos')) continue;
+    var myRank = todoRoleRank_(roleAtStore_(user, store));
+    if (!myRank) continue;
+    for (var a = 0; a < assignees.length; a++) {
+      var person = lookup[assignees[a]];
+      if (!person || !isTruthyActive_(person.active)) continue;
+      var theirRole = roleAtStore_(person, store);
+      if (!theirRole) continue;
+      var theirRank = todoRoleRank_(theirRole);
+      if (theirRank > 0 && theirRank < myRank) return true;
+    }
+  }
+  return false;
+}
+
+function todoUnassignedVisible_(todo, user) {
+  if (todoAssigneeKeys_(todo && todo.assignedTo).length) return false;
+  if (todoIsAdminOnly_(todo) && !isAdmin_(user)) return false;
+  if (!isAdmin_(user) && !userHasCapability_(user, 'todos')) return false;
+  var stores = todoStoreCodes_(todo && todo.store);
+  if (!stores.length) return isAdmin_(user) || userHasCapability_(user, 'todos');
+  if (isAdmin_(user)) return userCanAccessAnyTodoStore_(user, todo);
+  return userHasTodosAtAnyStore_(user, stores);
+}
+
+function userCanSeeTodo_(todo, user, people) {
+  if (!todo || !user) return false;
+  if (isAdmin_(user)) return true;
+  if (todoHasAssignee_(todo, user.email)) {
+    if (!userCanAccessAnyTodoStore_(user, todo)) return false;
+    return true;
+  }
+  if (todoIsAdminOnly_(todo)) return false;
+  if (todoAssignedByUser_(todo, user)) return true;
+  if (todoUnassignedVisible_(todo, user)) return true;
+  if (todoHasLowerAssigneeAtViewerStores_(todo, user, people)) return true;
+  return false;
+}
+
 function listStandaloneAssigneesForStore_(caller, physicalStore) {
   var storeCode = assertPhysicalStore_(physicalStore);
   return listUsers().filter(function (person) {
@@ -3551,7 +3624,7 @@ function createStandaloneTodo_(body, user) {
 
 function userCanTouchTodo_(todo, user) {
   if (isAdmin_(user)) return true;
-  if (String(todo.assignedRole || '').toLowerCase() === 'admin' || String(todo.kind || '') === 'cert_report') return false;
+  if (todoIsAdminOnly_(todo)) return false;
   var stores = todoStoreCodes_(todo.store);
   var assignees = todoAssigneeKeys_(todo.assignedTo);
   var me = normalizeEmailKey_(user.email);
@@ -3561,10 +3634,10 @@ function userCanTouchTodo_(todo, user) {
     if (stores.length && !userCanAccessAnyTodoStore_(user, todo)) return false;
     return true;
   }
-  if (stores.length && !userHasTodosAtAnyStore_(user, stores)) return false;
-  if (!stores.length && !userHasCapability_(user, 'todos')) return false;
-  if (!assignees.length && stores.length && userCanAccessAnyTodoStore_(user, todo)) return true;
-  return false;
+  // People who can see a task because they assigned it, because it is
+  // unassigned at their store, or because an assignee is lower in the
+  // hierarchy can also update its status and due date.
+  return userCanSeeTodo_(todo, user);
 }
 
 function findTodo_(todoId) {
@@ -3642,15 +3715,11 @@ function homeIssues_(user) {
 }
 
 function listMyTodos_(user) {
-  var email = normalizeEmailKey_(user.email);
   var today = calendarTodayParts_();
+  var people = usersByEmailMap_();
   return rowsToObjects_(getSheet_('Todos')).filter(function (t) {
     if (isClosedTodoStatus_(t.status)) return false;
-    if (todoHasAssignee_(t, email)) {
-      if (!userCanAccessAnyTodoStore_(user, t)) return false;
-      return true;
-    }
-    return isAdmin_(user) && String(t.assignedRole || '').toLowerCase() === 'admin';
+    return userCanSeeTodo_(t, user, people);
   }).map(function (t) {
     var due = parseDueCalendarDay_(t.dueDate);
     var delta = due ? daysFromToCalendar_(today, due) : null;
@@ -3660,11 +3729,14 @@ function listMyTodos_(user) {
       else if (delta === 0) dueState = 'today';
       else dueState = 'upcoming';
     }
+    var assignedBy = String(t.assignedBy || '');
     return {
       todoId: String(t.todoId || ''),
       title: String(t.title || ''),
       details: String(t.details || ''),
       assignedTo: String(t.assignedTo || ''),
+      assignedBy: assignedBy,
+      assignedByName: displayPersonName_(assignedBy, ''),
       store: String(t.store || ''),
       dueDate: due ? due.key : '',
       dueState: dueState,
