@@ -12,7 +12,6 @@ import {
   writeHomeLayout,
   writeHomeStore,
 } from "./home-layout.js";
-import { createLinkMark, homeQuickLinks, payrollBrand } from "./links.js";
 import { filterToStores } from "./profile.js";
 import { mineTodos } from "./todos.js";
 
@@ -74,6 +73,7 @@ function head(model, ctx, redraw) {
   text.append(el("h1", "", model.greeting + ", " + model.firstName));
   text.append(el("p", "muted", [model.dateLabel, model.storeLine].filter(Boolean).join(" · ")));
   const tools = el("div", "home-tools");
+  if (accessOf(model).issues) tools.append(reportButton());
   tools.append(layoutPicker(ctx, redraw));
   box.append(text, tools);
   return box;
@@ -113,24 +113,6 @@ function accessOf(model) {
 
 function linksCallout() {
   return actionCard("#/links", "links", "Links", "Forms and pages", "");
-}
-
-function quickLinks(user, stores) {
-  if (!user) return null;
-  const items = homeQuickLinks(user, stores);
-  if (!items.length) return null;
-  const brand = payrollBrand(user, stores);
-  const nav = el("nav", "home-apps");
-  nav.setAttribute("aria-label", "Apps");
-  items.forEach((item) => {
-    const link = el("a", "home-app");
-    link.setAttribute("href", item.href);
-    link.setAttribute("target", "_blank");
-    link.setAttribute("rel", "noopener");
-    link.append(createLinkMark(document, item.label, item.href, brand), el("span", "home-app-label", item.label));
-    nav.appendChild(link);
-  });
-  return nav;
 }
 
 function todoRow(item, model, ctx) {
@@ -505,9 +487,6 @@ export function paintHome(root, model, ctx) {
   const picker = storeSelect(model, pageCtx, redraw);
   if (picker && pageCtx.layout !== "scorecard") top.appendChild(picker);
   page.appendChild(top);
-  const apps = quickLinks(pageCtx.user, pageCtx.stores || model.stores);
-  if (apps) page.appendChild(apps);
-  if (accessOf(model).issues) page.appendChild(reportButton());
   if (pageCtx.layout === "launcher") page.appendChild(launcherView(model, pageCtx));
   else if (pageCtx.layout === "feed") {
     const feed = feedView(model, pageCtx);

@@ -350,21 +350,23 @@ test("the header tear keeps the drawn proportions and the brand color", () => {
   assert.doesNotMatch(svg, /preserveAspectRatio="none"/);
   assert.match(svg, /preserveAspectRatio="xMidYMax slice"/);
   const css = fs.readFileSync(new URL("../css/app.css", import.meta.url), "utf8");
-  const edge = css.match(/\.header-edge\s*\{([^}]+)\}/);
+  const edge = css.match(/\[data-theme="pizza-ranch"\] \.header-edge\s*\{([^}]+)\}/);
   assert.ok(edge);
   assert.match(edge[1], /aspect-ratio:\s*3220\s*\/\s*182/);
-  assert.match(edge[1], /background-color:\s*var\(--maroon\)/);
-  assert.match(edge[1], /mask-size:\s*100% auto/);
-  assert.match(edge[1], /mask-position:\s*center bottom/);
-  assert.doesNotMatch(edge[1], /mask-size:\s*100%\s*100%/);
-  assert.doesNotMatch(edge[1], /height:\s*32px/);
-  const desktop = css.match(/@media \(min-width:\s*700px\)\s*\{[^}]*\.header-edge\s*\{([^}]+)\}/);
+  const tear = css.match(/\[data-theme="pizza-ranch"\] \.header-edge-pr-under,\s*\[data-theme="pizza-ranch"\] \.header-edge-pr-tear\s*\{([^}]+)\}/);
+  assert.ok(tear);
+  assert.match(tear[1], /mask-size:\s*100% auto/);
+  assert.match(tear[1], /mask-position:\s*center bottom/);
+  assert.doesNotMatch(tear[1], /mask-size:\s*100%\s*100%/);
+  const desktop = css.match(/@media \(min-width:\s*700px\)\s*\{[^}]*\[data-theme="pizza-ranch"\] \.header-edge\s*\{([^}]+)\}/);
   assert.ok(desktop, "desktop crop");
   const ratio = desktop[1].match(/aspect-ratio:\s*3220\s*\/\s*(\d+)/);
   assert.ok(ratio);
   const shown = Number(ratio[1]);
   assert.ok(shown < 182, "desktop crops the solid top");
   assert.ok(shown >= 83, "desktop still shows the whole rip");
+  assert.match(css, /\[data-theme="b6"\] \.header-edge[\s\S]*background:\s*#ECA83A/);
+  assert.match(css, /header-wave-ziggis\.svg/);
 });
 
 test("desktop header content has room above it and the tear stays tight below", () => {
