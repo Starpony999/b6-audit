@@ -40,7 +40,7 @@ test("old past-due bookmarks and the Reports alias open the same page", () => {
   assert.equal(routeFromHash("#/past-due").name, "pastdue");
   assert.equal(routeFromHash("#/pastdue").name, "pastdue");
   assert.equal(routeFromHash("#/reports").name, "pastdue");
-  assert.equal(routeFromHash("#/report").name, "report");
+  assert.equal(routeFromHash("#/report").name, "home");
   assert.equal(hashForRoute({ name: "pastdue" }), "#/reports");
 });
 

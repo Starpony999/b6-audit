@@ -73,7 +73,6 @@ function head(model, ctx, redraw) {
   text.append(el("h1", "", model.greeting + ", " + model.firstName));
   text.append(el("p", "muted", [model.dateLabel, model.storeLine].filter(Boolean).join(" · ")));
   const tools = el("div", "home-tools");
-  if (accessOf(model).issues) tools.append(reportButton());
   tools.append(layoutPicker(ctx, redraw));
   box.append(text, tools);
   return box;
@@ -102,7 +101,6 @@ function accessOf(model) {
     audits: true,
     todos: true,
     certs: !!(model && model.canCerts),
-    issues: true,
     people: !!(model && model.canManageUsers),
     links: true,
     logs: !!(model && model.access && model.access.logs),
@@ -259,13 +257,6 @@ function todayView(model, ctx) {
   return page;
 }
 
-function reportButton() {
-  const link = el("a", "button home-report", "Report a problem");
-  link.href = "#/report";
-  link.dataset.nav = "report";
-  return link;
-}
-
 function actionCard(href, nav, title, detail, className) {
   const card = el("a", "home-action " + (className || ""));
   card.href = href;
@@ -339,7 +330,7 @@ function feedView(model, ctx) {
   items.slice(0, 40).forEach((item) => {
     if (item.kind !== lastKind) {
       lastKind = item.kind;
-      const labels = { issue: "Issues", past: "Past due", today: "Due today", log: "Checklists", retake: "Needs retake", upcoming: "Upcoming", done: "Completed" };
+      const labels = { past: "Past due", today: "Due today", log: "Checklists", retake: "Needs retake", upcoming: "Upcoming", done: "Completed" };
       list.appendChild(el("h2", "", labels[item.kind] || "Updates"));
     }
     const row = el("div", "home-row");
@@ -350,10 +341,6 @@ function feedView(model, ctx) {
     if (item.action === "log") {
       const link = el("a", "button", "Open");
       link.href = logHref(item);
-      row.appendChild(link);
-    } else if (item.action === "issue" && item.id) {
-      const link = el("a", "button", "Open");
-      link.href = "#/issues/" + encodeURIComponent(item.id);
       row.appendChild(link);
     } else if (item.action === "audit" && item.templateId && ctx.startAudit) {
       const button = el("button", "", "Start");
@@ -502,16 +489,7 @@ async function loadHomeBundle(ctx) {
   try {
     const packed = await ctx.api("getHome");
     if (packed && packed.home) {
-      const home = packed.home;
-      if (!Array.isArray(home.issues) && ctx.canIssues !== false) {
-        try {
-          const listed = await ctx.api("listIssues");
-          home.issues = (listed && listed.issues) || [];
-        } catch (err) {
-          home.issues = [];
-        }
-      }
-      return home;
+      return packed.home;
     }
   } catch (err) {
     if (err.code !== "unknown-action") throw err;
@@ -538,12 +516,8 @@ async function loadHomeBundle(ctx) {
     order.push("past");
     jobs.push(ctx.api("getPastDueReport"));
   }
-  if (ctx.canIssues !== false) {
-    order.push("issues");
-    jobs.push(ctx.api("listIssues"));
-  }
   const results = await Promise.all(jobs.map((job) => job.catch(() => null)));
-  const bundle = { paused: [], todos: [], sessions: [], logs: [], pastDue: null, issues: [] };
+  const bundle = { paused: [], todos: [], sessions: [], logs: [], pastDue: null };
   order.forEach((key, index) => {
     const data = results[index];
     if (key === "paused") bundle.paused = (data && data.paused) || [];
@@ -551,7 +525,6 @@ async function loadHomeBundle(ctx) {
     if (key === "certs") bundle.sessions = (data && data.sessions) || [];
     if (key === "past") bundle.pastDue = data;
     if (key === "logs") bundle.logs = (data && data.items) || [];
-    if (key === "issues") bundle.issues = (data && data.issues) || [];
   });
   return bundle;
 }
@@ -566,7 +539,6 @@ export async function renderHome(root, ctx) {
   let certs = [];
   let pastDueReport = null;
   let logs = [];
-  let issues = [];
   try {
     const bundle = await loadHomeBundle(ctx);
     if (epoch !== homeEpoch) return;
@@ -575,13 +547,11 @@ export async function renderHome(root, ctx) {
     certs = bundle.sessions || [];
     pastDueReport = bundle.pastDue || null;
     logs = bundle.logs || [];
-    issues = bundle.issues || [];
     if (ctx.narrow) {
       paused = filterToStores(paused, ctx.stores);
       todos = filterToStores(todos, ctx.stores);
       certs = filterToStores(certs, ctx.stores);
       logs = filterToStores(logs, ctx.stores);
-      issues = filterToStores(issues, ctx.stores);
       if (pastDueReport) {
         pastDueReport = Object.assign({}, pastDueReport, {
           items: filterToStores(pastDueReport.items || [], ctx.stores),
@@ -606,10 +576,8 @@ export async function renderHome(root, ctx) {
     canCerts: ctx.canCerts,
     canAudits: ctx.canAudits,
     canTodos: ctx.canTodos,
-    canIssues: ctx.canIssues,
     canLogs: ctx.canLogs,
     logs,
-    issues,
     scopeLabel: ctx.scopeLabel || "",
     canManageUsers: ctx.canManageUsers,
   });

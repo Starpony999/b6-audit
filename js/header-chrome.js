@@ -12,7 +12,6 @@ const NAV_ICONS = {
   logs: '<svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M8 7h11M8 12h11M8 17h11"/><path d="M4.5 7.2 5.6 8.3 7.4 6.2M4.5 12.2 5.6 13.3 7.4 11.2M4.5 17.2 5.6 18.3 7.4 16.2"/></svg>',
   certs: '<svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><circle cx="12" cy="9" r="5"/><path d="M8.6 13.4 7 21l5-2.4L17 21l-1.6-7.6"/></svg>',
   schedules: '<svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><rect x="4" y="5" width="16" height="15" rx="2"/><path d="M4 10h16M8 3v4M16 3v4"/></svg>',
-  issues: '<svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 4 21 19H3z"/><path d="M12 10v4M12 16.5h.01"/></svg>',
   mytodos: '<svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><rect x="4" y="4" width="16" height="16" rx="3"/><path d="M8 12l3 3 5-6"/></svg>',
 };
 

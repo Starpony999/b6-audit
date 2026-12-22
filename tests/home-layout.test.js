@@ -133,13 +133,12 @@ test("the home store filter stays with that person and drops a hidden store", ()
   assert.equal(settleHomeStore(storage, email, [{ code: "WPR" }, { code: "CPR" }]), "CPR");
 });
 
-test("the alert feed keeps an open issue, including a low one, and drops a resolved one", () => {
+test("the alert feed no longer lists reported problems", () => {
   const model = buildHomeModel({
     user: { name: "Abbey Stone", role: "manager", email: "abbey@example.com" },
     stores,
     today: "2026-12-18",
     hour: 11,
-    canIssues: true,
     todos: [
       { todoId: "t1", title: "Restroom Check", store: "WPR", dueDate: "2026-12-08", dueState: "past" },
     ],
@@ -148,14 +147,7 @@ test("the alert feed keeps an open issue, including a low one, and drops a resol
       { issueId: "iss-done", title: "Fixed already", store: "WZ", category: "Maintenance", urgency: "High", status: "resolved" },
     ],
   });
-  const issues = model.feed.filter((item) => item.kind === "issue");
-  assert.equal(issues.length, 1);
-  assert.equal(issues[0].title, "Test leak");
-  assert.equal(issues[0].store, "WZ");
-  assert.equal(issues[0].detail, "WZ · Maintenance · Low");
-  assert.equal(issues[0].action, "issue");
-  assert.equal(issues[0].id, "iss-low");
-  assert.equal(model.feed[0].kind, "issue");
+  assert.equal(model.feed.some((item) => item.kind === "issue"), false);
   assert.equal(model.feed.find((item) => item.kind === "past").title, "Restroom Check");
 
   installDom();
@@ -165,15 +157,18 @@ test("the alert feed keeps an open issue, including a low one, and drops a resol
     storage: memory(),
     user: { email: "abbey@example.com" },
   });
-  assert.match(root.textContent, /Issues/);
-  assert.match(root.textContent, /Test leak/);
-  assert.match(root.textContent, /WZ · Maintenance · Low/);
-  assert.equal(root.textContent.includes("Fixed already"), false);
-  const open = Array.from(root.querySelectorAll("a")).find((link) => {
-    return link.textContent === "Open" && String(link.href || link.getAttribute("href") || "").indexOf("iss-low") !== -1;
+  assert.equal(root.textContent.includes("Test leak"), false);
+  assert.equal(root.textContent.includes("WZ · Maintenance · Low"), false);
+  assert.equal(Array.from(root.querySelectorAll("a")).some((link) => String(link.href || link.getAttribute("href") || "").indexOf("#/issues") !== -1), false);
+  ["today", "launcher", "feed", "scorecard"].forEach((layout) => {
+    paintHome(root, model, {
+      layout,
+      storage: memory(),
+      user: { email: "abbey@example.com" },
+    });
+    assert.equal(root.textContent.includes("Report a problem"), false, layout);
+    assert.equal(root.textContent.includes("Issues"), false, layout);
   });
-  assert.ok(open);
-  assert.equal(open.href || open.getAttribute("href"), "#/issues/iss-low");
 });
 
 test("an empty home stays quiet and hides certifications from non-managers", () => {
@@ -209,7 +204,6 @@ test("team member and trainer homes keep only the work those levels can do", () 
     canAudits: false,
     canTodos: false,
     canCerts: false,
-    canIssues: false,
   }, shared));
   assert.equal(team.counts.pastDue, 0);
   assert.equal(team.counts.dueToday, 0);
@@ -218,14 +212,12 @@ test("team member and trainer homes keep only the work those levels can do", () 
   assert.equal(team.feed.length, 0);
   assert.equal(team.access.audits, false);
   assert.equal(team.access.links, true);
-  assert.equal(team.access.issues, false);
 
   const trainer = buildHomeModel(Object.assign({
     user: { name: "Riley", role: "trainer", email: "riley@example.com" },
     canAudits: false,
     canTodos: false,
     canCerts: true,
-    canIssues: false,
   }, shared));
   assert.equal(trainer.paused.length, 0);
   assert.equal(trainer.counts.pastDue, 0);

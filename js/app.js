@@ -56,7 +56,6 @@ import { invalidateHome, renderHome } from "./home.js";
 import { invalidateLogsView, renderBuilderChecklists, renderLogs } from "./logs.js";
 import { readHomeLayout, settleHomeStore } from "./home-layout.js";
 import { renderRecurringTodos } from "./schedules.js";
-import { renderIssues, renderReport } from "./issues.js";
 import { openChecklistPoster } from "./checklist-qr.js";
 import { buildAuditReport, renderAuditReportHtml } from "./audit-report.js";
 import { printAuditReport } from "./audit-report-print.js";
@@ -153,6 +152,7 @@ import { detectPhotoEnvironment, mountRequiredPhoto } from "./profile-photo.js";
 import { bindPhotoModal, renderSettings } from "./settings.js";
 import {
   NEXT_KEY,
+  canonicalIssuesHash,
   canonicalReportsHash,
   canonicalSchedulesHash,
   clearDraft,
@@ -168,7 +168,7 @@ import {
   submitLogin,
 } from "./login-submit.js";
 
-const VIEWS = ["login", "password", "photo", "settings", "home", "links", "templates", "users", "audit", "todos", "mytodos", "pastdue", "issues", "report", "start", "builder", "builder-detail", "builder-checklists", "certs", "cert-builder", "logs"];
+const VIEWS = ["login", "password", "photo", "settings", "home", "links", "templates", "users", "audit", "todos", "mytodos", "pastdue", "start", "builder", "builder-detail", "builder-checklists", "certs", "cert-builder", "logs"];
 
 let photoModal = { open() {}, close() {}, isOpen() { return false; } };
 let photoGate = null;
@@ -447,9 +447,18 @@ function rewriteLegacySchedulesHash() {
   history.replaceState(null, "", canonical);
 }
 
+function rewriteLegacyIssuesHash() {
+  const current = String(location.hash || "");
+  if (!current) return;
+  const canonical = canonicalIssuesHash(current);
+  if (!canonical || current === canonical) return;
+  history.replaceState(null, "", canonical);
+}
+
 function applyRoute(route) {
   rewriteLegacyReportsHash();
   rewriteLegacySchedulesHash();
+  rewriteLegacyIssuesHash();
   route = routeFromHash(location.hash || "#/home");
   state.focusedStore = "";
   state.storeFocusSet = false;
@@ -493,11 +502,9 @@ function applyRoute(route) {
   if (route.name === "users") loadUsers();
   if (route.name === "mytodos") loadMyTodos(route);
   if (route.name === "pastdue") loadPastDue();
-  if (route.name === "issues") renderIssues(route, state.user);
   if (String(route.name || "").indexOf("logs") === 0) {
     renderLogs(route, state.user, { stores: viewingStores(), storage: localStorage });
   }
-  if (route.name === "report") renderReport(route, state.user);
   if (route.name === "start") openChecklistLink(route, {
     api,
     stores: state.stores || [],
@@ -761,7 +768,6 @@ function showHome() {
     canCerts: canUseCerts(state.user),
     canAudits: hasCapability(state.user, "audits"),
     canTodos: hasCapability(state.user, "todos"),
-    canIssues: hasCapability(state.user, "issues"),
     canLogs: hasCapability(state.user, "logs"),
     canPastDue: hasCapability(state.user, "pastdue"),
     canBuilder: hasCapability(state.user, "builder"),
@@ -3351,6 +3357,7 @@ async function logout() {
 
 function openCurrentRoute() {
   rewriteLegacyReportsHash();
+  rewriteLegacyIssuesHash();
   const route = routeFromHash(location.hash || "#/home");
   if (!location.hash) {
     history.replaceState(null, "", hashForRoute(route));
@@ -3367,6 +3374,7 @@ function leaveForFaqPage() {
 async function init() {
   if (leaveForFaqPage()) return;
   rewriteLegacyReportsHash();
+  rewriteLegacyIssuesHash();
   startInstallOffer(window);
   bindHeaderChrome({
     onOpenDrawer: () => closeAccountMenu(),
@@ -3396,6 +3404,7 @@ async function init() {
   window.addEventListener("hashchange", () => {
     if (leaveForFaqPage()) return;
     rewriteLegacyReportsHash();
+    rewriteLegacyIssuesHash();
     if (!state.ready) return;
     applyRoute(routeFromHash(location.hash));
   });

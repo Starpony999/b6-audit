@@ -125,7 +125,7 @@ test("navigating to #/past-due rewrites the hash to #/reports and opens Reports"
   location.hash = "#/report";
   rewriteReportsHash(location, history);
   assert.equal(location.hash, "#/report");
-  assert.equal(routeFromHash("#/report").name, "report");
+  assert.equal(routeFromHash("#/report").name, "home");
 });
 
 test("the pastdue permission key and Past due task status stay unchanged", () => {

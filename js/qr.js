@@ -1,14 +1,14 @@
 import { qrcode } from "./vendor/qrcode-generator.js";
-import { hashForRoute } from "./routes.js";
 
 const ORIGIN = "https://app.b6management.com/";
 
 export function reportLink(store, equipmentId) {
-  return ORIGIN + hashForRoute({
-    name: "report",
-    store: store,
-    equipmentId: equipmentId,
-  });
+  const params = [];
+  const code = String(store || "").toUpperCase();
+  const equipment = String(equipmentId || "");
+  if (/^[A-Z0-9]+$/.test(code)) params.push("store=" + encodeURIComponent(code));
+  if (equipment) params.push("equipment=" + encodeURIComponent(equipment));
+  return ORIGIN + "#/report" + (params.length ? "?" + params.join("&") : "");
 }
 
 export function qrMatrix(text) {

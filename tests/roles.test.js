@@ -91,7 +91,7 @@ test("people and certification access follow the level at each store", () => {
   assert.equal(canOpenScreen({ role: "team", storeRoles: { WPR: "team" } }, "settings"), true);
   assert.equal(canOpenScreen({ role: "team", storeRoles: { WPR: "team" } }, "templates"), false);
   assert.equal(canOpenScreen({ role: "trainer", storeRoles: { WPR: "trainer" } }, "certs"), true);
-  assert.equal(canOpenScreen({ role: "trainer", storeRoles: { WPR: "trainer" } }, "issues"), false);
+  assert.equal(canOpenScreen({ role: "trainer", storeRoles: { WPR: "trainer" } }, "home"), true);
   assert.equal(isAdmin({ role: "admin" }), true);
   assert.equal(isAdmin({ admin: true, role: "manager" }), true);
   assert.equal(storeChoiceLabel({ code: "WPR", label: "Pizza Ranch Wentzville", role: "gm" }), "WPR — Pizza Ranch Wentzville · Senior Management");

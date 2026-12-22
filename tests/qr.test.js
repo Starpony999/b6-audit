@@ -1,20 +1,17 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { qrMatrix, reportLink } from "../js/qr.js";
-import { hashForRoute, routeFromHash } from "../js/routes.js";
+import { canonicalIssuesHash, routeFromHash } from "../js/routes.js";
 
-test("a report link keeps the store and equipment through login", () => {
+test("an old equipment report link opens Home", () => {
   const hash = "#/report?store=wpr&equipment=eq-1";
   const route = routeFromHash(hash);
-  assert.equal(route.name, "report");
-  assert.equal(route.store, "WPR");
-  assert.equal(route.equipmentId, "eq-1");
-  assert.equal(hashForRoute(route), "#/report?store=WPR&equipment=eq-1");
+  assert.equal(route.name, "home");
+  assert.equal(canonicalIssuesHash(hash), "#/home");
   const url = reportLink("WPR", "equip-1");
   assert.equal(url, "https://app.b6management.com/#/report?store=WPR&equipment=equip-1");
-  const again = routeFromHash(url.slice(url.indexOf("#")));
-  assert.equal(again.store, "WPR");
-  assert.equal(again.equipmentId, "equip-1");
+  assert.equal(routeFromHash(url.slice(url.indexOf("#"))).name, "home");
+  assert.equal(canonicalIssuesHash(url.slice(url.indexOf("#"))), "#/home");
 });
 
 test("the QR matrix is a real code with finder patterns", () => {

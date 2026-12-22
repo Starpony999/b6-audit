@@ -277,11 +277,11 @@ Use a bucket name with only lowercase letters, numbers, and dashes. Dots in the 
 
 ## Screen addresses
 
-Each screen has its own address after the `#`. The host cannot route paths like `/reports` (that would 404), so the address lives in the hash and the same `index.html` stays loaded. On the custom domain that is `https://app.b6management.com/#/reports`. Refresh stays on that screen. The browser Back and Forward buttons move between screens. You can bookmark one. An old `#/past-due` bookmark still opens Reports and is rewritten to `#/reports`.
+Each screen has its own address after the `#`. The host cannot route paths like `/reports` (that would 404), so the address lives in the hash and the same `index.html` stays loaded. On the custom domain that is `https://app.b6management.com/#/reports`. Refresh stays on that screen. The browser Back and Forward buttons move between screens. You can bookmark one. An old `#/past-due` bookmark still opens Reports and is rewritten to `#/reports`. An old `#/issues` bookmark opens Home and is rewritten to `#/home`.
 
 | Screen | Address |
 | --- | --- |
-| Home | `#/home` |
+| Home | `#/home` (old `#/issues` bookmarks open Home and rewrite to `#/home`) |
 | Sign in | `#/login` |
 | Change password | `#/password` |
 | Store picker | `#/audits` or `#/audits/CPR` (also WPR, WZ, SPZ) |
@@ -324,7 +324,7 @@ Access codes on a person or a checklist: **ALL**, **RANCH** (WPR + CPR), **ZIGGI
 Roles stored in the sheet: **admin**, **gm**, **manager**, **trainer**, and **team**. The app shows `gm` as **Senior Management** and `team` as **Team Member**. The same person can be Senior Management at one store and a Manager at another.
 
 - An admin can use Template builder, Past due, and Users, and can open every store on their store access (an admin saved from Users is ALL). Admin is not a per-store level.
-- Senior Management or a Manager can audit, certify, schedule, and handle issues and to-dos only at stores where they have that level. Senior Management can also open Users and set None, Manager, or Senior Management for those stores. They cannot make someone an admin, and they cannot change an admin.
+- Senior Management or a Manager can audit, certify, schedule, and handle to-dos only at stores where they have that level. Senior Management can also open Users and set None, Manager, or Senior Management for those stores. They cannot make someone an admin, and they cannot change an admin.
 - An admin can open **Custom permissions** on Users and add or take away a permission for one person, such as letting a Trainer run audits or stopping a Manager from overriding certification scores. Senior Management can do the same for non-admin people at their own stores, but only for permissions Senior Management themselves have. They cannot grant audit templates, Past due, or certification editing. Home, Links, and profile stay on. A **Custom** badge shows on the Users list when someone has a change from their role.
 - If `store_roles` is blank, the older `role` and `store` columns still decide access. A manager with RANCH is a Manager at WPR and CPR. Nothing has to be retyped for people already on the sheet.
 - The server rejects the audit template builder (`#/builder`) and Past due for anyone who is not an admin, even if a button were visible. Senior Management can open the Builder Checklists tab (`#/builder/checklists`). That uses the same permission as Checklists → Edit templates.
@@ -399,12 +399,10 @@ Only an admin sees **Delete** on a saved record, and the button asks for confirm
 - **Certifications** (`#/certifications`, on each person's card, and again on that person's results page). Delete removes that certification and every saved answer. The certification template and its questions stay. An exported Google Doc, if there is one, stays in Drive.
 - **Saved audits** (`#/audits`, after a store is picked, under Saved audits, and on the review screen after submit). Delete removes that audit, its answers, a pause of the same audit, and to-dos created from it.
 - **Checklist runs** (Checklists → History, on each completed log, and on a checklist that has already been saved). Delete removes that run and its line answers. Other saved runs that were started but not finished are listed there for an admin too.
-- **Equipment** (Issues → Equipment, on each piece). Delete removes the equipment. Reported problems stay on the Issues list.
-- **Issues and maintenance reports** (open the issue). Delete removes the report and a to-do that was created from it.
 - **To-dos** (My to-dos, and each task on Past due). Delete removes that task. A task that came from a reported certification question also removes that report.
 - **Reported certification questions** (Manage certifications, under Reported questions). Delete removes the report and its admin to-do.
 
-Paused audits, repeating work on the Recurring tab, and user accounts already had Delete. The Alert Feed on the home screen is a layout of those same tasks, issues, and certifications. It is not a separate list. Deleting the record takes it off the feed.
+Paused audits, repeating work on the Recurring tab, and user accounts already had Delete. The Alert Feed on the home screen is a layout of those same tasks and certifications. It is not a separate list. Deleting the record takes it off the feed.
 
 This change is in `apps-script/Code.gs`. After it is on `main`, the Deploy Apps Script workflow uploads that file. Until that deploy, Delete says the action is unknown. The website updates from GitHub Pages when `main` changes.
 
