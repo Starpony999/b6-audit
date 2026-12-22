@@ -286,7 +286,7 @@ Each screen has its own address after the `#`. The host cannot route paths like 
 | Template builder | `#/builder` |
 | Checklist editor | `#/builder/<checklist id>` |
 | Users | `#/users` |
-| Reports | `#/reports` |
+| Reports | `#/reports` (old `#/past-due` bookmarks still open it and rewrite to `#/reports`) |
 | Checklists | `#/logs` |
 | Fill a checklist | `#/logs/fill?template=…&store=WPR&day=2026-12-15&slot=daily` |
 | Checklist history | `#/logs/history` |
@@ -334,7 +334,7 @@ New to-dos default to **30 days** out. Reminders go out **7 days before**, **the
 
 ## Looking at the app as someone else
 
-An admin can open the account menu, or Settings, and choose **View as**. They can preview a level — Team Member, Trainer, Manager, or Senior Management — and, if they want, only some stores. A level preview uses that level's usual permissions. They can also search for a person, such as Brian, and see that person's stores, menu, links, certifications, food-safety checklists, scored audits, and any custom permissions saved on that person. Pizza Ranch links, such as the Fun Zone inventory, show only when that person can open a Pizza Ranch store. A Team Member does not see Checklists. A Trainer sees today's checklists for their stores.
+Users, Builder, and Reports sit under **Admin** in the account menu and on Settings. They are not in the top bar. An admin can open the account menu, or Settings, and choose **View as**. They can preview a level — Team Member, Trainer, Manager, or Senior Management — and, if they want, only some stores. A level preview uses that level's usual permissions. They can also search for a person, such as Brian, and see that person's stores, menu, links, certifications, food-safety checklists, scored audits, and any custom permissions saved on that person. Pizza Ranch links, such as the Fun Zone inventory, show only when that person can open a Pizza Ranch store. A Team Member does not see Checklists. A Trainer sees today's checklists for their stores.
 
 A bar stays at the top, for example "Viewing as Brian (Trainer, WPR)", with **Exit**. Exit returns to the admin's own view. Refresh keeps the preview. Signing out clears it.
 

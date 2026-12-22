@@ -21,7 +21,7 @@ function memory() {
 test("the Reports page name is used in nav, heading, To-Dos, and custom permissions", () => {
   const html = fs.readFileSync(new URL("../index.html", import.meta.url), "utf8");
   const roles = fs.readFileSync(new URL("../js/roles.js", import.meta.url), "utf8");
-  assert.match(html, /<a href="#\/reports" data-nav="pastdue">Reports<\/a>/);
+  assert.match(html, /<a class="menu-item" href="#\/reports" data-nav="pastdue" data-admin-item="reports" hidden>Reports<\/a>/);
   assert.doesNotMatch(html, /href="#\/past-due"/);
   assert.match(html, /<section id="view-pastdue"[\s\S]*<h1>Reports<\/h1>/);
   assert.match(html, /id="myTodosPastDue"[^>]*>Reports</);
