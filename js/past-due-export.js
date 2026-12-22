@@ -1,5 +1,6 @@
 import { escapeHtml } from "./audit-ui.js";
-import { filterChips, filterPastDueItems, groupPastDueItems, statusLabel } from "./past-due-filters.js";
+import { formatFriendlyDate } from "./dates.js";
+import { filterChips, filterPastDueItems, groupPastDueItems, normalizeTodoStatus, statusLabel } from "./past-due-filters.js";
 import { filterToStores } from "./profile.js";
 
 export const REPORT_EXPORT_COLUMNS = [
@@ -54,6 +55,16 @@ export function reportsFilterSummary(filters, people, extras) {
   return chips.length ? chips.join(" · ") : "None";
 }
 
+export function reportsFilterPills(filters, people, extras) {
+  const chips = filterChips(filters, people).map((chip) => {
+    const label = String(chip.label || "");
+    if (label.indexOf("Due date:") === 0) return "Due:" + label.slice("Due date:".length);
+    return label;
+  });
+  if (extras && extras.storeLabel) chips.unshift("Store: " + extras.storeLabel);
+  return chips.length ? chips : ["All tasks"];
+}
+
 function cellText(value) {
   if (value == null) return "";
   return String(value);
@@ -82,11 +93,16 @@ export function buildReportsExport(report, filters, options) {
   const items = currentFilteredReportItems(report, filters, today, opts);
   const rows = items.map(reportExportRow);
   const storeLabel = opts.company && opts.company !== "all" ? (opts.storeLabel || opts.company) : "";
+  const extras = { storeLabel };
+  const people = (report && report.people) || [];
+  const savedViewName = String(opts.savedViewName || opts.reportTitle || "").trim();
   return {
-    title: "B6 Reports",
+    title: savedViewName || "To-Do Report",
     asOf: today,
     timezone: (report && report.timezone) || "America/Chicago",
-    filterSummary: reportsFilterSummary(filters, (report && report.people) || [], { storeLabel }),
+    generatedAt: opts.generatedAt || new Date().toISOString(),
+    filterSummary: reportsFilterSummary(filters, people, extras),
+    filterPills: reportsFilterPills(filters, people, extras),
     resultCount: rows.length,
     emptyNote: rows.length ? "" : "0 results matching filters",
     rows,
@@ -122,73 +138,352 @@ function resultCountLabel(count) {
   return n + " result" + (n === 1 ? "" : "s");
 }
 
+const STORE_ORDER = ["WPR", "CPR", "WZ", "SPZ"];
+
+const REPORTS_PDF_CSS = [
+  "@page { size: letter; margin: 0.55in 0.55in 0.65in; }",
+  "* { box-sizing: border-box; -webkit-print-color-adjust: exact; print-color-adjust: exact; }",
+  "html, body { margin: 0; padding: 0; background: #FFFFFF; }",
+  ".reports-export {",
+  "  background: #FFFFFF; color: #2B1B12;",
+  "  font-family: -apple-system, BlinkMacSystemFont, \"Segoe UI\", Inter, \"Helvetica Neue\", Arial, sans-serif;",
+  "  font-size: 10pt; line-height: 1.45; max-width: 7.4in; margin: 0 auto;",
+  "}",
+  ".reports-export-masthead {",
+  "  display: flex; justify-content: space-between; align-items: flex-end; gap: 18px;",
+  "  padding: 0 0 10px; border-bottom: 2px solid #3B2314;",
+  "}",
+  ".reports-export-eyebrow {",
+  "  margin: 0 0 4px; color: #6E5D52; font-size: 8pt; font-weight: 650;",
+  "  letter-spacing: 0.14em; text-transform: uppercase;",
+  "}",
+  ".reports-export-masthead h1 {",
+  "  margin: 0; color: #2B1B12; font-size: 20pt; line-height: 1.15; font-weight: 700;",
+  "}",
+  ".reports-export-meta {",
+  "  text-align: right; color: #6E5D52; font-size: 8.5pt; line-height: 1.4;",
+  "  font-variant-numeric: tabular-nums;",
+  "}",
+  ".reports-export-meta p { margin: 0; }",
+  ".reports-export-kpis {",
+  "  display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin: 14px 0 12px;",
+  "}",
+  ".reports-export-kpi {",
+  "  background: #FAF6F0; border: 1px solid #E8DFD3; border-radius: 8px; padding: 9px 10px 8px;",
+  "}",
+  ".reports-export-kpi-label {",
+  "  margin: 0 0 3px; color: #6E5D52; font-size: 7.5pt; font-weight: 650;",
+  "  letter-spacing: 0.08em; text-transform: uppercase;",
+  "}",
+  ".reports-export-kpi-value {",
+  "  margin: 0; color: #2B1B12; font-size: 16pt; line-height: 1.1; font-weight: 700;",
+  "  font-variant-numeric: tabular-nums;",
+  "}",
+  ".reports-export-kpi-value.is-alert { color: #9E2A2B; }",
+  ".reports-export-kpi-sub {",
+  "  margin: 3px 0 0; color: #6E5D52; font-size: 7.5pt; font-variant-numeric: tabular-nums;",
+  "}",
+  ".reports-export-filters {",
+  "  display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 0 0 16px;",
+  "}",
+  ".reports-export-filters-label {",
+  "  color: #6E5D52; font-size: 7.5pt; font-weight: 650; letter-spacing: 0.1em; text-transform: uppercase;",
+  "}",
+  ".reports-export-pill {",
+  "  display: inline-block; padding: 2px 8px; border: 1px solid #E8DFD3; border-radius: 999px;",
+  "  background: #FAF6F0; color: #2B1B12; font-size: 8pt; line-height: 1.4;",
+  "}",
+  ".reports-export-group { margin: 0 0 16px; }",
+  ".reports-export-assignee {",
+  "  display: flex; justify-content: space-between; align-items: baseline; gap: 12px;",
+  "  padding: 7px 10px; background: #FAF6F0; border-bottom: 1px solid #E8DFD3;",
+  "  break-after: avoid; page-break-after: avoid;",
+  "}",
+  ".reports-export-assignee-name { margin: 0; color: #2B1B12; font-size: 11pt; font-weight: 700; }",
+  ".reports-export-assignee-email { margin-left: 8px; color: #6E5D52; font-size: 8.5pt; font-weight: 400; }",
+  ".reports-export-assignee-count {",
+  "  color: #6E5D52; font-size: 8pt; font-variant-numeric: tabular-nums; white-space: nowrap;",
+  "}",
+  ".reports-export-table { width: 100%; border-collapse: collapse; }",
+  ".reports-export-table thead { display: table-header-group; }",
+  ".reports-export-table th {",
+  "  padding: 6px 10px; color: #6E5D52; font-size: 7.5pt; font-weight: 650;",
+  "  letter-spacing: 0.08em; text-transform: uppercase; text-align: left;",
+  "  border-bottom: 1px solid #E8DFD3;",
+  "}",
+  ".reports-export-table-wrap { overflow-x: auto; max-width: 100%; }",
+  ".reports-export-table td {",
+  "  padding: 9px 10px; vertical-align: top; border-bottom: 1px solid #EFE8DE; color: #2B1B12;",
+  "  overflow-wrap: anywhere;",
+  "}",
+  ".reports-export-table tr, .reports-export-row { break-inside: avoid; page-break-inside: avoid; }",
+  ".reports-export-table .col-store { width: 14%; }",
+  ".reports-export-table .col-due, .reports-export-table .col-status { width: 16%; }",
+  ".reports-export-table .col-due, .reports-export-table td.col-due { text-align: right; }",
+  ".reports-export-table .col-status, .reports-export-table td.col-status { text-align: right; }",
+  ".reports-export-task { margin: 0; color: #2B1B12; font-size: 10.5pt; font-weight: 650; line-height: 1.35; }",
+  ".reports-export-details {",
+  "  margin: 3px 0 0; color: #6E5D52; font-size: 8.5pt; line-height: 1.4; white-space: pre-wrap;",
+  "}",
+  ".reports-export-assigned { margin: 3px 0 0; color: #6E5D52; font-size: 8pt; }",
+  ".reports-export-store {",
+  "  display: inline-block; margin: 0 4px 3px 0; padding: 1px 6px; border: 1px solid #E8DFD3;",
+  "  border-radius: 4px; background: #FAF6F0; color: #2B1B12; font-size: 8pt; font-weight: 650;",
+  "  letter-spacing: 0.04em; font-variant-numeric: tabular-nums;",
+  "}",
+  ".reports-export-due { margin: 0; font-variant-numeric: tabular-nums; font-size: 9pt; }",
+  ".reports-export-overdue {",
+  "  margin: 2px 0 0; color: #9E2A2B; font-size: 7.5pt; font-variant-numeric: tabular-nums;",
+  "}",
+  ".reports-export-badge {",
+  "  display: inline-block; padding: 2px 8px; border-radius: 999px; font-size: 8pt; font-weight: 650;",
+  "  line-height: 1.35; white-space: nowrap;",
+  "}",
+  ".reports-export-badge.past { background: #F6E4E4; color: #9E2A2B; }",
+  ".reports-export-badge.progress { background: #F6E8D2; color: #8A5A12; }",
+  ".reports-export-badge.todo { background: #F3EBD3; color: #6E5420; }",
+  ".reports-export-badge.done { background: #E3EDE4; color: #2F5D38; }",
+  ".reports-export-badge.cant { background: #EFE8DE; color: #6E5D52; }",
+  ".reports-export-empty {",
+  "  margin: 8px 0 0; padding: 28px 18px; text-align: center; background: #FAF6F0;",
+  "  border: 1px solid #E8DFD3; border-radius: 8px; color: #6E5D52; font-size: 10.5pt;",
+  "}",
+  ".reports-export-foot {",
+  "  margin: 22px 0 0; padding-top: 10px; border-top: 1px solid #E8DFD3;",
+  "  color: #6E5D52; font-size: 8pt; letter-spacing: 0.02em;",
+  "}",
+  "@media print {",
+  "  .reports-export-assignee { break-after: avoid; page-break-after: avoid; }",
+  "  .reports-export-table tr, .reports-export-row { break-inside: avoid; page-break-inside: avoid; }",
+  "}",
+].join("\n");
+
+function escapeMultiline(value) {
+  return escapeHtml(value).replace(/\r\n|\r|\n/g, "<br>");
+}
+
+function storeCodes(store) {
+  return String(store || "").split(/[,|]/).map((part) => part.trim()).filter(Boolean);
+}
+
+function storeSort(a, b) {
+  const ai = STORE_ORDER.indexOf(a);
+  const bi = STORE_ORDER.indexOf(b);
+  if (ai !== -1 || bi !== -1) return (ai === -1 ? 99 : ai) - (bi === -1 ? 99 : bi);
+  return String(a).localeCompare(String(b));
+}
+
+function formatAsOf(value) {
+  return formatFriendlyDate(value) || cellText(value);
+}
+
+function formatGeneratedAt(value, timeZone) {
+  const date = value instanceof Date ? value : new Date(value || Date.now());
+  if (Number.isNaN(date.getTime())) return "";
+  try {
+    return new Intl.DateTimeFormat("en-US", {
+      timeZone: timeZone || "America/Chicago",
+      month: "short",
+      day: "numeric",
+      year: "numeric",
+      hour: "numeric",
+      minute: "2-digit",
+    }).format(date);
+  } catch (err) {
+    return date.toISOString();
+  }
+}
+
+function overdueDays(item, row) {
+  const fromRow = row && row.daysOverdue != null && row.daysOverdue !== "" ? Number(row.daysOverdue) : NaN;
+  if (Number.isFinite(fromRow) && fromRow > 0) return fromRow;
+  const fromItem = item && item.daysOverdue != null && item.daysOverdue !== "" ? Number(item.daysOverdue) : NaN;
+  if (Number.isFinite(fromItem) && fromItem > 0) return fromItem;
+  if (item && item.daysFromToday < 0) return Math.abs(Number(item.daysFromToday) || 0);
+  return 0;
+}
+
+export function reportsPdfMetrics(payload) {
+  const data = payload || {};
+  const items = Array.isArray(data.items) && data.items.length ? data.items : [];
+  const rows = Array.isArray(data.rows) ? data.rows : [];
+  const source = items.length ? items : rows;
+  const people = {};
+  const stores = {};
+  let pastDue = 0;
+  source.forEach((entry) => {
+    const row = entry && entry.task != null && entry.assignee != null ? entry : reportExportRow(entry);
+    if (overdueDays(entry, row) > 0) pastDue += 1;
+    const personKey = entry && entry.unassigned
+      ? "__unassigned__"
+      : String((entry && (entry.email || entry.assignedTo)) || row.email || row.assignee || "Unassigned").toLowerCase();
+    people[personKey] = true;
+    storeCodes(row.store || (entry && entry.store)).forEach((code) => { stores[code] = true; });
+  });
+  const storeList = Object.keys(stores).sort(storeSort);
+  return {
+    total: source.length,
+    pastDue,
+    people: Object.keys(people).length,
+    stores: storeList.length,
+    storeCodes: storeList,
+  };
+}
+
+function pdfStatusBadge(item, row) {
+  const statusId = normalizeTodoStatus((item && item.status) || (row && row.status));
+  const overdue = overdueDays(item, row);
+  if (statusId === "complete") return { label: "Done", kind: "done" };
+  if (statusId === "cant_do") return { label: "Can't do", kind: "cant" };
+  if (overdue > 0) return { label: "Past due", kind: "past" };
+  if (statusId === "in_progress") return { label: "In progress", kind: "progress" };
+  return { label: "To do", kind: "todo" };
+}
+
+function renderStoreTags(store) {
+  const codes = storeCodes(store);
+  if (!codes.length) return '<span class="reports-export-store">—</span>';
+  return codes.map((code) => '<span class="reports-export-store">' + escapeHtml(code) + "</span>").join("");
+}
+
+function renderPdfTaskRow(item) {
+  const row = item && item.task != null && item.assignee != null ? item : reportExportRow(item);
+  const overdue = overdueDays(item, row);
+  const badge = pdfStatusBadge(item, row);
+  const dueLabel = formatAsOf(row.dueDate) || "No due date";
+  return '<tr class="reports-export-row">' +
+    '<td class="col-task">' +
+    '<p class="reports-export-task">' + escapeHtml(row.task) + "</p>" +
+    (row.details ? '<p class="reports-export-details">' + escapeMultiline(row.details) + "</p>" : "") +
+    (row.assignedBy ? '<p class="reports-export-assigned">Assigned by ' + escapeHtml(row.assignedBy) + "</p>" : "") +
+    "</td>" +
+    '<td class="col-store">' + renderStoreTags(row.store) + "</td>" +
+    '<td class="col-due"><p class="reports-export-due">' + escapeHtml(dueLabel) + "</p>" +
+    (overdue > 0 ? '<p class="reports-export-overdue">' + escapeHtml(String(overdue)) + "d overdue</p>" : "") +
+    "</td>" +
+    '<td class="col-status"><span class="reports-export-badge ' + badge.kind + '">' + escapeHtml(badge.label) + "</span></td>" +
+    "</tr>";
+}
+
+function renderPdfGroup(group) {
+  const who = group.unassigned ? "Unassigned" : (group.displayName || group.email || "Unassigned");
+  const email = group.email && !group.unassigned ? group.email : "";
+  const count = Number(group.count != null ? group.count : ((group.items || []).length)) || 0;
+  const rows = (group.items || []).map(renderPdfTaskRow).join("");
+  return '<section class="reports-export-group">' +
+    '<header class="reports-export-assignee">' +
+    '<p class="reports-export-assignee-name">' + escapeHtml(who) +
+    (email ? '<span class="reports-export-assignee-email">' + escapeHtml(email) + "</span>" : "") +
+    "</p>" +
+    '<span class="reports-export-assignee-count">' + count + " task" + (count === 1 ? "" : "s") + "</span>" +
+    "</header>" +
+    '<div class="reports-export-table-wrap"><table class="reports-export-table"><thead><tr>' +
+    '<th class="col-task">Task &amp; Details</th>' +
+    '<th class="col-store">Store</th>' +
+    '<th class="col-due">Due</th>' +
+    '<th class="col-status">Status</th>' +
+    "</tr></thead><tbody>" + rows + "</tbody></table></div></section>";
+}
+
+function renderPdfKpis(metrics) {
+  const storeSub = metrics.stores > 0 && metrics.stores <= 4
+    ? '<p class="reports-export-kpi-sub">' + escapeHtml(metrics.storeCodes.join(", ")) + "</p>"
+    : "";
+  return '<section class="reports-export-kpis">' +
+    '<article class="reports-export-kpi"><p class="reports-export-kpi-label">Total Tasks</p>' +
+    '<p class="reports-export-kpi-value" data-kpi="total-tasks">' + metrics.total + "</p></article>" +
+    '<article class="reports-export-kpi"><p class="reports-export-kpi-label">Past Due</p>' +
+    '<p class="reports-export-kpi-value' + (metrics.pastDue > 0 ? " is-alert" : "") + '" data-kpi="past-due">' +
+    metrics.pastDue + "</p></article>" +
+    '<article class="reports-export-kpi"><p class="reports-export-kpi-label">People</p>' +
+    '<p class="reports-export-kpi-value" data-kpi="people">' + metrics.people + "</p></article>" +
+    '<article class="reports-export-kpi"><p class="reports-export-kpi-label">Stores</p>' +
+    '<p class="reports-export-kpi-value" data-kpi="stores">' + metrics.stores + "</p>" + storeSub + "</article>" +
+    "</section>";
+}
+
+function pdfGroups(data) {
+  if (Array.isArray(data.groups) && data.groups.length) return data.groups;
+  if (Array.isArray(data.items) && data.items.length) return groupPastDueItems(data.items);
+  return [];
+}
+
+function pdfFilterPills(data) {
+  if (Array.isArray(data.filterPills) && data.filterPills.length) return data.filterPills;
+  if (data.filterSummary && data.filterSummary !== "None") {
+    return String(data.filterSummary).split(" · ").filter(Boolean).map((label) => (
+      label.indexOf("Due date:") === 0 ? "Due:" + label.slice("Due date:".length) : label
+    ));
+  }
+  return ["All tasks"];
+}
+
 export function renderReportsPdfHtml(payload) {
   const data = payload || {};
-  const rows = data.rows || [];
-  const groups = data.groups || [];
-  const countLine = data.resultCount
-    ? resultCountLabel(data.resultCount)
-    : (data.emptyNote || "0 results matching filters");
-  const groupHtml = groups.length
-    ? groups.map((group) => {
-      const who = group.unassigned ? "Unassigned" : (group.displayName || group.email || "Unassigned");
-      const email = group.email && !group.unassigned ? " (" + group.email + ")" : "";
-      const items = (group.items || []).map((item) => {
-        const row = reportExportRow(item);
-        const bits = [
-          row.store ? "Store: " + escapeHtml(row.store) : "",
-          row.dueDate ? "Due: " + escapeHtml(row.dueDate) : "",
-          row.daysOverdue && row.daysOverdue !== "0" ? escapeHtml(row.daysOverdue) + " day" + (row.daysOverdue === "1" ? "" : "s") + " overdue" : "",
-          row.status ? escapeHtml(row.status) : "",
-          row.assignedBy ? "Assigned by " + escapeHtml(row.assignedBy) : "",
-        ].filter(Boolean);
-        return '<article class="reports-export-item">' +
-          "<strong>" + escapeHtml(row.task) + "</strong>" +
-          (bits.length ? '<p class="reports-export-meta">' + bits.join(" · ") + "</p>" : "") +
-          (row.details ? "<p>" + escapeHtml(row.details) + "</p>" : "") +
-          "</article>";
-      }).join("");
-      return '<section class="reports-export-group">' +
-        "<h2>" + escapeHtml(who) + escapeHtml(email) + "</h2>" +
-        "<p>" + group.count + " task" + (group.count === 1 ? "" : "s") + "</p>" +
-        items +
-        "</section>";
-    }).join("")
-    : '<p class="reports-export-empty">' + escapeHtml(data.emptyNote || "0 results matching filters") + "</p>";
+  const groups = pdfGroups(data);
+  const metrics = reportsPdfMetrics(data);
+  const pills = pdfFilterPills(data);
+  const title = data.title && data.title !== "B6 Reports" ? data.title : "To-Do Report";
+  const asOf = formatAsOf(data.asOf);
+  const generated = formatGeneratedAt(data.generatedAt, data.timezone);
+  const body = groups.length
+    ? groups.map(renderPdfGroup).join("")
+    : '<div class="reports-export-empty">No tasks match the selected filters</div>';
 
-  const tableRows = rows.map((row) => (
-    "<tr>" + REPORT_EXPORT_COLUMNS.map((column) => {
-      const value = OPTIONAL_KEYS[column.key] && !row[column.key] ? "" : cellText(row[column.key]);
-      return "<td>" + escapeHtml(value) + "</td>";
-    }).join("") + "</tr>"
-  )).join("");
-
-  return '<article class="reports-export brand-b6">' +
-    '<header class="reports-export-head">' +
-    '<img src="assets/b6-logo.png" alt="B6 Management Group">' +
-    "<div><p>B6 Management</p>" +
-    "<h1>" + escapeHtml(data.title || "B6 Reports") + "</h1>" +
-    "<p>As of " + escapeHtml(data.asOf || "") +
-    (data.timezone ? " (" + escapeHtml(data.timezone) + ")" : "") + "</p>" +
-    "<p>Filters: " + escapeHtml(data.filterSummary || "None") + "</p>" +
-    "<p>" + escapeHtml(countLine) + "</p></div></header>" +
-    groupHtml +
-    (rows.length
-      ? '<div class="reports-export-table-wrap"><table class="reports-export-table"><thead><tr>' +
-        REPORT_EXPORT_COLUMNS.map((column) => "<th>" + escapeHtml(column.label) + "</th>").join("") +
-        "</tr></thead><tbody>" + tableRows + "</tbody></table></div>"
-      : "") +
+  return "<style>" + REPORTS_PDF_CSS + "</style>" +
+    '<article class="reports-export brand-b6">' +
+    '<header class="reports-export-masthead">' +
+    "<div><p class=\"reports-export-eyebrow\">B6 MANAGEMENT · REPORTS</p>" +
+    "<h1>" + escapeHtml(title) + "</h1></div>" +
+    '<div class="reports-export-meta">' +
+    (asOf ? "<p>As of " + escapeHtml(asOf) + "</p>" : "") +
+    (generated ? "<p>Generated " + escapeHtml(generated) + "</p>" : "") +
+    "</div></header>" +
+    renderPdfKpis(metrics) +
+    '<div class="reports-export-filters"><span class="reports-export-filters-label">Filters</span>' +
+    pills.map((pill) => '<span class="reports-export-pill">' + escapeHtml(pill) + "</span>").join("") +
+    "</div>" +
+    body +
+    '<footer class="reports-export-foot">B6 Management · Confidential internal report</footer>' +
     "</article>";
 }
 
+export function reportsPdfDocument(payload, html) {
+  const data = payload || {};
+  const title = data.title && data.title !== "B6 Reports" ? data.title : "To-Do Report";
+  return "<!DOCTYPE html><html lang=\"en\"><head><meta charset=\"utf-8\">" +
+    "<title>" + escapeHtml(title) + "</title></head><body>" +
+    (html || renderReportsPdfHtml(data)) +
+    "</body></html>";
+}
+
+function printHtmlInWindow(docHtml, title) {
+  const win = window.open("", "_blank");
+  if (!win) return false;
+  win.document.open();
+  win.document.write(docHtml);
+  win.document.close();
+  win.document.title = title;
+  const trigger = () => {
+    try { win.focus(); win.print(); } catch (err) { /* The fallback print host still covers this. */ }
+  };
+  if (win.document.readyState === "complete") setTimeout(trigger, 50);
+  else win.addEventListener("load", () => setTimeout(trigger, 50));
+  return true;
+}
+
 export async function printReportsPdf(payload, html) {
+  const markup = html || renderReportsPdfHtml(payload);
+  const title = (payload && payload.title) || "To-Do Report";
+  if (typeof window !== "undefined" && printHtmlInWindow(reportsPdfDocument(payload, markup), title)) return;
+
   const previous = document.title;
   const host = document.createElement("div");
   host.id = "reports-export-print";
-  host.innerHTML = html || renderReportsPdfHtml(payload);
+  host.innerHTML = markup;
   document.body.classList.add("reports-export-printing");
   document.body.appendChild(host);
-  document.title = (payload && payload.fileName ? payload.fileName.replace(/\.xlsx$/, "") : "B6 Reports");
+  document.title = title;
   let restored = false;
   const restore = () => {
     if (restored) return;

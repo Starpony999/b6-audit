@@ -2193,6 +2193,22 @@ async function deleteSavedReportView(view) {
   }
 }
 
+function activeSavedReportViewName() {
+  const filters = pastDueFilters || cloneFilters(DEFAULT_PAST_DUE_FILTERS);
+  const match = (pastDueViews || []).find((view) => savedViewMatches(view, filters, currentCompany()));
+  return match && match.name ? String(match.name) : "";
+}
+
+function reportsExportOptions() {
+  const company = currentCompany();
+  return {
+    company,
+    stores: viewingStores(),
+    storeLabel: company === "all" ? "" : companyLabel(company),
+    savedViewName: activeSavedReportViewName(),
+  };
+}
+
 function renderPastDuePage() {
   const report = pastDueReport || {};
   const today = report.today || "";
@@ -2200,11 +2216,7 @@ function renderPastDuePage() {
   const sourceItems = company === "all" ? pastDueItems(report) : filterToStores(pastDueItems(report), viewingStores());
   const items = filterPastDueItems(sourceItems, pastDueFilters, today);
   const groups = groupPastDueItems(items);
-  pastDueExportPayload = buildReportsExport(report, pastDueFilters, {
-    company,
-    stores: viewingStores(),
-    storeLabel: company === "all" ? "" : companyLabel(company),
-  });
+  pastDueExportPayload = buildReportsExport(report, pastDueFilters, reportsExportOptions());
   renderPastDueFilters(report, items.length);
   const companyNote = company === "all" ? "" : ("Showing " + companyLabel(company) + ". ");
   setStatus("pastDueAuth", companyNote + "As of " + (today || "") + " (" + (report.timezone || "America/Chicago") + "). " +
@@ -2330,11 +2342,7 @@ function closePastDueExportMenu() {
 
 function currentPastDueExport() {
   if (pastDueExportPayload) return pastDueExportPayload;
-  return buildReportsExport(pastDueReport || {}, pastDueFilters, {
-    company: currentCompany(),
-    stores: viewingStores(),
-    storeLabel: currentCompany() === "all" ? "" : companyLabel(currentCompany()),
-  });
+  return buildReportsExport(pastDueReport || {}, pastDueFilters, reportsExportOptions());
 }
 
 async function exportPastDue(kind) {
