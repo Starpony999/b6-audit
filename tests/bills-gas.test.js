@@ -163,3 +163,51 @@ test("QuickBooks vendor import keeps W-9 flags and stores mailing addresses", ()
   assert.equal(v[0].w9OnFile, true);
   assert.match(v[0].address, /Sample Industrial Dr/);
 });
+
+// ---------- approval workflows tab ----------
+test("setupSheet creates the Workflows tab with the default per-company workflows", () => {
+  const w = makeWorld();
+  assert.ok(w.sheets.Workflows, "Workflows tab");
+  assert.deepEqual(Array.from(w.sheets.Workflows.data[0]), ["entity", "steps", "updatedAt", "updatedBy"]);
+  const wf = w.ctx.getWorkflows();
+  assert.deepEqual(Array.from(wf.WPR.steps, s => s.name), ["GM Approval", "CFO Approval"]);
+  assert.deepEqual(Array.from(wf.ZIG.steps[0].approvers), ["store_gm"]);
+  assert.deepEqual(Array.from(wf.B6.steps, s => s.id), ["cfo"]);
+  w.ctx.setupSheet();
+  assert.equal(w.sheets.Workflows.data.length, 5, "running twice doesn't duplicate rows");
+  assert.deepEqual(Object.keys(w.get({ action: "bootstrap" }).workflows), ["WPR", "CPR", "ZIG", "B6"]);
+});
+
+test("saveWorkflow stores a custom workflow; backend routing for bills without a snapshot follows it", () => {
+  const w = makeWorld();
+  const steps = [
+    { id: "evan", name: "Bookkeeper Check", approvers: ["evan"], mode: "any" },
+    { id: "gm", name: "GM Approval", approvers: ["josh"], mode: "any", skipVendors: ["Abbey Brenneman", "Chad Brenneman"], skipIfSubmitterIsApprover: true },
+    { id: "cfo", name: "CFO Approval", approvers: ["chad", "joel"], mode: "all" }
+  ];
+  const r = w.call({ action: "saveWorkflow", entity: "WPR", workflow: { steps }, actor: "chad" });
+  assert.equal(r.ok, true);
+  assert.equal(w.sheets.Workflows.data.length, 5, "updates the WPR row in place");
+  assert.deepEqual(Array.from(w.ctx.getWorkflows().WPR.steps, s => s.name), ["Bookkeeper Check", "GM Approval", "CFO Approval"]);
+  assert.deepEqual(Array.from(w.ctx.buildRoute_(bill()), s => s.id), ["evan", "gm", "cfo"]);
+  assert.deepEqual(Array.from(w.ctx.buildRoute_(bill({ entity: "CPR" })), s => s.id), ["gm", "cfo"], "other companies unchanged");
+  // Bills that carry their own snapshot keep it.
+  const snap = bill({ status: "pending_gm", stepIndex: 0, route: [{ key: "gm", label: "GM Approval", approvers: ["josh"] }, { key: "cfo", label: "CFO Approval", approvers: ["chad", "joel"] }] });
+  assert.equal(w.ctx.currentStep_(snap).id, "gm");
+  // Custom first step with status "pending" is recognised, and mode "all" hides approvers who already approved.
+  const custom = bill({ status: "pending", stepIndex: 0, route: steps });
+  assert.equal(w.ctx.canApprove_(custom, "evan"), true);
+  const allStep = bill({ status: "pending_cfo", stepIndex: 2, route: steps, stepApprovals: ["chad"] });
+  assert.equal(w.ctx.canApprove_(allStep, "chad"), false);
+  assert.deepEqual(Array.from(w.ctx.nextApprovers_(allStep)), ["joel"]);
+});
+
+test("saveWorkflow rejects invalid workflows and non-admin actors", () => {
+  const w = makeWorld();
+  assert.equal(w.call({ action: "saveWorkflow", entity: "WPR", workflow: { steps: [] }, actor: "chad" }).ok, false);
+  assert.equal(w.call({ action: "saveWorkflow", entity: "WPR", workflow: { steps: [{ id: "x", name: "", approvers: ["josh"] }] }, actor: "chad" }).ok, false);
+  assert.equal(w.call({ action: "saveWorkflow", entity: "WPR", workflow: { steps: [{ id: "x", name: "X", approvers: [] }] }, actor: "joel" }).ok, false);
+  assert.equal(w.call({ action: "saveWorkflow", entity: "WPR", workflow: { steps: [{ id: "x", name: "X", approvers: ["josh"] }] }, actor: "josh" }).ok, false);
+  assert.equal(w.call({ action: "saveWorkflow", entity: "NOPE", workflow: { steps: [{ id: "x", name: "X", approvers: ["josh"] }] }, actor: "chad" }).ok, false);
+  assert.deepEqual(Array.from(w.ctx.getWorkflows().WPR.steps, s => s.id), ["gm", "cfo"]);
+});

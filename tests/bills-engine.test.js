@@ -398,3 +398,175 @@ test("allowedEntities: GMs only see their own company; Chad, Joel and Evan see a
   assert.equal(E.defaultClassFor("trey", "ZIG"), "100 Wilmer Meadows (WZ)");
   assert.equal(E.defaultClassFor("carter", "ZIG"), "661 Salt Lick (SPZ)");
 });
+
+// ---------- configurable approval workflows ----------
+const labels = b => E.statusLabel(b);
+const step = (id, name, approvers, o = {}) => Object.assign({ id, name, approvers, mode: "any", skipVendors: [], skipIfSubmitterIsApprover: true }, o);
+
+test("default workflows reproduce today's WPR/CPR/ZIG/B6 routing", () => {
+  const wf = E.defaultWorkflows();
+  assert.deepEqual(Object.keys(wf), ["WPR", "CPR", "ZIG", "B6"]);
+  assert.deepEqual(wf.WPR.steps.map(s => [s.id, s.name, s.approvers, s.mode]), [["gm", "GM Approval", ["josh"], "any"], ["cfo", "CFO Approval", ["chad", "joel"], "any"]]);
+  assert.deepEqual(wf.WPR.steps[0].skipVendors, ["Abbey Brenneman", "Chad Brenneman"]);
+  assert.deepEqual(wf.CPR.steps[0].approvers, ["sam"]);
+  assert.deepEqual(wf.ZIG.steps[0].approvers, ["store_gm"]);
+  assert.deepEqual(wf.ZIG.steps[0].skipVendors, []);
+  assert.deepEqual(wf.B6.steps.map(s => s.id), ["cfo"]);
+  // Passing the defaults explicitly gives the same routes as passing nothing.
+  for (const b of [base(), base({ entity: "CPR" }), base({ entity: "ZIG", storeClass: "661 Salt Lick (SPZ)" }), base({ entity: "B6" }), base({ vendorName: "Abbey Brenneman" })]) {
+    assert.deepEqual(E.buildRoute(b, wf).map(s => [s.id, s.approvers]), E.buildRoute(b).map(s => [s.id, s.approvers]));
+  }
+  // Old saved demo state without workflows → defaults; invalid saved workflow → default for that company.
+  assert.deepEqual(E.normalizeWorkflows(null), wf);
+  assert.deepEqual(E.normalizeWorkflows({ WPR: { steps: [] } }).WPR, wf.WPR);
+});
+
+test("default workflow keeps owner skip, Ziggi's store GM, GM self-submit skip and CFO no-self-approval", () => {
+  const wf = E.defaultWorkflows();
+  let b = E.submitBill(base({ vendorName: "Abbey Brenneman", shortcut: "reimbursement" }), "josh", undefined, wf);
+  assert.equal(b.status, "pending_cfo");
+  assert.ok(b.audit.some(a => /GM Approval skipped/.test(a.action)));
+  b = E.submitBill(base({ entity: "ZIG", storeClass: "100 Wilmer Meadows (WZ)" }), "evan", undefined, wf);
+  assert.deepEqual(E.currentStep(b).approvers, ["trey"]);
+  b = E.submitBill(base({ entity: "ZIG", storeClass: "661 Salt Lick (SPZ)" }), "evan", undefined, wf);
+  assert.deepEqual(E.currentStep(b).approvers, ["carter"]);
+  b = E.submitBill(base({ entity: "CPR" }), "sam", undefined, wf);
+  assert.equal(b.status, "pending_cfo");
+  b = E.submitBill(base({ entity: "B6" }), "chad", undefined, wf);
+  assert.equal(E.canApprove(b, "chad"), false);
+  assert.equal(E.canApprove(b, "joel"), true);
+  assert.equal(labels(b), "Pending CFO");
+});
+
+test("Ziggi's Store GM option can be combined with explicit people", () => {
+  const wf = E.defaultWorkflows();
+  wf.ZIG.steps[0].approvers = ["store_gm", "evan"];
+  const b = E.submitBill(base({ entity: "ZIG", storeClass: "661 Salt Lick (SPZ)" }), "trey", undefined, wf);
+  assert.deepEqual(E.currentStep(b).approvers, ["carter", "evan"]);
+});
+
+test("adding a District Manager step between GM and CFO: Pending GM → Pending District Manager → Pending CFO → Ready to Pay", () => {
+  const wf = E.defaultWorkflows();
+  wf.WPR.steps.splice(1, 0, step("dm", "District Manager", ["joel"]));
+  let b = E.submitBill(base(), "sam", undefined, wf);
+  assert.equal(b.status, "pending_gm"); assert.equal(labels(b), "Pending GM");
+  b = E.approveBill(b, "josh");
+  assert.equal(b.status, "pending"); assert.equal(labels(b), "Pending District Manager");
+  assert.equal(E.statusClass(b), "pending");
+  assert.equal(E.canApprove(b, "joel"), true);
+  assert.equal(E.canApprove(b, "chad"), false);
+  b = E.approveBill(b, "joel");
+  assert.equal(b.status, "pending_cfo"); assert.equal(labels(b), "Pending CFO");
+  b = E.approveBill(b, "chad");
+  assert.equal(b.status, "ready_to_pay"); assert.equal(labels(b), "Ready to Pay");
+  assert.deepEqual(b.audit.filter(a => /Approved/.test(a.action)).map(a => a.action), ["GM Approval – Approved", "District Manager – Approved", "CFO Approval – Approved"]);
+});
+
+test("Evan first: Bookkeeper Check → GM → CFO", () => {
+  const wf = E.defaultWorkflows();
+  wf.WPR.steps.unshift(step("evan", "Bookkeeper Check", ["evan"]));
+  let b = E.submitBill(base(), "sam", undefined, wf);
+  assert.equal(labels(b), "Pending Bookkeeper Check");
+  assert.equal(E.canApprove(b, "evan"), true);
+  assert.equal(E.canApprove(b, "josh"), false);
+  assert.deepEqual(E.notificationPlan(b, {}).map(p => p.userId), ["evan"]);
+  b = E.approveBill(b, "evan");
+  assert.equal(labels(b), "Pending GM");
+  b = E.approveBill(b, "josh");
+  assert.equal(labels(b), "Pending CFO");
+  b = E.approveBill(b, "chad");
+  assert.equal(b.status, "ready_to_pay");
+  // Already-paid bill still goes straight to Paid after the last step.
+  let p = E.submitBill(base({ alreadyPaid: true }), "sam", undefined, wf);
+  p = E.approveBill(E.approveBill(E.approveBill(p, "evan"), "josh"), "joel");
+  assert.equal(p.status, "paid");
+});
+
+test("mode 'all': step waits for every approver before advancing", () => {
+  const wf = E.defaultWorkflows();
+  wf.WPR.steps[1].mode = "all";
+  let b = E.submitBill(base(), "sam", undefined, wf);
+  b = E.approveBill(b, "josh");
+  assert.equal(b.status, "pending_cfo");
+  assert.equal(E.stepProgressText(b), "0 of 2 approved — waiting on Chad and Joel");
+  b = E.approveBill(b, "chad", "ok");
+  assert.equal(b.status, "pending_cfo");
+  assert.deepEqual(b.stepApprovals, ["chad"]);
+  assert.equal(E.stepProgressText(b), "1 of 2 approved — waiting on Joel");
+  assert.equal(E.canApprove(b, "chad"), false, "can't approve the same step twice");
+  assert.equal(E.canApprove(b, "joel"), true);
+  assert.deepEqual(E.nextApprovers(b), ["joel"]);
+  assert.throws(() => E.approveBill(b, "chad"));
+  b = E.approveBill(b, "joel");
+  assert.equal(b.status, "ready_to_pay");
+  assert.deepEqual(b.stepApprovals, []);
+});
+
+test("mode 'all' on the final step: submitter's own approval isn't required when the other approver exists", () => {
+  const wf = E.defaultWorkflows();
+  wf.B6.steps[0].mode = "all";
+  let b = E.submitBill(base({ entity: "B6", storeClass: "" }), "chad", undefined, wf);
+  assert.equal(E.canApprove(b, "chad"), false);
+  assert.equal(E.stepProgressText(b), "0 of 1 approved — waiting on Joel");
+  b = E.approveBill(b, "joel");
+  assert.equal(b.status, "ready_to_pay");
+});
+
+test("a final step with a single approver can be approved by that person even if they submitted it", () => {
+  const wf = E.defaultWorkflows();
+  wf.B6.steps[0].approvers = ["chad"];
+  const b = E.submitBill(base({ entity: "B6", storeClass: "" }), "chad", undefined, wf);
+  assert.equal(E.canApprove(b, "chad"), true);
+});
+
+test("workflow validation: 0 steps, 0 approvers, blank name and unknown approver are rejected", () => {
+  assert.equal(E.validateWorkflow({ steps: [] }).ok, false);
+  assert.match(E.validateWorkflow({ steps: [] }).errors[0], /at least one approval step/);
+  assert.equal(E.validateWorkflow({ steps: [step("a", "GM Approval", [])] }).ok, false);
+  assert.match(E.validateWorkflow({ steps: [step("a", "GM Approval", [])] }).errors[0], /at least one approver/);
+  assert.equal(E.validateWorkflow({ steps: [step("a", "   ", ["josh"])] }).ok, false);
+  assert.match(E.validateWorkflow({ steps: [step("a", "", ["josh"])] }).errors[0], /needs a name/);
+  assert.equal(E.validateWorkflow({ steps: [step("a", "X", ["nobody"])] }).ok, false);
+  assert.equal(E.validateWorkflow(E.defaultWorkflows().ZIG).ok, true);
+});
+
+test("snapshot isolation: changing a workflow does not alter an already-submitted bill", () => {
+  const wf = E.defaultWorkflows();
+  let old = E.submitBill(base(), "sam", undefined, wf);
+  old = E.approveBill(old, "josh");
+  const before = JSON.stringify(old.route);
+  // Admin inserts Evan first and a DM step.
+  wf.WPR.steps.unshift(step("evan", "Bookkeeper Check", ["evan"]));
+  wf.WPR.steps.splice(2, 0, step("dm", "District Manager", ["chad"]));
+  assert.equal(JSON.stringify(old.route), before);
+  const done = E.approveBill(old, "joel");
+  assert.equal(done.status, "ready_to_pay");
+  const fresh = E.submitBill(base(), "sam", undefined, wf);
+  assert.deepEqual(fresh.route.map(s => s.name), ["Bookkeeper Check", "GM Approval", "District Manager", "CFO Approval"]);
+});
+
+test("legacy bills saved before workflows (route with key/label) still route and display", () => {
+  const legacy = base({ status: "pending_gm", stepIndex: 0, submittedBy: "josh", route: [{ key: "gm", label: "GM Approval", approvers: ["josh"] }, { key: "cfo", label: "CFO Approval", approvers: ["chad", "joel"] }] });
+  assert.equal(E.statusLabel(legacy), "Pending GM");
+  const b = E.approveBill(legacy, "josh");
+  assert.equal(b.status, "pending_cfo");
+  assert.equal(E.statusLabel(b), "Pending CFO");
+  assert.equal(E.approveBill(b, "chad").status, "ready_to_pay");
+});
+
+test("workflow preview and admin check", () => {
+  const wf = E.defaultWorkflows();
+  assert.deepEqual(E.workflowPreview(wf.WPR, "WPR"), ["Submit", "GM (Josh)", "CFO (Chad / Joel)", "Ready to Pay"]);
+  assert.deepEqual(E.workflowPreview(wf.ZIG, "ZIG", "661 Salt Lick (SPZ)"), ["Submit", "GM (Carter)", "CFO (Chad / Joel)", "Ready to Pay"]);
+  assert.equal(E.isAdmin("chad"), true); assert.equal(E.isAdmin("joel"), true);
+  for (const u of ["josh", "sam", "trey", "carter", "evan"]) assert.equal(E.isAdmin(u), false, u);
+});
+
+test("skip rules: if every step is skipped the final step still decides", () => {
+  const wf = E.defaultWorkflows();
+  wf.WPR.steps = [step("gm", "GM Approval", ["josh"], { skipVendors: ["Abbey Brenneman"] })];
+  const r = E.buildRoute(base({ vendorName: "Abbey Brenneman" }), wf);
+  assert.deepEqual(r.map(s => s.id), ["gm"]);
+  const b = E.submitBill(base({ vendorName: "Abbey Brenneman" }), "sam", undefined, wf);
+  assert.equal(E.canApprove(b, "josh"), true);
+});
