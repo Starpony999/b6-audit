@@ -373,3 +373,13 @@ input[type="date"]::-webkit-calendar-picker-indicator{margin-left:auto}
 .progress-note{background:var(--accent-soft);color:var(--accent-ink);border-radius:10px;padding:6px 10px;font-size:14px;font-weight:600}
 .lifecycle{flex-wrap:wrap;row-gap:8px}
 .lifecycle .lf{min-width:52px}
+
+/* Reimbursement: "Reimbursing" card (auto-filled from the signed-in user) */
+.rw{gap:8px}
+.rw-row{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;min-width:0}
+.rw-main{min-width:0;overflow-wrap:anywhere;font-size:16px}
+.rw-k{color:var(--muted,#64748B);font-weight:600}
+.rw-you{color:var(--muted,#64748B);font-size:14px}
+.rw-role{white-space:nowrap}
+.rw .rw-toggle{align-self:flex-start;padding:4px 0}
+.rw .field{margin:0}
