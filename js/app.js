@@ -105,6 +105,12 @@ import {
   todosForTab,
 } from "./todos.js";
 import {
+  canPostTodoUpdate,
+  renderReportTodoUpdates,
+  renderTodoUpdates,
+  shouldShowTodoUpdates,
+} from "./todo-updates.js";
+import {
   bindTodoCreatePeoplePicker,
   bindTodoCreateRepeat,
   bindTodoCreateStorePicker,
@@ -1913,6 +1919,17 @@ function renderMyTodos(all) {
       actions.appendChild(open);
     });
     card.appendChild(actions);
+    if (shouldShowTodoUpdates(todo, state.user, state.viewingAs)) {
+      const updates = renderTodoUpdates(todo, {
+        canPost: canPostTodoUpdate(todo, state.user, state.viewingAs),
+        async onPost(text) {
+          const saved = await api("addTodoUpdate", { todoId: todo.todoId, text });
+          todo.updates = (todo.updates || []).concat(saved.update ? [saved.update] : []);
+          renderMyTodos(all);
+        },
+      });
+      if (updates) card.appendChild(updates);
+    }
     box.appendChild(card);
   });
 }
@@ -2396,6 +2413,8 @@ function renderPastDuePage() {
         details.textContent = item.details;
         copy.appendChild(details);
       }
+      const reportUpdates = renderReportTodoUpdates(item);
+      if (reportUpdates) copy.appendChild(reportUpdates);
       const actions = document.createElement("div");
       actions.className = "past-due-actions";
       if (item.kind === "audit" && item.templateId) {
