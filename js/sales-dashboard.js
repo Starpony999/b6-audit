@@ -1,6 +1,6 @@
 // Store Daily Sales & Labor dashboard panel embedded on the B6 Hub Home page.
-// Zero real financial or guest data lives in this file; all numbers are fetched
-// from the private Apps Script backend (getSalesDashboard) behind login.
+// Zero real financial or guest data lives in this file; all numbers and guest
+// comments are fetched from the private Apps Script backend (getSalesDashboard) behind login.
 
 export const STORE_ORDER = ["WPR", "CPR", "WZ", "SPZ"];
 
@@ -19,9 +19,13 @@ export const QUALTRICS_LABELS = {
   cleanliness: "Cleanliness",
   byw: "BYW (Best You've Had)",
   welcomed_and_appreciated: "Welcomed & Appreciated",
+  food_quality: "Food Quality",
+  otd_accuracy: "OTD Accuracy",
+  food_variety: "Food Variety",
 };
 
 const PRESET_ORDER = ["mtd", "lastWeek", "lastMonth", "last3Months"];
+const COMMENT_AUTO_ADVANCE_MS = 7000;
 
 function isFiniteNum(v) {
   return typeof v === "number" && Number.isFinite(v);
@@ -62,6 +66,12 @@ export function formatDeltaPct(delta) {
   return (delta >= 0 ? "+" : "") + delta.toFixed(1) + "% vs LY";
 }
 
+export function formatPtsDelta(pts, suffix) {
+  if (!isFiniteNum(pts)) return "";
+  const sign = pts >= 0 ? "+" : "";
+  return sign + pts.toFixed(1) + " pts" + (suffix ? " " + suffix : "");
+}
+
 export function formatShortDate(iso) {
   const s = String(iso || "").slice(0, 10);
   const parts = s.split("-").map(Number);
@@ -98,6 +108,14 @@ export function formatUpdatedAtCT(iso) {
     minute: "2-digit",
   }).format(d);
   return formatted + " CT";
+}
+
+export function sanitizeDisplayText(text) {
+  const s = String(text == null ? "" : text).trim();
+  if (!s) return "";
+  return s
+    .replace(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi, "[redacted]")
+    .replace(/(?:\+?1[-.\s]?)?(?:\(\d{3}\)|\d{3})[-.\s]?\d{3}[-.\s]?\d{4}\b/g, "[redacted]");
 }
 
 export function computeMetrics(row) {
@@ -169,6 +187,186 @@ export function computeMetrics(row) {
   };
 }
 
+// Target status evaluators (strictly null-safe: return null if target or actual is absent).
+export function evaluateLaborPctTarget(laborPct, target) {
+  if (!isFiniteNum(laborPct) || !isFiniteNum(target)) return null;
+  const diff = laborPct - target;
+  const targetStr = target.toFixed(1) + "%";
+  if (diff <= 0) {
+    return {
+      status: "good",
+      diff,
+      label: "On target (goal " + targetStr + ")",
+    };
+  }
+  const status = diff <= 1.5 ? "warn" : "bad";
+  return {
+    status,
+    diff,
+    label: "+" + diff.toFixed(1) + " pts vs " + targetStr,
+  };
+}
+
+export function evaluateSpmhTarget(spmh, target) {
+  if (!isFiniteNum(spmh) || !isFiniteNum(target)) return null;
+  const diff = spmh - target;
+  const goalStr = "$" + (Number.isInteger(target) ? String(target) : target.toFixed(2));
+  if (diff >= 0) {
+    return {
+      status: "good",
+      diff,
+      label: "Above " + goalStr + " goal",
+    };
+  }
+  const status = diff >= -3 ? "warn" : "bad";
+  return {
+    status,
+    diff,
+    label: "-$" + Math.abs(diff).toFixed(2) + " vs " + goalStr,
+  };
+}
+
+// Rolling-year YoY variance & recent momentum summary.
+export function computeRollingYearSummary(rollingYear) {
+  const ry = rollingYear && typeof rollingYear === "object" ? rollingYear : {};
+  const series = Array.isArray(ry.series) ? ry.series.filter((p) => p && isFiniteNum(p.netSales)) : [];
+  const granularity = ry.granularity === "weekly" ? "weekly" : "monthly";
+
+  let curOverlapSum = 0;
+  let lyOverlapSum = 0;
+  let overlapCount = 0;
+  series.forEach((p) => {
+    if (isFiniteNum(p.lyNetSales) && p.lyNetSales > 0) {
+      curOverlapSum += p.netSales;
+      lyOverlapSum += p.lyNetSales;
+      overlapCount++;
+    }
+  });
+  const yoyPct = overlapCount > 0 ? pctChange(curOverlapSum, lyOverlapSum) : null;
+
+  const windowSize = granularity === "weekly" ? 4 : 3;
+  let momentum = null;
+  if (series.length >= windowSize * 2) {
+    const recentSlice = series.slice(-windowSize);
+    const priorSlice = series.slice(-windowSize * 2, -windowSize);
+    const recentSum = recentSlice.reduce((s, p) => s + p.netSales, 0);
+    const priorSum = priorSlice.reduce((s, p) => s + p.netSales, 0);
+    const pct = pctChange(recentSum, priorSum);
+    if (isFiniteNum(pct)) {
+      const direction = pct >= 1.5 ? "up" : pct <= -1.5 ? "down" : "flat";
+      const label = direction === "up" ? "Improving" : direction === "down" ? "Softening" : "Steady";
+      const periodLabel = granularity === "weekly" ? "4-wk" : "3-mo";
+      momentum = { pct, direction, label, periodLabel };
+    }
+  }
+
+  const rawNote = String(ry.note || "").trim();
+  const yoyStarts = String(ry.yoyStarts || "").trim();
+  const note = rawNote || (yoyStarts ? "YoY starts " + yoyStarts : "");
+
+  return {
+    granularity,
+    totalPeriods: series.length,
+    overlapCount,
+    yoyPct,
+    momentum,
+    note,
+    yoyStarts,
+  };
+}
+
+// Qualtrics per-metric benchmark & rank context (merges preset-level over top-level, strictly null-safe).
+export function computeQualtricsMetricContext(key, val, selected, qualtrics) {
+  const sel = selected && typeof selected === "object" ? selected : {};
+  const q = qualtrics && typeof qualtrics === "object" ? qualtrics : {};
+
+  const rawPeer = (sel.peerAvg && key in sel.peerAvg) ? sel.peerAvg[key]
+    : (q.peerAvg && key in q.peerAvg) ? q.peerAvg[key]
+    : null;
+  const peerAvg = isFiniteNum(rawPeer) ? rawPeer : null;
+
+  const rawStore = (sel.storeAvg && key in sel.storeAvg) ? sel.storeAvg[key]
+    : (q.storeAvg && key in q.storeAvg) ? q.storeAvg[key]
+    : null;
+  const storeAvg = isFiniteNum(rawStore) ? rawStore : null;
+
+  const rawRank = (sel.ranks && key in sel.ranks) ? sel.ranks[key]
+    : (q.ranks && key in q.ranks) ? q.ranks[key]
+    : null;
+  const rank = isFiniteNum(rawRank) && rawRank > 0 ? Math.round(rawRank) : null;
+
+  const rawPeerCount = isFiniteNum(sel.peerCount) && sel.peerCount > 0 ? sel.peerCount
+    : (isFiniteNum(q.peerCount) && q.peerCount > 0 ? q.peerCount : null);
+  const peerCount = rawPeerCount !== null ? Math.round(rawPeerCount) : null;
+
+  const peerGroupLabel = String(sel.peerGroupLabel || q.peerGroupLabel || "").trim()
+    || (peerCount ? peerCount + "-store peer avg" : "Peer avg");
+
+  const peerDeltaPts = isFiniteNum(val) && peerAvg !== null ? val - peerAvg : null;
+  const storeDeltaPts = isFiniteNum(val) && storeAvg !== null ? val - storeAvg : null;
+
+  return {
+    peerAvg,
+    storeAvg,
+    rank,
+    peerCount,
+    peerGroupLabel,
+    peerDeltaPts,
+    storeDeltaPts,
+  };
+}
+
+// Guest comments filtering by store + selected Day or Week, plus Recent fallback list.
+export function filterGuestComments(comments, storeCode, view, activeRow) {
+  const code = String(storeCode || "").toUpperCase().trim();
+  const list = Array.isArray(comments) ? comments : [];
+  const storeComments = list
+    .filter((c) => c && String(c.store || "").toUpperCase().trim() === code && String(c.comment || "").trim())
+    .slice()
+    .sort((a, b) => {
+      const da = String(a.date || "").slice(0, 10);
+      const db = String(b.date || "").slice(0, 10);
+      if (da !== db) return da < db ? 1 : -1;
+      const ia = String(a.ingestedAt || "");
+      const ib = String(b.ingestedAt || "");
+      if (ia !== ib) return ia < ib ? 1 : -1;
+      return 0;
+    });
+
+  let period = [];
+  if (activeRow && typeof activeRow === "object") {
+    if (view === "weekly") {
+      const start = String(activeRow.weekStart || "").slice(0, 10);
+      const end = String(activeRow.weekEnd || "").slice(0, 10);
+      if (start && end) {
+        period = storeComments.filter((c) => {
+          const d = String(c.date || "").slice(0, 10);
+          return d && d >= start && d <= end;
+        });
+      }
+    } else {
+      const day = String(activeRow.date || "").slice(0, 10);
+      if (day) {
+        period = storeComments.filter((c) => String(c.date || "").slice(0, 10) === day);
+      }
+    }
+  }
+
+  return {
+    period,
+    recent: storeComments.slice(0, 30),
+  };
+}
+
+export function formatStars(rating, ratingMax) {
+  if (!isFiniteNum(rating)) return "";
+  const max = isFiniteNum(ratingMax) && ratingMax > 0 ? Math.round(ratingMax) : 5;
+  const filled = Math.max(0, Math.min(max, Math.round(rating)));
+  const stars = "★".repeat(filled) + "☆".repeat(Math.max(0, max - filled));
+  const numStr = Number.isInteger(rating) ? String(rating) : rating.toFixed(1);
+  return stars + " " + numStr + "/" + max;
+}
+
 export function validateSalesPayload(payload) {
   const errors = [];
   if (!payload || typeof payload !== "object" || Array.isArray(payload)) {
@@ -228,10 +426,25 @@ function svgEl(tag, attrs) {
   return node;
 }
 
+function prefersReducedMotion() {
+  try {
+    return typeof window !== "undefined"
+      && typeof window.matchMedia === "function"
+      && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  } catch {
+    return false;
+  }
+}
+
 function makeDeltaBadge(delta, invertGood) {
   if (!isFiniteNum(delta)) return null;
   const good = invertGood ? delta <= 0 : delta >= 0;
   return el("span", "sales-delta " + (good ? "is-up" : "is-down"), formatDeltaPct(delta));
+}
+
+function makeTargetPill(evaluation) {
+  if (!evaluation) return null;
+  return el("span", "sales-target-pill is-" + evaluation.status, evaluation.label);
 }
 
 function buildKpiCard(label, value, subNodes, isPrimary) {
@@ -265,7 +478,9 @@ function buildRollingYearChart(store) {
     return card;
   }
 
-  const hasLy = series.some((p) => isFiniteNum(p.lyNetSales) && p.lyNetSales > 0);
+  const summary = computeRollingYearSummary(ry);
+  const hasLy = summary.overlapCount > 0;
+
   const legend = el("div", "sales-legend");
   const curItem = el("span", "sales-legend-item");
   curItem.append(el("i", "sales-legend-dot is-cur"), document.createTextNode("Current"));
@@ -277,6 +492,28 @@ function buildRollingYearChart(store) {
   }
   head.appendChild(legend);
   card.appendChild(head);
+
+  // Context strip: YoY headline pill + recent momentum + optional no-LY note (e.g. Ziggi's WZ)
+  if (summary.yoyPct !== null || summary.momentum !== null || (!hasLy && summary.note)) {
+    const ctx = el("div", "sales-ry-context");
+    if (summary.yoyPct !== null) {
+      const sign = summary.yoyPct >= 0 ? "+" : "";
+      const yoyText = sign + summary.yoyPct.toFixed(1) + "% vs. last year";
+      const yoyPill = el("span", "sales-ry-yoy " + (summary.yoyPct >= 0 ? "is-up" : "is-down"), yoyText);
+      ctx.appendChild(yoyPill);
+    } else if (summary.note) {
+      ctx.appendChild(el("span", "sales-ry-note", summary.note));
+    }
+
+    if (summary.momentum) {
+      const m = summary.momentum;
+      const arrow = m.direction === "up" ? "↗ " : m.direction === "down" ? "↘ " : "→ ";
+      const sign = m.pct >= 0 ? "+" : "";
+      const txt = arrow + m.label + " (" + sign + m.pct.toFixed(1) + "% " + m.periodLabel + ")";
+      ctx.appendChild(el("span", "sales-ry-momentum is-" + m.direction, txt));
+    }
+    card.appendChild(ctx);
+  }
 
   const W = 600;
   const H = 190;
@@ -319,7 +556,7 @@ function buildRollingYearChart(store) {
 
   const tooltip = el("div", "sales-chart-tooltip");
   const showPoint = (pt) => {
-    tooltip.innerHTML = "";
+    tooltip.textContent = "";
     const left = el("strong", "", (pt.label || pt.period || "") + ": " + formatUsd(pt.netSales));
     tooltip.appendChild(left);
     if (isFiniteNum(pt.lyNetSales) && pt.lyNetSales > 0) {
@@ -382,7 +619,8 @@ function buildRollingYearChart(store) {
       points: lyPoints.join(" "),
       fill: "none",
       stroke: "var(--accent)",
-      "stroke-width": 2.2,
+      "stroke-width": 2.4,
+      "stroke-dasharray": "5 3",
       "stroke-linejoin": "round",
       "stroke-linecap": "round",
     }));
@@ -402,7 +640,9 @@ function buildQualtricsCard(store, state, redraw) {
 
   const card = el("div", "sales-subcard");
   const head = el("div", "sales-subcard-head");
-  head.appendChild(el("h3", "", "Guest sentiment (Qualtrics)"));
+  const titleGroup = el("div", "sales-q-head-title");
+  titleGroup.appendChild(el("h3", "", "Guest sentiment (Qualtrics)"));
+  head.appendChild(titleGroup);
   if (q.throughDate) {
     head.appendChild(el("span", "muted", "Through " + formatShortDate(q.throughDate)));
   }
@@ -469,44 +709,340 @@ function buildQualtricsCard(store, state, redraw) {
   if (!selected) return card;
 
   const metrics = selected.metrics && typeof selected.metrics === "object" ? selected.metrics : {};
+  const gliCtx = computeQualtricsMetricContext("gli", metrics.gli, selected, q);
+  const osatCtx = computeQualtricsMetricContext("osat", metrics.osat, selected, q);
+
+  if (gliCtx.rank !== null) {
+    const rankLabel = gliCtx.peerCount ? "#" + gliCtx.rank + " of " + gliCtx.peerCount : "#" + gliCtx.rank;
+    titleGroup.appendChild(el("span", "sales-q-rank-chip", rankLabel + " GLI"));
+  }
+
   const summary = el("div", "sales-q-summary");
   const gliBox = el("div", "sales-q-stat");
   gliBox.append(el("strong", "", formatPct(metrics.gli)), el("span", "", "GLI"));
+  if (gliCtx.rank !== null) {
+    gliBox.appendChild(el("em", "sales-q-stat-sub", gliCtx.peerCount ? "#" + gliCtx.rank + " of " + gliCtx.peerCount : "#" + gliCtx.rank));
+  }
   const osatBox = el("div", "sales-q-stat");
   osatBox.append(el("strong", "", formatPct(metrics.osat)), el("span", "", "OSAT"));
+  if (osatCtx.rank !== null) {
+    osatBox.appendChild(el("em", "sales-q-stat-sub", osatCtx.peerCount ? "#" + osatCtx.rank + " of " + osatCtx.peerCount : "#" + osatCtx.rank));
+  }
   const nBox = el("div", "sales-q-stat");
   nBox.append(el("strong", "", formatInt(selected.responses)), el("span", "", "Responses"));
   summary.append(gliBox, osatBox, nBox);
   card.appendChild(summary);
 
-  const bars = el("div", "sales-q-bars");
   const metricKeys = Object.keys(QUALTRICS_LABELS).filter((k) => k in metrics).concat(
     Object.keys(metrics).filter((k) => !(k in QUALTRICS_LABELS))
   );
+
+  const anyPeerAvg = metricKeys.some((k) => {
+    const val = metrics[k];
+    if (!isFiniteNum(val)) return false;
+    return computeQualtricsMetricContext(k, val, selected, q).peerAvg !== null;
+  });
+  if (anyPeerAvg) {
+    const legendRow = el("div", "sales-q-bench-legend");
+    const marker = el("span", "sales-q-tick-sample");
+    legendRow.append(marker, document.createTextNode(" = " + gliCtx.peerGroupLabel));
+    card.appendChild(legendRow);
+  }
+
+  const bars = el("div", "sales-q-bars");
   metricKeys.forEach((k) => {
     const val = metrics[k];
     if (!isFiniteNum(val)) return;
+    const ctx = computeQualtricsMetricContext(k, val, selected, q);
+
     const row = el("div", "sales-q-bar-row");
-    row.appendChild(el("span", "", QUALTRICS_LABELS[k] || k));
-    row.appendChild(el("strong", "", formatPct(val)));
+    const labelWrap = el("span", "sales-q-label");
+    labelWrap.appendChild(document.createTextNode(QUALTRICS_LABELS[k] || k));
+    if (ctx.rank !== null) {
+      const rankTxt = ctx.peerCount ? "#" + ctx.rank + " of " + ctx.peerCount : "#" + ctx.rank;
+      labelWrap.appendChild(el("span", "sales-q-rank-chip is-sm", rankTxt));
+    }
+    row.appendChild(labelWrap);
+
+    const valWrap = el("span", "sales-q-val-wrap");
+    valWrap.appendChild(el("strong", "", formatPct(val)));
+    if (ctx.peerDeltaPts !== null) {
+      const cls = ctx.peerDeltaPts >= 0 ? "is-up" : "is-down";
+      valWrap.appendChild(el("span", "sales-delta " + cls, formatPtsDelta(ctx.peerDeltaPts, "vs peer")));
+    }
+    row.appendChild(valWrap);
+
     const track = el("div", "sales-q-track");
     const fill = el("div", "sales-q-fill");
     fill.style.width = Math.max(0, Math.min(100, val)).toFixed(1) + "%";
     track.appendChild(fill);
+    if (ctx.peerAvg !== null) {
+      const tick = el("span", "sales-q-peer-tick");
+      const pos = Math.max(0, Math.min(100, ctx.peerAvg));
+      tick.style.left = pos.toFixed(1) + "%";
+      tick.setAttribute("title", ctx.peerGroupLabel + ": " + formatPct(ctx.peerAvg));
+      tick.setAttribute("aria-label", ctx.peerGroupLabel + " " + formatPct(ctx.peerAvg));
+      track.appendChild(tick);
+    }
     row.appendChild(track);
+
+    if (ctx.peerAvg !== null || ctx.storeAvg !== null) {
+      const metaRow = el("div", "sales-q-meta");
+      if (ctx.peerAvg !== null) {
+        metaRow.appendChild(el("span", "sales-q-meta-item", "Peer avg " + formatPct(ctx.peerAvg)));
+      }
+      if (ctx.storeAvg !== null) {
+        const deltaBit = ctx.storeDeltaPts !== null
+          ? " (" + formatPtsDelta(ctx.storeDeltaPts, "") + ")"
+          : "";
+        const cls = ctx.storeDeltaPts !== null
+          ? (ctx.storeDeltaPts >= 0 ? " is-up" : " is-down")
+          : "";
+        metaRow.appendChild(el("span", "sales-q-meta-item" + cls, "vs your avg " + formatPct(ctx.storeAvg) + deltaBit));
+      }
+      row.appendChild(metaRow);
+    }
+
     bars.appendChild(row);
   });
   card.appendChild(bars);
 
-  if (q.note) {
-    card.appendChild(el("p", "sales-q-note", q.note));
+  const noteText = String(selected.note || q.note || "").trim();
+  if (noteText) {
+    card.appendChild(el("p", "sales-q-note", noteText));
   }
   return card;
 }
 
+function sourceSlug(source) {
+  const s = String(source || "").toLowerCase();
+  if (s.indexOf("qualtrics") !== -1) return "qualtrics";
+  if (s.indexOf("google") !== -1) return "google";
+  if (s.indexOf("facebook") !== -1) return "facebook";
+  return "other";
+}
+
+function buildGuestCommentsCarousel(comments, storeCode, view, activeRow, state, redraw, scheduleTimer) {
+  const filtered = filterGuestComments(comments, storeCode, view, activeRow);
+  const hasPeriod = filtered.period.length > 0;
+  const hasRecent = filtered.recent.length > 0;
+
+  let activeScope = state.commentScope;
+  let autoFallback = false;
+  if (activeScope === "auto") {
+    if (hasPeriod) {
+      activeScope = "period";
+    } else if (hasRecent) {
+      activeScope = "recent";
+      autoFallback = true;
+    } else {
+      activeScope = "period";
+    }
+  } else if (activeScope === "period" && !hasPeriod && hasRecent) {
+    // Allow explicit empty period view, or show clean message
+  }
+
+  const activeList = activeScope === "recent" ? filtered.recent : filtered.period;
+
+  const box = el("div", "sales-comments-card");
+  box.setAttribute("aria-label", "Guest comments");
+
+  const head = el("div", "sales-comments-head");
+  const titleWrap = el("div", "sales-comments-title-wrap");
+  titleWrap.appendChild(el("h3", "", "Guest Comments"));
+  if (autoFallback) {
+    const periodNoun = view === "weekly" ? "this week" : "this day";
+    titleWrap.appendChild(el("span", "sales-comments-hint", "None on " + periodNoun + " — showing recent"));
+  }
+  head.appendChild(titleWrap);
+
+  if (hasRecent) {
+    const pills = el("div", "sales-comments-scope");
+    const periodLabel = (view === "weekly" ? "This week" : "This day") + " (" + filtered.period.length + ")";
+    const recentLabel = "Recent (" + filtered.recent.length + ")";
+
+    const pBtn = el("button", activeScope === "period" ? "is-active" : "", periodLabel);
+    pBtn.type = "button";
+    pBtn.addEventListener("click", () => {
+      state.commentScope = "period";
+      state.commentIndex = 0;
+      redraw();
+    });
+
+    const rBtn = el("button", activeScope === "recent" ? "is-active" : "", recentLabel);
+    rBtn.type = "button";
+    rBtn.addEventListener("click", () => {
+      state.commentScope = "recent";
+      state.commentIndex = 0;
+      redraw();
+    });
+
+    pills.append(pBtn, rBtn);
+    head.appendChild(pills);
+  }
+  box.appendChild(head);
+
+  if (!hasRecent) {
+    box.appendChild(el("p", "muted sales-comments-empty", "No guest comments loaded for this store yet."));
+    return box;
+  }
+
+  if (!activeList.length) {
+    const periodNoun = view === "weekly" ? "this week" : "this day";
+    box.appendChild(el("p", "muted sales-comments-empty", "No guest comments for " + periodNoun + ". Switch to Recent to browse latest feedback."));
+    return box;
+  }
+
+  if (state.commentIndex < 0 || state.commentIndex >= activeList.length) {
+    state.commentIndex = 0;
+  }
+  const item = activeList[state.commentIndex];
+
+  const body = el("div", "sales-comment-body");
+  const meta = el("div", "sales-comment-meta");
+  const srcText = String(item.source || "Other").trim() || "Other";
+  meta.appendChild(el("span", "sales-comment-source is-" + sourceSlug(srcText), srcText));
+
+  const starsTxt = formatStars(item.rating, item.ratingMax);
+  if (starsTxt) {
+    const starEl = el("span", "sales-comment-stars", starsTxt);
+    starEl.setAttribute("aria-label", item.rating + " out of " + (item.ratingMax || 5) + " stars");
+    meta.appendChild(starEl);
+  }
+
+  if (item.date) {
+    meta.appendChild(el("span", "sales-comment-date", formatShortDate(item.date)));
+  }
+
+  const cleanReviewer = sanitizeDisplayText(item.reviewerName);
+  if (cleanReviewer) {
+    meta.appendChild(el("span", "sales-comment-reviewer", "— " + cleanReviewer));
+  }
+  body.appendChild(meta);
+
+  const quote = el("blockquote", "sales-comment-quote", "“" + sanitizeDisplayText(item.comment) + "”");
+  body.appendChild(quote);
+  box.appendChild(body);
+
+  // Controls footer: Prev / Next, Pause/Play, "1 of N", dots
+  const footer = el("div", "sales-comments-footer");
+  const nav = el("div", "sales-comments-nav");
+
+  const goDelta = (delta) => {
+    if (!activeList.length) return;
+    state.commentIndex = (state.commentIndex + delta + activeList.length) % activeList.length;
+    redraw();
+  };
+
+  const prevBtn = el("button", "sales-comment-btn", "‹");
+  prevBtn.type = "button";
+  prevBtn.setAttribute("aria-label", "Previous comment");
+  prevBtn.disabled = activeList.length <= 1;
+  prevBtn.addEventListener("click", () => goDelta(-1));
+
+  const nextBtn = el("button", "sales-comment-btn", "›");
+  nextBtn.type = "button";
+  nextBtn.setAttribute("aria-label", "Next comment");
+  nextBtn.disabled = activeList.length <= 1;
+  nextBtn.addEventListener("click", () => goDelta(1));
+
+  const pauseBtn = el("button", "sales-comment-pause", state.commentsPaused ? "Play" : "Pause");
+  pauseBtn.type = "button";
+  pauseBtn.setAttribute("aria-pressed", state.commentsPaused ? "true" : "false");
+  pauseBtn.disabled = activeList.length <= 1;
+  pauseBtn.addEventListener("click", () => {
+    state.commentsPaused = !state.commentsPaused;
+    redraw();
+  });
+
+  nav.append(prevBtn, nextBtn, pauseBtn);
+  footer.appendChild(nav);
+
+  const status = el("div", "sales-comments-status");
+  status.appendChild(el("span", "sales-comments-count", (state.commentIndex + 1) + " of " + activeList.length));
+
+  if (activeList.length > 1) {
+    const dots = el("div", "sales-comments-dots");
+    const maxDots = Math.min(activeList.length, 8);
+    for (let i = 0; i < maxDots; i++) {
+      const targetIdx = activeList.length <= 8
+        ? i
+        : Math.round((i / (maxDots - 1)) * (activeList.length - 1));
+      const isCurrent = activeList.length <= 8
+        ? i === state.commentIndex
+        : Math.round((state.commentIndex / (activeList.length - 1)) * (maxDots - 1)) === i;
+      const dot = el("button", "sales-comment-dot" + (isCurrent ? " is-active" : ""), "");
+      dot.type = "button";
+      dot.setAttribute("aria-label", "Show comment " + (targetIdx + 1));
+      dot.addEventListener("click", () => {
+        state.commentIndex = targetIdx;
+        redraw();
+      });
+      dots.appendChild(dot);
+    }
+    status.appendChild(dots);
+  }
+  footer.appendChild(status);
+  box.appendChild(footer);
+
+  // Pause on hover / focus / touch + touch swipe left/right for iPhone
+  let touchStartX = null;
+  let touchStartY = null;
+  box.addEventListener("mouseenter", () => { state.commentsHoverPaused = true; });
+  box.addEventListener("mouseleave", () => { state.commentsHoverPaused = false; });
+  box.addEventListener("focusin", () => { state.commentsHoverPaused = true; });
+  box.addEventListener("focusout", () => { state.commentsHoverPaused = false; });
+  box.addEventListener("touchstart", (e) => {
+    state.commentsHoverPaused = true;
+    const t = e && e.changedTouches && e.changedTouches[0];
+    if (t) {
+      touchStartX = t.clientX;
+      touchStartY = t.clientY;
+    }
+  });
+  box.addEventListener("touchend", (e) => {
+    state.commentsHoverPaused = false;
+    const t = e && e.changedTouches && e.changedTouches[0];
+    if (t && touchStartX !== null && touchStartY !== null && activeList.length > 1) {
+      const dx = t.clientX - touchStartX;
+      const dy = t.clientY - touchStartY;
+      if (Math.abs(dx) >= 36 && Math.abs(dx) > Math.abs(dy)) {
+        goDelta(dx < 0 ? 1 : -1);
+      }
+    }
+    touchStartX = null;
+    touchStartY = null;
+  });
+
+  if (activeList.length > 1 && !state.commentsPaused) {
+    scheduleTimer(() => {
+      if (!state.commentsPaused && !state.commentsHoverPaused) {
+        state.commentIndex = (state.commentIndex + 1) % activeList.length;
+        redraw();
+      }
+    });
+  }
+
+  return box;
+}
+
 export function renderSalesDashboard(host, options) {
   const opts = options || {};
-  if (!host) return { reload: () => {} };
+  if (!host) return { reload: () => {}, paint: () => {}, destroy: () => {} };
+
+  let autoTimer = null;
+  function clearAutoTimer() {
+    if (autoTimer !== null) {
+      clearInterval(autoTimer);
+      autoTimer = null;
+    }
+  }
+  function scheduleAutoTimer(fn) {
+    clearAutoTimer();
+    const timer = setInterval(fn, COMMENT_AUTO_ADVANCE_MS);
+    if (timer && typeof timer.unref === "function") timer.unref();
+    autoTimer = timer;
+  }
 
   const state = {
     loading: !opts.data,
@@ -519,6 +1055,10 @@ export function renderSalesDashboard(host, options) {
     weeklyIndex: -1,
     expanded: Boolean(opts.initialExpanded),
     qMode: "",
+    commentScope: "auto",
+    commentIndex: 0,
+    commentsPaused: prefersReducedMotion(),
+    commentsHoverPaused: false,
   };
 
   function orderedStoreCodes() {
@@ -541,7 +1081,8 @@ export function renderSalesDashboard(host, options) {
   }
 
   function paint() {
-    host.innerHTML = "";
+    clearAutoTimer();
+    host.textContent = "";
     host.className = "home-panel sales-dash-panel";
 
     if (state.forbidden) {
@@ -603,6 +1144,8 @@ export function renderSalesDashboard(host, options) {
       btn.setAttribute("aria-selected", state.view === mode ? "true" : "false");
       btn.addEventListener("click", () => {
         state.view = mode;
+        state.commentScope = "auto";
+        state.commentIndex = 0;
         paint();
       });
       seg.appendChild(btn);
@@ -630,6 +1173,8 @@ export function renderSalesDashboard(host, options) {
           state.dailyIndex = -1;
           state.weeklyIndex = -1;
           state.qMode = "";
+          state.commentScope = "auto";
+          state.commentIndex = 0;
           paint();
         });
         strip.appendChild(btn);
@@ -660,6 +1205,8 @@ export function renderSalesDashboard(host, options) {
       prevBtn.addEventListener("click", () => {
         if (state.view === "weekly") state.weeklyIndex = Math.max(0, idx - 1);
         else state.dailyIndex = Math.max(0, idx - 1);
+        state.commentScope = "auto";
+        state.commentIndex = 0;
         paint();
       });
 
@@ -680,6 +1227,8 @@ export function renderSalesDashboard(host, options) {
         const next = Number(select.value);
         if (state.view === "weekly") state.weeklyIndex = next;
         else state.dailyIndex = next;
+        state.commentScope = "auto";
+        state.commentIndex = 0;
         paint();
       });
 
@@ -690,6 +1239,8 @@ export function renderSalesDashboard(host, options) {
       nextBtn.addEventListener("click", () => {
         if (state.view === "weekly") state.weeklyIndex = Math.min(rows.length - 1, idx + 1);
         else state.dailyIndex = Math.min(rows.length - 1, idx + 1);
+        state.commentScope = "auto";
+        state.commentIndex = 0;
         paint();
       });
 
@@ -728,21 +1279,23 @@ export function renderSalesDashboard(host, options) {
     grid.appendChild(buildKpiCard("Labor $", m.laborPending ? "Pending" : formatUsd(m.laborDollars), laborSub, false));
 
     const lpSub = [];
-    if (!m.laborPending && isFiniteNum(targets.laborPct)) {
-      lpSub.push("Target " + targets.laborPct + "%");
-    }
-    if (!m.laborPending && m.ly && isFiniteNum(m.ly.laborPctPts)) {
-      const pts = m.ly.laborPctPts;
-      lpSub.push(el("span", "sales-delta " + (pts <= 0 ? "is-up" : "is-down"), (pts >= 0 ? "+" : "") + pts.toFixed(1) + " pts LY"));
+    if (!m.laborPending) {
+      const lpEval = evaluateLaborPctTarget(m.laborPct, targets.laborPct);
+      if (lpEval) lpSub.push(makeTargetPill(lpEval));
+      if (m.ly && isFiniteNum(m.ly.laborPctPts)) {
+        const pts = m.ly.laborPctPts;
+        lpSub.push(el("span", "sales-delta " + (pts <= 0 ? "is-up" : "is-down"), (pts >= 0 ? "+" : "") + pts.toFixed(1) + " pts LY"));
+      }
     }
     grid.appendChild(buildKpiCard("Labor %", m.laborPending ? "Pending" : formatPct(m.laborPct), lpSub, false));
 
     const spmhSub = [];
-    if (!m.laborPending && isFiniteNum(targets.spmh)) {
-      spmhSub.push("Target $" + targets.spmh);
-    }
-    if (!m.laborPending && m.ly && isFiniteNum(m.ly.spmhPct)) {
-      spmhSub.push(makeDeltaBadge(m.ly.spmhPct, false));
+    if (!m.laborPending) {
+      const spmhEval = evaluateSpmhTarget(m.spmh, targets.spmh);
+      if (spmhEval) spmhSub.push(makeTargetPill(spmhEval));
+      if (m.ly && isFiniteNum(m.ly.spmhPct)) {
+        spmhSub.push(makeDeltaBadge(m.ly.spmhPct, false));
+      }
     }
     grid.appendChild(buildKpiCard("SPMH", m.laborPending ? "Pending" : formatUsd2(m.spmh), spmhSub, false));
 
@@ -765,6 +1318,18 @@ export function renderSalesDashboard(host, options) {
     grid.appendChild(buildKpiCard("Avg Ticket", formatUsd2(m.avgTicket), atSub, false));
 
     host.appendChild(grid);
+
+    // Guest Comments Carousel (directly visible under KPIs for selected Day or Week)
+    const commentsCard = buildGuestCommentsCarousel(
+      d.comments,
+      state.storeCode,
+      state.view,
+      row,
+      state,
+      paint,
+      scheduleAutoTimer
+    );
+    host.appendChild(commentsCard);
 
     // Expandable Trends & Guest Sentiment drawer
     const hasRolling = Boolean(activeStore.rollingYear && Array.isArray(activeStore.rollingYear.series) && activeStore.rollingYear.series.length);
@@ -838,5 +1403,5 @@ export function renderSalesDashboard(host, options) {
   }
 
   load();
-  return { reload: load, paint };
+  return { reload: load, paint, destroy: clearAutoTimer };
 }
