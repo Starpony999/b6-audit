@@ -5,6 +5,7 @@ import { installDom } from "./dom-harness.js";
 import { CAPABILITY_COPY, canOpenScreen, hasCapability } from "../js/roles.js";
 import { hashForRoute, routeFromHash } from "../js/routes.js";
 import { DUE_MODES, statusLabel } from "../js/past-due-filters.js";
+import { TODO_STATUS_FILTERS } from "../js/todos.js";
 import { paintHome } from "../js/home.js";
 import { buildHomeModel } from "../js/home-layout.js";
 import { todoMarksRow } from "../js/todo-store-filter.js";
@@ -44,12 +45,13 @@ test("old past-due bookmarks and the Reports alias open the same page", () => {
 
 test("Past due stays the overdue task status, not the Reports page name", () => {
   assert.equal(DUE_MODES.find((mode) => mode.id === "past").label, "Past due");
+  assert.equal(TODO_STATUS_FILTERS.find((mode) => mode.id === "past").label, "Past Due");
   assert.equal(statusLabel("complete"), "Complete");
   installDom();
   const marks = todoMarksRow({ store: "WPR", dueState: "past" });
   assert.match(marks.textContent, /Past due/);
   const html = fs.readFileSync(new URL("../index.html", import.meta.url), "utf8");
-  assert.match(html, /id="view-mytodos"[\s\S]*<h1>My to-dos<\/h1>/);
+  assert.match(html, /id="view-mytodos"[\s\S]*<h1>To-Dos<\/h1>/);
 });
 
 test("home cards that open the Reports page use the Reports name", () => {
