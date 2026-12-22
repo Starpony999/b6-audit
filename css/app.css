@@ -522,6 +522,24 @@ form {
 .todo-due-edit input[type="date"] {
   margin-top: 8px;
 }
+.todo-due-locked {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.todo-due-lock-icon {
+  display: inline-block;
+  width: 0.9em;
+  height: 0.9em;
+  flex: 0 0 auto;
+  background: currentColor;
+  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath fill='black' d='M4.5 7V5.2A3.5 3.5 0 0 1 8 1.7a3.5 3.5 0 0 1 3.5 3.5V7H13v7.3H3V7h1.5zm1.4 0h4.2V5.2A2.1 2.1 0 0 0 8 3.1a2.1 2.1 0 0 0-2.1 2.1V7z'/%3E%3C/svg%3E") center / contain no-repeat;
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath fill='black' d='M4.5 7V5.2A3.5 3.5 0 0 1 8 1.7a3.5 3.5 0 0 1 3.5 3.5V7H13v7.3H3V7h1.5zm1.4 0h4.2V5.2A2.1 2.1 0 0 0 8 3.1a2.1 2.1 0 0 0-2.1 2.1V7z'/%3E%3C/svg%3E") center / contain no-repeat;
+}
 .view { display: none; }
 .view.active { display: block; }
 .nav-row { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 12px; }
@@ -994,7 +1012,20 @@ label.todo-store-option input {
   font-weight: 400;
 }
 .todo-create-choice input { width: auto; margin-top: 4px; }
+.todo-create-lock {
+  margin: 8px 0 0;
+  max-width: 100%;
+  min-width: 0;
+}
 #todoCreateForm label { display: block; margin-top: 8px; }
+#todoCreateForm label.todo-create-choice {
+  display: flex;
+  margin-top: 0;
+}
+#todoCreateForm input[type="checkbox"] {
+  width: auto;
+  margin-top: 4px;
+}
 #todoCreateForm input[type="text"],
 #todoCreateForm input[type="date"],
 #todoCreateForm input[type="search"],

@@ -135,7 +135,10 @@ function makeCreateForm() {
   peopleMode.append(peopleAny, peopleEach);
   const due = document.createElement("input");
   due.id = "todoCreateDue";
-  form.append(wrap, storeMode, title, details, assign, peopleMode, due);
+  const dueLocked = document.createElement("input");
+  dueLocked.type = "checkbox";
+  dueLocked.id = "todoCreateDueLocked";
+  form.append(wrap, storeMode, title, details, assign, peopleMode, due, dueLocked);
   document.body.appendChild(form);
   return form;
 }
@@ -187,6 +190,8 @@ test("the To-Dos page has an Add To-Do button and a create form", () => {
   assert.match(html, /Anyone at store \(optional\)/);
   assert.match(html, /placeholder="Search people…"/);
   assert.match(html, /<textarea id="todoCreateDetails" rows="5"/);
+  assert.match(html, /id="todoCreateDueLocked"/);
+  assert.match(html, /Lock due date \(cannot be edited\)/);
   assert.match(html, /Anyone can finish it/);
   assert.match(html, /Everyone must finish it/);
   assert.match(html, /Any store can finish it/);
@@ -238,6 +243,7 @@ test("assignee filtering keeps anyone at the selected store, including higher le
 test("the create form locks a single store and refreshes assignees", () => {
   const form = makeCreateForm();
   const manager = { role: "manager", storeRoles: { SPZ: "manager" } };
+  form.querySelector("#todoCreateDueLocked").checked = true;
   paintTodoCreateForm(form, {
     user: manager,
     stores: [{ code: "SPZ", label: "Ziggi's St. Peters" }],
@@ -248,6 +254,7 @@ test("the create form locks a single store and refreshes assignees", () => {
       ],
     },
   });
+  assert.equal(form.querySelector("#todoCreateDueLocked").checked, false);
   assert.equal(form.querySelector("#todoCreateStore").hidden, true);
   assert.equal(form.querySelector("#todoCreateStoreStatic").hidden, false);
   assert.match(form.querySelector("#todoCreateStoreStatic").textContent, /SPZ/);
@@ -299,6 +306,9 @@ test("choosing two people or two stores shows the plain-language finish choice",
   const fields = readTodoCreateForm(form);
   assert.deepEqual(fields.stores.sort(), ["CPR", "WPR"]);
   assert.equal(fields.storeMode, "each");
+  assert.equal(fields.due_date_locked, false);
+  form.querySelector("#todoCreateDueLocked").checked = true;
+  assert.equal(readTodoCreateForm(form).due_date_locked, true);
 });
 
 test("managers can assign to Senior Management and admins, and store scope is enforced", () => {
@@ -696,6 +706,7 @@ test("selecting two people in the checkbox dropdown keeps the same save payload"
     assignedTo: "pat@example.com",
     assignees: ["pat@example.com", "tess@example.com"],
     dueDate: "2026-05-15",
+    due_date_locked: false,
     peopleMode: "anyone",
     storeMode: "any",
   });
@@ -948,6 +959,7 @@ test("selecting two stores keeps the same save payload", () => {
     assignedTo: "pat@example.com",
     assignees: ["pat@example.com"],
     dueDate: "2026-05-15",
+    due_date_locked: false,
     peopleMode: "anyone",
     storeMode: "each",
   });
