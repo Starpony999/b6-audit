@@ -1,8 +1,8 @@
 # B6 Sales & Labor Dashboard — Backend & Ingest Spec (`schemaVersion: 1`)
 
-Private data contract between **General Hammond's daily ~11:15 AM CT refresh routine** and the **B6 Management Hub** (`app.b6management.com`).
+Private data contract between **General Hammond's daily ~11:15 AM CT refresh routine**, **Hank Landry's daily Guest Comments feed**, and the **B6 Management Hub** (`app.b6management.com`).
 
-> **Security & Privacy Rule:** `Starpony999/b6-audit` is a **public** repository. Real sales, labor dollars, hours, T-Counts, and Qualtrics scores are **never** stored in the repo. All data is stored in a private Google Drive JSON file owned by the Apps Script account (referenced by Script Property `SALES_DASH_FILE_ID`) and served only behind authenticated B6 Hub login with strict server-side store scoping.
+> **Security & Privacy Rule:** `Starpony999/b6-audit` is a **public** repository. Real sales, labor dollars, hours, T-Counts, Qualtrics scores, and guest comments are **never** stored in the repo. Sales & Labor snapshots live in a private Google Drive JSON file owned by the Apps Script account (`SALES_DASH_FILE_ID`), guest comments live in the private `GuestComments` tab of the B6 Hub Google Sheet, and both are served only behind authenticated B6 Hub login with strict server-side store scoping.
 
 ---
 
@@ -10,14 +10,16 @@ Private data contract between **General Hammond's daily ~11:15 AM CT refresh rou
 
 In the B6 Hub Apps Script project (**Extensions → Apps Script → Project Settings → Script properties**):
 
-1. **`SALES_DASH_INGEST_KEY`** *(required)* — a long random secret (e.g., 32+ hex/base64 characters) shared only with General Hammond's refresh routine. Never commit this key to GitHub.
+1. **`SALES_DASH_INGEST_KEY`** *(required)* — a long random secret (e.g., 32+ hex/base64 characters) shared only with the automated refresh routines (`ingestSalesDashboard` and `ingestGuestComments`). Never commit this key to GitHub.
 2. **`SALES_DASH_FILE_ID`** *(optional — auto-created on first ingest)* — Google Drive file ID of the private JSON snapshot file (`b6-sales-dashboard-data.json`). On the first successful `ingestSalesDashboard` call, if `SALES_DASH_FILE_ID` is blank, Apps Script creates a private Drive file (not shared with anyone) and saves its ID into `SALES_DASH_FILE_ID` automatically.
 
-A lightweight `SalesDashMeta` tab is also maintained in the B6 Hub Google Sheet showing `updatedAt`, `ingestedAt`, `stores`, `throughDatesJson`, and `fileId` for quick admin visibility.
+Spreadsheet tabs maintained automatically (idempotently, never wiping existing rows):
+- **`SalesDashMeta`** — lightweight metadata showing `updatedAt`, `ingestedAt`, `stores`, `throughDatesJson`, and `fileId`.
+- **`GuestComments`** — created by `setupSheet()` or automatically on the first `ingestGuestComments` call.
 
 ---
 
-## 2. Ingest Endpoint (Daily Refresh Push)
+## 2. Sales & Labor Ingest Endpoint (Daily Refresh Push)
 
 - **URL:** Same Apps Script Web App `/exec` URL as `js/config.js` (`SCRIPT_URL`).
 - **Method:** `POST`
@@ -74,7 +76,7 @@ A lightweight `SalesDashMeta` tab is also maintained in the B6 Hub Google Sheet 
 | --- | --- |
 | `ingest-not-configured` | `SALES_DASH_INGEST_KEY` is not set in Script Properties. |
 | `unauthorized` | Missing or invalid `ingestKey`. |
-| `bad-payload` | Missing `payload`, unsupported `schemaVersion`, invalid store key, or malformed arrays. |
+| `bad-payload` | Missing `payload`, unsupported `schemaVersion`, invalid store key, invalid date, or malformed arrays. |
 | `too-large` | Request body exceeded `500,000` characters. |
 
 ---
@@ -107,7 +109,7 @@ A lightweight `SalesDashMeta` tab is also maintained in the B6 Hub Google Sheet 
       "brand": "ranch",
       "throughDate": "2026-12-20",
       "targets": {
-        "spmh": 85,
+        "spmh": 65,
         "laborPct": 22
       },
       "daily": [
@@ -152,6 +154,8 @@ A lightweight `SalesDashMeta` tab is also maintained in the B6 Hub Google Sheet 
       ],
       "rollingYear": {
         "granularity": "monthly",
+        "note": null,
+        "yoyStarts": null,
         "series": [
           {
             "period": "2026-11",
@@ -167,6 +171,17 @@ A lightweight `SalesDashMeta` tab is also maintained in the B6 Hub Google Sheet 
         "throughDate": "2026-12-20",
         "nextExpected": "2026-12-28",
         "note": "December is month-to-date through Dec 20.",
+        "peerGroupLabel": "23-store peer avg",
+        "peerCount": 23,
+        "storeAvg": {
+          "gli": 80.1,
+          "osat": 81.2,
+          "value": 76.5,
+          "buffet_fully_stocked": 79.0,
+          "cleanliness": 84.5,
+          "byw": 81.0,
+          "welcomed_and_appreciated": 88.0
+        },
         "presets": {
           "mtd": {
             "label": "This month (MTD)",
@@ -174,6 +189,21 @@ A lightweight `SalesDashMeta` tab is also maintained in the B6 Hub Google Sheet 
             "end": "2026-12-20",
             "responses": 40,
             "totalSurveys": 44,
+            "peerGroupLabel": "23-store peer avg",
+            "peerCount": 23,
+            "ranks": {
+              "gli": 4,
+              "osat": 5
+            },
+            "peerAvg": {
+              "gli": 77.4,
+              "osat": 79.6,
+              "value": 73.7,
+              "buffet_fully_stocked": 77.1,
+              "cleanliness": 81.4,
+              "byw": 72.6,
+              "welcomed_and_appreciated": 85.1
+            },
             "metrics": {
               "gli": 84.5,
               "osat": 82.0,
@@ -182,54 +212,6 @@ A lightweight `SalesDashMeta` tab is also maintained in the B6 Hub Google Sheet 
               "cleanliness": 87.0,
               "byw": 84.0,
               "welcomed_and_appreciated": 90.5
-            }
-          },
-          "lastWeek": {
-            "label": "Latest week",
-            "start": "2026-12-14",
-            "end": "2026-12-20",
-            "responses": 12,
-            "totalSurveys": 13,
-            "metrics": {
-              "gli": 86.0,
-              "osat": 83.5,
-              "value": 80.0,
-              "buffet_fully_stocked": 82.0,
-              "cleanliness": 88.0,
-              "byw": 85.0,
-              "welcomed_and_appreciated": 91.0
-            }
-          },
-          "lastMonth": {
-            "label": "Last month",
-            "start": "2026-11-01",
-            "end": "2026-11-30",
-            "responses": 68,
-            "totalSurveys": 72,
-            "metrics": {
-              "gli": 83.0,
-              "osat": 81.0,
-              "value": 78.0,
-              "buffet_fully_stocked": 80.0,
-              "cleanliness": 86.0,
-              "byw": 83.0,
-              "welcomed_and_appreciated": 89.0
-            }
-          },
-          "last3Months": {
-            "label": "Last 3 months",
-            "start": "2026-09-01",
-            "end": "2026-11-30",
-            "responses": 195,
-            "totalSurveys": 210,
-            "metrics": {
-              "gli": 82.5,
-              "osat": 80.5,
-              "value": 77.5,
-              "buffet_fully_stocked": 79.5,
-              "cleanliness": 85.5,
-              "byw": 82.5,
-              "welcomed_and_appreciated": 88.5
             }
           }
         },
@@ -257,23 +239,104 @@ A lightweight `SalesDashMeta` tab is also maintained in the B6 Hub Google Sheet 
 }
 ```
 
-### Field Rules & Edge Cases
+### Field Rules & Context Upgrades
 
-- **Last-Year (`ly`) comparisons:** Include `ly` **only** when real prior-year data exists for that day/week/period. Omit `ly` or set `ly: null` (and `lyNetSales: null` in `rollingYear.series`) when no prior-year data exists. The UI hides LY deltas whenever real prior-year data is absent — it never fabricates `0%`.
-- **Labor pending (e.g., Ziggi's before Joel's weekly labor PDF arrives):** Set `"laborPending": true` (and `"laborDollars": null`, `"laborHours": null`). The UI displays `Pending` instead of `$0` or `0.0%`.
-- **Derived metrics:** The UI computes `Labor % = (laborDollars / netSales) * 100`, `SPMH = netSales / laborHours`, and `Avg Ticket = netSales / tCount`, guarding against zero/null denominators (showing `—` rather than `NaN` or `Infinity`).
-- **Rolling-year granularity:**
-  - Pizza Ranch (`WPR`, `CPR`): `"granularity": "monthly"` (12 monthly FMR totals, corresponding to the `H` series).
-  - Ziggi's (`WZ`, `SPZ`): `"granularity": "weekly"` (up to 52 weekly totals, corresponding to the `ZW` series).
-- **Qualtrics guest sentiment:** Optional (`null` for Ziggi's stores). Standard metric keys supported by the UI: `gli`, `osat`, `value`, `buffet_fully_stocked`, `cleanliness`, `byw`, `welcomed_and_appreciated`. Additional keys are also displayed automatically if provided.
+- **Last-Year (`ly`) comparisons:** Include `ly` **only** when real prior-year data exists for that day/week/period. Omit `ly` or set `ly: null` (and `lyNetSales: null` in `rollingYear.series`) when no prior-year data exists. The UI hides LY deltas whenever real prior-year data is absent — it never fabricates `0%` or `NaN`.
+- **Rolling-Year context (`rollingYear`):**
+  - When overlapping `lyNetSales` values exist, the UI computes a headline YoY variance pill (e.g., `+5.4% vs. last year`) across all overlapping periods.
+  - When enough periods exist (6+ months for `monthly`, 8+ weeks for `weekly`), the UI computes recent momentum (last 3 months vs. prior 3 months, or last 4 weeks vs. prior 4 weeks: `Improving`, `Softening`, or `Steady`).
+  - Optional `note` or `yoyStarts` (e.g., `"Opened Jan 2026 — YoY starts Jan 2027"` for Ziggi's `WZ`) is rendered cleanly when no prior-year overlap exists yet.
+- **Target status pills (`targets: { laborPct, spmh }`):**
+  - Rendered **only** when the target is a finite number (never fabricated when `null`, such as Ziggi's `laborPct: null`).
+  - **Labor %** (lower is better): green if `<= target`, amber if within `+1.5` pts above, red if `> +1.5` pts above.
+  - **SPMH** (higher is better): green if `>= target`, amber if within `$3` below, red if `> $3` below.
+- **Labor pending (e.g., Ziggi's before Joel's weekly labor PDF arrives):** Set `"laborPending": true` (and `"laborDollars": null`, `"laborHours": null`). The UI displays `Pending` instead of `$0` or `0.0%` and omits target status pills.
+- **Qualtrics benchmarks & history (`qualtrics`):**
+  - Optional (`null` for Ziggi's stores).
+  - Optional benchmark fields may be placed at the top level of `qualtrics` **and/or** per preset/interval (preset values override top-level defaults):
+    - `peerGroupLabel`: string label for the peer group (e.g., `"23-store peer avg"` — never label Bruce's 23-store division as "system avg").
+    - `peerCount`: integer number of stores in the peer group (e.g., `23`).
+    - `ranks`: map of metric key → integer rank (e.g., `{ "gli": 1, "osat": 2 }`) rendered as `#1 of 23` chips.
+    - `peerAvg`: map of metric key → numeric % rendered as a vertical tick mark on the progress bar + delta badge (`+4.2 pts vs peer`).
+    - `storeAvg`: map of metric key → store's own trailing average % rendered as `vs your avg 80.1% (+1.5 pts)`.
+  - Any missing or `null` metric or benchmark is cleanly omitted.
 
 ---
 
-## 5. Authenticated Read Endpoint (Used by B6 Hub Home Page)
+## 5. Private `GuestComments` Sheet Tab & Ingest Endpoint
+
+### Sheet Schema (`GuestComments`)
+
+Created idempotently by `setupSheet()` or automatically on the first `ingestGuestComments` call (never wipes existing rows). Exact column order:
+
+| Column | Description |
+| --- | --- |
+| `commentId` | Unique dedupe key. If omitted on ingest, Apps Script computes `gc_` + first 24 hex chars of SHA-256(`store|source|date|normalizedComment`). |
+| `store` | Physical store code: `WPR`, `CPR`, `WZ`, or `SPZ`. |
+| `date` | Review/survey date in `YYYY-MM-DD`. |
+| `source` | Origin platform: `Qualtrics`, `Google`, `Facebook`, etc. |
+| `rating` | Numeric rating (e.g., `5`) or blank. |
+| `ratingMax` | Rating scale max (defaults to `5` when `rating` is provided). |
+| `comment` | Verbatim guest comment text (emails & phone numbers defensively redacted on ingest). |
+| `reviewerName` | Optional reviewer display/first name (emails & phone numbers defensively redacted). |
+| `employeeMentioned` | Optional staff name mentioned in the review. |
+| `sentiment` | `positive`, `neutral`, or `negative`. Inferred automatically from `rating / ratingMax` if omitted (`>= 4/5` positive, `3/5` neutral, `<= 2/5` negative). |
+| `ingestedAt` | ISO-8601 UTC timestamp set by Apps Script. |
+
+### `ingestGuestComments` POST Endpoint
+
+- **URL:** Same Apps Script Web App `/exec` URL.
+- **Method:** `POST`
+- **Auth:** `ingestKey` checked against `SALES_DASH_INGEST_KEY` with constant-time comparison.
+- **Max payload size:** `500,000` characters.
+
+#### Request Envelope
+
+```json
+{
+  "action": "ingestGuestComments",
+  "ingestKey": "<SALES_DASH_INGEST_KEY>",
+  "comments": [
+    {
+      "store": "WPR",
+      "date": "2026-12-20",
+      "source": "Qualtrics",
+      "rating": 5,
+      "ratingMax": 5,
+      "comment": "Hot pizza, spotless buffet, and friendly staff.",
+      "reviewerName": "Alex M.",
+      "employeeMentioned": "Jordan"
+    }
+  ]
+}
+```
+
+#### Behavior & Response
+
+- Skips entries with blank/whitespace-only `comment` text (`skippedBlank`).
+- Rejects invalid `store` codes or malformed `date` strings (`bad-payload`).
+- Strips email addresses and phone numbers defensively from `comment`, `reviewerName`, and `employeeMentioned`.
+- Deduplicates against all existing `commentId` values in `GuestComments` and within the same batch (`skippedDuplicates`).
+- Appends only new rows and returns:
+
+```json
+{
+  "ok": true,
+  "added": 1,
+  "skippedDuplicates": 0,
+  "skippedBlank": 0,
+  "total": 42
+}
+```
+
+---
+
+## 6. Authenticated Read Endpoint (Used by B6 Hub Home Page)
 
 - **Action:** `getSalesDashboard`
 - **Auth:** Standard B6 Hub session `token` (plus `viewAs` support for Admins previewing a GM's view).
 - **Access control & strict server-side filtering:**
   - Requires capability `sales` (granted by default to `admin` and `gm` / Senior Management; denied to `manager`, `trainer`, and `team` with `error: "forbidden"`).
-  - `admin` receives all 4 stores (`WPR`, `CPR`, `WZ`, `SPZ`).
-  - `gm` (Senior Management) receives **only** the store(s) they are assigned to with `sales` capability. Unauthorized store objects are stripped on the server before returning JSON.
+  - `admin` receives all 4 stores (`WPR`, `CPR`, `WZ`, `SPZ`) and comments for those stores.
+  - `gm` (Senior Management) receives **only** the store(s) they are assigned to with `sales` capability. Unauthorized store objects **and** unauthorized store comments are stripped on the server before returning JSON.
+- **`comments` field:** Array of up to `200` recent guest comments (newest first, within the last ~90 days) for the user's authorized stores only.
