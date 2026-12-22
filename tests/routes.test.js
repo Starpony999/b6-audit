@@ -85,6 +85,8 @@ test("every screen has a stable hash and parses back", () => {
   assert.equal(routeFromHash("#/past-due").name, "pastdue");
   assert.equal(routeFromHash("#/pastdue").name, "pastdue");
   assert.equal(routeFromHash("#/reports").name, "pastdue");
+  assert.equal(routeFromHash("#/todos").name, "mytodos");
+  assert.equal(routeFromHash("#/my-todos").name, "mytodos");
   assert.equal(routeFromHash("#/report").name, "report");
   assert.equal(hashForRoute({ name: "pastdue" }), "#/reports");
   assert.equal(

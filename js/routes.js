@@ -65,7 +65,7 @@ export function routeFromHash(hash) {
       section: Number.isFinite(section) && section >= 0 ? Math.floor(section) : 0,
     };
   }
-  if (head === "my-todos") return { name: "mytodos" };
+  if (head === "my-todos" || head === "todos") return { name: "mytodos" };
   if (head === "builder" && String(parts[1] || "").toLowerCase() === "certifications") {
     return {
       name: "cert-builder",

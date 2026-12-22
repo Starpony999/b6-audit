@@ -17,6 +17,25 @@ export function canSeePastDuePage(user) {
   return hasCapability(user, "pastdue");
 }
 
+export function canSeeTodosPage(user) {
+  return hasCapability(user, "todos");
+}
+
+export function reportsHeaderState(user) {
+  return {
+    showBackToTodos: canSeeTodosPage(user),
+  };
+}
+
+export function paintReportsHeader(user, doc) {
+  const root = doc || (typeof document !== "undefined" ? document : null);
+  if (!root) return reportsHeaderState(user);
+  const back = root.getElementById("reportsBackToTodos");
+  const header = reportsHeaderState(user);
+  if (back) back.hidden = !header.showBackToTodos;
+  return header;
+}
+
 export function myTodosHeaderState(user) {
   const showAdd = canCreateStandaloneTodo(user);
   const showPastDue = canSeePastDuePage(user);

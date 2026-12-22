@@ -108,6 +108,7 @@ import {
   isTodoCreatePeoplePickerOpen,
   isTodoCreateStorePickerOpen,
   paintMyTodosHeader,
+  paintReportsHeader,
   paintTodoCreateForm,
   readTodoCreateForm,
   storesForTodoCreate,
@@ -942,7 +943,7 @@ function paintHome() {
   paintViewAsBanner();
   paintLinks();
   paintAccount();
-  const loggedOutHidden = { certs: true, schedules: true, people: true, builder: true, pastdue: true, "certs.edit": true, logs: true, "logs.edit": true };
+  const loggedOutHidden = { certs: true, schedules: true, people: true, builder: true, pastdue: true, "certs.edit": true, logs: true, "logs.edit": true, todos: true };
   document.querySelectorAll("[data-cap]").forEach((el) => {
     const cap = el.dataset.cap;
     el.hidden = state.user ? !hasCapability(state.user, cap) : !!loggedOutHidden[cap];
@@ -950,6 +951,7 @@ function paintHome() {
   const todosLink = document.querySelector('#siteNav a[data-nav="mytodos"]');
   if (todosLink) todosLink.hidden = !state.user;
   paintMyTodosHeader(state.user);
+  paintReportsHeader(state.user);
 }
 
 function acceptSession(data) {
@@ -2121,6 +2123,7 @@ async function loadPastDueViews() {
 }
 
 async function loadPastDue() {
+  paintReportsHeader(state.user);
   setStatus("pastDueAuth", "Loading Reports…");
   document.getElementById("pastDueBox").textContent = "";
   const filters = document.getElementById("pastDueFilters");
