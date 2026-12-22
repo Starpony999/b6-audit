@@ -254,7 +254,7 @@ function todayView(model, ctx) {
   const side = el("div", "");
   if (access.todos) {
     const past = el("section", "home-panel");
-    past.appendChild(section("Past due", model.access && model.access.pastdue ? seeAll("#/past-due", "pastdue", "View all") : seeAll("#/my-todos", "mytodos", "View all")));
+    past.appendChild(section("Past due", model.access && model.access.pastdue ? seeAll("#/reports", "pastdue", "View all") : seeAll("#/my-todos", "mytodos", "View all")));
     const pastItems = filterByStore(model.pastDue, viewState.filter);
     if (!pastItems.length) past.appendChild(empty("Nothing is past due."));
     pastItems.slice(0, 6).forEach((item) => past.appendChild(todoRow(item, model, ctx)));
@@ -303,7 +303,7 @@ function launcherView(model, ctx) {
   }
   if (access.audits) grid.appendChild(actionCard("#/audits", "templates", "Start Audit", model.counts.dueToday + " due today", "accent"));
   if (access.certs) grid.appendChild(actionCard("#/certifications", "certs", "Certify Employee", model.recentCerts.length + " on file", ""));
-  if (access.todos) grid.appendChild(actionCard(access.pastdue ? "#/past-due" : "#/my-todos", access.pastdue ? "pastdue" : "mytodos", access.pastdue ? "Reports" : "Past Due", model.counts.pastDue ? "Oldest needs attention" : "None right now", model.counts.pastDue ? "warn" : ""));
+  if (access.todos) grid.appendChild(actionCard(access.pastdue ? "#/reports" : "#/my-todos", access.pastdue ? "pastdue" : "mytodos", access.pastdue ? "Reports" : "Past Due", model.counts.pastDue ? "Oldest needs attention" : "None right now", model.counts.pastDue ? "warn" : ""));
   grid.appendChild(actionCard("#/links", "links", "Links", "Forms and pages", ""));
   if (access.schedules) grid.appendChild(actionCard("#/schedules", "schedules", "Schedules", "Repeating work", ""));
   if (access.people && !model.isAdmin) grid.appendChild(actionCard("#/users", "users", "People", "Store access", ""));
@@ -451,7 +451,7 @@ function scoreView(model) {
     const row = el("div", "home-shortcuts");
     if (access.builder) row.appendChild(actionCard("#/builder", "builder", "Templates", "Edit checklists", "admin"));
     if (access.people) row.appendChild(actionCard("#/users", "users", "Users", "People and passwords", "admin"));
-    if (access.pastdue) row.appendChild(actionCard("#/past-due", "pastdue", "Reports", "Open tasks", "admin"));
+    if (access.pastdue) row.appendChild(actionCard("#/reports", "pastdue", "Reports", "Open tasks", "admin"));
     if (access.schedules) row.appendChild(actionCard("#/schedules", "schedules", "Schedules", "Repeating work", "admin"));
     if (row.childElementCount) {
       shortcuts.appendChild(row);

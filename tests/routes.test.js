@@ -5,6 +5,7 @@ import {
   draftForUser,
   hashForRoute,
   canUseCerts,
+  canonicalReportsHash,
   isAdminScreen,
   loadDraft,
   routeFromHash,
@@ -30,7 +31,7 @@ const screens = [
   [{ name: "builder-checklist", templateId: "tpl-9" }, "#/builder/checklists/tpl-9"],
   [{ name: "builder-checklist", templateId: "new" }, "#/builder/checklists/new"],
   [{ name: "users" }, "#/users"],
-  [{ name: "pastdue" }, "#/past-due"],
+  [{ name: "pastdue" }, "#/reports"],
   [{ name: "schedules" }, "#/schedules"],
   [{ name: "issues" }, "#/issues"],
   [{ name: "issues", issueId: "iss-1" }, "#/issues/iss-1"],
@@ -86,7 +87,11 @@ test("every screen has a stable hash and parses back", () => {
   assert.equal(routeFromHash("#/pastdue").name, "pastdue");
   assert.equal(routeFromHash("#/reports").name, "pastdue");
   assert.equal(routeFromHash("#/report").name, "report");
-  assert.equal(hashForRoute({ name: "pastdue" }), "#/past-due");
+  assert.equal(hashForRoute({ name: "pastdue" }), "#/reports");
+  assert.equal(canonicalReportsHash("#/past-due"), "#/reports");
+  assert.equal(canonicalReportsHash("#/pastdue"), "#/reports");
+  assert.equal(canonicalReportsHash("#/reports"), "#/reports");
+  assert.equal(canonicalReportsHash("#/report"), "#/report");
   assert.equal(
     hashForRoute({ name: "logs-fill", templateId: "tpl-1", store: "WPR", dayKey: "2026-12-21T00:00:00.000Z", slotKey: "daily" }),
     "#/logs/fill?store=WPR&template=tpl-1&day=2026-12-21&slot=daily",

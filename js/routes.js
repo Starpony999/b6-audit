@@ -1,6 +1,6 @@
-// Screen addresses are hashes (#/past-due). The site is static and is served
+// Screen addresses are hashes (#/reports). The site is static and is served
 // from the root of https://app.b6management.com/ (not under /b6-audit/).
-// A path like /past-due would 404. The hash stays in the browser, so refresh,
+// A path like /reports would 404. The hash stays in the browser, so refresh,
 // Back, Forward, and bookmarks work with the one index.html file.
 
 import { calendarDayKey } from "./dates.js";
@@ -91,7 +91,7 @@ export function routeFromHash(hash) {
     }
   }
   if (head === "users") return { name: "users" };
-  if (head === "past-due" || head === "pastdue" || head === "reports") return { name: "pastdue" };
+  if (head === "reports" || head === "past-due" || head === "pastdue") return { name: "pastdue" };
   if (head === "schedules") return { name: "schedules" };
   if (head === "report") {
     return {
@@ -210,7 +210,7 @@ export function hashForRoute(route) {
     return "#/certifications";
   }
   if (name === "users") return "#/users";
-  if (name === "pastdue") return "#/past-due";
+  if (name === "pastdue") return "#/reports";
   if (name === "schedules") return "#/schedules";
   if (name === "report") {
     const params = [];
@@ -235,6 +235,13 @@ export function hashForRoute(route) {
     return "#/start" + (params.length ? "?" + params.join("&") : "");
   }
   return "#/home";
+}
+
+export function canonicalReportsHash(hash) {
+  const raw = String(hash || "");
+  if (!raw) return raw;
+  if (routeFromHash(raw).name !== "pastdue") return raw;
+  return hashForRoute({ name: "pastdue" });
 }
 
 // Signed-out people can open Links. Everyone else needs a password change
