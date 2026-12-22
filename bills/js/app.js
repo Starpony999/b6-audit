@@ -1,15 +1,16 @@
 // B6 Bill Approval & Reimbursement – mobile-first UI.
 import * as E from "./engine.js";
+import { HUB_LOGIN_URL, HUB_HOME_URL } from "./config.js";
 import { db, isLive, todayISO } from "./store.js";
 import { DEMO_ACCOUNTS, demoDoc } from "./demo-data.js";
 
 const root = document.getElementById("app");
 const esc = s => String(s == null ? "" : s).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const money = E.money;
-const me = () => E.USERS[db.role] || E.USERS.chad;
+const me = () => isLive() ? (db.liveUser || { id: db.role, name: "", label: "", role: "staff", entities: [] }) : (E.USERS[db.role] || E.USERS.chad);
 const fmtDate = d => { if (!d) return "—"; const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(d); if (!m) return d; return new Date(+m[1], +m[2] - 1, +m[3]).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" }); };
 const fmtWhen = t => { if (!t) return ""; const d = new Date(t); return d.toLocaleString("en-US", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }); };
-const who = a => a === "system" ? "System" : (E.USERS[a] ? E.USERS[a].name : a);
+const who = a => a === "system" ? "System" : ((db.liveUsers && db.liveUsers[a] && db.liveUsers[a].name) || (E.USERS[a] ? E.USERS[a].name : a));
 
 const ICONS = {
   home: '<path d="M3 11.5 12 4l9 7.5"/><path d="M5.5 10v10h13V10"/>',
@@ -100,13 +101,39 @@ function billCard(b, opts) {
 
 function roleBar() {
   const u = me();
+  const right = isLive()
+    ? (db.authStatus === "authenticated"
+        ? '<div class="live-user"><span class="pill soft">' + esc(u.label || u.name || "Signed in") + '</span><a class="hub-link" href="' + esc(HUB_HOME_URL) + '">B6 Hub</a></div>'
+        : '<a class="hub-link" href="' + esc(HUB_HOME_URL) + '">B6 Hub</a>')
+    : '<label class="role"><span class="role-l">Viewing as</span><select id="roleSel" aria-label="Demo role switcher">' +
+        E.USER_IDS.map(id => '<option value="' + id + '"' + (id === db.role ? " selected" : "") + '>' + esc(E.USERS[id].label) + '</option>').join("") +
+      '</select></label>';
   return '<header class="topbar"><div class="topbar-in">' +
     '<a class="brand" href="#/"><img src="../assets/home/b6-logo-clean.png" alt="B6" onerror="this.style.display=\'none\'"><div><div class="brand-t"><span class="bt-long">Bills &amp; Reimbursements</span><span class="bt-short">Bills</span></div><div class="brand-s">B6 Management' + (isLive() ? "" : " · Demo") + '</div></div></a>' +
-    '<label class="role"><span class="role-l">Viewing as</span><select id="roleSel" aria-label="Demo role switcher">' +
-      E.USER_IDS.map(id => '<option value="' + id + '"' + (id === db.role ? " selected" : "") + '>' + esc(E.USERS[id].label) + '</option>').join("") +
-    '</select></label></div>' +
+    right + '</div>' +
     (isLive() ? "" : '<div class="demo-strip">Demo mode · sample data saved only in this browser · signed in as ' + esc(u.label) + '</div>') +
     '</header>';
+}
+
+function viewAuthGate() {
+  if (db.authStatus === "loading") {
+    return '<main class="page auth-gate"><section class="card auth-card">' +
+      '<img class="auth-logo" src="../assets/home/b6-logo-clean.png" alt="B6 Management" onerror="this.style.display=\'none\'">' +
+      '<h1>Checking your B6 Hub session…</h1>' +
+      '<p class="muted">Connecting to your B6 Bills workspace.</p>' +
+      '</section></main>';
+  }
+  const isErr = db.authStatus === "error";
+  return '<main class="page auth-gate"><section class="card auth-card">' +
+    '<img class="auth-logo" src="../assets/home/b6-logo-clean.png" alt="B6 Management" onerror="this.style.display=\'none\'">' +
+    '<div class="auth-badge">' + icon("shield") + '<span>' + (isErr ? "Connection issue" : "B6 Hub sign-in required") + '</span></div>' +
+    '<h1>' + (isErr ? "Could not load B6 Bills" : "Sign in through B6 Hub") + '</h1>' +
+    '<p class="muted">' + esc(db.authMessage || "Use your B6 Management account to submit, review, and approve bills.") + '</p>' +
+    '<div class="auth-actions">' +
+      (isErr ? "" : '<a class="btn primary" href="' + esc(HUB_LOGIN_URL) + '">Sign in through B6 Hub</a>') +
+      '<button type="button" class="btn' + (isErr ? " primary" : "") + '" data-act="retryAuth">' + (isErr ? "Try again" : "I\'m signed in — retry") + '</button>' +
+    '</div>' +
+    '</section></main>';
 }
 
 function bottomNav(view) {
@@ -881,6 +908,11 @@ function decide(id, approve) {
 
 // ---------- render ----------
 function render() {
+  if (isLive() && db.authStatus !== "authenticated") {
+    root.innerHTML = roleBar() + viewAuthGate();
+    document.body.classList.remove("focus-mode");
+    return;
+  }
   const r = route();
   let body = "";
   if (r.view === "home") body = viewHome();
@@ -997,7 +1029,7 @@ function refreshPresetPreview() {
 function switchFormEntity(id) {
   form.entity = id; form.vendorId = ""; form.vendorName = ""; form.vendorAddress = ""; form.newVendor = false;
   syncReimbursement();
-  form.storeClass = E.defaultClassFor(db.role, id); form.splitPreset = null; form.splitOn = false; form.cifnSplitOn = false;
+  form.storeClass = E.defaultClassFor(me(), id); form.splitPreset = null; form.splitOn = false; form.cifnSplitOn = false;
   if (form.shortcut === "split") form.splits = [{ storeClass: "", value: "" }, { storeClass: "", value: "" }];
 }
 
@@ -1012,7 +1044,7 @@ document.addEventListener("click", ev => {
   if (d.entity) { entityFilter = d.entity; render(); return; }
   if (d.book) { bookSel = d.book; render(); return; }
   if (d.shortcut) { form = blankForm(d.shortcut); vendorQuery = ""; vendorOpen = false; syncReimbursement(); render(); window.scrollTo(0, 0); return; }
-  if (d.ent && form) { if (E.canAccessEntity(db.role, d.ent)) switchFormEntity(d.ent); render(); return; }
+  if (d.ent && form) { if (E.canAccessEntity(me(), d.ent)) switchFormEntity(d.ent); render(); return; }
   if (d["class"] && form) { form.storeClass = d["class"]; form.splitPreset = null; form.splitOn = false; if (form.shortcut === "split") form.splits = [{ storeClass: "", value: "" }, { storeClass: "", value: "" }]; render(); return; }
   if (d.preset && form) {
     if (d.preset === "manual") { form.splitPreset = null; form.splitOn = false; if (!form.splits || form.splits.length < 2) form.splits = [{ storeClass: "", value: "" }, { storeClass: "", value: "" }]; render(); return; }
@@ -1053,6 +1085,7 @@ document.addEventListener("click", ev => {
     if (!confirm("Reset the " + E.ENTITIES[ent].short + " workflow to the default?")) return;
     db.resetWorkflow(ent); wfDraft = null; wfErrors = []; render(); toast(E.ENTITIES[ent].short + " workflow reset to default"); return;
   }
+  if (act === "retryAuth") { db.pull().then(render); render(); return; }
   if (act === "wfDiscard") { wfDraft = null; wfErrors = []; render(); return; }
   if (act === "backShortcut") { form = null; render(); return; }
   if (act === "reimbOther" && form) { form.reimbursingForOther = true; form.reimbursingPick = ""; syncReimbursement(); render(); return; }
@@ -1099,6 +1132,7 @@ document.addEventListener("click", ev => {
 
 window.addEventListener("hashchange", () => { const r = route(); render(); window.scrollTo(0, 0); });
 
+db.onAuthChange = () => render();
 db.init();
 render();
 if (isLive()) db.pull().then(render);

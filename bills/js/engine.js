@@ -33,14 +33,14 @@ export const USER_FULL_NAMES = {
   chad: "Chad Brenneman", joel: "Joel Brenneman", josh: "Josh Juengel", sam: "Sam Obernuefemann",
   trey: "Trey Sample", carter: "Carter Sample", evan: "Evan"
 };
-export function userFullName(id) { return USER_FULL_NAMES[id] || (USERS[id] ? USERS[id].name : ""); }
+export function userFullName(id) { if (id && typeof id === "object") return USER_FULL_NAMES[id.id] || id.name || ""; return USER_FULL_NAMES[id] || (USERS[id] ? USERS[id].name : ""); }
 
 // Short role note shown next to a person, e.g. "WPR GM" from "Josh (WPR GM)".
 export function userRoleNote(id) {
-  const u = USERS[id];
+  const u = id && typeof id === "object" ? id : USERS[id];
   if (!u) return "";
   const m = /\(([^)]+)\)/.exec(u.label || "");
-  return m ? m[1] : u.label || "";
+  return m ? m[1] : u.label || u.role || "";
 }
 
 // ---------- reimbursement: who is being paid back ----------
@@ -803,7 +803,7 @@ export function evanPayload(bill) {
   };
 }
 
-export const EVAN_FIELDS = ["entity", "store_class", "splits", "vendor_name", "vendor_address", "invoice_number", "invoice_date", "due_date", "amount", "shortcut_type", "suggested_account", "memo", "payment_status", "payment_details", "approval_audit_trail", "w9_verification", "invoice_file", "w9_file"];
+export const EVAN_FIELDS = ["entity", "store_class", "splits", "vendor_name", "employee_name", "vendor_address", "invoice_number", "invoice_date", "due_date", "amount", "shortcut_type", "suggested_account", "memo", "payment_status", "payment_details", "approval_audit_trail", "w9_verification", "invoice_file", "w9_file"];
 
 export function inBookkeeperQueue(bill) { return bill.status === "ready_to_pay" || bill.status === "paid"; }
 
@@ -811,4 +811,61 @@ export function toCsv(rows) {
   const cols = ["bill_id", ...EVAN_FIELDS, "intercompany"];
   const cell = v => { const s = v == null ? "" : typeof v === "object" ? JSON.stringify(v) : String(v); return /[",\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s; };
   return [cols.join(",")].concat(rows.map(r => cols.map(c => cell(r[c])).join(","))).join("\n");
+}
+
+// ---------- Main B6 Hub user & store mapping ----------
+const HUB_STORE_TO_ENTITY = { WPR: "WPR", CPR: "CPR", WZ: "ZIG", SPZ: "ZIG", ZIG: "ZIG", B6: "B6" };
+
+export function mapHubUser(hubUser, hubStores, overrideUser) {
+  if (!hubUser || hubUser.active === false) return null;
+  if (overrideUser && overrideUser.active === false) return null;
+  const rawRole = String(hubUser.role || "").trim().toLowerCase();
+  const role = (overrideUser && overrideUser.role) ||
+    ((hubUser.admin === true || rawRole === "admin" || rawRole === "owner" || rawRole === "cfo") ? "cfo"
+      : (rawRole === "dm" || rawRole === "district_manager" || rawRole === "district manager") ? "dm"
+      : rawRole === "bookkeeper" ? "bookkeeper"
+      : rawRole === "gm" ? "gm"
+      : rawRole === "manager" ? "manager"
+      : "staff");
+
+  let entities;
+  const ovEnts = overrideUser && overrideUser.entities
+    ? (Array.isArray(overrideUser.entities) ? overrideUser.entities : String(overrideUser.entities).split(/[,|;]+/))
+        .map(x => String(x || "").trim().toUpperCase()).filter(x => ENTITY_IDS.includes(x))
+    : [];
+  if (ovEnts.length) {
+    entities = ENTITY_IDS.filter(id => ovEnts.includes(id));
+  } else {
+    const storeStr = String(hubUser.store || "").trim().toUpperCase();
+    let list = Array.isArray(hubStores) ? hubStores.slice() : [];
+    if (!list.length && hubUser.storeRoles && typeof hubUser.storeRoles === "object") list = Object.keys(hubUser.storeRoles);
+    if (!list.length && storeStr && storeStr !== "ALL") list = storeStr.split(/[,|;]+/);
+    const hasAll = hubUser.admin === true || ["admin", "owner", "cfo", "dm", "district_manager", "bookkeeper"].includes(rawRole) ||
+      storeStr === "ALL" || list.some(s => String(s || "").trim().toUpperCase() === "ALL");
+    if (hasAll) {
+      entities = ENTITY_IDS.slice();
+    } else {
+      const mapped = new Set();
+      for (const s of list) {
+        const ent = HUB_STORE_TO_ENTITY[String(s || "").trim().toUpperCase()];
+        if (ent) mapped.add(ent);
+      }
+      entities = ENTITY_IDS.filter(id => mapped.has(id));
+    }
+  }
+  const id = (overrideUser && overrideUser.id) || String(hubUser.userId || hubUser.email || "").trim();
+  const name = (overrideUser && overrideUser.name) || String(hubUser.name || "").trim() || id;
+  const roleTag = role === "cfo" ? "CFO" : role === "gm" ? (entities.length === 1 ? entities[0] + " GM" : "GM") : role === "bookkeeper" ? "Bookkeeper" : role === "dm" ? "DM" : role.toUpperCase();
+  const label = (overrideUser && overrideUser.label) || (name + " (" + roleTag + ")");
+  const isAdmin = !!(hubUser.admin === true || role === "cfo" || rawRole === "admin");
+  return {
+    id,
+    name,
+    label,
+    email: String(hubUser.email || (overrideUser && overrideUser.email) || ""),
+    role,
+    isAdmin,
+    entity: entities.length === 1 ? entities[0] : "",
+    entities
+  };
 }
