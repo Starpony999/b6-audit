@@ -34,13 +34,13 @@ export const ROLE_RANK = {
 export const LEVEL_CAPABILITIES = {
   team: ["home", "links", "profile"],
   trainer: ["home", "links", "profile", "certs", "logs"],
-  manager: ["home", "links", "profile", "certs", "certs.override", "certs.export", "audits", "todos", "schedules", "issues", "logs", "logs.report"],
-  gm: ["home", "links", "profile", "certs", "certs.override", "certs.export", "audits", "todos", "schedules", "issues", "people", "logs", "logs.report", "logs.edit"],
+  manager: ["home", "links", "profile", "certs", "certs.override", "certs.export", "audits", "todos", "issues", "logs", "logs.report"],
+  gm: ["home", "links", "profile", "certs", "certs.override", "certs.export", "audits", "todos", "issues", "people", "logs", "logs.report", "logs.edit"],
 };
 
 export const ADMIN_CAPABILITIES = [
   "home", "links", "profile", "certs", "certs.override", "certs.export",
-  "audits", "todos", "schedules", "issues", "people",
+  "audits", "todos", "issues", "people",
   "builder", "pastdue", "certs.edit",
   "logs", "logs.report", "logs.edit",
 ];
@@ -59,8 +59,7 @@ export const CAPABILITY_COPY = {
   "certs.override": { label: "Override certification scores", description: "Mark a certification as passed after a retake." },
   "certs.export": { label: "Export certifications", description: "Save a certification as a Google Doc." },
   audits: { label: "Run audits", description: "Start and complete store audits." },
-  todos: { label: "To-dos", description: "See and complete assigned to-dos." },
-  schedules: { label: "Schedules", description: "Create and manage repeating work." },
+  todos: { label: "To-dos", description: "See and complete assigned to-dos, including repeating work and scheduled audits." },
   issues: { label: "Issues", description: "Report and follow up on store problems." },
   people: { label: "People", description: "Add and edit people, including custom permissions they are allowed to change." },
   logs: { label: "Checklists", description: "Fill out food-safety checklists." },
@@ -86,7 +85,6 @@ export const SCREEN_CAPABILITIES = {
   "logs-template": "logs.edit",
   "builder-checklists": "logs.edit",
   "builder-checklist": "logs.edit",
-  schedules: "schedules",
   issues: "issues",
   report: "issues",
   certs: "certs",
@@ -169,6 +167,25 @@ export function permissionList(raw) {
   return seen;
 }
 
+// Repeating work used to be a separate "schedules" permission. Saved extras
+// still grant To-dos. A saved removal of schedules does not take To-dos away.
+export function foldLegacyPermissionList(list, asRemoved) {
+  const seen = [];
+  (list || []).forEach((item) => {
+    let cap = String(item || "").trim();
+    if (cap === "schedules") {
+      if (asRemoved) return;
+      cap = "todos";
+    }
+    if (cap && seen.indexOf(cap) === -1) seen.push(cap);
+  });
+  return seen;
+}
+
+export function canonicalCapability(cap) {
+  return String(cap || "") === "schedules" ? "todos" : cap;
+}
+
 export function baseCapabilities(user) {
   if (!user || typeof user !== "object") return [];
   const held = [];
@@ -185,10 +202,10 @@ export function baseCapabilities(user) {
 
 export function normalizeOverrides(user, extraRaw, removedRaw) {
   const base = baseCapabilities(user);
-  const extra = permissionList(extraRaw).filter((cap) => {
+  const extra = foldLegacyPermissionList(permissionList(extraRaw), false).filter((cap) => {
     return TOGGLEABLE_CAPABILITIES.indexOf(cap) !== -1 && base.indexOf(cap) === -1;
   });
-  const removed = permissionList(removedRaw).filter((cap) => {
+  const removed = foldLegacyPermissionList(permissionList(removedRaw), true).filter((cap) => {
     return TOGGLEABLE_CAPABILITIES.indexOf(cap) !== -1 && base.indexOf(cap) !== -1;
   });
   return { extraPermissions: extra, removedPermissions: removed };
@@ -252,6 +269,7 @@ function baseHasCapability(user, cap) {
 
 export function hasCapability(user, cap) {
   if (!user || typeof user !== "object") return false;
+  cap = canonicalCapability(cap);
   if (CORE_CAPABILITIES.indexOf(cap) !== -1 && baseHasCapability(user, cap)) return true;
   const overrides = normalizeOverrides(user, user.extraPermissions, user.removedPermissions);
   if (overrides.removedPermissions.indexOf(cap) !== -1) return false;
@@ -261,6 +279,7 @@ export function hasCapability(user, cap) {
 
 export function hasCapabilityAtStore(user, store, cap) {
   if (!user) return false;
+  cap = canonicalCapability(cap);
   if (!hasCapability(user, cap)) return false;
   if (isAdmin(user)) return true;
   const overrides = normalizeOverrides(user, user.extraPermissions, user.removedPermissions);

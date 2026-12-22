@@ -6,6 +6,7 @@ import {
   hashForRoute,
   canUseCerts,
   canonicalReportsHash,
+  canonicalSchedulesHash,
   isAdminScreen,
   loadDraft,
   routeFromHash,
@@ -25,6 +26,7 @@ const screens = [
   [{ name: "audit", auditId: "audit-1", section: 2 }, "#/audit/audit-1/section/2"],
   [{ name: "todos", auditId: "audit-1" }, "#/audit/audit-1/review"],
   [{ name: "mytodos" }, "#/my-todos"],
+  [{ name: "mytodos", tab: "recurring" }, "#/todos?tab=recurring"],
   [{ name: "builder" }, "#/builder"],
   [{ name: "builder-detail", templateId: "tpl-9" }, "#/builder/tpl-9"],
   [{ name: "builder-checklists" }, "#/builder/checklists"],
@@ -32,7 +34,6 @@ const screens = [
   [{ name: "builder-checklist", templateId: "new" }, "#/builder/checklists/new"],
   [{ name: "users" }, "#/users"],
   [{ name: "pastdue" }, "#/reports"],
-  [{ name: "schedules" }, "#/schedules"],
   [{ name: "issues" }, "#/issues"],
   [{ name: "issues", issueId: "iss-1" }, "#/issues/iss-1"],
   [{ name: "report" }, "#/report"],
@@ -88,6 +89,11 @@ test("every screen has a stable hash and parses back", () => {
   assert.equal(routeFromHash("#/reports").name, "pastdue");
   assert.equal(routeFromHash("#/todos").name, "mytodos");
   assert.equal(routeFromHash("#/my-todos").name, "mytodos");
+  assert.equal(routeFromHash("#/todos?tab=recurring").tab, "recurring");
+  assert.equal(routeFromHash("#/schedules").name, "mytodos");
+  assert.equal(routeFromHash("#/schedules").tab, "recurring");
+  assert.equal(canonicalSchedulesHash("#/schedules"), "#/todos?tab=recurring");
+  assert.equal(canonicalSchedulesHash("#/todos"), "#/todos");
   assert.equal(routeFromHash("#/report").name, "report");
   assert.equal(hashForRoute({ name: "pastdue" }), "#/reports");
   assert.equal(canonicalReportsHash("#/past-due"), "#/reports");
@@ -111,7 +117,6 @@ test("admin addresses are marked so the page can refuse them", () => {
   assert.equal(isAdminScreen("pastdue"), true);
   assert.equal(isAdminScreen("cert-builder"), true);
   assert.equal(isAdminScreen("certs"), false);
-  assert.equal(isAdminScreen("schedules"), false);
   assert.equal(isAdminScreen("issues"), false);
   assert.equal(isAdminScreen("report"), false);
   assert.equal(isAdminScreen("start"), false);

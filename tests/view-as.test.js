@@ -127,7 +127,6 @@ test("the banner names the person or the level, and search finds a person", () =
     canAudits: false,
     canTodos: false,
     canCerts: false,
-    canSchedules: false,
     canIssues: false,
   });
   assert.equal(previewHome.firstName, "Team Member");

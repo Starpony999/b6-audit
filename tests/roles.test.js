@@ -78,14 +78,19 @@ test("people and certification access follow the level at each store", () => {
   assert.equal(hasCapabilityAtStore({ role: "manager", storeRoles: { WPR: "trainer", CPR: "manager" } }, "WPR", "logs.report"), false);
   assert.equal(hasCapabilityAtStore({ role: "manager", storeRoles: { WPR: "trainer", CPR: "manager" } }, "CPR", "logs"), true);
   assert.equal(hasCapability({ role: "trainer", storeRoles: { WPR: "trainer" } }, "certs.override"), false);
+  assert.equal(hasCapability({ role: "manager", storeRoles: { WPR: "manager" } }, "todos"), true);
   assert.equal(hasCapability({ role: "manager", storeRoles: { WPR: "manager" } }, "schedules"), true);
+  assert.equal(hasCapability({
+    role: "trainer",
+    storeRoles: { WPR: "trainer" },
+    extraPermissions: ["schedules"],
+  }, "todos"), true);
   assert.equal(hasCapability({ admin: true, role: "admin" }, "builder"), true);
   assert.equal(canOpenScreen({ role: "team", storeRoles: { WPR: "team" } }, "links"), true);
   assert.equal(canOpenScreen({ role: "team", storeRoles: { WPR: "team" } }, "home"), true);
   assert.equal(canOpenScreen({ role: "team", storeRoles: { WPR: "team" } }, "settings"), true);
   assert.equal(canOpenScreen({ role: "team", storeRoles: { WPR: "team" } }, "templates"), false);
   assert.equal(canOpenScreen({ role: "trainer", storeRoles: { WPR: "trainer" } }, "certs"), true);
-  assert.equal(canOpenScreen({ role: "trainer", storeRoles: { WPR: "trainer" } }, "schedules"), false);
   assert.equal(canOpenScreen({ role: "trainer", storeRoles: { WPR: "trainer" } }, "issues"), false);
   assert.equal(isAdmin({ role: "admin" }), true);
   assert.equal(isAdmin({ admin: true, role: "manager" }), true);

@@ -1,3 +1,7 @@
+// Recurring to-dos and scheduled audits live on the To-Dos page.
+// Saved rows stay on the Schedules sheet tab. The daily reminder still
+// creates due work from that tab.
+
 import { api } from "./api.js";
 import { escapeHtml } from "./audit-ui.js";
 import { hasCapability } from "./roles.js";
@@ -5,12 +9,11 @@ import { storesForScheduleEdit } from "./profile.js";
 import { storeChoiceLabel } from "./roles.js";
 
 let scheduleUser = null;
+let scheduleRoot = null;
+let scheduleNotice = "";
+let scheduleOnChange = null;
 
 const WEEKDAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
-
-function rootBox() {
-  return document.getElementById("schedulesRoot");
-}
 
 function field(labelText, control) {
   const label = document.createElement("label");
@@ -26,40 +29,50 @@ function option(value, text, selected) {
   return node;
 }
 
-export async function renderSchedules(user) {
-  const root = rootBox();
-  if (!root) return;
-  if (!hasCapability(user, "schedules")) {
-    root.innerHTML = "<h1>Schedules</h1><p class=\"muted\">Only a manager, Senior Management, or admin can manage schedules.</p>";
+export function canManageRecurring(user) {
+  return hasCapability(user, "todos");
+}
+
+export async function renderRecurringTodos(root, user, spec) {
+  const info = spec || {};
+  scheduleRoot = root || null;
+  scheduleOnChange = typeof info.onChange === "function" ? info.onChange : null;
+  if (!scheduleRoot) return;
+  if (!canManageRecurring(user)) {
+    scheduleRoot.innerHTML = "<p class=\"muted\">Only a manager, Senior Management, or admin can manage repeating work.</p>";
     return;
   }
-  root.innerHTML = "<h1>Schedules</h1><p class=\"muted\">Loading…</p>";
+  scheduleRoot.innerHTML = "<p class=\"muted\">Loading…</p>";
   try {
     scheduleUser = user || null;
     const data = await api("listSchedules");
-    paint(root, data, null);
+    if (info.notice) data.notice = info.notice;
+    paint(scheduleRoot, data, info.editing || null);
+    if (scheduleOnChange) scheduleOnChange(data);
+    return data;
   } catch (err) {
-    root.innerHTML = "<h1>Schedules</h1><p class=\"error\">" + escapeHtml(err.message) + "</p>";
+    scheduleRoot.innerHTML = "<p class=\"error\">" + escapeHtml(err.message) + "</p>";
+    return null;
   }
 }
 
 function paint(root, data, editing) {
   const view = storesForScheduleEdit(localStorage, scheduleUser, data, editing);
   root.innerHTML = "";
-  const title = document.createElement("h1");
-  title.textContent = "Schedules";
   const intro = document.createElement("p");
   intro.className = "muted";
-  intro.textContent = "Create a one-time task, a repeating task, or a scheduled audit. Active schedules are created automatically with the daily reminder.";
-  if (data.notice) {
+  intro.textContent = "Repeating to-dos and scheduled audits. Use + Add To-Do to create one. Active items are created automatically with the daily reminder.";
+  if (data.notice || scheduleNotice) {
     const notice = document.createElement("p");
     notice.className = "muted";
     notice.setAttribute("role", "status");
-    notice.textContent = data.notice;
-    root.append(title, intro, notice, buildForm(view, editing, data), buildList(view, editing, data));
+    notice.textContent = data.notice || scheduleNotice;
+    root.append(intro, notice);
   } else {
-    root.append(title, intro, buildForm(view, editing, data), buildList(view, editing, data));
+    root.append(intro);
   }
+  if (editing) root.appendChild(buildForm(view, editing, data));
+  root.appendChild(buildList(view, editing, data));
 }
 
 function buildForm(data, editing, source) {
@@ -67,7 +80,7 @@ function buildForm(data, editing, source) {
   const form = document.createElement("form");
   form.className = "card schedule-form";
   const heading = document.createElement("strong");
-  heading.textContent = editing ? "Edit schedule" : "New schedule";
+  heading.textContent = "Edit repeating work";
   form.appendChild(heading);
 
   const kind = document.createElement("select");
@@ -87,7 +100,7 @@ function buildForm(data, editing, source) {
   titleInput.value = editing ? editing.title : "";
   titleInput.placeholder = "1st of Month FOH To Do's";
   const details = document.createElement("textarea");
-  details.rows = 3;
+  details.rows = 5;
   details.value = editing ? editing.details : "";
   const template = document.createElement("select");
   template.appendChild(option("", "Pick a checklist", !editing || !editing.templateId));
@@ -97,9 +110,9 @@ function buildForm(data, editing, source) {
   const assignee = document.createElement("select");
   assignee.appendChild(option("", "Unassigned", !editing || !editing.assigneeEmail));
   (data.assignees || []).forEach((person) => {
-    assignee.appendChild(option(person.email, person.name || person.email, editing && editing.assigneeEmail === person.email));
+    assignee.appendChild(option(person.email, person.name || person.email, editing && String(editing.assigneeEmail || "").split(",")[0] === person.email));
   });
-  if (editing && editing.assigneeEmail && !(data.assignees || []).some((person) => person.email === editing.assigneeEmail)) {
+  if (editing && editing.assigneeEmail && !(data.assignees || []).some((person) => person.email === String(editing.assigneeEmail).split(",")[0])) {
     assignee.appendChild(option(editing.assigneeEmail, editing.assigneeName || "Deleted user", true));
   }
   const due = document.createElement("input");
@@ -110,6 +123,9 @@ function buildForm(data, editing, source) {
   const start = document.createElement("input");
   start.type = "date";
   start.value = editing ? (editing.startDate || "") : "";
+  const locked = document.createElement("input");
+  locked.type = "checkbox";
+  locked.checked = !!(editing && (editing.dueDateLocked || editing.due_date_locked));
   const stores = document.createElement("div");
   stores.className = "store-picks";
   (data.stores || []).forEach((store) => {
@@ -137,7 +153,7 @@ function buildForm(data, editing, source) {
     const audit = kind.value === "audit";
     templateLabel.hidden = !audit;
     titleInput.required = !audit;
-    titleLabel.querySelector("input").placeholder = audit ? "Optional. Uses the checklist name if blank." : "1st of Month FOH To Do's";
+    titleInput.placeholder = audit ? "Optional. Uses the checklist name if blank." : "1st of Month FOH To Do's";
     weekdayLabel.hidden = frequency.value !== "weekly";
     monthLabel.hidden = frequency.value !== "monthly";
   }
@@ -155,16 +171,18 @@ function buildForm(data, editing, source) {
   actions.className = "schedule-actions";
   const save = document.createElement("button");
   save.type = "submit";
-  save.textContent = editing ? "Save changes" : "Create schedule";
+  save.textContent = "Save changes";
   actions.appendChild(save);
-  if (editing) {
-    const cancel = document.createElement("button");
-    cancel.type = "button";
-    cancel.className = "secondary";
-    cancel.textContent = "Cancel";
-    cancel.addEventListener("click", () => paint(rootBox(), source, null));
-    actions.appendChild(cancel);
-  }
+  const cancel = document.createElement("button");
+  cancel.type = "button";
+  cancel.className = "secondary";
+  cancel.textContent = "Cancel";
+  cancel.addEventListener("click", () => paint(scheduleRoot, source, null));
+  actions.appendChild(cancel);
+
+  const lockLabel = document.createElement("label");
+  lockLabel.className = "choice";
+  lockLabel.append(locked, document.createTextNode(" Lock due date (cannot be edited)"));
 
   form.append(
     field("What should this create?", kind),
@@ -178,6 +196,7 @@ function buildForm(data, editing, source) {
     field("Assign to", assignee),
     field("Due this many days after it is created", due),
     field("First date (leave blank for today)", start),
+    lockLabel,
     actions,
     status,
   );
@@ -202,12 +221,15 @@ function buildForm(data, editing, source) {
         details: details.value,
         templateId: template.value,
         stores: picked,
-        assigneeEmail: assignee.value,
+        assigneeEmail: assignee.value || (editing && editing.assigneeEmail) || "",
         dueInDays: Number(due.value || 0),
         startDate: start.value,
+        due_date_locked: !!locked.checked,
+        peopleMode: editing && editing.peopleMode ? editing.peopleMode : "anyone",
         active: editing ? editing.active : true,
       });
-      paint(rootBox(), saved, null);
+      paint(scheduleRoot, saved, null);
+      if (scheduleOnChange) scheduleOnChange(saved);
     } catch (err) {
       status.textContent = err.message;
       save.disabled = false;
@@ -220,13 +242,13 @@ function buildList(data, editing, source) {
   source = source || data;
   const list = document.createElement("div");
   const heading = document.createElement("h2");
-  heading.textContent = "Saved schedules";
+  heading.textContent = "Repeating work";
   list.appendChild(heading);
   const rows = data.schedules || [];
   if (!rows.length) {
     const empty = document.createElement("p");
     empty.className = "muted";
-    empty.textContent = "No schedules yet.";
+    empty.textContent = "No recurring to-dos or scheduled audits.";
     list.appendChild(empty);
     return list;
   }
@@ -268,9 +290,9 @@ function scheduleCard(data, row, editing, source) {
     actions.appendChild(button(row.active ? "Pause" : "Resume", "secondary", () => run(note, () => api("setScheduleActive", { scheduleId: row.scheduleId, active: !row.active }))));
   }
   actions.append(
-    button("Edit", "secondary", () => paint(rootBox(), source || data, row)),
+    button("Edit", "secondary", () => paint(scheduleRoot, source || data, row)),
     button("Delete", "secondary", () => {
-      if (!window.confirm("Delete this schedule? Tasks already created stay in To-dos.")) return;
+      if (!window.confirm("Delete this repeating item? Tasks already created stay in To-Dos.")) return;
       run(note, () => api("deleteSchedule", { scheduleId: row.scheduleId }));
     }),
     button("Generate now", "", () => run(note, async () => {
@@ -279,7 +301,7 @@ function scheduleCard(data, row, editing, source) {
       const count = result.created || 0;
       fresh.notice = count
         ? ("Created " + count + " item" + (count === 1 ? "" : "s") + ".")
-        : (result.alreadyDone ? "This one-time schedule already created its task." : "Nothing was due yet.");
+        : (result.alreadyDone ? "This one-time item already created its task." : "Nothing was due yet.");
       return fresh;
     })),
   );
@@ -301,7 +323,10 @@ function scheduleCard(data, row, editing, source) {
     status.textContent = "Working…";
     try {
       const next = await job();
-      if (next) paint(rootBox(), next, null);
+      if (next) {
+        paint(scheduleRoot, next, null);
+        if (scheduleOnChange) scheduleOnChange(next);
+      }
     } catch (err) {
       status.textContent = err.message;
     }
