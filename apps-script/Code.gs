@@ -54,6 +54,9 @@ var MEDIA_GET_SECONDS = 900;
 var TODO_DEFAULT_DUE_DAYS = 30;
 var TODO_REMINDER_LEAD_DAYS = 7;
 var MAX_BODY_CHARS = 200000;
+var SALES_DASH_MAX_BODY_CHARS = 500000;
+var PROP_SALES_DASH_FILE_ID = 'SALES_DASH_FILE_ID';
+var PROP_SALES_DASH_INGEST_KEY = 'SALES_DASH_INGEST_KEY';
 var VIEW_AS_READONLY_MESSAGE_ = 'You\'re looking at the app as someone else, so this can\'t be saved. Tap Exit to go back to your own account.';
 // Reads a preview may make. Keep this identical to VIEW_AS_READ_ACTIONS
 // in js/view-as.js. tests/view-as.test.js fails if the two lists drift.
@@ -83,7 +86,8 @@ var VIEW_AS_READ_ACTIONS_ = [
   'getLogForm',
   'openLog',
   'listLogReport',
-  'listLogTemplates'
+  'listLogTemplates',
+  'getSalesDashboard'
 ];
 
 var PROP_APP_URL = 'APP_URL';
@@ -165,7 +169,8 @@ function doPost(e) {
   var body = {};
   try {
     var raw = (e && e.postData && e.postData.contents) || '';
-    if (raw.length > MAX_BODY_CHARS) {
+    var maxChars = raw.indexOf('"ingestSalesDashboard"') !== -1 ? SALES_DASH_MAX_BODY_CHARS : MAX_BODY_CHARS;
+    if (raw.length > maxChars) {
       return respond_({ ok: false, error: 'too-large', message: 'That request was too large.' });
     }
     body = raw ? JSON.parse(raw) : {};
@@ -320,6 +325,7 @@ function dispatch_(body) {
     if (action === 'bootstrapAdmin') return bootstrapAdmin_(body);
     if (action === 'logout') return logout_(body);
     if (action === 'listHomeTips') return listHomeTips_();
+    if (action === 'ingestSalesDashboard') return ingestSalesDashboard_(body);
 
     var realUser = requireUser_(body);
     var viewAs = resolveViewAs_(body, realUser);
@@ -347,6 +353,7 @@ function dispatch_(body) {
     }
 
     if (action === 'submitFeedback') return submitFeedback_(body, user);
+    if (action === 'getSalesDashboard') return getSalesDashboard_(user);
 
     if (action === 'listTemplatesForStore') return listTemplatesForStore_(body, requireCapability_(user, 'audits'));
     if (action === 'beginAudit') return beginAudit_(body, requireCapability_(user, 'audits'));
@@ -1179,13 +1186,13 @@ var LEVEL_CAPABILITIES_ = {
   team: ['home', 'links', 'profile'],
   trainer: ['home', 'links', 'profile', 'certs', 'logs'],
   manager: ['home', 'links', 'profile', 'certs', 'certs.override', 'certs.export', 'audits', 'todos', 'issues', 'logs', 'logs.report'],
-  gm: ['home', 'links', 'profile', 'certs', 'certs.override', 'certs.export', 'audits', 'todos', 'issues', 'people', 'logs', 'logs.report', 'logs.edit']
+  gm: ['home', 'links', 'profile', 'certs', 'certs.override', 'certs.export', 'audits', 'todos', 'issues', 'people', 'logs', 'logs.report', 'logs.edit', 'sales']
 };
 var ADMIN_CAPABILITIES_ = [
   'home', 'links', 'profile', 'certs', 'certs.override', 'certs.export',
   'audits', 'todos', 'issues', 'people',
   'builder', 'pastdue', 'certs.edit',
-  'logs', 'logs.report', 'logs.edit'
+  'logs', 'logs.report', 'logs.edit', 'sales'
 ];
 var CORE_CAPABILITIES_ = ['home', 'links', 'profile'];
 var ADMIN_ONLY_CAPABILITIES_ = ['builder', 'pastdue', 'certs.edit'];
@@ -9221,4 +9228,228 @@ function checklistReminders_(opts) {
     } catch (err) {}
   });
   return { sent: sent, overdue: overdue.length, summaries: summaries };
+}
+
+
+// === Sales & Labor Dashboard ===
+
+function constantTimeEqual_(a, b) {
+  var sa = String(a || '');
+  var sb = String(b || '');
+  var maxLen = Math.max(sa.length, sb.length);
+  var diff = sa.length ^ sb.length;
+  for (var i = 0; i < maxLen; i++) {
+    diff |= (sa.charCodeAt(i) || 0) ^ (sb.charCodeAt(i) || 0);
+  }
+  return diff === 0 && sa.length > 0;
+}
+
+function authorizedSalesStores_(user) {
+  if (!user || !userHasCapability_(user, 'sales')) return [];
+  if (isAdmin_(user)) return PHYSICAL_STORE_CODES.slice();
+  return PHYSICAL_STORE_CODES.filter(function (code) {
+    return userHasCapabilityAtStore_(user, code, 'sales');
+  });
+}
+
+function validateSalesPayload_(payload) {
+  if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
+    throw fail_('Payload must be a JSON object.', 'bad-payload');
+  }
+  if (payload.schemaVersion !== 1) {
+    throw fail_('Unsupported schemaVersion; expected 1.', 'bad-payload');
+  }
+  if (!payload.stores || typeof payload.stores !== 'object' || Array.isArray(payload.stores)) {
+    throw fail_('Payload must include a stores object keyed by store code.', 'bad-payload');
+  }
+  var keys = Object.keys(payload.stores);
+  if (!keys.length) {
+    throw fail_('Payload must include at least one store.', 'bad-payload');
+  }
+  keys.forEach(function (code) {
+    if (PHYSICAL_STORE_CODES.indexOf(code) === -1) {
+      throw fail_('Unknown store code in sales payload: ' + code, 'bad-payload');
+    }
+    var st = payload.stores[code];
+    if (!st || typeof st !== 'object' || Array.isArray(st)) {
+      throw fail_('Store entry must be an object: ' + code, 'bad-payload');
+    }
+    if (st.daily != null && !Array.isArray(st.daily)) {
+      throw fail_('daily must be an array for store: ' + code, 'bad-payload');
+    }
+    if (st.weekly != null && !Array.isArray(st.weekly)) {
+      throw fail_('weekly must be an array for store: ' + code, 'bad-payload');
+    }
+    if (st.rollingYear != null) {
+      if (typeof st.rollingYear !== 'object' || !Array.isArray(st.rollingYear.series)) {
+        throw fail_('rollingYear.series must be an array for store: ' + code, 'bad-payload');
+      }
+    }
+  });
+  return keys;
+}
+
+function readSalesDashboardFile_() {
+  var props = PropertiesService.getScriptProperties();
+  var fileId = String(props.getProperty(PROP_SALES_DASH_FILE_ID) || '').trim();
+  if (!fileId) return null;
+  var file = DriveApp.getFileById(fileId);
+  var raw = String(file.getBlob().getDataAsString() || '').trim();
+  if (!raw) return null;
+  return JSON.parse(raw);
+}
+
+function writeSalesDashboardMeta_(meta) {
+  try {
+    var ss = activeSpreadsheet_();
+    if (!ss) return;
+    var sheet = ss.getSheetByName('SalesDashMeta');
+    if (!sheet) {
+      sheet = ss.insertSheet('SalesDashMeta');
+      sheet.appendRow(['updatedAt', 'ingestedAt', 'stores', 'throughDatesJson', 'fileId']);
+    }
+    var row = [
+      String(meta.updatedAt || ''),
+      String(meta.ingestedAt || ''),
+      (meta.stores || []).join(','),
+      JSON.stringify(meta.throughDates || {}),
+      String(meta.fileId || '')
+    ];
+    if (sheet.getLastRow() >= 2) {
+      for (var c = 0; c < row.length; c++) {
+        sheet.getRange(2, c + 1).setValue(row[c]);
+      }
+    } else {
+      sheet.appendRow(row);
+    }
+    forgetSheet_('SalesDashMeta');
+  } catch (err) {}
+}
+
+function ingestSalesDashboard_(body) {
+  var props = PropertiesService.getScriptProperties();
+  var expected = String(props.getProperty(PROP_SALES_DASH_INGEST_KEY) || '').trim();
+  if (!expected) {
+    throw fail_('Sales dashboard ingest key is not configured.', 'ingest-not-configured');
+  }
+  var provided = String((body && body.ingestKey) || '').trim();
+  if (!constantTimeEqual_(provided, expected)) {
+    throw fail_('Invalid sales dashboard ingest key.', 'unauthorized');
+  }
+  var payload = body && body.payload;
+  validateSalesPayload_(payload);
+
+  var mode = String((body && body.mode) || 'replace').toLowerCase().trim();
+  if (mode !== 'replace' && mode !== 'merge') {
+    throw fail_('mode must be "replace" or "merge".', 'bad-payload');
+  }
+
+  // Runs inside doPost's withLock_() script lock.
+    var ingestedAt = now_().toISOString();
+    var existing = null;
+    if (mode === 'merge') {
+      try { existing = readSalesDashboardFile_(); } catch (err) { existing = null; }
+    }
+    var mergedStores = {};
+    if (existing && existing.stores && typeof existing.stores === 'object') {
+      Object.keys(existing.stores).forEach(function (code) {
+        if (PHYSICAL_STORE_CODES.indexOf(code) !== -1) {
+          mergedStores[code] = existing.stores[code];
+        }
+      });
+    }
+    Object.keys(payload.stores).forEach(function (code) {
+      mergedStores[code] = payload.stores[code];
+    });
+
+    var updatedAt = String(payload.updatedAt || ingestedAt);
+    var snapshot = {
+      schemaVersion: 1,
+      updatedAt: updatedAt,
+      ingestedAt: ingestedAt,
+      timezone: String(payload.timezone || 'America/Chicago'),
+      stores: mergedStores
+    };
+    var json = JSON.stringify(snapshot);
+
+    var fileId = String(props.getProperty(PROP_SALES_DASH_FILE_ID) || '').trim();
+    if (fileId) {
+      DriveApp.getFileById(fileId).setContent(json);
+    } else {
+      var created = DriveApp.createFile('b6-sales-dashboard-data.json', json, 'application/json');
+      fileId = created.getId();
+      props.setProperty(PROP_SALES_DASH_FILE_ID, fileId);
+    }
+
+    var storeCodes = PHYSICAL_STORE_CODES.filter(function (c) { return !!mergedStores[c]; });
+    var throughDates = {};
+    storeCodes.forEach(function (c) {
+      var st = mergedStores[c];
+      if (st && st.throughDate) {
+        throughDates[c] = String(st.throughDate);
+      } else if (st && Array.isArray(st.daily) && st.daily.length) {
+        var lastDay = st.daily[st.daily.length - 1];
+        if (lastDay && lastDay.date) throughDates[c] = String(lastDay.date);
+      }
+    });
+
+    writeSalesDashboardMeta_({
+      updatedAt: updatedAt,
+      ingestedAt: ingestedAt,
+      stores: storeCodes,
+      throughDates: throughDates,
+      fileId: fileId
+    });
+
+    return {
+      ok: true,
+      updatedAt: updatedAt,
+      ingestedAt: ingestedAt,
+      mode: mode,
+      stores: storeCodes,
+      throughDates: throughDates
+    };
+}
+
+function getSalesDashboard_(user) {
+  if (!userHasCapability_(user, 'sales')) {
+    throw fail_('You do not have access to the Sales & Labor dashboard.', 'forbidden');
+  }
+  var allowed = authorizedSalesStores_(user);
+  if (!allowed.length) {
+    throw fail_('No authorized stores for Sales & Labor.', 'forbidden');
+  }
+  var data = null;
+  try {
+    data = readSalesDashboardFile_();
+  } catch (err) {
+    data = null;
+  }
+  if (!data || !data.stores) {
+    return {
+      ok: true,
+      configured: false,
+      schemaVersion: 1,
+      updatedAt: null,
+      timezone: 'America/Chicago',
+      authorizedStores: allowed,
+      stores: {}
+    };
+  }
+  var filteredStores = {};
+  allowed.forEach(function (code) {
+    if (data.stores[code]) {
+      filteredStores[code] = data.stores[code];
+    }
+  });
+  return {
+    ok: true,
+    configured: true,
+    schemaVersion: data.schemaVersion || 1,
+    updatedAt: data.updatedAt || null,
+    ingestedAt: data.ingestedAt || null,
+    timezone: data.timezone || 'America/Chicago',
+    authorizedStores: allowed,
+    stores: filteredStores
+  };
 }
