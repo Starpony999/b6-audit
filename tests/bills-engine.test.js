@@ -623,3 +623,19 @@ test("GM submitting their own reimbursement skips GM Approval; another employee 
   assert.equal(b.status, "pending_gm");
   assert.deepEqual(E.currentStep(b).approvers, ["sam"]);
 });
+
+test("ACH / Direct Deposit is not an available payment or reimbursement method", async () => {
+  assert.deepEqual(E.PAYMENT_METHODS, ["Check", "Store Hand-Written Check", "Card"]);
+  assert.deepEqual(E.REIMBURSEMENT_METHODS, ["Check", "Added to paycheck", "Already reimbursed from store cash"]);
+  for (const list of [E.PAYMENT_METHODS, E.REIMBURSEMENT_METHODS]) {
+    assert.ok(!list.some(m => /ach|direct deposit|bill pay/i.test(m)), list.join(", "));
+  }
+  const fs = await import("node:fs/promises");
+  const read = f => fs.readFile(new URL("../bills/" + f, import.meta.url), "utf8");
+  const app = await read("js/app.js");
+  assert.ok(/E\.REIMBURSEMENT_METHODS\.map/.test(app), "reimbursement form uses REIMBURSEMENT_METHODS");
+  for (const f of ["js/app.js", "js/engine.js", "js/demo-data.js", "apps-script/Code.gs", "README.md", "index.html"]) {
+    const src = await read(f);
+    assert.ok(!/\bACH\b|direct[\s_-]?deposit|bill pay/i.test(src), f + " mentions ACH / Direct Deposit");
+  }
+});
