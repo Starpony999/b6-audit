@@ -3,7 +3,7 @@
 // applies the status pills inside the active tab.
 
 import { hasCapability, isAdmin } from "./roles.js";
-import { normalizeTodoStatus } from "./past-due-filters.js";
+import { TODO_STATUSES, normalizeTodoStatus, statusLabel } from "./past-due-filters.js";
 import { formatChicagoCreatedWhen } from "./dates.js";
 
 export const TODO_TABS = [
@@ -227,4 +227,119 @@ export function paintTodoStatusFilter(root, model) {
     });
     root.appendChild(button);
   });
+}
+
+export const TODO_STATUS_BUTTON_TITLE = "Click to change status";
+
+export function todoStatusButtonAriaLabel(status) {
+  return statusLabel(status) + ". " + TODO_STATUS_BUTTON_TITLE;
+}
+
+export function paintTodoStatusButton(button, status, extras) {
+  if (!button) return;
+  const info = extras || {};
+  const id = normalizeTodoStatus(status);
+  button.className = "status-pill status-" + id + (info.saving ? " is-saving" : "");
+  button.textContent = "";
+  const label = document.createElement("span");
+  label.className = "status-pill-label";
+  label.textContent = statusLabel(id);
+  const cue = document.createElement("span");
+  cue.className = "status-pill-cue";
+  cue.setAttribute("aria-hidden", "true");
+  button.append(label, cue);
+  button.setAttribute("title", TODO_STATUS_BUTTON_TITLE);
+  button.setAttribute("aria-label", todoStatusButtonAriaLabel(id));
+  button.setAttribute("data-status", id);
+  if (info.saving) {
+    button.disabled = true;
+    button.setAttribute("aria-busy", "true");
+  } else {
+    button.disabled = false;
+    button.removeAttribute("aria-busy");
+  }
+}
+
+function statusNoteFor(todo, note) {
+  if (note) return note;
+  const id = todo && todo.todoId;
+  if (!id || typeof document === "undefined" || !document.getElementById) return null;
+  return document.getElementById("status-" + id);
+}
+
+function showStatusNote(todo, message, isError, note) {
+  const el = statusNoteFor(todo, note);
+  if (!el) return;
+  el.textContent = message || "";
+  el.className = isError ? "error" : "muted";
+}
+
+export function createTodoStatusControl(todo, options) {
+  const info = options || {};
+  const wrap = document.createElement("div");
+  wrap.className = "status-control";
+  const button = document.createElement("button");
+  button.type = "button";
+  button.setAttribute("aria-haspopup", "listbox");
+  button.setAttribute("aria-expanded", "false");
+  paintTodoStatusButton(button, todo && todo.status);
+  const menu = document.createElement("div");
+  menu.className = "status-menu";
+  menu.hidden = true;
+  menu.setAttribute("role", "listbox");
+  let busy = false;
+
+  function closeMenu() {
+    menu.hidden = true;
+    button.setAttribute("aria-expanded", "false");
+  }
+
+  async function changeStatus(nextStatus) {
+    const next = normalizeTodoStatus(nextStatus);
+    const previous = normalizeTodoStatus(todo && todo.status);
+    closeMenu();
+    if (busy || next === previous) return previous;
+    busy = true;
+    if (todo) todo.status = next;
+    paintTodoStatusButton(button, next, { saving: true });
+    showStatusNote(todo, "", false, info.note);
+    try {
+      if (info.save) await info.save(todo, next);
+      paintTodoStatusButton(button, next);
+      if (info.onSaved) info.onSaved(todo, next, previous);
+      return next;
+    } catch (err) {
+      if (todo) todo.status = previous;
+      paintTodoStatusButton(button, previous);
+      const message = (err && err.message) || "Could not update that status.";
+      showStatusNote(todo, message, true, info.note);
+      if (info.onError) info.onError(err, todo, previous);
+      return previous;
+    } finally {
+      busy = false;
+    }
+  }
+
+  TODO_STATUSES.forEach((status) => {
+    const option = document.createElement("button");
+    option.type = "button";
+    option.className = "status-option status-" + status.id;
+    option.textContent = status.label;
+    option.setAttribute("role", "option");
+    option.setAttribute("data-status", status.id);
+    option.addEventListener("click", (event) => {
+      if (event && event.stopPropagation) event.stopPropagation();
+      changeStatus(status.id);
+    });
+    menu.appendChild(option);
+  });
+  button.addEventListener("click", (event) => {
+    if (event && event.stopPropagation) event.stopPropagation();
+    if (busy) return;
+    menu.hidden = !menu.hidden;
+    button.setAttribute("aria-expanded", menu.hidden ? "false" : "true");
+  });
+  wrap.append(button, menu);
+  wrap.changeTodoStatus = changeStatus;
+  return wrap;
 }
