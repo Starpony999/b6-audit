@@ -24,6 +24,7 @@ export function createHarness() {
   const emails = [];
   const docs = [];
   const spreadsheets = [];
+  const driveFiles = new Map();
   let lockHeld = false;
   let uuidN = 0;
   let mailError = null;
@@ -311,8 +312,29 @@ export function createHarness() {
         if (!id || id === 'missing-folder') throw new Error('folder not found');
         return { _id: id };
       },
-      getFileById(id) {
+      createFile(name, content, mimeType) {
+        const id = 'file-' + (driveFiles.size + 1);
+        const entry = { id, name: String(name || ''), content: String(content || ''), mimeType: String(mimeType || 'text/plain'), _sharing: null };
+        driveFiles.set(id, entry);
         return {
+          getId: () => id,
+          getName: () => entry.name,
+          getBlob: () => ({ getDataAsString: () => entry.content }),
+          setContent(next) { entry.content = String(next || ''); },
+        };
+      },
+      getFileById(id) {
+        const entry = driveFiles.get(id);
+        return {
+          getId: () => id,
+          getBlob() {
+            if (!entry) throw new Error('file not found: ' + id);
+            return { getDataAsString: () => entry.content };
+          },
+          setContent(next) {
+            if (!entry) throw new Error('file not found: ' + id);
+            entry.content = String(next || '');
+          },
           moveTo(folder) {
             if (folder._id === 'no-edit') throw new Error('cannot add files');
             const doc = docs.find((item) => item.getId() === id);
@@ -407,6 +429,7 @@ export function createHarness() {
     mailError = null;
     docs.length = 0;
     spreadsheets.length = 0;
+    driveFiles.clear();
     cache.clear();
     lockHeld = false;
     context.B6_TEST_NOW = '2026-04-01T15:00:00.000Z';
@@ -417,7 +440,7 @@ export function createHarness() {
   props.APP_URL = 'https://app.b6management.com/';
 
   return {
-    context, sheets, props, emails, docs, spreadsheets, cache, seed, call, raw, resetSheets,
+    context, sheets, props, emails, docs, spreadsheets, driveFiles, cache, seed, call, raw, resetSheets,
     failMail(message) { mailError = new Error(message || 'mailbox unavailable'); },
     clearMailFail() { mailError = null; },
   };
