@@ -3,9 +3,13 @@ import assert from "node:assert/strict";
 import { createHarness } from "./gas-harness.js";
 import { installDom } from "./dom-harness.js";
 import {
+  QUALTRICS_LABELS,
+  buildCombinedStore,
   computeMetrics,
+  firstNameOnly,
   computeQualtricsMetricContext,
   computeRollingYearSummary,
+  computeTrends,
   evaluateLaborPctTarget,
   evaluateSpmhTarget,
   filterGuestComments,
@@ -16,11 +20,18 @@ import {
   formatStars,
   formatUsd,
   formatUsd2,
+  latestCompleteIndex,
+  renderGuestCommentsOnly,
   renderSalesDashboard,
+  selectorCodes,
+  shiftIsoDate,
   validateSalesPayload,
 } from "../js/sales-dashboard.js";
 import { paintHome } from "../js/home.js";
 import { buildHomeModel } from "../js/home-layout.js";
+import { canOpenScreen, hasCapability } from "../js/roles.js";
+import { forcedSessionRoute, routeFromHash } from "../js/routes.js";
+import { isViewAsRead } from "../js/view-as.js";
 
 // Clearly synthetic fixture for tests only — zero real B6 numbers.
 function makeSyntheticPayload() {
@@ -226,9 +237,10 @@ function bootstrapAndCreateUsers(h) {
   const wzGmToken = makeUser("WZ GM", "wzgm@example.test", "gm", "WZ");
   const mixedToken = makeUser("Mixed User", "mixed@example.test", "gm", "WPR", { WPR: "gm", CPR: "team" });
   const mgrToken = makeUser("Shift Mgr", "mgr@example.test", "manager", "WPR");
+  const trainerToken = makeUser("Trainer", "trainer@example.test", "trainer", "WPR");
   const teamToken = makeUser("Team Member", "team@example.test", "team", "WPR");
 
-  return { adminToken, dmToken, wprGmToken, cprGmToken, wzGmToken, mixedToken, mgrToken, teamToken };
+  return { adminToken, dmToken, wprGmToken, cprGmToken, wzGmToken, mixedToken, mgrToken, trainerToken, teamToken };
 }
 
 test("ingestSalesDashboard rejects unconfigured key, wrong key, and malformed payloads", () => {
@@ -387,10 +399,16 @@ test("getSalesDashboard enforces auth, role permissions, and strict server-side 
   assert.deepEqual(mixedRes.authorizedStores, ["WPR"]);
   assert.deepEqual(Object.keys(mixedRes.stores), ["WPR"]);
 
-  // Manager and Team Member -> forbidden
+  // Manager -> allowed, ONLY for the store they manage
   const mgrRes = h.call({ action: "getSalesDashboard", token: users.mgrToken });
-  assert.equal(mgrRes.ok, false);
-  assert.equal(mgrRes.error, "forbidden");
+  assert.equal(mgrRes.ok, true);
+  assert.deepEqual(mgrRes.authorizedStores, ["WPR"]);
+  assert.deepEqual(Object.keys(mgrRes.stores), ["WPR"]);
+
+  // Trainer and Team Member -> forbidden
+  const trainerRes = h.call({ action: "getSalesDashboard", token: users.trainerToken });
+  assert.equal(trainerRes.ok, false);
+  assert.equal(trainerRes.error, "forbidden");
 
   const teamRes = h.call({ action: "getSalesDashboard", token: users.teamToken });
   assert.equal(teamRes.ok, false);
@@ -502,7 +520,7 @@ test("Home page mounts Sales & Labor for authorized users and hides store switch
     const panel = root.querySelector("#homeSalesDashboard");
     assert.ok(panel, "Sales & Labor panel should mount on Home");
     const chips = panel.querySelectorAll(".sales-store-chip");
-    assert.equal(chips.length, 4, "Admin should see all 4 store chips");
+    assert.deepEqual(chips.map((c) => c.textContent), ["PR", "WPR", "CPR", "Z", "WZ", "SPZ"]);
 
     // Expand Trends & Guest Sentiment
     const expandBtn = panel.querySelector(".sales-expand-btn");
@@ -1046,7 +1064,7 @@ test("getSalesDashboard still answers when GuestComments cannot be read", () => 
 
   const admin = h.call({ action: "getSalesDashboard", token: users.adminToken });
   assert.equal(admin.comments.length, 2);
-  assert.ok(h.cache.has("guestComments:v1"), "guest comment rows should be cached");
+  assert.ok(h.cache.has("guestComments:v2"), "guest comment rows should be cached");
   // Cached rows are still scoped per viewer.
   const wpr = h.call({ action: "getSalesDashboard", token: users.wprGmToken });
   assert.deepEqual(wpr.comments.map((c) => c.store), ["WPR"]);
@@ -1057,11 +1075,11 @@ test("getSalesDashboard still answers when GuestComments cannot be read", () => 
     ingestKey: "comments-test-key",
     comments: [{ store: "WZ", date: "2026-12-20", source: "Google", rating: 5, comment: "Synthetic WZ comment" }],
   });
-  assert.equal(h.cache.has("guestComments:v1"), false);
+  assert.equal(h.cache.has("guestComments:v2"), false);
   assert.equal(h.call({ action: "getSalesDashboard", token: users.adminToken }).comments.length, 3);
 
   // A transient GuestComments failure degrades to an empty list.
-  h.cache.delete("guestComments:v1");
+  h.cache.delete("guestComments:v2");
   h.context.readGuestCommentsForStores_ = () => { throw new Error("sheet temporarily unavailable"); };
   const degraded = h.raw({ action: "getSalesDashboard", token: users.adminToken });
   assert.equal(degraded.ok, true);
@@ -1158,4 +1176,452 @@ test("renderSalesDashboard retries transient errors quietly and shows a friendly
     await settle();
     assert.equal(calls, 1);
   }
+});
+
+// ---------------------------------------------------------------------------
+// Four-week comparisons, combined PR / Z views, and manager access.
+// Round synthetic numbers only.
+// ---------------------------------------------------------------------------
+
+const day = (date, netSales, laborDollars, laborHours, tCount, extra = {}) => ({
+  date, netSales, laborDollars, laborHours, otHours: 1, tCount, laborPending: false, ly: null, ...extra,
+});
+const week = (weekStart, netSales, laborDollars, laborHours, tCount, extra = {}) => ({
+  weekStart, weekEnd: shiftIsoDate(weekStart, 6), daysReported: 7, partial: false, missingDates: [],
+  netSales, laborDollars, laborHours, otHours: 1, tCount, laborPending: false, ly: null, ...extra,
+});
+const near = (actual, expected) => assert.ok(Math.abs(actual - expected) < 1e-9, actual + " vs " + expected);
+const store = (code, daily, weekly = [], extra = {}) => ({
+  code, throughDate: daily.length ? daily[daily.length - 1].date : null,
+  targets: { spmh: 50, laborPct: 25 }, daily, weekly, rollingYear: null, qualtrics: null, ...extra,
+});
+function mount(stores, options = {}, comments = []) {
+  installDom();
+  const host = document.createElement("section");
+  const ctrl = renderSalesDashboard(host, {
+    ...options,
+    data: { ok: true, configured: true, updatedAt: "2026-12-21T17:00:00Z", authorizedStores: Object.keys(stores), stores, comments },
+  });
+  ctrl.destroy();
+  return host;
+}
+const labels = (host) => host.querySelectorAll(".sales-store-chip").map((c) => c.textContent);
+const cardFor = (host, label) => host.querySelectorAll(".sales-kpi-card")
+  .find((c) => c.querySelector(".sales-kpi-label").textContent === label);
+const banners = (host) => host.querySelectorAll(".sales-dash-meta-banner").map((b) => b.textContent).join(" | ");
+
+// Tuesdays before 2026-12-22, plus off-weekday noise that must be ignored.
+const TUESDAYS = [
+  day("2026-11-24", 800, 200, 20, 100),
+  day("2026-12-01", 1000, 200, 20, 50),
+  day("2026-12-08", 1000, 200, 20, 50),
+  day("2026-12-15", 1200, 200, 20, 50),
+];
+
+test("BYW is Buffet Your Way", () => {
+  assert.equal(QUALTRICS_LABELS.byw, "BYW (Buffet Your Way)");
+  assert.ok(!Object.values(QUALTRICS_LABELS).some((l) => /best you/i.test(l)));
+});
+
+test("Day comparison averages the same weekday over the prior four weeks", () => {
+  const s = store("WPR", [
+    day("2026-11-17", 99999, 9999, 999, 999), // five weeks back: ignored
+    ...TUESDAYS,
+    day("2026-12-21", 99999, 9999, 999, 999), // Monday: ignored
+    day("2026-12-22", 1100, 180, 22, 50),
+  ]);
+  const t = computeTrends([s], "daily", "2026-12-22");
+  near(t.netSales.pct, 10);
+  near(t.laborDollars.pct, -10);
+  near(t.laborHours.pct, 10);
+  near(t.tCount.pct, (50 / 62.5 - 1) * 100);
+  near(t.avgTicket.pct, (22 / (4000 / 250) - 1) * 100); // ratio of sums, not mean of tickets
+  assert.equal(t.netSales.text + " " + t.netSales.label, "+10.0% vs. 4-Tue avg");
+  assert.deepEqual(
+    [t.netSales.tone, t.laborDollars.tone, t.laborHours.tone, t.tCount.tone, t.avgTicket.tone],
+    ["good", "good", "bad", "bad", "good"]
+  );
+
+  const three = computeTrends([store("WPR", s.daily.filter((r) => r.date !== "2026-12-01"))], "daily", "2026-12-22");
+  assert.equal(three.netSales.label, "vs. 3-Tue avg");
+});
+
+test("Comparison colors: lower labor is good, lower sales is bad, near zero is neutral", () => {
+  const at = (row) => computeTrends([store("WPR", [...TUESDAYS, row])], "daily", "2026-12-22");
+  const up = at(day("2026-12-22", 900, 220, 18, 70));
+  assert.equal(up.netSales.tone, "bad");
+  assert.equal(up.laborDollars.tone, "bad");
+  assert.equal(up.laborHours.tone, "good");
+  assert.equal(up.tCount.tone, "good");
+  assert.equal(up.avgTicket.tone, "bad");
+  const flat = at(day("2026-12-22", 999.7, 200, 20, 62.5));
+  assert.equal(flat.netSales.tone, "neutral");
+  assert.equal(flat.netSales.text, "0.0%");
+  assert.equal(flat.laborDollars.tone, "neutral");
+});
+
+test("Comparison dates hold across daylight saving, month, year, and leap-day boundaries", () => {
+  assert.equal(shiftIsoDate("2026-11-03", -7), "2026-10-27");
+  assert.equal(shiftIsoDate("2026-03-10", -7), "2026-03-03");
+  assert.equal(shiftIsoDate("2027-01-05", -28), "2026-12-08");
+  assert.equal(shiftIsoDate("2028-03-07", -7), "2028-02-29");
+  const s = store("WPR", ["2026-10-06", "2026-10-13", "2026-10-20", "2026-10-27"].map((d) => day(d, 100, 20, 2, 10))
+    .concat(day("2026-11-03", 110, 20, 2, 10)));
+  assert.equal(computeTrends([s], "daily", "2026-11-03").netSales.count, 4);
+});
+
+test("Comparisons stay blank for pending labor, short history, and zero values", () => {
+  const pending = computeTrends([store("WZ", [...TUESDAYS, day("2026-12-22", 1100, null, null, 50, { laborPending: true })])], "daily", "2026-12-22");
+  assert.equal(pending.laborDollars, null);
+  assert.equal(pending.laborHours, null);
+  near(pending.netSales.pct, 10);
+
+  const short = computeTrends([store("WZ", [TUESDAYS[3], day("2026-12-22", 1100, 200, 20, 50)])], "daily", "2026-12-22");
+  assert.ok(Object.values(short).every((v) => v === null));
+
+  const zeros = TUESDAYS.map((r) => ({ ...r, netSales: 0, laborDollars: 0, laborHours: 0, tCount: 0 }));
+  const zero = computeTrends([store("WZ", [...zeros, day("2026-12-22", 1100, 200, 20, 50)])], "daily", "2026-12-22");
+  assert.ok(Object.values(zero).every((v) => v === null));
+
+  const missing = computeTrends([store("WZ", [...TUESDAYS, day("2026-12-22", 1100, 200, 20, null)])], "daily", "2026-12-22");
+  assert.equal(missing.tCount, null);
+  assert.equal(missing.avgTicket, null);
+  assert.ok(Object.values(computeTrends([], "daily", "")).every((v) => v === null));
+});
+
+test("Week comparison uses the four calendar weeks before the selected week", () => {
+  const weeks = [
+    week("2026-11-08", 9999, 999, 99, 999), // five weeks back
+    week("2026-11-15", 6000, 1000, 100, 300),
+    week("2026-11-22", 8000, 1000, 100, 500),
+    week("2026-11-29", 7000, 1000, 100, 400),
+    week("2026-12-06", 7000, 1000, 100, 400),
+    week("2026-12-13", 7700, 900, 110, 400),
+    week("2026-12-20", 9999, 999, 99, 999), // later week
+  ];
+  const t = computeTrends([store("WPR", [], weeks)], "weekly", "2026-12-13");
+  near(t.netSales.pct, 10);
+  near(t.laborDollars.pct, -10);
+  near(t.laborHours.pct, 10);
+  near(t.tCount.pct, 0);
+  near(t.avgTicket.pct, 10);
+  assert.equal(t.netSales.label, "vs. prior 4-wk avg");
+
+  weeks.splice(2, 1);
+  assert.equal(computeTrends([store("WPR", [], weeks)], "weekly", "2026-12-13").netSales.label, "vs. prior 3-wk avg");
+});
+
+test("A partial week is only compared with the same days of prior weeks", () => {
+  const starts = ["2026-11-22", "2026-11-29", "2026-12-06", "2026-12-13"];
+  const daily = starts.flatMap((s) => [0, 1, 2, 3, 4, 5, 6].map((o) => day(shiftIsoDate(s, o), o === 0 ? 100 : 500, 20, 2, 10)));
+  daily.push(day("2026-12-20", 110, 20, 2, 10));
+  const weeks = starts.map((s) => week(s, 3100, 140, 14, 70));
+  weeks.push(week("2026-12-20", 110, 20, 2, 10, { daysReported: 1, partial: true, missingDates: [1, 2, 3, 4, 5, 6].map((o) => shiftIsoDate("2026-12-20", o)) }));
+  const t = computeTrends([store("WPR", daily, weeks)], "weekly", "2026-12-20");
+  near(t.netSales.pct, 10);
+  assert.equal(t.netSales.label, "vs. prior 4-wk avg (same days)");
+
+  // A full week never uses a partial week in its average.
+  weeks[2] = week("2026-12-06", 100, 20, 2, 10, { daysReported: 1, partial: true, missingDates: [] });
+  const full = computeTrends([store("WPR", [], weeks)], "weekly", "2026-12-13");
+  assert.equal(full.netSales.count, 2);
+  near(full.netSales.pct, 0);
+});
+
+test("Only the five approved boxes show the four-week line", () => {
+  const stores = { WPR: store("WPR", [...TUESDAYS, day("2026-12-22", 1100, 180, 22, 50)]) };
+  const host = mount(stores);
+  ["Net Sales", "Labor $", "Labor Hours", "T-Counts", "Avg Ticket"].forEach((l) => {
+    assert.ok(cardFor(host, l).querySelector(".sales-kpi-trend"), l);
+  });
+  ["Labor %", "SPMH"].forEach((l) => {
+    assert.equal(cardFor(host, l).querySelector(".sales-kpi-trend"), null, l);
+    assert.ok(cardFor(host, l).querySelector(".sales-target-pill"), l);
+  });
+  assert.ok(cardFor(host, "Labor $").querySelector(".sales-trend-pill").classList.contains("is-good"));
+  assert.ok(cardFor(host, "Labor Hours").querySelector(".sales-trend-pill").classList.contains("is-bad"));
+  assert.ok(!/NaN|Infinity/.test(host.textContent));
+});
+
+test("Store buttons follow access: order, combined pairs, and single-store users", () => {
+  const all = makeSyntheticPayload().stores;
+  const pick = (...codes) => Object.fromEntries(codes.map((c) => [c, all[c]]));
+  assert.deepEqual(labels(mount(all)), ["PR", "WPR", "CPR", "Z", "WZ", "SPZ"]);
+  assert.deepEqual(labels(mount(pick("WPR", "CPR"))), ["PR", "WPR", "CPR"]);
+  assert.deepEqual(labels(mount(pick("WZ", "SPZ"))), ["Z", "WZ", "SPZ"]);
+  assert.deepEqual(labels(mount(pick("WPR", "WZ"))), ["WPR", "WZ"]);
+  assert.deepEqual(labels(mount(pick("CPR"))), []);
+  assert.deepEqual(selectorCodes(["WPR"], all), ["WPR"]); // extra data never unlocks a view
+
+  const host = mount(all);
+  const btn = host.querySelectorAll(".sales-store-chip");
+  assert.equal(btn[0].getAttribute("aria-label"), "Pizza Ranch (WPR + CPR)");
+  assert.equal(btn[3].getAttribute("title"), "Ziggi's (WZ + SPZ)");
+
+  // A combined view can't be forced open, and the Home store filter still picks the starting store.
+  const active = (h) => h.querySelectorAll(".sales-store-chip").filter((c) => c.classList.contains("is-active")).map((c) => c.textContent);
+  assert.deepEqual(active(mount(pick("WPR", "WZ"), { initialStore: "PR" })), ["WPR"]);
+  assert.deepEqual(active(mount(all, { activeStore: "WZ" })), ["WZ"]);
+  assert.deepEqual(active(mount(all, { activeStore: "" })), ["WPR"]);
+});
+
+function ziggisPair() {
+  const wz = ["2026-11-01", "2026-11-08", "2026-11-15", "2026-11-22", "2026-11-29"].map((d) => day(d, 300, 60, 6, 30));
+  const spz = ["2026-11-01", "2026-11-08", "2026-11-15"].map((d) => day(d, 100, 40, 4, 20));
+  return { WZ: store("WZ", wz), SPZ: store("SPZ", spz) };
+}
+
+test("Combined rows add stores, use ratio of sums, and never mix store coverage", () => {
+  const stores = ziggisPair();
+  const z = buildCombinedStore("Z", stores);
+  assert.equal(z.daily[latestCompleteIndex(z.daily)].date, "2026-11-15");
+  const m = computeMetrics(z.daily[2]);
+  assert.equal(m.netSales, 400);
+  assert.equal(m.laborPct, 25);
+  assert.equal(m.spmh, 40);
+  assert.equal(m.avgTicket, 8);
+  assert.deepEqual(z.targets, { spmh: 50, laborPct: 25 });
+
+  const parts = [stores.WZ, stores.SPZ];
+  assert.equal(computeTrends(parts, "daily", "2026-11-15").netSales.count, 2);
+  // 11/22 is WZ only; every earlier week had both stores, so there is nothing fair to compare.
+  assert.equal(computeTrends(parts, "daily", "2026-11-22").netSales, null);
+
+  stores.SPZ.targets = { spmh: 60, laborPct: 25 };
+  assert.deepEqual(buildCombinedStore("Z", stores).targets, { spmh: null, laborPct: 25 });
+
+  stores.WZ.daily[2] = day("2026-11-15", 300, null, null, 30, { laborPending: true });
+  const row = buildCombinedStore("Z", stores).daily[2];
+  assert.equal(row.netSales, 400);
+  assert.equal(row.laborPending, true);
+  assert.equal(row.laborDollars, null);
+  assert.deepEqual(row.pendingStores, ["WZ"]);
+  assert.equal(buildCombinedStore("PR", stores), null);
+});
+
+test("Combined Z opens on the latest shared day and flags one-store days", () => {
+  const host = mount(ziggisPair());
+  host.querySelectorAll(".sales-store-chip")[0].click();
+  assert.equal(host.querySelector(".sales-dash-stepper select").value, "2");
+  assert.match(banners(host), /latest day where both stores have matching data/);
+  assert.equal(cardFor(host, "Net Sales").querySelector(".sales-kpi-value").textContent, "$400");
+
+  host.querySelectorAll(".sales-dash-stepper button")[1].click();
+  assert.match(banners(host), /Showing WZ only — SPZ data not yet available for this date/);
+  assert.equal(host.querySelectorAll(".sales-kpi-trend").length, 0);
+});
+
+test("Combined weeks open on matching days and compare each store on its own days", () => {
+  const starts = ["2026-10-11", "2026-10-18", "2026-10-25", "2026-11-01"];
+  const wz = store("WZ", [], starts.map((s) => week(s, 2000, 400, 40, 200)));
+  const spz = store("SPZ", [], starts.map((s) => week(s, 1000, 200, 20, 100)));
+  spz.weekly[3] = week("2026-11-01", 100, 20, 2, 10, { daysReported: 6, partial: true, missingDates: ["2026-11-07"] });
+  const z = buildCombinedStore("Z", { WZ: wz, SPZ: spz });
+  assert.equal(z.weekly[latestCompleteIndex(z.weekly)].weekStart, "2026-10-25");
+  near(computeTrends([wz, spz], "weekly", "2026-10-25").netSales.pct, 0);
+  // SPZ's prior days can't be matched without daily rows, so no comparison is shown.
+  assert.equal(computeTrends([wz, spz], "weekly", "2026-11-01").netSales, null);
+});
+
+test("Combined rolling year keeps only shared periods and says why", () => {
+  const ry = (rows, note) => ({ granularity: "weekly", note, yoyStarts: null, series: rows });
+  const pt = (period, netSales, lyNetSales) => ({ period, label: period.slice(5), netSales, lyNetSales });
+  const stores = {
+    WZ: store("WZ", [], [], { rollingYear: ry([pt("2026-01-11", 10, null), pt("2026-01-18", 20, null), pt("2026-01-25", 30, null)], "Sample opening note.") }),
+    SPZ: store("SPZ", [], [], { rollingYear: ry([pt("2026-01-04", 1, 1), pt("2026-01-11", 2, 2), pt("2026-01-18", 3, 3)], "") }),
+  };
+  const out = buildCombinedStore("Z", stores).rollingYear;
+  assert.deepEqual(out.series.map((p) => [p.period, p.netSales, p.lyNetSales]), [["2026-01-11", 12, null], ["2026-01-18", 23, null]]);
+  assert.match(out.caption, /WZ starts 01-11; SPZ ends 01-18/);
+  assert.equal(out.note, "WZ: Sample opening note.");
+});
+
+test("Combined PR shows each store's own Qualtrics card and merges badged comments", () => {
+  const qual = (gli, rank) => ({
+    throughDate: "2026-12-20", peerGroupLabel: "23-store peer avg", peerCount: 23,
+    presets: {
+      mtd: { label: "MTD", responses: 10, metrics: { gli, byw: 80 }, peerAvg: { gli: 70 }, ranks: { gli: rank } },
+      lastMonth: { label: "Last month", responses: 12, metrics: { gli }, peerAvg: { gli: 70 }, ranks: { gli: rank } },
+    },
+    intervals: [],
+  });
+  const rows = () => [day("2026-12-20", 100, 20, 2, 10)];
+  const stores = {
+    WPR: store("WPR", rows(), [], { qualtrics: qual(81, 3) }),
+    CPR: store("CPR", rows(), [], { qualtrics: qual(72, 9) }),
+    WZ: store("WZ", rows()),
+  };
+  const comments = [
+    { store: "WPR", date: "2026-12-19", source: "Google", comment: "Older sample" },
+    { store: "CPR", date: "2026-12-20", source: "Google", comment: "Newer sample" },
+    { store: "WZ", date: "2026-12-21", source: "Google", comment: "Other brand sample" },
+  ];
+  assert.deepEqual(filterGuestComments(comments, ["WPR", "CPR"], "daily", null).recent.map((c) => c.store), ["CPR", "WPR"]);
+
+  const host = mount(stores, { initialStore: "PR", initialExpanded: true }, comments);
+  const cards = host.querySelectorAll(".sales-q-pair .sales-subcard");
+  assert.equal(cards.length, 2);
+  assert.match(cards[0].textContent, /WPR guest sentiment.*#3 of 23/);
+  assert.match(cards[1].textContent, /CPR guest sentiment.*#9 of 23/);
+  assert.equal(host.querySelector(".sales-comment-store").textContent, "CPR");
+
+  // Changing the period on one card moves both.
+  cards[0].querySelectorAll(".sales-qualtrics-controls button")[1].click();
+  const active = host.querySelectorAll(".sales-qualtrics-controls .is-active").map((b) => b.textContent);
+  assert.deepEqual(active, ["Last month", "Last month"]);
+});
+
+test("Managers get Sales & Labor by default, scoped to stores they manage, and it can be removed", () => {
+  assert.equal(hasCapability({ role: "manager", storeRoles: { WPR: "manager" } }, "sales"), true);
+  assert.equal(hasCapability({ role: "trainer", storeRoles: { WPR: "trainer" } }, "sales"), false);
+  assert.equal(hasCapability({ role: "team", storeRoles: { WPR: "team" } }, "sales"), false);
+
+  const h = createHarness();
+  const users = bootstrapAndCreateUsers(h);
+  h.props.SALES_DASH_INGEST_KEY = "manager-scope-key";
+  h.raw({ action: "ingestSalesDashboard", ingestKey: "manager-scope-key", payload: makeSyntheticPayload() });
+  const add = (email, store, extra) => {
+    const res = h.call({ action: "addUser", token: users.adminToken, name: email.split("@")[0], email, role: "manager", store, password: "user-password-123", ...extra });
+    assert.equal(res.ok, true, JSON.stringify(res));
+    const login = h.call({ action: "login", email, password: "user-password-123" });
+    h.call({ action: "changeOwnPassword", token: login.token, currentPassword: "user-password-123", newPassword: "new-password-456", passwordConfirm: "new-password-456" });
+    return h.call({ action: "getSalesDashboard", token: login.token });
+  };
+  const both = add("both@example.test", "RANCH", {});
+  assert.deepEqual(both.authorizedStores, ["WPR", "CPR"]);
+  assert.deepEqual(Object.keys(both.stores).sort(), ["CPR", "WPR"]);
+  const mixed = add("mixedmgr@example.test", "WPR", { storeRoles: { WPR: "manager", CPR: "team" } });
+  assert.deepEqual(mixed.authorizedStores, ["WPR"]);
+  const removed = add("nosales@example.test", "WPR", { removedPermissions: ["sales"] });
+  assert.equal(removed.ok, false);
+  assert.equal(removed.error, "forbidden");
+});
+
+test("Managers sign in to Home, the same as everyone else", () => {
+  ["admin", "gm", "manager", "trainer", "team"].forEach((role) => {
+    const user = { role, storeRoles: { WPR: role }, hasProfilePhoto: true, profilePhotoUrl: "x", profilePhoto: "x" };
+    const home = routeFromHash("");
+    assert.equal(home.name, "home");
+    const forced = forcedSessionRoute(user, home, false);
+    const teamForced = forcedSessionRoute({ ...user, role: "team" }, home, false);
+    assert.deepEqual(forced, teamForced, role + " is routed like everyone else");
+    assert.equal(canOpenScreen(user, "home"), true, role);
+  });
+});
+
+test("getGuestComments gives team members only their own stores' comments and no business data", () => {
+  const h = createHarness();
+  const users = bootstrapAndCreateUsers(h);
+  h.props.SALES_DASH_INGEST_KEY = "team-comments-key";
+  h.raw({ action: "ingestSalesDashboard", ingestKey: "team-comments-key", payload: makeSyntheticPayload() });
+  const comments = Array.from({ length: 25 }, (_, i) => ({
+    store: "WPR", date: shiftIsoDate("2026-12-20", -(i % 10)), source: "Google", rating: 5, comment: "WPR sample " + i,
+  })).concat({ store: "CPR", date: "2026-12-20", source: "Google", rating: 4, comment: "CPR sample" });
+  assert.equal(h.raw({ action: "ingestGuestComments", ingestKey: "team-comments-key", comments }).ok, true);
+
+  assert.equal(h.call({ action: "getSalesDashboard", token: users.teamToken }).error, "forbidden");
+
+  const res = h.call({ action: "getGuestComments", token: users.teamToken });
+  assert.equal(res.ok, true);
+  assert.deepEqual(Object.keys(res).sort(), ["authorizedStores", "comments", "ok"]);
+  assert.deepEqual(res.authorizedStores, ["WPR"]);
+  assert.equal(res.comments.length, 20);
+  assert.ok(res.comments.every((c) => c.store === "WPR"));
+  assert.ok(!/netSales|labor|qualtrics|targets|rollingYear/i.test(JSON.stringify(res)));
+
+  assert.equal(h.raw({ action: "getGuestComments" }).error, "unauthorized");
+  assert.equal(h.context.isReadAction_("getGuestComments"), true);
+  assert.equal(isViewAsRead("getGuestComments"), true);
+  const preview = h.call({ action: "getGuestComments", token: users.adminToken, viewAs: { role: "team", stores: ["CPR"] } });
+  assert.deepEqual(preview.authorizedStores, ["CPR"]);
+  assert.deepEqual(preview.comments.map((c) => c.store), ["CPR"]);
+});
+
+test("Home shows team members only the latest 20 guest comments", () => {
+  installDom();
+  const comments = Array.from({ length: 24 }, (_, i) => ({
+    store: i % 2 ? "CPR" : "WPR", date: shiftIsoDate("2026-11-20", i), source: "Google", rating: 5, comment: "Sample " + i,
+  }));
+  const paintFor = (codes, data) => {
+    const root = document.createElement("div");
+    const user = { name: "Team Member", email: "team@example.test", role: "team" };
+    const stores = codes.map((code) => ({ code, label: code }));
+    const model = buildHomeModel({ user, stores, todos: [], paused: [], certs: [], logs: [], today: "2026-12-21", hour: 10 });
+    paintHome(root, model, { user, stores, storage: null, layout: "today", canSales: false, guestCommentsData: data });
+    return root;
+  };
+  const root = paintFor(["WPR", "CPR"], { ok: true, authorizedStores: ["WPR", "CPR"], comments });
+  assert.equal(root.querySelector("#homeSalesDashboard"), null);
+  const panel = root.querySelector("#homeGuestComments");
+  assert.equal(panel.querySelector(".sales-comments-count").textContent, "1 of 20");
+  assert.match(panel.querySelector(".sales-comment-quote").textContent, /Sample 23/);
+  assert.equal(panel.querySelector(".sales-comment-store").textContent, "CPR");
+  panel.querySelectorAll(".sales-comment-btn")[1].click();
+  assert.match(panel.querySelector(".sales-comment-quote").textContent, /Sample 22/);
+  [".sales-kpi-card", ".sales-dash-stepper", ".sales-dash-seg", ".sales-comments-scope", ".sales-target-pill", ".sales-chart-svg", ".sales-q-summary", ".sales-expand-btn"]
+    .forEach((sel) => assert.equal(panel.querySelector(sel), null, sel));
+
+  const one = paintFor(["WPR"], { ok: true, authorizedStores: ["WPR"], comments: [] }).querySelector("#homeGuestComments");
+  assert.match(one.textContent, /No guest comments loaded for this store yet/);
+  assert.equal(paintFor([], { ok: true, authorizedStores: [], comments: [] }).querySelector("#homeGuestComments").hidden, true);
+});
+
+test("Guest comments retry quietly, then show a friendly message", async (t) => {
+  installDom();
+  t.mock.timers.enable({ apis: ["setTimeout", "setInterval"] });
+  const flush = async () => { for (let i = 0; i < 10; i += 1) await Promise.resolve(); };
+  const actions = [];
+  const host = document.createElement("section");
+  const ctrl = renderGuestCommentsOnly(host, {
+    api: async (action) => { actions.push(action); throw codedError("offline"); },
+  });
+  await flush();
+  t.mock.timers.tick(900);
+  await flush();
+  t.mock.timers.tick(2200);
+  await flush();
+  assert.deepEqual(actions, ["getGuestComments", "getGuestComments", "getGuestComments"]);
+  assert.match(host.textContent, /Connection hiccup while loading Guest Comments/);
+  assert.ok(!/Sales/.test(host.textContent));
+  ctrl.destroy();
+});
+
+test("Reviewer names are cut to the first name on save, on read, and on screen", () => {
+  const generic = ["Guest", "Anonymous", "Verified Guest", "Valued Guest", "A Google user"];
+  const cases = [["Jane Smith", "Jane"], ["Jane S.", "Jane"], ["Mary Anne Jones", "Mary"], ["Jane", "Jane"], ["A. B.", "A."], ["J.S.", "J."], ["Dr. Jane Smith", "Jane"], ["Smith, Jane", "Jane"], ["  Jane   Smith ", "Jane"], ["", ""]];
+  cases.concat(generic.map((g) => [g, g])).forEach(([input, want]) => assert.equal(firstNameOnly(input), want, input));
+
+  const h = createHarness();
+  const users = bootstrapAndCreateUsers(h);
+  h.props.SALES_DASH_INGEST_KEY = "first-name-key";
+  h.raw({ action: "ingestSalesDashboard", ingestKey: "first-name-key", payload: makeSyntheticPayload() });
+  const sample = (id, reviewerName) => ({ commentId: id, store: "WPR", date: "2026-12-20", source: "Google", rating: 5, comment: "Sample " + id, reviewerName });
+
+  // Saved without the last name.
+  assert.equal(h.raw({ action: "ingestGuestComments", ingestKey: "first-name-key", comments: [sample("new1", "Jane Smith")] }).added, 1);
+  assert.equal(h.sheets.GuestComments.getDataRange().getValues().find((r) => r[0] === "new1")[7], "Jane");
+
+  // Older rows that still hold full names are trimmed on the way out, without rewriting the sheet.
+  const old = [["old1", "Jane Smith"], ["old2", "Jane S."], ["old3", "Mary Anne Jones"]].concat(generic.map((g, i) => ["gen" + i, g]));
+  old.forEach(([id, name]) => h.sheets.GuestComments.appendRow([id, "WPR", "2026-12-19", "Google", 5, 5, "Sample " + id, name, "", "positive", "2026-12-19T12:00:00Z"]));
+  [users.wprGmToken, users.teamToken].forEach((token, i) => {
+    const res = h.call({ action: i ? "getGuestComments" : "getSalesDashboard", token });
+    assert.equal(res.ok, true);
+    const names = Object.fromEntries(res.comments.map((c) => [c.commentId, c.reviewerName]));
+    assert.equal(names.old1, "Jane");
+    assert.equal(names.old2, "Jane");
+    assert.equal(names.old3, "Mary");
+    assert.equal(names.new1, "Jane");
+    generic.forEach((g, k) => assert.equal(names["gen" + k], g));
+  });
+  assert.equal(h.sheets.GuestComments.getDataRange().getValues().find((r) => r[0] === "old1")[7], "Jane Smith", "sheet rows are left as they are");
+
+  installDom();
+  const host = document.createElement("section");
+  const ctrl = renderSalesDashboard(host, {
+    data: { ok: true, configured: true, authorizedStores: ["WPR"], stores: { WPR: makeSyntheticPayload().stores.WPR }, comments: [sample("ui1", "Jane Smith")] },
+  });
+  ctrl.destroy();
+  assert.match(host.querySelector(".sales-comment-reviewer").textContent, /Jane/);
+  assert.ok(!/Smith/.test(host.textContent));
 });
