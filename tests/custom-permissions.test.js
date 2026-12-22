@@ -324,6 +324,8 @@ test("the Users screen uses plain-language custom permissions and a Custom badge
   assert.match(box.textContent, /To-dos/);
   assert.match(box.textContent, /Reset to role defaults/);
   assert.equal(box.textContent.includes("Schedules"), false);
+  assert.equal(box.textContent.includes("Issues"), false);
+  assert.equal(box.querySelector('input[data-cap="issues"]'), null);
   assert.equal(box.textContent.includes("certs.override"), false);
   assert.equal(box.textContent.includes("logs.report"), false);
   assert.match(box.textContent, /Custom/);

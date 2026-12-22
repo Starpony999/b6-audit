@@ -2,7 +2,6 @@ import { describe, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { installDom } from './dom-harness.js';
 import { drawCertBuilder, renderCerts, sessionCard } from '../js/certs.js';
-import { renderIssues } from '../js/issues.js';
 import { renderLogs } from '../js/logs.js';
 import {
   canDeleteRecords,
@@ -84,7 +83,7 @@ test('delete confirmation names the record and says it cannot be undone', () => 
   assert.match(deleteConfirmMessage({ kind: 'audit', label: 'Ranch walk at WPR' }), /answers/);
   assert.match(deleteConfirmMessage({ kind: 'audit', label: 'Ranch walk at WPR' }), /to-dos/);
   assert.match(deleteConfirmMessage({ kind: 'log', label: 'Opening · WPR' }), /line answers/);
-  assert.match(deleteConfirmMessage({ kind: 'equipment', label: 'Walk-in Cooler' }), /Issues list/);
+  assert.match(deleteConfirmMessage({ kind: 'equipment', label: 'Walk-in Cooler' }), /Walk-in Cooler/);
   assert.match(deleteConfirmMessage({ kind: 'issue', label: 'Walk-in door' }), /to-do created from it/);
   assert.match(deleteConfirmMessage({ kind: 'todo', label: 'Fix mats' }), /removes the task/);
   assert.match(deleteConfirmMessage({ kind: 'todo', label: 'Review question', alsoReport: true }), /question report/);
@@ -193,58 +192,9 @@ test('saved audits list Delete for an admin and name the audit', () => {
   assert.match(calls.find((item) => item.confirm).confirm, /to-dos created from it/);
 });
 
-test('issue detail, equipment, and checklist history show Delete only to an admin', async () => {
+test('checklist history shows Delete only to an admin', async () => {
   resetCalls();
   document.body.textContent = '';
-  const issuesRoot = document.createElement('div');
-  issuesRoot.id = 'issuesRoot';
-  document.body.appendChild(issuesRoot);
-  const issue = {
-    issueId: 'iss-1',
-    title: 'Walk-in door not closing',
-    store: 'WPR',
-    status: 'open',
-    urgency: 'High',
-    category: 'Maintenance',
-    description: 'Seal is torn',
-    reportedBy: 'brian@example.com',
-    reportedByName: 'Brian',
-  };
-  const equipment = {
-    equipmentId: 'eq-1',
-    name: 'Walk-in Cooler',
-    store: 'WPR',
-    location: 'Kitchen',
-    active: true,
-  };
-  globalThis.fetch = async () => ({
-    text: async () => JSON.stringify({
-      ok: true,
-      issues: [issue],
-      equipment: [equipment],
-      stores: [{ code: 'WPR', label: 'Pizza Ranch Wentzville' }],
-      assignees: [],
-      canManage: true,
-    }),
-  });
-  await renderIssues({ name: 'issues', issueId: 'iss-1' }, manager);
-  assert.equal(buttons(issuesRoot).length, 0);
-  wipe(issuesRoot);
-  await renderIssues({ name: 'issues', issueId: 'iss-1' }, admin);
-  assert.equal(buttons(issuesRoot).length, 1);
-  assert.match(issuesRoot.textContent, /Walk-in door not closing/);
-
-  wipe(issuesRoot);
-  await renderIssues({ name: 'issues' }, manager);
-  const equipmentButton = issuesRoot.querySelectorAll('button').find((button) => button.textContent === 'Equipment');
-  equipmentButton.click();
-  assert.equal(buttons(issuesRoot).length, 0);
-  assert.match(issuesRoot.textContent, /Walk-in Cooler/);
-  wipe(issuesRoot);
-  await renderIssues({ name: 'issues' }, admin);
-  issuesRoot.querySelectorAll('button').find((button) => button.textContent === 'Equipment').click();
-  assert.equal(buttons(issuesRoot).length, 1);
-
   const logsRoot = document.createElement('div');
   logsRoot.id = 'logsRoot';
   document.body.appendChild(logsRoot);
@@ -432,129 +382,6 @@ test('a certification delete still paints the list when the script omits it', as
   assert.match(html, /Sam Lee/);
   assert.equal(html.includes('Karak'), false);
   assert.equal(root.textContent.includes('100%'), false);
-});
-
-test('deleting an issue paints the issues list without another list fetch', async () => {
-  resetCalls();
-  document.body.textContent = '';
-  const root = document.createElement('div');
-  root.id = 'issuesRoot';
-  document.body.appendChild(root);
-  location.hash = '#/issues/iss-1';
-  const pushed = [];
-  globalThis.history = {
-    pushState(_state, _title, url) {
-      pushed.push(String(url));
-      location.hash = String(url);
-    },
-  };
-  const gone = {
-    issueId: 'iss-1',
-    title: 'Walk-in door not closing',
-    store: 'WPR',
-    status: 'open',
-    urgency: 'High',
-    category: 'Maintenance',
-    description: 'Seal is torn',
-    reportedBy: 'brian@example.com',
-    reportedByName: 'Brian',
-  };
-  const kept = {
-    issueId: 'iss-2',
-    title: 'Keep this report',
-    store: 'WPR',
-    status: 'open',
-    urgency: 'Low',
-    category: 'Safety',
-    reportedByName: 'Brian',
-  };
-  globalThis.fetch = async (_url, opts) => {
-    const body = JSON.parse(opts.body);
-    calls.push(body);
-    if (body.action === 'deleteIssue') {
-      return { text: async () => JSON.stringify({ ok: true, issueId: 'iss-1' }) };
-    }
-    return {
-      text: async () => JSON.stringify({
-        ok: true,
-        issues: [gone, kept],
-        equipment: [],
-        stores: [{ code: 'WPR', label: 'Pizza Ranch Wentzville' }],
-        assignees: [],
-        canManage: true,
-      }),
-    };
-  };
-  await renderIssues({ name: 'issues', issueId: 'iss-1' }, admin);
-  const before = calls.length;
-  confirmYes = true;
-  buttons(root)[0].click();
-  await settle();
-  const sent = calls.slice(before);
-  assert.equal(sent.some((item) => item.action === 'deleteIssue'), true);
-  assert.equal(sent.some((item) => item.action === 'listIssues'), false);
-  assert.equal(root.textContent.includes('Loading'), false);
-  assert.match(root.textContent, /Issues/);
-  assert.match(root.textContent, /Keep this report/);
-  assert.equal(root.textContent.includes('Walk-in door not closing'), false);
-  assert.deepEqual(pushed, ['#/issues']);
-  delete globalThis.history;
-});
-
-test('an issue delete uses the list returned with the delete', async () => {
-  resetCalls();
-  document.body.textContent = '';
-  const root = document.createElement('div');
-  root.id = 'issuesRoot';
-  document.body.appendChild(root);
-  const gone = {
-    issueId: 'iss-1',
-    title: 'Walk-in door not closing',
-    store: 'WPR',
-    status: 'open',
-    urgency: 'High',
-    reportedByName: 'Brian',
-  };
-  globalThis.fetch = async (_url, opts) => {
-    const body = JSON.parse(opts.body);
-    calls.push(body);
-    if (body.action === 'deleteIssue') {
-      return {
-        text: async () => JSON.stringify({
-          ok: true,
-          issueId: 'iss-1',
-          issues: [{
-            issueId: 'iss-9',
-            title: 'Fresh from the delete',
-            store: 'WPR',
-            status: 'open',
-            urgency: 'Low',
-            reportedByName: 'Brian',
-          }],
-          equipment: [],
-          stores: [{ code: 'WPR' }],
-          canManage: true,
-        }),
-      };
-    }
-    return {
-      text: async () => JSON.stringify({
-        ok: true,
-        issues: [gone],
-        equipment: [],
-        stores: [{ code: 'WPR' }],
-        assignees: [],
-        canManage: true,
-      }),
-    };
-  };
-  await renderIssues({ name: 'issues', issueId: 'iss-1' }, admin);
-  confirmYes = true;
-  buttons(root)[0].click();
-  await settle();
-  assert.match(root.textContent, /Fresh from the delete/);
-  assert.equal(root.textContent.includes('Walk-in door not closing'), false);
-  assert.equal(root.textContent.includes('Loading'), false);
 });
 
 test('deleting a checklist run paints today without another list fetch', async () => {

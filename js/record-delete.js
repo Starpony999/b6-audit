@@ -20,7 +20,7 @@ export function deleteConfirmMessage(record) {
     return "Delete " + label + "? This removes the checklist run and its line answers. It cannot be undone.";
   }
   if (kind === "equipment") {
-    return "Delete " + label + "? Reported problems stay on the Issues list. This cannot be undone.";
+    return "Delete " + label + "? This cannot be undone.";
   }
   if (kind === "issue") {
     return "Delete " + label + "? This removes the report and any to-do created from it. It cannot be undone.";

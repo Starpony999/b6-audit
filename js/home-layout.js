@@ -189,13 +189,6 @@ function todoFromReport(item) {
   };
 }
 
-function issueFeedRank(urgency) {
-  const name = String(urgency || "").toLowerCase();
-  if (name === "high") return -3;
-  if (name === "medium") return -2;
-  return -1;
-}
-
 function byDue(a, b) {
   if (a.due === b.due) return a.title.localeCompare(b.title);
   return a.due < b.due ? -1 : 1;
@@ -215,7 +208,6 @@ export function buildHomeModel(input) {
     audits: input.canAudits !== false,
     todos: input.canTodos !== false,
     certs: !!canCerts,
-    issues: input.canIssues != null ? !!input.canIssues : input.canAudits !== false,
     people: input.canManageUsers === true,
     links: true,
     logs: !!input.canLogs,
@@ -283,26 +275,7 @@ export function buildHomeModel(input) {
   })) : [];
   const logsOverdue = logs.filter((item) => item.status === "overdue");
   const logsDue = logs.filter((item) => item.status === "due");
-  const openIssues = (access.issues ? (input.issues || []) : []).filter((item) => {
-    return String(item && item.status || "open").toLowerCase() !== "resolved";
-  }).map((item) => ({
-    id: String(item.issueId || item.id || ""),
-    title: String(item.title || "Issue"),
-    store: String(item.store || "").toUpperCase(),
-    category: String(item.category || ""),
-    urgency: String(item.urgency || ""),
-  }));
   const feed = []
-    .concat(openIssues.map((item) => ({
-      rank: issueFeedRank(item.urgency),
-      when: "",
-      kind: "issue",
-      title: item.title,
-      detail: [item.store, item.category, item.urgency].filter(Boolean).join(" · "),
-      store: item.store,
-      action: "issue",
-      id: item.id,
-    })))
     .concat(logsOverdue.map((item) => ({ rank: 0, when: item.dayKey, kind: "log", title: item.name, detail: item.store + " · Overdue · " + item.slotLabel, store: item.store, action: "log", templateId: item.templateId, dayKey: item.dayKey, slotKey: item.slotKey, id: item.templateId })))
     .concat(pastDue.map((item) => ({ rank: 0, when: item.due, kind: "past", title: item.title, detail: item.store + (item.who ? " · " + item.who : ""), store: item.store, action: item.kind === "audit" ? "audit" : "todo", templateId: item.templateId, id: item.id })))
     .concat(logsDue.filter((item) => item.phase !== "later").map((item) => ({ rank: 1, when: item.dayKey, kind: "log", title: item.name, detail: item.store + " · Due · " + item.slotLabel, store: item.store, action: "log", templateId: item.templateId, dayKey: item.dayKey, slotKey: item.slotKey, id: item.templateId })))

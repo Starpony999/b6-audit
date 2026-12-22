@@ -38,7 +38,6 @@ function modelFor(user, stores) {
     canAudits: !limited,
     canTodos: !limited,
     canCerts: role !== "team",
-    canIssues: !limited,
     canLogs: role !== "team",
     todos: [],
     paused: [],

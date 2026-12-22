@@ -28,19 +28,16 @@ export const ROLE_RANK = {
 // name to that level here AND to LEVEL_CAPABILITIES_ in apps-script/Code.gs.
 // tests/levels.test.js fails if the two lists drift.
 // A store-scoped action also requires the capability at that store.
-// `issues` includes reporting a problem, equipment, and turning a problem
-// into a to-do. `issues.report` is report-only. It is not on these levels.
-// Older sheet rows whose role is not one of these levels can still report.
 export const LEVEL_CAPABILITIES = {
   team: ["home", "links", "profile"],
   trainer: ["home", "links", "profile", "certs", "logs"],
-  manager: ["home", "links", "profile", "certs", "certs.override", "certs.export", "audits", "todos", "issues", "logs", "logs.report"],
-  gm: ["home", "links", "profile", "certs", "certs.override", "certs.export", "audits", "todos", "issues", "people", "logs", "logs.report", "logs.edit"],
+  manager: ["home", "links", "profile", "certs", "certs.override", "certs.export", "audits", "todos", "logs", "logs.report"],
+  gm: ["home", "links", "profile", "certs", "certs.override", "certs.export", "audits", "todos", "people", "logs", "logs.report", "logs.edit"],
 };
 
 export const ADMIN_CAPABILITIES = [
   "home", "links", "profile", "certs", "certs.override", "certs.export",
-  "audits", "todos", "issues", "people",
+  "audits", "todos", "people",
   "builder", "pastdue", "certs.edit",
   "logs", "logs.report", "logs.edit",
 ];
@@ -60,7 +57,6 @@ export const CAPABILITY_COPY = {
   "certs.export": { label: "Export certifications", description: "Save a certification as a Google Doc." },
   audits: { label: "Run audits", description: "Start and complete store audits." },
   todos: { label: "To-dos", description: "See and complete assigned to-dos, including repeating work and scheduled audits." },
-  issues: { label: "Issues", description: "Report and follow up on store problems." },
   people: { label: "People", description: "Add and edit people, including custom permissions they are allowed to change." },
   logs: { label: "Checklists", description: "Fill out food-safety checklists." },
   "logs.report": { label: "Checklist history", description: "See completed checklists and follow-ups." },
@@ -85,8 +81,6 @@ export const SCREEN_CAPABILITIES = {
   "logs-template": "logs.edit",
   "builder-checklists": "logs.edit",
   "builder-checklist": "logs.edit",
-  issues: "issues",
-  report: "issues",
   certs: "certs",
   users: "people",
   builder: "builder",
@@ -140,16 +134,6 @@ function levelsHeld(user) {
   return LEVEL_CAPABILITIES[role] ? [role] : [];
 }
 
-// Rows saved before these levels, with a role that is not team, trainer,
-// manager, gm, or admin, can still report a problem at their stores.
-function legacyIssueReporter(user) {
-  if (!user || isAdmin(user)) return false;
-  const role = String(user.role || "").toLowerCase();
-  if (LEVEL_CAPABILITIES[role]) return false;
-  if (user.storeRoles && Object.keys(user.storeRoles).length) return false;
-  return !!(String(user.store || "").trim());
-}
-
 export function permissionList(raw) {
   if (raw == null || raw === "") return [];
   let list = raw;
@@ -169,10 +153,13 @@ export function permissionList(raw) {
 
 // Repeating work used to be a separate "schedules" permission. Saved extras
 // still grant To-dos. A saved removal of schedules does not take To-dos away.
+// The Issues page is gone. A saved "issues" extra or removal is ignored so
+// older user rows still load.
 export function foldLegacyPermissionList(list, asRemoved) {
   const seen = [];
   (list || []).forEach((item) => {
     let cap = String(item || "").trim();
+    if (cap === "issues") return;
     if (cap === "schedules") {
       if (asRemoved) return;
       cap = "todos";
@@ -195,7 +182,6 @@ export function baseCapabilities(user) {
     levelsHeld(user).forEach((level) => {
       (LEVEL_CAPABILITIES[level] || []).forEach(add);
     });
-    if (legacyIssueReporter(user)) add("issues");
   }
   return held;
 }
@@ -263,7 +249,6 @@ export function permissionLocked(editor, person, cap) {
 function baseHasCapability(user, cap) {
   if (isAdmin(user)) return ADMIN_CAPABILITIES.indexOf(cap) !== -1;
   if (levelsHeld(user).some((level) => (LEVEL_CAPABILITIES[level] || []).indexOf(cap) !== -1)) return true;
-  if (cap === "issues" && legacyIssueReporter(user)) return true;
   return false;
 }
 
@@ -288,7 +273,6 @@ export function hasCapabilityAtStore(user, store, cap) {
   const level = String(roles[code] || "").toLowerCase();
   if (overrides.extraPermissions.indexOf(cap) !== -1) return !!roles[code];
   if ((LEVEL_CAPABILITIES[level] || []).indexOf(cap) !== -1) return true;
-  if (cap === "issues" && legacyIssueReporter(user) && String(user.store || "").trim()) return true;
   return false;
 }
 

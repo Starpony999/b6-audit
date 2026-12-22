@@ -5,6 +5,7 @@ import {
   draftForUser,
   hashForRoute,
   canUseCerts,
+  canonicalIssuesHash,
   canonicalReportsHash,
   canonicalSchedulesHash,
   isAdminScreen,
@@ -35,10 +36,6 @@ const screens = [
   [{ name: "builder-checklist", templateId: "new" }, "#/builder/checklists/new"],
   [{ name: "users" }, "#/users"],
   [{ name: "pastdue" }, "#/reports"],
-  [{ name: "issues" }, "#/issues"],
-  [{ name: "issues", issueId: "iss-1" }, "#/issues/iss-1"],
-  [{ name: "report" }, "#/report"],
-  [{ name: "report", store: "wpr", equipmentId: "eq-1" }, "#/report?store=WPR&equipment=eq-1"],
   [{ name: "start", templateId: "tpl-9" }, "#/start?template=tpl-9"],
   [{ name: "start", templateId: "tpl-9", store: "wpr" }, "#/start?template=tpl-9&store=WPR"],
   [{ name: "logs" }, "#/logs"],
@@ -70,7 +67,6 @@ test("every screen has a stable hash and parses back", () => {
     if (route.slotKey) assert.equal(parsed.slotKey, route.slotKey);
     if (route.from) assert.equal(parsed.from, route.from);
     if (route.to) assert.equal(parsed.to, route.to);
-    if (route.issueId) assert.equal(parsed.issueId, route.issueId);
     if (route.equipmentId) assert.equal(parsed.equipmentId, route.equipmentId);
     if (route.sessionId) assert.equal(parsed.sessionId, route.sessionId);
     if (route.certScreen) assert.equal(parsed.certScreen, route.certScreen === "run" ? "run" : route.certScreen);
@@ -95,7 +91,12 @@ test("every screen has a stable hash and parses back", () => {
   assert.equal(routeFromHash("#/schedules").tab, "recurring");
   assert.equal(canonicalSchedulesHash("#/schedules"), "#/todos?tab=recurring");
   assert.equal(canonicalSchedulesHash("#/todos"), "#/todos");
-  assert.equal(routeFromHash("#/report").name, "report");
+  assert.equal(routeFromHash("#/report").name, "home");
+  assert.equal(routeFromHash("#/issues").name, "home");
+  assert.equal(routeFromHash("#/issues/iss-1").name, "home");
+  assert.equal(canonicalIssuesHash("#/issues"), "#/home");
+  assert.equal(canonicalIssuesHash("#/issues/iss-1"), "#/home");
+  assert.equal(canonicalIssuesHash("#/report"), "#/home");
   assert.equal(hashForRoute({ name: "pastdue" }), "#/reports");
   assert.equal(canonicalReportsHash("#/past-due"), "#/reports");
   assert.equal(canonicalReportsHash("#/pastdue"), "#/reports");
@@ -118,8 +119,6 @@ test("admin addresses are marked so the page can refuse them", () => {
   assert.equal(isAdminScreen("pastdue"), true);
   assert.equal(isAdminScreen("cert-builder"), true);
   assert.equal(isAdminScreen("certs"), false);
-  assert.equal(isAdminScreen("issues"), false);
-  assert.equal(isAdminScreen("report"), false);
   assert.equal(isAdminScreen("start"), false);
   assert.equal(canUseCerts("manager"), true);
   assert.equal(canUseCerts("gm"), true);

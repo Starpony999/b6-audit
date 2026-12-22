@@ -95,6 +95,9 @@ test("the signed-in header puts the hamburger left of the logo and keeps Admin o
   assert.match(topNav, />Home</);
   assert.match(topNav, />Links</);
   assert.match(topNav, />To-Dos</);
+  assert.doesNotMatch(topNav, />Issues</);
+  assert.doesNotMatch(topNav, /data-nav="issues"/);
+  assert.doesNotMatch(html, /id="view-issues"/);
   assert.doesNotMatch(topNav, /<svg/);
   assert.doesNotMatch(topNav, />Users</);
   assert.doesNotMatch(topNav, />Builder</);
@@ -173,7 +176,7 @@ test("primary nav marks Home and Audit as the current page", () => {
   assert.equal(document.querySelector('#navDrawerNav a[data-nav="home"]').classList.contains("is-current"), false);
 });
 
-test("home puts Report a problem beside Home layout and keeps store cards under that row", () => {
+test("home keeps Home layout without Report a problem and keeps store cards under that row", () => {
   installDom();
   const root = document.createElement("div");
   const user = { role: "admin", admin: true, name: "Abbey Stone", email: "abbey@example.com" };
@@ -202,15 +205,16 @@ test("home puts Report a problem beside Home layout and keeps store cards under 
   });
   const tools = root.querySelector(".home-tools");
   assert.ok(tools);
-  assert.equal(tools.querySelector(".home-report").textContent, "Report a problem");
+  assert.equal(tools.querySelector(".home-report"), null);
+  assert.equal(tools.textContent.includes("Report a problem"), false);
   assert.equal(tools.textContent.includes("Home layout"), true);
   assert.equal(root.querySelector(".home-apps"), null);
   const cards = root.querySelectorAll(".score-card");
   assert.deepEqual(cards.map((card) => card.querySelector("strong").textContent), ["WPR", "CPR", "WZ", "SPZ"]);
   const html = root.innerHTML || "";
-  const reportAt = (html || root.textContent).indexOf("Report a problem");
+  const layoutAt = (html || root.textContent).indexOf("Home layout");
   const cardAt = (html || root.textContent).indexOf("WPR");
-  assert.ok(reportAt !== -1 && cardAt !== -1 && reportAt < cardAt);
+  assert.ok(layoutAt !== -1 && cardAt !== -1 && layoutAt < cardAt);
 });
 
 test("the phone Apps button stays visible after the later header rules", () => {

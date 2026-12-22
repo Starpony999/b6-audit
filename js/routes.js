@@ -97,13 +97,7 @@ export function routeFromHash(hash) {
   if (head === "users") return { name: "users" };
   if (head === "reports" || head === "past-due" || head === "pastdue") return { name: "pastdue" };
   if (head === "schedules") return { name: "mytodos", tab: "recurring", legacySchedules: true };
-  if (head === "report") {
-    return {
-      name: "report",
-      store: String(query.store || "").toUpperCase(),
-      equipmentId: String(query.equipment || ""),
-    };
-  }
+  if (head === "report" || head === "issues") return { name: "home", legacyIssues: true };
   if (head === "logs") {
     const store = String(query.store || "").toUpperCase();
     const screen = String(parts[1] || "").toLowerCase();
@@ -133,7 +127,6 @@ export function routeFromHash(hash) {
     }
     return { name: "logs", store };
   }
-  if (head === "issues") return { name: "issues", issueId: parts[1] || "" };
   if (head === "start") {
     return {
       name: "start",
@@ -220,17 +213,6 @@ export function hashForRoute(route) {
   }
   if (name === "users") return "#/users";
   if (name === "pastdue") return "#/reports";
-  if (name === "report") {
-    const params = [];
-    const store = String(route.store || "").toUpperCase();
-    const equipment = String(route.equipmentId || "");
-    if (/^[A-Z0-9]+$/.test(store)) params.push("store=" + encodeURIComponent(store));
-    if (equipment) params.push("equipment=" + encodeURIComponent(equipment));
-    return "#/report" + (params.length ? "?" + params.join("&") : "");
-  }
-  if (name === "issues") {
-    return route.issueId ? "#/issues/" + encodeURIComponent(route.issueId) : "#/issues";
-  }
   if (name === "logs" || name === "logs-fill" || name === "logs-history" || name === "logs-open" || name === "logs-templates" || name === "logs-template") {
     return hashForLog(route);
   }
@@ -258,6 +240,15 @@ export function canonicalSchedulesHash(hash) {
   const route = routeFromHash(raw);
   if (!route.legacySchedules) return raw;
   return hashForRoute({ name: "mytodos", tab: "recurring" });
+}
+
+export function canonicalIssuesHash(hash) {
+  const raw = String(hash || "");
+  if (!raw) return raw;
+  const path = raw.replace(/^#/, "").split("?")[0].replace(/^\//, "").replace(/\/+$/, "");
+  const head = String(path.split("/")[0] || "").toLowerCase();
+  if (head === "issues" || head === "report") return "#/home";
+  return raw;
 }
 
 // Signed-out people can open Links. Everyone else needs a password change

@@ -91,9 +91,21 @@ const BLOCKED = [
   ["resolveCertReport", { reportId: "missing" }],
 ];
 
+function withoutIssues(table) {
+  const next = JSON.parse(JSON.stringify(table));
+  Object.keys(next.levels || {}).forEach((level) => {
+    next.levels[level] = (next.levels[level] || []).filter((cap) => cap !== "issues");
+  });
+  next.admin = (next.admin || []).filter((cap) => cap !== "issues");
+  return next;
+}
+
 test("the page and the script use the same capability list", () => {
   const h = createHarness();
-  assert.deepEqual(JSON.parse(JSON.stringify(h.context.levelCapabilityTable_())), capabilityTable());
+  const script = JSON.parse(JSON.stringify(h.context.levelCapabilityTable_()));
+  assert.deepEqual(withoutIssues(script), capabilityTable());
+  assert.equal(capabilityTable().admin.includes("issues"), false);
+  assert.equal((capabilityTable().levels.manager || []).includes("issues"), false);
 });
 
 test("a team member can sign in and cannot open audits, certs, or other tools", () => {

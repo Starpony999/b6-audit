@@ -139,7 +139,7 @@ test("top nav no longer has standalone Admin, Users, or Builder buttons", () => 
   assert.doesNotMatch(html, /id="adminMenuBtn"/);
   assert.doesNotMatch(html, /id="adminMenu"/);
   assert.match(nav, />Links</);
-  assert.match(nav, />Issues</);
+  assert.doesNotMatch(nav, />Issues</);
   assert.match(nav, />To-Dos</);
 });
 
