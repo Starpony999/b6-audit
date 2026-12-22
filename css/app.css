@@ -534,6 +534,57 @@ button.filter-chip {
   font-weight: 700;
 }
 button.filter-reset { min-height: 36px; }
+.saved-views { margin: 0 0 12px; }
+.saved-views-label {
+  margin: 0 0 8px;
+  font-weight: 700;
+  color: var(--brand-text);
+}
+.saved-views-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+.saved-view-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  background: var(--cream);
+  color: var(--brand-text);
+  border: 1px solid var(--maroon);
+  border-radius: 999px;
+  min-height: 36px;
+  padding: 0 4px 0 2px;
+}
+.saved-view-pill.active {
+  background: var(--maroon);
+  color: var(--on-brand);
+}
+button.saved-view-apply,
+button.saved-view-delete {
+  background: transparent;
+  color: inherit;
+  border: 0;
+  min-height: 32px;
+  padding: 4px 10px;
+  font-weight: 700;
+}
+button.saved-view-delete { padding: 4px 8px; }
+.saved-view-form {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  margin-top: 10px;
+}
+.saved-view-form input[type="text"] {
+  width: auto;
+  min-width: 180px;
+  margin: 0;
+}
+.saved-view-form button { margin: 0; min-height: 36px; }
+button.is-view-as-blocked { opacity: 0.6; }
 .past-due-item { margin: 10px 0; padding-top: 8px; border-top: 1px solid var(--line); }
 .past-due-empty strong { display: block; font-size: 1.2rem; margin-bottom: 6px; }
 #view-pastdue .past-due-item {

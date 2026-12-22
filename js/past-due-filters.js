@@ -252,3 +252,37 @@ export function removeFilterChip(filters, chipId) {
   }
   return next;
 }
+
+function sortedCopy(list) {
+  return (list || []).map(String).slice().sort();
+}
+
+export function serializeSavedViewFilters(filters, store) {
+  const next = sanitizeFilters(filters);
+  next.people = sortedCopy(next.people);
+  next.statuses = sortedCopy(next.statuses);
+  const company = String(store || (filters && filters.store) || "").trim().toLowerCase();
+  if (company) next.store = company;
+  return next;
+}
+
+export function applySavedViewFilters(saved, availablePeople) {
+  const next = sanitizeFilters(saved || {});
+  // Keep every saved assignee, including people who are no longer on the report.
+  next.people = next.people.filter((id) => !!id);
+  if (!Array.isArray(availablePeople) && availablePeople) next.people = next.people.slice();
+  const store = String((saved && saved.store) || "").trim().toLowerCase();
+  if (store) next.store = store;
+  return next;
+}
+
+export function reportFiltersMatch(current, saved, currentStore) {
+  const left = serializeSavedViewFilters(current, currentStore);
+  const right = serializeSavedViewFilters(saved, saved && saved.store);
+  if (!right.store) delete left.store;
+  return JSON.stringify(left) === JSON.stringify(right);
+}
+
+export function savedViewMatches(view, current, currentStore) {
+  return reportFiltersMatch(current, view && view.filters, currentStore);
+}
