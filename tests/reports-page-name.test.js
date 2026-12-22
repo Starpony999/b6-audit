@@ -95,7 +95,8 @@ test("Reports task rows keep text and actions on one wrapping line", () => {
   const css = fs.readFileSync(new URL("../css/app.css", import.meta.url), "utf8");
   assert.match(app, /copy\.className = "past-due-copy"/);
   assert.match(app, /actions\.className = "past-due-actions"/);
-  assert.match(app, /actions\.appendChild\(statusMenu\(item, loadPastDue\)\)/);
+  assert.match(app, /actions\.appendChild\(statusMenu\(item, "pastdue"\)\)/);
+  assert.doesNotMatch(app, /statusMenu\(item, loadPastDue\)/);
   assert.match(app, /appendRecordDelete\(actions, state\.user/);
   assert.match(app, /row\.append\(copy, actions\)/);
   assert.match(css, /#view-pastdue \.past-due-item \{[^}]*display:\s*flex/);

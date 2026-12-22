@@ -810,8 +810,42 @@ button.status-pill, button.status-option {
 }
 #view-pastdue .past-due-actions button.status-pill,
 .todo-card-actions button.status-pill {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
   min-height: 44px;
   padding: 10px 14px;
+  line-height: 1.2;
+  cursor: pointer;
+  border: 2px solid rgba(58, 37, 0, 0.28);
+  box-shadow: 0 2px 0 rgba(69, 28, 29, 0.2), 0 1px 3px rgba(69, 28, 29, 0.14);
+  transition: transform 0.12s ease, box-shadow 0.12s ease, filter 0.12s ease, background-color 0.12s ease;
+}
+#view-pastdue .past-due-actions button.status-pill:hover,
+.todo-card-actions button.status-pill:hover,
+#view-pastdue .past-due-actions button.status-pill:focus-visible,
+.todo-card-actions button.status-pill:focus-visible {
+  transform: translateY(-1px);
+  filter: brightness(1.06);
+  box-shadow: 0 3px 0 rgba(69, 28, 29, 0.22), 0 5px 10px rgba(69, 28, 29, 0.16);
+}
+#view-pastdue .past-due-actions button.status-pill:active,
+.todo-card-actions button.status-pill:active {
+  transform: translateY(1px);
+  filter: brightness(0.97);
+  box-shadow: 0 1px 0 rgba(69, 28, 29, 0.18);
+}
+#view-pastdue .past-due-actions button.status-pill.is-saving,
+.todo-card-actions button.status-pill.is-saving {
+  opacity: 0.78;
+  cursor: progress;
+}
+.status-pill-cue {
+  display: inline-block;
+  font-size: 0.85em;
+  line-height: 1;
+  opacity: 0.9;
 }
 button.status-option { display: block; width: 100%; margin: 4px 0; }
 .status-menu {
@@ -827,10 +861,10 @@ button.status-option { display: block; width: 100%; margin: 4px 0; }
   padding: 6px;
   box-shadow: 0 8px 20px rgba(69, 28, 29, 0.16);
 }
-.status-todo { background: #e8b04a; color: #3a2500; }
-.status-in_progress { background: #2f3f86; color: #f0e5d1; }
-.status-complete { background: #1b5e20; color: #f0e5d1; }
-.status-cant_do { background: #8f1020; color: #f0e5d1; }
+.status-todo { background: #e8b04a; color: #3a2500; border-color: #b07d1e; }
+.status-in_progress { background: #2f3f86; color: #f0e5d1; border-color: #1d2758; }
+.status-complete { background: #1b5e20; color: #f0e5d1; border-color: #0f3d14; }
+.status-cant_do { background: #8f1020; color: #f0e5d1; border-color: #5c0a14; }
 .todo-store-bar {
   display: flex;
   flex-wrap: wrap;
@@ -1504,9 +1538,9 @@ button.cert-picked { outline: 3px solid var(--accent); }
   text-decoration-color: var(--accent);
   outline-color: var(--accent);
 }
-[data-theme="pizza-ranch"] button:not(.secondary):not(.login-pill):not(.install-text):not(.link-card):not(.todo-store-option):not(.todo-status-pill):hover,
+[data-theme="pizza-ranch"] button:not(.secondary):not(.login-pill):not(.install-text):not(.link-card):not(.todo-store-option):not(.todo-status-pill):not(.status-pill):hover,
 [data-theme="pizza-ranch"] .button:not(.secondary):not(.link-card):hover,
-[data-theme="pizza-ranch"] button:not(.secondary):not(.login-pill):not(.install-text):not(.link-card):not(.todo-store-option):not(.todo-status-pill):focus-visible,
+[data-theme="pizza-ranch"] button:not(.secondary):not(.login-pill):not(.install-text):not(.link-card):not(.todo-store-option):not(.todo-status-pill):not(.status-pill):focus-visible,
 [data-theme="pizza-ranch"] .button:not(.secondary):not(.link-card):focus-visible {
   box-shadow: inset 0 -4px 0 var(--accent);
 }
