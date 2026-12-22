@@ -102,6 +102,18 @@ export function formatChicagoWhen(value) {
   return day + ", " + hour + ":" + pad(Number(parts.mm) || 0) + " " + suffix;
 }
 
+export function formatChicagoCreatedWhen(value) {
+  const parts = calendarParts(value);
+  if (!parts) return "";
+  const day = MONTHS[parts.m - 1] + " " + parts.d + ", " + parts.y;
+  if (parts.hh == null) return day;
+  let hour = Number(parts.hh);
+  const suffix = hour >= 12 ? "PM" : "AM";
+  hour %= 12;
+  if (hour === 0) hour = 12;
+  return day + " · " + hour + ":" + pad(Number(parts.mm) || 0) + " " + suffix;
+}
+
 export function chicagoDueInDays(days, now) {
   return addCalendarDays(chicagoDateKey(now || new Date()), days);
 }

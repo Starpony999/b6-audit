@@ -4,6 +4,7 @@
 
 import { hasCapability, isAdmin } from "./roles.js";
 import { TODO_STATUSES, normalizeTodoStatus, statusLabel } from "./past-due-filters.js";
+import { formatChicagoCreatedWhen } from "./dates.js";
 
 export const TODO_TABS = [
   { id: "mine", label: "My To-Dos" },
@@ -112,6 +113,60 @@ export function todoTabCounts(todos, email) {
 export function emptyTodoTabMessage(tab, fallback, tabCount) {
   if (String(tab || "") === "other" && !tabCount) return "No other to-dos.";
   return fallback || "No open to-dos.";
+}
+
+function cleanTodoMeta(value) {
+  const text = String(value == null ? "" : value).trim();
+  if (!text || text === "undefined" || text === "null" || text === "Invalid Date") return "";
+  return text;
+}
+
+export function todoCreatedWhen(todo) {
+  return formatChicagoCreatedWhen(todo && (todo.created_at || todo.createdAt));
+}
+
+export function todoCreatedByLabel(todo) {
+  const name = cleanTodoMeta(todo && (todo.created_by_name || todo.createdByName || todo.assignedByName));
+  if (name) return name;
+  const email = cleanTodoMeta(todo && (todo.created_by || todo.createdBy || todo.assignedBy));
+  if (email) return email;
+  if (todo && cleanTodoMeta(todo.scheduleId)) return "System";
+  return "";
+}
+
+export function formatTodoCreatedLine(todo) {
+  const when = todoCreatedWhen(todo);
+  const who = todoCreatedByLabel(todo);
+  if (when && who) return "Created " + when + " by " + who;
+  if (when) return "Created " + when;
+  if (who) return "Created by " + who;
+  return "";
+}
+
+export function isTodoDueDateLocked(todo) {
+  const value = todo && (todo.due_date_locked != null && todo.due_date_locked !== ""
+    ? todo.due_date_locked
+    : todo.dueDateLocked);
+  if (value === true || value === 1) return true;
+  const text = String(value == null ? "" : value).trim().toLowerCase();
+  return text === "true" || text === "yes" || text === "1" || text === "locked";
+}
+
+export function todoDueDateCanEdit(todo) {
+  return !isTodoDueDateLocked(todo);
+}
+
+export function todoDueDateText(todo, formattedDue) {
+  const due = formattedDue || "No due date";
+  if (!isTodoDueDateLocked(todo)) return "Due: " + due;
+  return "Due: " + due + " · Due date locked";
+}
+
+export function todoDueDateLockedHtml(todo, formattedDue, escapeHtml) {
+  const due = formattedDue || "No due date";
+  const safe = typeof escapeHtml === "function" ? escapeHtml(due) : String(due);
+  return '<p class="muted todo-due-locked"><span class="todo-due-lock-icon" aria-hidden="true"></span>' +
+    "Due: " + safe + " · Due date locked</p>";
 }
 
 function tabButton(tab, selected, count) {
