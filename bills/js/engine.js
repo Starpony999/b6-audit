@@ -50,7 +50,7 @@ export const REIMBURSEMENT_TYPES = {
 
 export const STATUS = {
   draft: "Draft", pending_gm: "Pending GM", pending_cfo: "Pending CFO",
-  ready_to_pay: "Ready to Pay", paid: "Paid", rejected: "Rejected"
+  ready_to_pay: "Ready to Pay", paid: "Paid", rejected: "Rejected", pending: "Pending approval"
 };
 
 export const PAYMENT_METHODS = ["Check", "Store Hand-Written Check", "ACH / Bill Pay", "Card"];
@@ -114,37 +114,225 @@ export function gmApprovers(entity, classes) {
   return e.gm.default.slice();
 }
 
-export function skipsGm(bill) {
-  if (bill.entity === "B6") return true;
-  if ((bill.entity === "WPR" || bill.entity === "CPR") && isOwnerPayee(bill.vendorName)) return true;
-  // A GM shouldn't be asked to approve their own submission at the GM step.
-  const gm = gmApprovers(bill.entity, billClasses(bill));
-  if (bill.submittedBy && gm.length && gm.every(g => g === bill.submittedBy)) return true;
-  return false;
+// ---------- approval workflows (configurable per company) ----------
+// Admins (CFO: Chad / Joel) edit these in Alerts → Approval workflows. Each company has an ordered
+// list of steps. A bill copies ("snapshots") its company's steps when it is submitted, so editing a
+// workflow later never changes bills that are already moving through approval.
+export const STORE_GM = "store_gm"; // smart approver: the GM of the bill's store / class (Ziggi's WZ → Trey, SPZ → Carter)
+export const ASSIGNED_STORE_GM = STORE_GM;
+
+export function defaultWorkflows() {
+  const gm = approvers => ({ id: "gm", name: "GM Approval", approvers, mode: "any", skipVendors: [], skipIfSubmitterIsApprover: true });
+  const prGm = approvers => Object.assign(gm(approvers), { skipVendors: OWNER_PAYEES.slice() });
+  const cfo = () => ({ id: "cfo", name: "CFO Approval", approvers: ["chad", "joel"], mode: "any", skipVendors: [], skipIfSubmitterIsApprover: false });
+  return {
+    WPR: { steps: [prGm(["josh"]), cfo()] },
+    CPR: { steps: [prGm(["sam"]), cfo()] },
+    ZIG: { steps: [gm([STORE_GM]), cfo()] },
+    B6: { steps: [cfo()] }
+  };
 }
 
-export function buildRoute(bill) {
-  const steps = [];
-  if (!skipsGm(bill)) steps.push({ key: "gm", label: "GM Approval", approvers: gmApprovers(bill.entity, billClasses(bill)) });
-  steps.push({ key: "cfo", label: "CFO Approval", approvers: CFO_IDS.slice() });
+export function isAdmin(user) {
+  const u = typeof user === "string" ? USERS[user] : user;
+  return !!u && (u.role === "cfo" || u.admin === true);
+}
+
+const uniq = arr => [...new Set(arr)];
+let stepSeq = 0;
+export function newStepId() { return "step_" + Date.now().toString(36) + "_" + (++stepSeq).toString(36); }
+
+// Tidy one stored/edited step into the canonical shape.
+export function normalizeStep(s, i) {
+  s = s || {};
+  const id = String(s.id || s.key || ("step" + (i + 1)));
+  const name = String(s.name != null ? s.name : s.label != null ? s.label : "").trim();
+  const approvers = uniq((Array.isArray(s.approvers) ? s.approvers : String(s.approvers || "").split(",")).map(a => String(a).trim()).filter(Boolean));
+  const skipVendors = uniq((Array.isArray(s.skipVendors) ? s.skipVendors : String(s.skipVendors || "").split(",")).map(v => String(v).trim()).filter(Boolean));
+  return {
+    id, name, approvers,
+    mode: s.mode === "all" ? "all" : "any",
+    skipVendors,
+    skipIfSubmitterIsApprover: s.skipIfSubmitterIsApprover === undefined || s.skipIfSubmitterIsApprover === null ? false : !!s.skipIfSubmitterIsApprover
+  };
+}
+export function normalizeWorkflow(wf) {
+  const steps = Array.isArray(wf) ? wf : wf && Array.isArray(wf.steps) ? wf.steps : [];
+  return { steps: steps.map(normalizeStep) };
+}
+
+// Merge saved workflows over the defaults. Missing / unreadable companies fall back to the default,
+// so demo states saved before workflows existed keep working exactly as before.
+export function normalizeWorkflows(saved) {
+  const out = defaultWorkflows();
+  if (!saved || typeof saved !== "object") return out;
+  for (const id of ENTITY_IDS) {
+    if (!saved[id]) continue;
+    const wf = normalizeWorkflow(saved[id]);
+    if (validateWorkflow(wf).ok) out[id] = wf;
+  }
+  return out;
+}
+
+export function validateWorkflow(wf) {
+  const errors = [];
+  const steps = wf && Array.isArray(wf.steps) ? wf.steps : [];
+  if (!steps.length) errors.push("A workflow needs at least one approval step.");
+  steps.forEach((s, i) => {
+    const n = i + 1;
+    if (!String((s && s.name) || "").trim()) errors.push("Step " + n + " needs a name.");
+    if (!s || !Array.isArray(s.approvers) || !s.approvers.filter(Boolean).length) errors.push("Step " + n + (s && s.name ? " (" + s.name.trim() + ")" : "") + " needs at least one approver.");
+    (s && s.approvers || []).forEach(a => { if (a !== STORE_GM && !USERS[a]) errors.push("Step " + n + " has an unknown approver."); });
+  });
+  const ids = steps.map(s => s && s.id).filter(Boolean);
+  if (new Set(ids).size !== ids.length) errors.push("Each step needs its own id.");
+  return { ok: errors.length === 0, errors };
+}
+
+export function workflowFor(entity, workflows) {
+  const w = workflows && workflows[entity];
+  const wf = w ? normalizeWorkflow(w) : null;
+  return wf && wf.steps.length ? wf : defaultWorkflows()[entity] || defaultWorkflows().B6;
+}
+
+// People who can be picked as approvers for a company (anyone with access to it).
+export function approverChoices(entity) {
+  return USER_IDS.filter(id => allowedEntities(id).includes(entity));
+}
+export function approverName(a) { return a === STORE_GM ? "Store GM" : USERS[a] ? USERS[a].name : String(a); }
+export function approverLabel(a) { return a === STORE_GM ? "Store GM (by store / class)" : USERS[a] ? USERS[a].label : String(a); }
+
+// "GM" for "GM Approval", "District Manager" for "District Manager".
+export function shortStepName(name) { return String(name || "Approval").replace(/\s+Approval$/i, "").trim() || "Approval"; }
+
+export function isPending(bill) {
+  return !!bill && (bill.status === "pending" || bill.status === "pending_gm" || bill.status === "pending_cfo");
+}
+function statusForStepId(id) { return id === "gm" ? "pending_gm" : id === "cfo" ? "pending_cfo" : "pending"; }
+
+// Turn a company's workflow into the concrete steps for one bill (resolve Store GM, apply skip rules).
+export function buildRouteFromWorkflow(bill, wf) {
+  wf = normalizeWorkflow(wf);
+  const last = wf.steps.length - 1;
+  const kept = [], skipped = [];
+  wf.steps.forEach((s, i) => {
+    const approvers = uniq(s.approvers.flatMap(a => a === STORE_GM ? gmApprovers(bill.entity, billClasses(bill)) : [a]));
+    const step = { id: s.id, key: s.id, name: s.name, label: s.name, approvers, mode: s.mode, final: i === last };
+    if (i !== last && bill.vendorName && s.skipVendors.some(v => norm(v) === norm(bill.vendorName))) {
+      skipped.push({ step, why: "Payee is " + bill.vendorName + " – " + s.name + " skipped" });
+      return;
+    }
+    if (i !== last && s.skipIfSubmitterIsApprover && bill.submittedBy && approvers.length && approvers.every(a => a === bill.submittedBy)) {
+      skipped.push({ step, why: "Submitter is the approver – " + s.name + " skipped" });
+      return;
+    }
+    kept.push(step);
+  });
+  if (!kept.length) {
+    // Every step was skipped: the last step still decides (final approval is never skipped away).
+    const s = wf.steps[last];
+    const approvers = uniq(s.approvers.flatMap(a => a === STORE_GM ? gmApprovers(bill.entity, billClasses(bill)) : [a]));
+    kept.push({ id: s.id, key: s.id, name: s.name, label: s.name, approvers, mode: s.mode, final: true });
+    const k = skipped.findIndex(x => x.step.id === s.id); if (k >= 0) skipped.splice(k, 1);
+  }
+  kept.forEach((s, i) => { s.final = i === kept.length - 1; });
+  return { steps: kept, skipped };
+}
+
+// The stored snapshot, upgraded from the older {key,label} shape when needed.
+export function billRoute(bill) {
+  if (bill.route && bill.route.length) {
+    const n = bill.route.length;
+    return bill.route.map((s, i) => ({
+      id: s.id || s.key || ("step" + (i + 1)), key: s.key || s.id || ("step" + (i + 1)),
+      name: s.name || s.label || "Approval", label: s.label || s.name || "Approval",
+      approvers: (s.approvers || []).slice(), mode: s.mode === "all" ? "all" : "any",
+      final: s.final !== undefined ? !!s.final : i === n - 1
+    }));
+  }
+  return buildRouteFromWorkflow(bill, defaultWorkflows()[bill.entity]).steps;
+}
+
+// Steps a NEW submission would take (kept name for compatibility; workflows optional → defaults).
+export function buildRoute(bill, workflows) {
+  return buildRouteFromWorkflow(bill, workflowFor(bill.entity, workflows)).steps;
+}
+
+export function routeSummary(bill, workflows) {
+  return buildRoute(bill, workflows).map(s => shortStepName(s.name) + ": " + s.approvers.map(approverName).join(s.mode === "all" ? " and " : " or ")).join("  →  ");
+}
+
+// Preview path for a workflow itself (editor), optionally for a sample Ziggi's class.
+export function workflowPreview(wf, entity, storeClass) {
+  const steps = ["Submit"];
+  for (const s of normalizeWorkflow(wf).steps) {
+    const names = uniq(s.approvers.flatMap(a => a === STORE_GM ? gmApprovers(entity, storeClass ? [storeClass] : []) : [a])).map(approverName);
+    steps.push(shortStepName(s.name) + (names.length ? " (" + names.join(s.mode === "all" ? " + " : " / ") + ")" : ""));
+  }
+  steps.push("Ready to Pay");
   return steps;
 }
 
-export function routeSummary(bill) {
-  return buildRoute(bill).map(s => s.label.replace(" Approval", "") + ": " + s.approvers.map(a => USERS[a].name).join(" or ")).join("  →  ");
-}
-
 export function currentStep(bill) {
-  if (bill.status !== "pending_gm" && bill.status !== "pending_cfo") return null;
-  const route = bill.route && bill.route.length ? bill.route : buildRoute(bill);
+  if (!isPending(bill)) return null;
+  const route = billRoute(bill);
   return route[bill.stepIndex || 0] || null;
 }
+
+function isFinalStep(bill, step, route) {
+  const r = route || billRoute(bill);
+  const i = r.indexOf(step) >= 0 ? r.indexOf(step) : (bill.stepIndex || 0);
+  return i === r.length - 1;
+}
+
+// Approvals already recorded on the current step (mode "all").
+export function stepApprovals(bill) {
+  const list = Array.isArray(bill.stepApprovals) ? bill.stepApprovals : [];
+  const step = currentStep(bill);
+  return step ? list.filter(a => step.approvers.includes(a)) : [];
+}
+
+// Approvers who still need to act on the current step (respects the final-step no-self-approval rule).
+export function waitingOn(bill) {
+  const step = currentStep(bill);
+  if (!step) return [];
+  let list = step.approvers.slice();
+  const final = isFinalStep(bill, step);
+  if (final && bill.submittedBy && list.includes(bill.submittedBy) && list.some(a => a !== bill.submittedBy)) list = list.filter(a => a !== bill.submittedBy);
+  if (step.mode === "all") { const done = stepApprovals(bill); list = list.filter(a => !done.includes(a)); }
+  return list;
+}
+
+// "1 of 2 approved — waiting on Joel" for mode "all"; otherwise "".
+export function stepProgressText(bill) {
+  const step = currentStep(bill);
+  if (!step || step.mode !== "all") return "";
+  const final = isFinalStep(bill, step);
+  let required = step.approvers.slice();
+  if (final && bill.submittedBy && required.includes(bill.submittedBy) && required.some(a => a !== bill.submittedBy)) required = required.filter(a => a !== bill.submittedBy);
+  const done = stepApprovals(bill).filter(a => required.includes(a));
+  const waiting = required.filter(a => !done.includes(a));
+  if (!done.length) return "0 of " + required.length + " approved — waiting on " + joinNames(waiting, "and");
+  return done.length + " of " + required.length + " approved — waiting on " + joinNames(waiting, "and");
+}
+function joinNames(ids, word) {
+  const n = ids.map(approverName);
+  return n.length <= 1 ? (n[0] || "") : n.slice(0, -1).join(", ") + " " + word + " " + n[n.length - 1];
+}
+
+export function statusLabel(bill) {
+  const step = currentStep(bill);
+  if (step) return "Pending " + shortStepName(step.name);
+  return STATUS[bill.status] || bill.status;
+}
+export function statusClass(bill) { return isPending(bill) ? "pending" : bill.status; }
 
 export function canApprove(bill, userId) {
   const step = currentStep(bill);
   if (!step || !step.approvers.includes(userId)) return false;
-  // Nobody gives final approval to their own bill (the other CFO covers it).
-  if (step.key === "cfo" && bill.submittedBy === userId) return false;
+  // Nobody gives final approval to their own bill when someone else on that step can do it.
+  if (isFinalStep(bill, step) && bill.submittedBy === userId && step.approvers.some(a => a !== userId)) return false;
+  if (step.mode === "all" && stepApprovals(bill).includes(userId)) return false;
   return true;
 }
 
@@ -154,31 +342,45 @@ export function canMarkPaid(bill, userId) {
 
 function stamp(actor, action, comment, at) { return { at: at || new Date().toISOString(), actor, action, comment: comment || "" }; }
 
-export function submitBill(bill, userId, at) {
+export function submitBill(bill, userId, at, workflows) {
   const b = structuredClone(bill);
   b.submittedBy = userId || b.submittedBy;
-  b.route = buildRoute(b);
+  const built = buildRouteFromWorkflow(b, workflowFor(b.entity, workflows));
+  b.route = built.steps;
+  b.workflowSnapshot = true;
   b.stepIndex = 0;
+  b.stepApprovals = [];
   b.submittedAt = at || new Date().toISOString();
-  b.status = b.route[0].key === "gm" ? "pending_gm" : "pending_cfo";
+  b.status = statusForStepId(b.route[0].id);
   b.audit = (b.audit || []).concat([stamp(b.submittedBy, "Submitted", "", b.submittedAt)]);
-  if (skipsGm(b) && b.entity !== "B6") {
-    const why = isOwnerPayee(b.vendorName) ? "Payee is " + b.vendorName + " – GM step skipped" : "Submitter is the GM – GM step skipped";
-    b.audit.push(stamp("system", why, "", b.submittedAt));
-  }
+  for (const s of built.skipped) b.audit.push(stamp("system", s.why, "", b.submittedAt));
   return b;
 }
 
 export function approveBill(bill, userId, comment, at) {
-  if (!canApprove(bill, userId)) throw new Error("You can't approve this bill right now.");
+  if (!canApprove(bill, userId)) throw new Error(currentStep(bill) && stepApprovals(bill).includes(userId) ? "You already approved this step." : "You can't approve this bill right now.");
   const b = structuredClone(bill);
-  const step = currentStep(b);
+  if (!b.route || !b.route.length) b.route = billRoute(b);
+  const route = billRoute(b);
+  const idx = b.stepIndex || 0;
+  const step = route[idx];
   const when = at || new Date().toISOString();
-  b.audit = (b.audit || []).concat([stamp(userId, step.label + " – Approved", comment, when)]);
-  const route = b.route && b.route.length ? b.route : buildRoute(b);
-  if ((b.stepIndex || 0) + 1 < route.length) {
-    b.stepIndex = (b.stepIndex || 0) + 1;
-    b.status = route[b.stepIndex].key === "gm" ? "pending_gm" : "pending_cfo";
+  b.audit = (b.audit || []).concat([stamp(userId, step.name + " – Approved", comment, when)]);
+  let advance = true;
+  if (step.mode === "all") {
+    const done = uniq(stepApprovals(b).concat([userId]));
+    const stillWaiting = waitingOn(Object.assign({}, b, { stepApprovals: done }));
+    if (stillWaiting.length) {
+      advance = false;
+      b.stepApprovals = done;
+      b.audit.push(stamp("system", step.name + " – " + done.length + " of " + (done.length + stillWaiting.length) + " approved, waiting on " + joinNames(stillWaiting, "and"), "", when));
+    }
+  }
+  if (!advance) return b;
+  b.stepApprovals = [];
+  if (idx + 1 < route.length) {
+    b.stepIndex = idx + 1;
+    b.status = statusForStepId(route[idx + 1].id);
   } else {
     b.finalApprovedAt = when;
     if (b.alreadyPaid) {
@@ -192,12 +394,12 @@ export function approveBill(bill, userId, comment, at) {
 }
 
 export function rejectBill(bill, userId, comment, at) {
-  if (!canApprove(bill, userId)) throw new Error("You can't reject this bill right now.");
+  if (!canApprove(bill, userId)) throw new Error(currentStep(bill) && stepApprovals(bill).includes(userId) ? "You already approved this step." : "You can't reject this bill right now.");
   if (!String(comment || "").trim()) throw new Error("Please add a short reason so the submitter knows what to fix.");
   const b = structuredClone(bill);
   const step = currentStep(b);
   b.status = "rejected";
-  b.audit = (b.audit || []).concat([stamp(userId, step.label + " – Rejected", comment, at)]);
+  b.audit = (b.audit || []).concat([stamp(userId, step.name + " – Rejected", comment, at)]);
   return b;
 }
 
@@ -218,9 +420,14 @@ export function markPaid(bill, userId, details, at) {
 }
 
 export function nextApprovers(bill) {
+  return waitingOn(bill);
+}
+
+// Who is left to act, as display names, joined with "or" (any) or "and" (all).
+export function waitingNames(bill) {
   const step = currentStep(bill);
-  if (!step) return [];
-  return step.approvers.filter(a => !(step.key === "cfo" && bill.submittedBy === a));
+  if (!step) return "";
+  return joinNames(waitingOn(bill), step.mode === "all" ? "and" : "or");
 }
 
 // ---------- W-9 ----------

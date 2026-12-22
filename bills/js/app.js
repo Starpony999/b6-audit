@@ -69,26 +69,31 @@ function route() {
   if (h.startsWith("#/approvals")) return { view: "approvals" };
   if (h.startsWith("#/books")) return { view: "books" };
   if (h.startsWith("#/alerts")) return { view: "alerts" };
+  if (h.startsWith("#/workflows")) return { view: "alerts", tab: "workflows" };
   return { view: "home" };
 }
 const go = h => { if (location.hash === h) render(); else location.hash = h; };
 
 // ---------- small components ----------
 function statusPill(s) { return '<span class="pill st-' + s + '">' + esc(E.STATUS[s] || s) + '</span>'; }
+// Bill-aware status badge: "Pending GM", "Pending District Manager", "Pending Bookkeeper Check"…
+function billStatusPill(b) { return '<span class="pill st-' + E.statusClass(b) + '">' + esc(E.statusLabel(b)) + '</span>'; }
+const stepName = s => s ? (s.name || s.label || "Approval") : "";
 function entityChip(id) { const e = E.ENTITIES[id]; return '<span class="chip ent-' + id + '">' + esc(e ? e.short : id) + '</span>'; }
 
 function billCard(b, opts) {
   opts = opts || {};
   const step = E.currentStep(b);
-  const waiting = step ? step.approvers.map(a => E.USERS[a].name).join(" or ") : "";
+  const waiting = step ? E.waitingNames(b) : "";
+  const progress = step ? E.stepProgressText(b) : "";
   const mine = E.canApprove(b, db.role);
   const href = mine || opts.approveLinks ? "#approve/" + encodeURIComponent(b.id) : "#/bill/" + encodeURIComponent(b.id);
   return '<a class="bill-card' + (mine ? " mine" : "") + '" href="' + href + '">' +
     '<div class="bc-top"><div class="bc-vendor">' + esc(b.vendorName) + '</div><div class="bc-amt">' + money(b.amount) + '</div></div>' +
     '<div class="bc-mid">' + entityChip(b.entity) + '<span class="muted">' + esc((E.SHORTCUTS[b.shortcut] || {}).name || "") + '</span></div>' +
-    '<div class="bc-bot">' + statusPill(b.status) +
+    '<div class="bc-bot">' + billStatusPill(b) +
       (b.alreadyPaid ? '<span class="pill soft">Already paid</span>' : "") +
-      (step ? '<span class="muted small">Waiting on ' + esc(waiting) + '</span>' : "") +
+      (step ? '<span class="muted small">' + esc(progress || ("Waiting on " + waiting)) + '</span>' : "") +
       (mine ? '<span class="pill act">Your turn</span>' : "") +
       '<span class="muted small right">' + esc(b.id) + '</span></div></a>';
 }
@@ -142,7 +147,7 @@ function viewHome() {
   const mine = db.bills.filter(b => E.canApprove(b, db.role));
   const ready = db.bills.filter(b => b.status === "ready_to_pay");
   const counts = {
-    pending: db.bills.filter(b => b.status === "pending_gm" || b.status === "pending_cfo").length,
+    pending: db.bills.filter(E.isPending).length,
     ready: ready.length,
     paid: db.bills.filter(b => b.status === "paid").length
   };
@@ -150,7 +155,7 @@ function viewHome() {
   entityFilter = E.clampEntity(u, entityFilter, true);
   let list = db.bills.filter(b => allowed.includes(b.entity));
   if (entityFilter !== "all") list = list.filter(b => b.entity === entityFilter);
-  if (listFilter === "pending") list = list.filter(b => b.status === "pending_gm" || b.status === "pending_cfo");
+  if (listFilter === "pending") list = list.filter(E.isPending);
   else if (listFilter !== "all") list = list.filter(b => b.status === listFilter);
   list.sort((a, b) => String(b.submittedAt || b.invoiceDate).localeCompare(String(a.submittedAt || a.invoiceDate)));
 
@@ -387,11 +392,12 @@ function routePreview() {
   const b = Object.assign({}, form, { submittedBy: db.role, alreadyPaid: form.alreadyPaid || form.shortcut === "receipt" });
   if (b.shortcut === "split") b.splits = E.validateSplits(b.splits, b.amount, b.splitMode).amounts;
   const steps = ["Submit"];
-  for (const s of E.buildRoute(b)) steps.push(s.label.replace(" Approval", "") + ": " + s.approvers.map(a => E.USERS[a].name).join(" or "));
+  for (const s of E.buildRoute(b, db.workflows)) steps.push(E.shortStepName(s.name) + ": " + s.approvers.map(E.approverName).join(s.mode === "all" ? " and " : " or "));
   steps.push(b.alreadyPaid ? "Paid" : "Ready to pay");
-  const skipped = (form.entity === "WPR" || form.entity === "CPR") && E.isOwnerPayee(form.vendorName);
+  const full = E.buildRouteFromWorkflow(Object.assign({}, b, { vendorName: "" }), E.workflowFor(form.entity, db.workflows)).steps.length;
+  const skipped = E.buildRoute(b, db.workflows).length < full;
   return '<div class="route"><div class="small muted">Approval path</div><div class="route-steps">' + steps.map((s, i) => '<span class="rs">' + esc(s) + '</span>' + (i < steps.length - 1 ? '<span class="ra">→</span>' : "")).join("") + '</div>' +
-    (skipped ? '<div class="small">Owner payee – GM step is skipped.</div>' : "") + '</div>';
+    (skipped ? '<div class="small">A step is skipped for this bill (skip rule).</div>' : "") + '</div>';
 }
 
 function viewNew() {
@@ -482,21 +488,23 @@ function w9StatusCard(b) {
 }
 
 function auditTrail(b) {
-  const route = b.route || E.buildRoute(b);
+  const route = E.billRoute(b);
   const step = E.currentStep(b);
+  const progress = step ? E.stepProgressText(b) : "";
+  const done = step && step.mode === "all" ? E.stepApprovals(b) : [];
   return '<section class="card sub"><h3>Approval history</h3><ol class="timeline">' +
     (b.audit || []).map(a => '<li class="' + (/Rejected/.test(a.action) ? "bad" : /Approved|Paid/.test(a.action) ? "good" : "") + '"><div class="tl-a">' + esc(a.action) + '</div><div class="small muted">' + esc(who(a.actor)) + ' · ' + esc(fmtWhen(a.at)) + '</div>' + (a.comment ? '<div class="tl-c">“' + esc(a.comment) + '”</div>' : "") + '</li>').join("") +
-    (step ? '<li class="next"><div class="tl-a">Waiting: ' + esc(step.label) + '</div><div class="small muted">' + esc(step.approvers.map(a => E.USERS[a].name).join(" or ")) + '</div></li>' : "") +
-    '</ol><div class="small muted">Path: ' + esc(route.map(s => s.label.replace(" Approval", "")).join(" → ")) + (b.alreadyPaid ? " → Paid" : " → Ready to pay → Paid") + '</div></section>';
+    (step ? '<li class="next"><div class="tl-a">Waiting: ' + esc(stepName(step)) + '</div><div class="small muted">' + esc(progress || E.waitingNames(b)) + '</div>' +
+      (done.length ? '<div class="small muted">Approved so far: ' + esc(done.map(E.approverName).join(", ")) + '</div>' : "") + '</li>' : "") +
+    '</ol><div class="small muted">Path: ' + esc(route.map(s => E.shortStepName(s.name)).join(" → ")) + (b.alreadyPaid ? " → Paid" : " → Ready to pay → Paid") + '</div></section>';
 }
 
 function lifecycleBar(b) {
   const already = b.alreadyPaid;
-  const steps = ["Submitted"].concat((b.route || E.buildRoute(b)).map(s => s.label.replace(" Approval", ""))).concat(already ? ["Paid"] : ["Ready to pay", "Paid"]);
+  const steps = ["Submitted"].concat(E.billRoute(b).map(s => E.shortStepName(s.name))).concat(already ? ["Paid"] : ["Ready to pay", "Paid"]);
   let idx = 0;
-  const routeLen = (b.route || E.buildRoute(b)).length;
-  if (b.status === "pending_gm") idx = 1;
-  else if (b.status === "pending_cfo") idx = routeLen;
+  const routeLen = E.billRoute(b).length;
+  if (E.isPending(b)) idx = 1 + (b.stepIndex || 0);
   else if (b.status === "ready_to_pay") idx = routeLen + 1;
   else if (b.status === "paid") idx = steps.length - 1;
   return '<div class="lifecycle' + (b.status === "rejected" ? " rejected" : "") + '">' + steps.map((s, i) => '<div class="lf' + (b.status !== "rejected" && i <= idx ? " done" : "") + (b.status !== "rejected" && i === idx ? " cur" : "") + '"><span></span><em>' + esc(s) + '</em></div>').join("") + '</div>' +
@@ -509,14 +517,20 @@ function actionPanel(b, focused) {
   let html = "";
   if (step) {
     if (E.canApprove(b, db.role)) {
-      html += '<section class="card actions"><h3>' + esc(step.label) + ' – your decision</h3>' +
+      html += '<section class="card actions"><h3>' + esc(stepName(step)) + ' – your decision</h3>' +
+        (E.stepProgressText(b) ? '<div class="progress-note">' + esc(E.stepProgressText(b)) + ' <span class="muted">(all must approve)</span></div>' : "") +
         '<textarea class="inp" id="decisionComment" rows="2" placeholder="Comment (required to reject)"></textarea>' +
         '<div class="btnrow"><button class="btn danger big" data-act="reject" data-id="' + esc(b.id) + '">' + icon("x") + 'Reject</button><button class="btn success big" data-act="approve" data-id="' + esc(b.id) + '">' + icon("check") + 'Approve</button></div>' +
         '<div class="small muted">Deciding as ' + esc(u.label) + '</div></section>';
     } else {
-      const waiting = step.approvers.filter(a => !(step.key === "cfo" && b.submittedBy === a)).map(a => E.USERS[a].label);
-      html += '<section class="card actions muted-card"><b>Waiting on ' + esc(step.label) + '</b><div class="small">Can be approved by ' + esc(waiting.join(" or ")) + '. Switch “Viewing as” at the top to test as them.</div>' +
-        (step.key === "cfo" && b.submittedBy === db.role ? '<div class="small">You submitted this, so the other CFO approves it.</div>' : "") + '</section>';
+      const waiting = E.waitingOn(b).map(a => E.USERS[a] ? E.USERS[a].label : a);
+      const already = step.mode === "all" && E.stepApprovals(b).includes(db.role);
+      const isFinal = E.billRoute(b).length - 1 === (b.stepIndex || 0);
+      html += '<section class="card actions muted-card"><b>Waiting on ' + esc(stepName(step)) + '</b>' +
+        (E.stepProgressText(b) ? '<div class="progress-note">' + esc(E.stepProgressText(b)) + '</div>' : "") +
+        '<div class="small">Can be approved by ' + esc(waiting.join(step.mode === "all" ? " and " : " or ")) + (step.mode === "all" ? " (all must approve)" : "") + '. Switch “Viewing as” at the top to test as them.</div>' +
+        (already ? '<div class="small">You already approved this step.</div>' : "") +
+        (isFinal && b.submittedBy === db.role && step.approvers.includes(db.role) && !already ? '<div class="small">You submitted this, so someone else on the final step approves it.</div>' : "") + '</section>';
     }
   }
   if (b.status === "ready_to_pay") {
@@ -524,12 +538,12 @@ function actionPanel(b, focused) {
       ? '<section class="card actions"><h3>Ready to pay</h3><p class="small muted">After the payment is made, record it here.</p><button class="btn primary big" data-act="openPaid" data-id="' + esc(b.id) + '">Mark paid</button></section>'
       : '<section class="card actions muted-card"><b>Ready to pay</b><div class="small">Chad or Joel records the payment.</div></section>';
   }
-  if (focused && !step && b.status !== "ready_to_pay") html += '<section class="card actions muted-card"><b>' + esc(E.STATUS[b.status]) + '</b><div class="small">No action needed.</div></section>';
+  if (focused && !step && b.status !== "ready_to_pay") html += '<section class="card actions muted-card"><b>' + esc(E.statusLabel(b)) + '</b><div class="small">No action needed.</div></section>';
   return html;
 }
 
 function detailBody(b, focused) {
-  return '<div class="detail-head"><div>' + entityChip(b.entity) + ' ' + statusPill(b.status) + (b.alreadyPaid ? ' <span class="pill soft">Already paid</span>' : "") + '</div>' +
+  return '<div class="detail-head"><div>' + entityChip(b.entity) + ' ' + billStatusPill(b) + (b.alreadyPaid ? ' <span class="pill soft">Already paid</span>' : "") + '</div>' +
     '<h1 class="dh-vendor">' + esc(b.vendorName) + '</h1><div class="dh-amt">' + money(b.amount) + '</div><div class="small muted">' + esc(b.id) + ' · ' + esc((E.SHORTCUTS[b.shortcut] || {}).name) + '</div></div>' +
     lifecycleBar(b) +
     (linkCard && linkCard.id === b.id ? linkReadyCard() : "") +
@@ -552,7 +566,7 @@ function viewApprove(id) {
   if (!b) return '<main class="page focus"><div class="empty">This approval link doesn\'t match a bill on this device. <a href="#/">Go to Bills</a></div></main>';
   const step = E.currentStep(b);
   return '<main class="page focus"><div class="focus-top"><a class="backlink" href="#/">' + icon("back") + ' All bills</a><span class="small muted">Approval link · ' + esc(b.id) + '</span></div>' +
-    (step ? '<div class="focus-banner">' + esc(step.label) + ' requested</div>' : "") +
+    (step ? '<div class="focus-banner">' + esc(stepName(step)) + ' requested' + (E.stepProgressText(b) ? '<div class="small">' + esc(E.stepProgressText(b)) + '</div>' : "") + '</div>' : "") +
     detailBody(b, true) + '</main>';
 }
 
@@ -578,10 +592,12 @@ function viewBooks() {
     (payload ? '<section class="card json"><div class="sec-h"><h3>Payload · ' + esc(sel.id) + '</h3><button class="btn small" data-act="copyJson">' + icon("copy") + 'Copy JSON</button></div><pre id="jsonOut">' + esc(JSON.stringify(payload, null, 2)) + '</pre></section>' : "") + '</div></main>';
 }
 
-function viewAlerts() {
+function viewAlerts(tab) {
+  if (tab) alertsTab = tab;
+  if (alertsTab === "workflows") return viewWorkflows();
   const p = db.prefs[db.role] || { emailOn: false, email: "", smsOn: false, phone: "", digest: false };
   const ch = E.resolveChannels(p);
-  return '<main class="page"><h1 class="pt">Notification settings</h1><p class="sub">Choose how <b>' + esc(me().label) + '</b> gets approval links. Each person sets their own.</p>' +
+  return '<main class="page"><h1 class="pt">Notification settings</h1>' + alertsTabs() + '<p class="sub">Choose how <b>' + esc(me().label) + '</b> gets approval links. Each person sets their own.</p>' +
     '<section class="card form">' +
     '<label class="switchrow"><span>' + icon("mail") + '<span><b>Email</b><em>Approval links and decisions</em></span></span><input type="checkbox" class="switch" data-pref="emailOn"' + (p.emailOn ? " checked" : "") + '></label>' +
     field("Email address", '<input class="inp" type="email" data-pref="email" value="' + esc(p.email) + '" placeholder="name@example.com">', isLive() ? "" : "Demo uses placeholder addresses only.") +
@@ -590,6 +606,141 @@ function viewAlerts() {
     '<label class="switchrow"><span>' + icon("bell") + '<span><b>Weekday 9 AM CT pending summary</b><em>Only sent when something is waiting on you</em></span></span><input type="checkbox" class="switch" data-pref="digest"' + (p.digest ? " checked" : "") + '></label>' +
     '<div class="summary-chip">Approval links will reach you by: <b>' + esc(E.channelLabel(ch)) + '</b></div>' +
     '</section></main>';
+}
+
+// ---------- approval workflows (Alerts → Approval workflows) ----------
+let alertsTab = "notify";     // "notify" | "workflows"
+let wfEntity = null;          // company being viewed / edited
+let wfDraft = null;           // unsaved copy of that company's workflow
+let wfDraftEntity = null;
+let wfErrors = [];
+
+const cloneWf = wf => JSON.parse(JSON.stringify(wf));
+function ensureDraft(entity) {
+  if (!wfDraft || wfDraftEntity !== entity) { wfDraft = cloneWf(E.workflowFor(entity, db.workflows)); wfDraftEntity = entity; wfErrors = []; }
+  return wfDraft;
+}
+const wfChanged = entity => !!wfDraft && wfDraftEntity === entity && JSON.stringify(wfDraft) !== JSON.stringify(E.workflowFor(entity, db.workflows));
+const isDefaultWf = entity => JSON.stringify(E.workflowFor(entity, db.workflows)) === JSON.stringify(E.defaultWorkflows()[entity]);
+
+function alertsTabs() {
+  return '<div class="seg wide alerts-seg" role="tablist">' +
+    '<button role="tab" class="' + (alertsTab === "notify" ? "on" : "") + '" data-alertstab="notify">' + icon("bell") + 'Notifications</button>' +
+    '<button role="tab" class="' + (alertsTab === "workflows" ? "on" : "") + '" data-alertstab="workflows">' + icon("shield") + 'Approval workflows</button></div>';
+}
+
+function wfPreviewLine(wf, entity) {
+  const steps = E.workflowPreview(wf, entity);
+  return '<div class="wf-preview" id="wfPreview"><div class="small muted">Live preview</div><div class="route-steps">' +
+    steps.map((s, i) => '<span class="rs' + (i === 0 || i === steps.length - 1 ? " edge" : "") + '">' + esc(s) + '</span>' + (i < steps.length - 1 ? '<span class="ra">→</span>' : "")).join("") + '</div>' +
+    (entity === "ZIG" && wf.steps.some(s => s.approvers.includes(E.STORE_GM)) ? '<div class="small muted">Store GM = Trey for 100 Wilmer Meadows (WZ), Carter for 661 Salt Lick (SPZ), either for ZFT.</div>' : "") + '</div>';
+}
+
+function wfStepSummary(s, i, n, entity) {
+  const names = s.approvers.map(E.approverLabel).join(s.mode === "all" ? " and " : " or ");
+  const rules = [];
+  if (s.skipVendors.length) rules.push("Skipped when the payee is " + s.skipVendors.join(" or "));
+  if (s.skipIfSubmitterIsApprover && i !== n - 1) rules.push("Skipped when the submitter is the only approver here");
+  if (i === n - 1) rules.push("Final step – no one approves their own bill here when someone else can");
+  return '<div class="wf-ro-step"><div class="wf-num">' + (i + 1) + '</div><div><b>' + esc(s.name) + '</b><div class="small">' + esc(names) + ' · ' + (s.mode === "all" ? "All must approve" : "Any one approves") + '</div>' +
+    rules.map(r => '<div class="small muted">' + esc(r) + '</div>').join("") + '</div></div>' + (i < n - 1 ? '<div class="wf-arrow" aria-hidden="true">↓</div>' : "");
+}
+
+function wfReadOnly(entity) {
+  const wf = E.workflowFor(entity, db.workflows);
+  return '<section class="card wf-ro"><h3>' + esc(E.ENTITIES[entity].name) + ' approval path</h3>' + wfPreviewLine(wf, entity) +
+    '<div class="wf-steps">' + wf.steps.map((s, i) => wfStepSummary(s, i, wf.steps.length, entity)).join("") + '</div>' +
+    '<div class="small muted">Only Chad or Joel (CFO / Admin) can change approval workflows.</div></section>';
+}
+
+function wfStepCard(s, i, n, entity) {
+  const choices = E.approverChoices(entity);
+  const last = i === n - 1;
+  const storeGm = entity === "ZIG" || s.approvers.includes(E.STORE_GM);
+  return '<section class="card wf-step" data-step="' + i + '">' +
+    '<div class="wf-step-h"><div class="wf-num">' + (i + 1) + '</div>' +
+      '<input class="inp wf-name" data-wf="name" data-i="' + i + '" value="' + esc(s.name) + '" placeholder="Step name" aria-label="Step ' + (i + 1) + ' name" maxlength="40">' +
+      '<div class="wf-tools">' +
+        '<button type="button" class="iconbtn wf-tool" data-act="wfUp" data-i="' + i + '" aria-label="Move step ' + (i + 1) + ' up"' + (i === 0 ? " disabled" : "") + '>↑</button>' +
+        '<button type="button" class="iconbtn wf-tool" data-act="wfDown" data-i="' + i + '" aria-label="Move step ' + (i + 1) + ' down"' + (last ? " disabled" : "") + '>↓</button>' +
+        '<button type="button" class="iconbtn wf-tool danger" data-act="wfRemove" data-i="' + i + '" aria-label="Remove step ' + (i + 1) + '"' + (n <= 1 ? " disabled" : "") + '>' + icon("x") + '</button>' +
+      '</div></div>' +
+    (last ? '<div class="small muted wf-final">Final step – its approval makes the bill Ready to Pay (or Paid if already paid).</div>' : "") +
+    '<div class="field"><span class="fl">Who approves</span><div class="wf-approvers">' +
+      (storeGm ? '<label class="check wf-appr"><input type="checkbox" data-wfappr="' + i + '" data-uid="' + E.STORE_GM + '"' + (s.approvers.includes(E.STORE_GM) ? " checked" : "") + '><span>Store GM <em>(by store / class)</em></span></label>' : "") +
+      choices.map(uid => '<label class="check wf-appr"><input type="checkbox" data-wfappr="' + i + '" data-uid="' + uid + '"' + (s.approvers.includes(uid) ? " checked" : "") + '><span>' + esc(E.USERS[uid].label) + '</span></label>').join("") +
+    '</div></div>' +
+    '<div class="field"><span class="fl">Approval mode</span><div class="seg wide tiny">' +
+      '<button type="button" class="' + (s.mode !== "all" ? "on" : "") + '" data-wfmode="any" data-i="' + i + '">Any one</button>' +
+      '<button type="button" class="' + (s.mode === "all" ? "on" : "") + '" data-wfmode="all" data-i="' + i + '">All must approve</button></div></div>' +
+    (last ? "" :
+      '<div class="field"><span class="fl">Skip this step when the payee is</span><input class="inp" data-wf="skip" data-i="' + i + '" value="' + esc(s.skipVendors.join(", ")) + '" placeholder="e.g. Abbey Brenneman, Chad Brenneman" aria-label="Step ' + (i + 1) + ' skip payees"><span class="hint">Separate names with commas. Leave blank for no skip.</span></div>' +
+      '<label class="switchrow wf-skipself"><span><span><b>Skip if the submitter is the approver here</b><em>e.g. a GM submitting their own bill</em></span></span><input type="checkbox" class="switch" data-wfskipself="' + i + '"' + (s.skipIfSubmitterIsApprover ? " checked" : "") + '></label>') +
+    '</section>';
+}
+
+function viewWorkflows() {
+  const u = me();
+  const admin = E.isAdmin(u);
+  const allowed = E.allowedEntities(u);
+  if (!wfEntity || !allowed.includes(wfEntity)) wfEntity = allowed[0];
+  const entity = wfEntity;
+  const picker = allowed.length > 1
+    ? '<div class="chips-scroll wf-ents">' + allowed.map(id => '<button class="chipbtn' + (entity === id ? " on" : "") + '" data-wfent="' + id + '">' + esc(E.ENTITIES[id].short) + '</button>').join("") + '</div>'
+    : '<div class="chips-scroll wf-ents"><span class="chip ent-' + entity + ' static-ent">' + esc(E.ENTITIES[entity].name) + '</span></div>';
+  const head = '<h1 class="pt">Approval workflows</h1>' + alertsTabs();
+  if (!admin) {
+    return '<main class="page">' + head + '<p class="sub">How bills at your company get approved.</p>' + picker + wfReadOnly(entity) + '</main>';
+  }
+  const d = ensureDraft(entity);
+  const n = d.steps.length;
+  const inflight = db.bills.filter(b => b.entity === entity && E.isPending(b)).length;
+  return '<main class="page">' + head +
+    '<p class="sub">Set the approval steps for each company and who approves at each step. New bills follow the saved workflow; bills already in approval keep the steps they started with.</p>' + picker +
+    '<section class="card wf-top"><div class="sec-h"><h3>' + esc(E.ENTITIES[entity].name) + '</h3><span class="pill ' + (isDefaultWf(entity) ? "soft" : "info") + '">' + (isDefaultWf(entity) ? "Default" : "Customized") + '</span></div>' +
+      wfPreviewLine(d, entity) + (wfChanged(entity) ? '<div class="small wf-unsaved">Unsaved changes</div>' : "") + '</section>' +
+    '<div class="wf-steps">' + d.steps.map((s, i) => wfStepCard(s, i, n, entity) + (i < n - 1 ? '<div class="wf-arrow" aria-hidden="true">↓</div>' : "")).join("") + '</div>' +
+    '<section class="card wf-add"><div class="fl">Add a step <span class="muted small">(goes just before the final step – use ↑ ↓ to move it)</span></div><div class="wf-add-chips">' +
+      '<button type="button" class="pchip" data-act="wfAdd" data-tpl="dm">+ District Manager</button>' +
+      '<button type="button" class="pchip" data-act="wfAdd" data-tpl="evan">+ Bookkeeper Check (Evan)</button>' +
+      '<button type="button" class="pchip" data-act="wfAdd" data-tpl="custom">+ Custom Step</button></div>' +
+      '<div class="small muted">No District Manager user yet? Name the step and tick whoever covers it for now (e.g. Chad or Joel).</div></section>' +
+    (wfErrors.length ? '<div class="errbox" id="wfErr"><b>Can\'t save yet:</b><ul>' + wfErrors.map(x => '<li>' + esc(x) + '</li>').join("") + '</ul></div>' : "") +
+    '<div class="wf-save"><button class="btn primary big" data-act="wfSave">Save Workflow</button>' +
+      '<div class="wf-save-links"><button type="button" class="linklike" data-act="wfReset">Reset to default</button>' +
+      (wfChanged(entity) ? '<button type="button" class="linklike" data-act="wfDiscard">Discard changes</button>' : "") + '</div>' +
+      (inflight ? '<div class="small muted center">' + inflight + ' ' + esc(E.ENTITIES[entity].short) + ' bill' + (inflight === 1 ? "" : "s") + ' in approval keep' + (inflight === 1 ? "s" : "") + ' the steps from when ' + (inflight === 1 ? "it was" : "they were") + ' submitted.</div>' : "") +
+    '</div></main>';
+}
+
+function refreshWfPreview() {
+  const box = document.getElementById("wfPreview");
+  if (!box || !wfDraft) return;
+  const tmp = document.createElement("div"); tmp.innerHTML = wfPreviewLine(wfDraft, wfDraftEntity);
+  box.replaceWith(tmp.firstElementChild);
+  const top = document.querySelector(".wf-top");
+  if (top && !top.querySelector(".wf-unsaved") && wfChanged(wfDraftEntity)) top.insertAdjacentHTML("beforeend", '<div class="small wf-unsaved">Unsaved changes</div>');
+}
+
+function wfAddStep(tpl) {
+  const d = ensureDraft(wfDraftEntity);
+  const step = tpl === "dm" ? { id: E.newStepId(), name: "District Manager", approvers: [], mode: "any", skipVendors: [], skipIfSubmitterIsApprover: true }
+    : tpl === "evan" ? { id: E.newStepId(), name: "Bookkeeper Check", approvers: ["evan"], mode: "any", skipVendors: [], skipIfSubmitterIsApprover: true }
+    : { id: E.newStepId(), name: "", approvers: [], mode: "any", skipVendors: [], skipIfSubmitterIsApprover: true };
+  const at = Math.max(0, d.steps.length - 1);
+  d.steps.splice(at, 0, step);
+  wfErrors = [];
+  render();
+  const el = document.querySelector('.wf-name[data-i="' + at + '"]');
+  if (el && tpl !== "evan") { el.focus(); if (tpl === "dm") el.select(); }
+  else if (el) el.scrollIntoView({ behavior: "smooth", block: "center" });
+}
+function wfMove(i, dir) {
+  const d = ensureDraft(wfDraftEntity);
+  const j = i + dir;
+  if (j < 0 || j >= d.steps.length) return;
+  [d.steps[i], d.steps[j]] = [d.steps[j], d.steps[i]];
+  render();
 }
 
 // ---------- mark paid modal ----------
@@ -667,11 +818,11 @@ function doSubmit() {
   const res = E.validateBill(b, { vendor: currentVendor(), existing: db.bills });
   if (!res.ok) { form.showErrors = true; form.errors = res.errors; render(); const eb = document.getElementById("errbox"); if (eb) eb.scrollIntoView({ behavior: "smooth", block: "center" }); return; }
   b.id = db.nextId();
-  const submitted = E.submitBill(b, db.role);
+  const submitted = E.submitBill(b, db.role, undefined, db.workflows);
   db.upsert(submitted);
   if (b.newVendor) db.addVendor({ id: "n" + Date.now(), entity: b.entity, name: b.vendorName, address: b.vendorAddress, w9OnFile: !!(b.w9 && b.w9.file), eligible1099: !!b.newVendor1099 });
   const step = E.currentStep(submitted);
-  linkCard = { id: submitted.id, plan: E.notificationPlan(submitted, db.prefs), message: submitted.id + " submitted. Next: " + step.label + " by " + E.nextApprovers(submitted).map(a => E.USERS[a].name).join(" or ") + "." };
+  linkCard = { id: submitted.id, plan: E.notificationPlan(submitted, db.prefs), message: submitted.id + " submitted. Next: " + stepName(step) + " by " + E.waitingNames(submitted) + "." };
   form = null;
   go("#approve/" + encodeURIComponent(submitted.id));
 }
@@ -685,7 +836,8 @@ function decide(id, approve) {
     if (!approve) { linkCard = { id, message: id + " was rejected. " + who(b.submittedBy) + " will be told why." , plan: [] }; }
     else {
       const step = E.currentStep(nb);
-      if (step) linkCard = { id, plan: E.notificationPlan(nb, db.prefs), message: id + " approved. Next: " + step.label + " by " + E.nextApprovers(nb).map(x => E.USERS[x].name).join(" or ") + "." };
+      if (step && nb.stepIndex === b.stepIndex) linkCard = { id, plan: E.notificationPlan(nb, db.prefs), message: id + " approved at " + stepName(step) + ". " + E.stepProgressText(nb) + "." };
+      else if (step) linkCard = { id, plan: E.notificationPlan(nb, db.prefs), message: id + " approved. Next: " + stepName(step) + " by " + E.waitingNames(nb) + "." };
       else if (nb.status === "paid") linkCard = { id, plan: [], message: id + " fully approved. It was already paid, so it skipped Ready to Pay and went straight to Paid. It's now in Evan's bookkeeper queue." };
       else linkCard = { id, plan: [], message: id + " fully approved and is now Ready to Pay. It's now in Evan's bookkeeper queue." };
     }
@@ -703,7 +855,7 @@ function render() {
   else if (r.view === "approve") body = viewApprove(r.id);
   else if (r.view === "approvals") body = viewApprovals();
   else if (r.view === "books") body = viewBooks();
-  else if (r.view === "alerts") body = viewAlerts();
+  else if (r.view === "alerts") body = viewAlerts(r.tab);
   const active = document.activeElement;
   const focusId = active && active.id;
   const caret = active && active.selectionStart;
@@ -716,7 +868,7 @@ function render() {
 document.addEventListener("change", async ev => {
   const t = ev.target;
   if (t.id === "roleSel") {
-    db.setRole(t.value); linkCard = null;
+    db.setRole(t.value); linkCard = null; wfDraft = null; wfEntity = null;
     entityFilter = E.clampEntity(db.role, entityFilter, true);
     if (form) {
       const sc = E.SHORTCUTS[form.shortcut];
@@ -735,6 +887,19 @@ document.addEventListener("change", async ev => {
     render(); return;
   }
   if (t.id === "mp_photo") { const f = t.files && t.files[0]; paidPhoto = f ? await readFile(f) : null; const n = document.getElementById("mp_photoName"); if (n) n.textContent = paidPhoto ? paidPhoto.name : ""; return; }
+  if (t.dataset && t.dataset.wf && wfDraft) {
+    const i = +t.dataset.i;
+    if (t.dataset.wf === "skip") { wfDraft.steps[i].skipVendors = t.value.split(",").map(x => x.trim()).filter(Boolean); }
+    else wfDraft.steps[i].name = t.value;
+    wfErrors = []; refreshWfPreview(); render(); return;
+  }
+  if (t.dataset && t.dataset.wfappr !== undefined && wfDraft) {
+    const st = wfDraft.steps[+t.dataset.wfappr], uid = t.dataset.uid;
+    if (t.checked && !st.approvers.includes(uid)) st.approvers.push(uid);
+    if (!t.checked) st.approvers = st.approvers.filter(a => a !== uid);
+    wfErrors = []; render(); return;
+  }
+  if (t.dataset && t.dataset.wfskipself !== undefined && wfDraft) { wfDraft.steps[+t.dataset.wfskipself].skipIfSubmitterIsApprover = t.checked; render(); return; }
   if (t.dataset && t.dataset.pref !== undefined) {
     const p = Object.assign({ emailOn: false, email: "", smsOn: false, phone: "", digest: false }, db.prefs[db.role]);
     p[t.dataset.pref] = t.type === "checkbox" ? t.checked : t.value.trim();
@@ -756,6 +921,8 @@ document.addEventListener("change", async ev => {
 
 document.addEventListener("input", ev => {
   const t = ev.target;
+  if (t.dataset && t.dataset.wf === "name" && wfDraft) { wfDraft.steps[+t.dataset.i].name = t.value; wfErrors = []; refreshWfPreview(); return; }
+  if (t.dataset && t.dataset.wf === "skip" && wfDraft) { wfDraft.steps[+t.dataset.i].skipVendors = t.value.split(",").map(x => x.trim()).filter(Boolean); return; }
   if (t.id === "vendorSearch") { vendorQuery = t.value; const pos = t.selectionStart; render(); const s = document.getElementById("vendorSearch"); if (s) { s.focus(); s.setSelectionRange(pos, pos); } return; }
   if (!form) return;
   if (t.dataset && t.dataset.f && t.type !== "checkbox") setPath(form, t.dataset.f, t.value);
@@ -793,6 +960,9 @@ document.addEventListener("click", ev => {
   const el = ev.target.closest("button, a, [data-act]");
   if (!el) return;
   const d = el.dataset || {};
+  if (d.alertstab) { alertsTab = d.alertstab; if (location.hash.startsWith("#/workflows")) { history.replaceState(null, "", "#/alerts"); } render(); return; }
+  if (d.wfent) { wfEntity = d.wfent; wfDraft = null; render(); return; }
+  if (d.wfmode && wfDraft) { wfDraft.steps[+d.i].mode = d.wfmode === "all" ? "all" : "any"; render(); return; }
   if (d.filter) { listFilter = d.filter; render(); return; }
   if (d.entity) { entityFilter = d.entity; render(); return; }
   if (d.book) { bookSel = d.book; render(); return; }
@@ -817,6 +987,28 @@ document.addEventListener("click", ev => {
   if (d.clearfile && form) { if (d.clearfile === "attachment") form.attachment = null; else if (d.clearfile === "w9") form.w9.file = null; else form.payment.photo = null; render(); return; }
   const act = d.act;
   if (!act) return;
+  if (act === "wfAdd" && E.isAdmin(me())) { wfAddStep(d.tpl); return; }
+  if (act === "wfUp") { wfMove(+d.i, -1); return; }
+  if (act === "wfDown") { wfMove(+d.i, 1); return; }
+  if (act === "wfRemove" && wfDraft) {
+    if (wfDraft.steps.length <= 1) { toast("A workflow needs at least one step.", "bad"); return; }
+    const nm = wfDraft.steps[+d.i].name || "this step";
+    if (!confirm("Remove “" + nm + "” from the " + E.ENTITIES[wfDraftEntity].short + " workflow?")) return;
+    wfDraft.steps.splice(+d.i, 1); wfErrors = []; render(); return;
+  }
+  if (act === "wfSave" && wfDraft && E.isAdmin(me())) {
+    const wf = E.normalizeWorkflow(wfDraft);
+    const res = E.validateWorkflow(wf);
+    if (!res.ok) { wfErrors = res.errors; render(); const eb = document.getElementById("wfErr"); if (eb) eb.scrollIntoView({ behavior: "smooth", block: "center" }); return; }
+    db.setWorkflow(wfDraftEntity, wf); wfDraft = cloneWf(wf); wfErrors = [];
+    render(); toast(E.ENTITIES[wfDraftEntity].short + " workflow saved"); return;
+  }
+  if (act === "wfReset" && E.isAdmin(me())) {
+    const ent = wfEntity;
+    if (!confirm("Reset the " + E.ENTITIES[ent].short + " workflow to the default?")) return;
+    db.resetWorkflow(ent); wfDraft = null; wfErrors = []; render(); toast(E.ENTITIES[ent].short + " workflow reset to default"); return;
+  }
+  if (act === "wfDiscard") { wfDraft = null; wfErrors = []; render(); return; }
   if (act === "backShortcut") { form = null; render(); return; }
   if (act === "changeVendor") { vendorOpen = true; render(); setTimeout(() => { const s = document.getElementById("vendorSearch"); if (s) s.focus(); }, 0); return; }
   if (act === "newVendor" && form) { form.newVendor = true; form.vendorId = ""; form.vendorName = vendorQuery; form.vendorAddress = ""; vendorOpen = true; render(); return; }
