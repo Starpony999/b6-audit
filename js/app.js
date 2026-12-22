@@ -24,12 +24,10 @@ import {
   filterPastDueItems,
   groupPastDueItems,
   loadPastDueFilters,
-  normalizeTodoStatus,
   removeFilterChip,
   savePastDueFilters,
   savedViewMatches,
   serializeSavedViewFilters,
-  statusLabel,
 } from "./past-due-filters.js";
 import {
   buildClosedUndoNotice,
@@ -106,8 +104,10 @@ import {
   todoDueDateCanEdit,
   todoDueDateLockedHtml,
   todoDueDateText,
+  todoStillOpenOnList,
   todoTabCounts,
   todosForTab,
+  createTodoStatusControl,
 } from "./todos.js";
 import {
   canPostTodoUpdate,
@@ -115,6 +115,12 @@ import {
   renderTodoUpdates,
   shouldShowTodoUpdates,
 } from "./todo-updates.js";
+import {
+  applyPastDueItemStatus,
+  dropPastDueItem,
+  pastDueItemMatchesFilters,
+  pastDueResultSummary,
+} from "./pastdue.js";
 import {
   bindTodoCreatePeoplePicker,
   bindTodoCreateRepeat,
@@ -1916,7 +1922,7 @@ function buildMyTodoCard(todo, all) {
   const email = state.user && state.user.email;
   const card = document.createElement("div");
   card.className = "card";
-  card.setAttribute("data-todo-id", String(todo.todoId || ""));
+  card.setAttribute("data-todo-id", todo.todoId);
   const assignedByYou = myTodosTab === "other" && showAssignedByYou(todo, email)
     ? ' <span class="todo-assigned-by">Assigned by you</span>'
     : "";
@@ -1964,26 +1970,17 @@ function buildMyTodoCard(todo, all) {
     openQuestion.textContent = "Open question";
     actions.appendChild(openQuestion);
   }
-  actions.appendChild(statusMenu(todo, {
-    host: card,
-    afterChange: () => loadMyTodos(),
-    leavesList: () => true,
-    onClosed(closedStatus, previousStatus) {
-      rememberMyTodoUndo({ todo: Object.assign({}, todo), previousStatus, closedStatus });
-      myTodosCache = myTodosCache.filter((row) => String(row.todoId) !== String(todo.todoId));
-      const notice = buildMyTodoUndoNotice(myTodoUndos[myTodoUndos.length - 1]);
-      replaceClosedNotice(card, notice);
-    },
-  }));
+  actions.appendChild(statusMenu(todo, "todos"));
   appendRecordDelete(actions, state.user, {
     kind: "todo",
     label: todo.title || "this task",
     alsoReport: todo.kind === "cert_report",
     action: "deleteTodo",
     payload: { todoId: todo.todoId },
-  }, () => {
-    renderMyTodos(all.filter((row) => row.todoId !== todo.todoId));
-  });
+    }, () => {
+      myTodosCache = all.filter((row) => row.todoId !== todo.todoId);
+      renderMyTodos(myTodosCache);
+    });
   String(todo.mediaUrls || "").split("|").filter(Boolean).forEach((key) => {
     const open = document.createElement("button");
     open.type = "button";
@@ -2142,7 +2139,8 @@ async function submitTodoCreate(event) {
       if (payload.todo && canSeeOtherTodos(state.user) && !isMineTodo(payload.todo, email)) {
         myTodosTab = "other";
       }
-      renderMyTodos(payload.todos);
+      myTodosCache = payload.todos;
+      renderMyTodos(myTodosCache);
     } else await loadMyTodos();
   } catch (err) {
     if (status) {
@@ -2237,86 +2235,240 @@ function forgetPastDueTodo(todoId) {
   });
 }
 
-function statusMenuOptions(afterChange) {
-  if (typeof afterChange === "function") return { afterChange };
-  return afterChange || {};
-}
-
-function reportTodoError(todo, err) {
-  const note = document.getElementById("status-" + todo.todoId);
+function showTodoStatusError(todo, err) {
+  const message = (err && err.message) || "Could not update that status.";
+  const note = document.getElementById("status-" + (todo && todo.todoId));
   if (note) {
-    note.textContent = err.message;
+    note.textContent = message;
     note.className = "error";
-  } else window.alert(err.message);
+    return;
+  }
+  window.alert(message);
 }
 
-async function commitTodoStatus(todo, nextStatus, comment, options) {
-  const payload = { todoId: todo.todoId, status: nextStatus };
-  if (comment) payload.comment = comment;
-  const saved = await api("setTodoStatus", payload);
-  const closed = todoLeavesActiveList(nextStatus);
-  const leaves = closed && (!options.leavesList || options.leavesList(nextStatus));
-  if (leaves && options.onClosed) {
-    options.onClosed(nextStatus, normalizeTodoStatus(todo.status), saved);
-    return saved;
+function clearTodoStatusNote(todo) {
+  const note = document.getElementById("status-" + (todo && todo.todoId));
+  if (!note) return;
+  note.textContent = "";
+  note.className = "muted";
+}
+
+function refreshMyTodosChrome() {
+  const bar = document.getElementById("myTodosStore");
+  const tabs = document.getElementById("myTodosTabs");
+  const statusBar = document.getElementById("myTodosStatus");
+  const company = currentCompany();
+  const stores = viewingStores();
+  const scoped = company === "all" ? myTodosCache : filterToStores(myTodosCache, stores);
+  const email = state.user && state.user.email;
+  myTodosTab = resolveTodoTab(myTodosTab, state.user);
+  myTodosStatus = resolveTodoStatusFilter(myTodosStatus);
+  const tabList = todosForTab(scoped, myTodosTab, email);
+  const choice = readTodoStoreFilter(localStorage, email, stores);
+  const view = applyTodoStoreFilter(tabList, stores, choice);
+  const counts = todoTabCounts(
+    applyTodoStoreFilter(scoped, stores, choice).todos,
+    email,
+    myRecurringCount,
+  );
+  if (tabs) {
+    paintTodoTabs(tabs, {
+      user: state.user,
+      tab: myTodosTab,
+      counts,
+      onChange(next) {
+        myTodosTab = next;
+        const hash = hashForRoute({ name: "mytodos", tab: next === "mine" ? "" : next });
+        if ((location.hash || "") !== hash) history.replaceState(null, "", hash);
+        renderMyTodos(myTodosCache);
+      },
+    });
   }
-  todo.status = nextStatus;
+  if (statusBar) {
+    paintTodoStatusFilter(statusBar, {
+      choice: myTodosStatus,
+      onChange(next) {
+        myTodosStatus = next;
+        renderMyTodos(myTodosCache);
+      },
+    });
+  }
+  if (bar) {
+    paintTodoStoreFilter(bar, {
+      stores,
+      choice: view.choice,
+      counts: view.counts,
+      onChange(next) {
+        if (email) writeTodoStoreFilter(localStorage, email, next, stores);
+        renderMyTodos(myTodosCache);
+        const button = bar.querySelector(".todo-store-btn");
+        if (button) button.focus();
+      },
+    });
+  }
+  return filterTodosByStatus(view.todos, myTodosStatus);
+}
+
+function showMyTodosEmptyIfNeeded(visible) {
+  const box = document.getElementById("myTodosList");
+  if (!box || (visible && visible.length)) return;
+  if (visibleMyTodoUndos().length) {
+    if (!box.querySelector(".todo-closed-notice")) appendMyTodoUndos(box);
+    return;
+  }
+  const company = currentCompany();
+  const stores = viewingStores();
+  const scoped = company === "all" ? myTodosCache : filterToStores(myTodosCache, stores);
+  const email = state.user && state.user.email;
+  const tabList = todosForTab(scoped, myTodosTab, email);
+  const choice = readTodoStoreFilter(localStorage, email, stores);
+  const view = applyTodoStoreFilter(tabList, stores, choice);
+  const fallback = emptyTodoMessage({
+    allCount: tabList.length,
+    scopedCount: tabList.length,
+    companyNarrowed: company !== "all",
+    choice: view.choice,
+    label: view.label,
+  });
+  box.innerHTML = '<p class="muted">' + escapeHtml(emptyTodoTabMessage(myTodosTab, fallback, tabList.length)) + "</p>";
+}
+
+function applyMyTodoStatusInPlace(todo, previousStatus, saved) {
+  clearTodoStatusNote(todo);
   if (saved && saved.cantDoReason) todo.cantDoReason = saved.cantDoReason;
   if (saved && saved.update) todo.updates = (todo.updates || []).concat([saved.update]);
-  if (options.afterChange) await options.afterChange();
-  return saved;
+  if (!todoStillOpenOnList(todo)) {
+    const previous = previousStatus || "todo";
+    rememberMyTodoUndo({
+      todo: Object.assign({}, todo, { status: previous }),
+      previousStatus: previous,
+      closedStatus: normalizeTodoStatus(todo.status),
+    });
+    myTodosCache = myTodosCache.filter((row) => String(row.todoId) !== String(todo.todoId));
+    const card = document.querySelector('#myTodosList [data-todo-id="' + todo.todoId + '"]');
+    if (card) replaceClosedNotice(card, buildMyTodoUndoNotice(myTodoUndos[myTodoUndos.length - 1]));
+    refreshMyTodosChrome();
+    return;
+  }
+  const visible = refreshMyTodosChrome();
+  const stillShown = visible.some((row) => String(row.todoId) === String(todo.todoId));
+  if (!stillShown) {
+    const card = document.querySelector('#myTodosList [data-todo-id="' + todo.todoId + '"]');
+    if (card) card.remove();
+    showMyTodosEmptyIfNeeded(visible);
+  }
 }
 
-function statusMenu(todo, afterChange) {
-  const options = statusMenuOptions(afterChange);
-  const wrap = document.createElement("div");
-  wrap.className = "status-control";
-  const current = normalizeTodoStatus(todo.status);
-  const button = document.createElement("button");
-  button.type = "button";
-  button.className = "status-pill status-" + current;
-  button.textContent = statusLabel(current);
-  button.setAttribute("aria-haspopup", "listbox");
-  button.setAttribute("aria-expanded", "false");
-  const menu = document.createElement("div");
-  menu.className = "status-menu";
-  menu.hidden = true;
-  menu.setAttribute("role", "listbox");
-  TODO_STATUSES.forEach((status) => {
-    const option = document.createElement("button");
-    option.type = "button";
-    option.className = "status-option status-" + status.id;
-    option.textContent = status.label;
-    option.setAttribute("role", "option");
-    option.addEventListener("click", async () => {
-      menu.hidden = true;
-      button.setAttribute("aria-expanded", "false");
-      if (status.id === current) return;
-      const host = options.host || wrap.parentElement;
-      if (status.id === "cant_do") {
-        openCantDoPrompt(host, {
-          todo,
-          async onConfirm(comment) {
-            await commitTodoStatus(todo, "cant_do", comment, options);
-          },
-        });
-        return;
-      }
-      try {
-        await commitTodoStatus(todo, status.id, "", options);
-      } catch (err) {
-        reportTodoError(todo, err);
-      }
-    });
-    menu.appendChild(option);
+function pastDueCompanyNote() {
+  const company = currentCompany();
+  return company === "all" ? "" : ("Showing " + companyLabel(company) + ". ");
+}
+
+function refreshPastDueExportPayload() {
+  pastDueExportPayload = buildReportsExport(pastDueReport || {}, pastDueFilters, {
+    company: currentCompany(),
+    stores: viewingStores(),
+    storeLabel: currentCompany() === "all" ? "" : companyLabel(currentCompany()),
   });
-  button.addEventListener("click", (event) => {
-    event.stopPropagation();
-    menu.hidden = !menu.hidden;
-    button.setAttribute("aria-expanded", menu.hidden ? "false" : "true");
+}
+
+function showPastDueEmptyState() {
+  const box = document.getElementById("pastDueBox");
+  if (!box) return;
+  box.innerHTML = "";
+  if (pastDueUndos.length) {
+    appendPastDueUndos(box);
+    return;
+  }
+  const empty = document.createElement("div");
+  empty.className = "card past-due-empty";
+  const title = document.createElement("strong");
+  title.textContent = "No results";
+  const note = document.createElement("p");
+  note.className = "muted";
+  note.textContent = "No results – try different filters.";
+  const reset = document.createElement("button");
+  reset.type = "button";
+  reset.className = "secondary";
+  reset.textContent = "Remove all filters";
+  reset.addEventListener("click", () => changePastDueFilters(DEFAULT_PAST_DUE_FILTERS));
+  empty.append(title, note, reset);
+  box.appendChild(empty);
+}
+
+function applyPastDueStatusInPlace(todo, previousStatus, saved) {
+  clearTodoStatusNote(todo);
+  if (saved && saved.cantDoReason) todo.cantDoReason = saved.cantDoReason;
+  if (saved && saved.update) todo.updates = (todo.updates || []).concat([saved.update]);
+  applyPastDueItemStatus(pastDueReport, todo && todo.todoId, todo && todo.status);
+  const today = (pastDueReport && pastDueReport.today) || "";
+  const row = document.querySelector('#pastDueBox [data-todo-id="' + (todo && todo.todoId) + '"]');
+  if (!pastDueItemMatchesFilters(todo, pastDueFilters, today)) {
+    const closed = todoLeavesActiveList(todo && todo.status);
+    if (closed && row) {
+      const previous = previousStatus || "todo";
+      const snapshot = Object.assign({}, todo, {
+        status: todo.status,
+        cantDoReason: (saved && saved.cantDoReason) || todo.cantDoReason || "",
+      });
+      rememberPastDueUndo({ todo: snapshot, previousStatus: previous, closedStatus: normalizeTodoStatus(todo.status) });
+      markPastDueTodoStatus(todo.todoId, todo.status, snapshot);
+      replaceClosedNotice(row, buildPastDueUndoNotice(pastDueUndos[pastDueUndos.length - 1]));
+    } else {
+      dropPastDueItem(pastDueReport, todo && todo.todoId);
+      if (row) {
+        const card = row.parentElement;
+        row.remove();
+        if (card) {
+          const remaining = card.querySelectorAll(".past-due-item");
+          const count = card.querySelector(".past-due-group-count");
+          if (!remaining.length) card.remove();
+          else if (count) count.textContent = remaining.length + " task" + (remaining.length === 1 ? "" : "s");
+        }
+      }
+    }
+    const box = document.getElementById("pastDueBox");
+    if (box && !box.querySelector(".past-due-item") && !box.querySelector(".todo-closed-notice")) showPastDueEmptyState();
+  }
+  const report = pastDueReport || {};
+  const company = currentCompany();
+  const sourceItems = company === "all" ? pastDueItems(report) : filterToStores(pastDueItems(report), viewingStores());
+  const items = filterPastDueItems(sourceItems, pastDueFilters, today);
+  setStatus("pastDueAuth", pastDueResultSummary(items.length, today, report.timezone, pastDueCompanyNote()));
+  refreshPastDueExportPayload();
+}
+
+function statusMenu(todo, page) {
+  const control = createTodoStatusControl(todo, {
+    async saveStatus(todoId, status, item, extra) {
+      const payload = { todoId, status };
+      if (extra && extra.comment) payload.comment = extra.comment;
+      const saved = await api("setTodoStatus", payload);
+      control._lastSaved = saved;
+      return saved;
+    },
+    requestCantDo(item, previous, wrap) {
+      const host = (wrap && wrap.closest && (wrap.closest(".card") || wrap.closest(".past-due-item"))) || (wrap && wrap.parentElement);
+      openCantDoPrompt(host, {
+        todo: item,
+        async onConfirm(comment) {
+          await wrap.chooseStatus("cant_do", { confirmed: true, comment });
+        },
+      });
+    },
+    onSaving(item) {
+      clearTodoStatusNote(item);
+    },
+    onApplied(item, next, previous) {
+      const saved = control._lastSaved;
+      if (page === "pastdue") applyPastDueStatusInPlace(item, previous, saved);
+      else applyMyTodoStatusInPlace(item, previous, saved);
+    },
+    onError(err, item) {
+      showTodoStatusError(item, err);
+    },
   });
-  wrap.append(button, menu);
-  return wrap;
+  return control;
 }
 
 function pastDueItems(report) {
@@ -2499,7 +2651,7 @@ function renderPastDuePage() {
       card.appendChild(inactive);
     }
     const count = document.createElement("p");
-    count.className = "muted";
+    count.className = "muted past-due-group-count";
     count.textContent = group.count + " task" + (group.count === 1 ? "" : "s");
     card.appendChild(count);
     (group.items || []).forEach((item) => {
@@ -2567,7 +2719,7 @@ function appendPastDueUndos(box) {
 function buildPastDueItemRow(item) {
   const row = document.createElement("div");
   row.className = "past-due-item";
-  row.setAttribute("data-todo-id", String(item.todoId || ""));
+  if (item.todoId) row.setAttribute("data-todo-id", item.todoId);
   const copy = document.createElement("div");
   copy.className = "past-due-copy";
   const title = document.createElement("div");
@@ -2605,6 +2757,12 @@ function buildPastDueItemRow(item) {
   }
   const reportUpdates = renderReportTodoUpdates(item);
   if (reportUpdates) copy.appendChild(reportUpdates);
+  if (item.todoId) {
+    const statusNote = document.createElement("p");
+    statusNote.id = "status-" + item.todoId;
+    statusNote.className = "muted past-due-status-note";
+    copy.appendChild(statusNote);
+  }
   const actions = document.createElement("div");
   actions.className = "past-due-actions";
   if (item.kind === "audit" && item.templateId) {
@@ -2621,21 +2779,7 @@ function buildPastDueItemRow(item) {
     openQuestion.textContent = "Open question";
     actions.appendChild(openQuestion);
   }
-  actions.appendChild(statusMenu(item, {
-    host: row,
-    afterChange: () => renderPastDuePage(),
-    leavesList: (nextStatus) => pastDueStatusLeaves(item, nextStatus),
-    onClosed(closedStatus, previousStatus, saved) {
-      const snapshot = Object.assign({}, item, {
-        status: closedStatus,
-        cantDoReason: (saved && saved.cantDoReason) || item.cantDoReason || "",
-        updates: saved && saved.update ? (item.updates || []).concat([saved.update]) : item.updates,
-      });
-      rememberPastDueUndo({ todo: snapshot, previousStatus, closedStatus });
-      markPastDueTodoStatus(item.todoId, closedStatus, snapshot);
-      replaceClosedNotice(row, buildPastDueUndoNotice(pastDueUndos[pastDueUndos.length - 1]));
-    },
-  }));
+  actions.appendChild(statusMenu(item, "pastdue"));
   if (item.todoId) {
     appendRecordDelete(actions, state.user, {
       kind: "todo",

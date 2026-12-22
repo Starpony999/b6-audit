@@ -283,7 +283,8 @@ test("To-Dos and Reports ask for the Can't do reason and replace a closed card w
   assert.match(app, /openCantDoPrompt\(/);
   assert.match(app, /buildClosedUndoNotice\(/);
   assert.match(app, /comment/);
-  assert.match(app, /onClosed\(/);
+  assert.match(app, /requestCantDo/);
+  assert.match(app, /todo-closed-notice|buildMyTodoUndoNotice/);
   assert.match(css, /\.todo-closed-notice \{[^}]*flex-wrap:\s*wrap/);
   assert.match(css, /\.cant-do-prompt textarea \{[^}]*min-height:\s*96px/);
   assert.match(todos, /TODO_STATUS_FILTERS/);
