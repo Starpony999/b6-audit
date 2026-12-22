@@ -57,6 +57,22 @@ var MAX_BODY_CHARS = 200000;
 var SALES_DASH_MAX_BODY_CHARS = 500000;
 var PROP_SALES_DASH_FILE_ID = 'SALES_DASH_FILE_ID';
 var PROP_SALES_DASH_INGEST_KEY = 'SALES_DASH_INGEST_KEY';
+var GUEST_COMMENTS_SHEET = 'GuestComments';
+var GUEST_COMMENTS_HEADERS_ = [
+  'commentId',
+  'store',
+  'date',
+  'source',
+  'rating',
+  'ratingMax',
+  'comment',
+  'reviewerName',
+  'employeeMentioned',
+  'sentiment',
+  'ingestedAt'
+];
+var GUEST_COMMENTS_MAX_RETURN = 200;
+var GUEST_COMMENTS_LOOKBACK_DAYS = 90;
 var VIEW_AS_READONLY_MESSAGE_ = 'You\'re looking at the app as someone else, so this can\'t be saved. Tap Exit to go back to your own account.';
 // Reads a preview may make. Keep this identical to VIEW_AS_READ_ACTIONS
 // in js/view-as.js. tests/view-as.test.js fails if the two lists drift.
@@ -169,7 +185,7 @@ function doPost(e) {
   var body = {};
   try {
     var raw = (e && e.postData && e.postData.contents) || '';
-    var maxChars = raw.indexOf('"ingestSalesDashboard"') !== -1 ? SALES_DASH_MAX_BODY_CHARS : MAX_BODY_CHARS;
+    var maxChars = (raw.indexOf('"ingestSalesDashboard"') !== -1 || raw.indexOf('"ingestGuestComments"') !== -1) ? SALES_DASH_MAX_BODY_CHARS : MAX_BODY_CHARS;
     if (raw.length > maxChars) {
       return respond_({ ok: false, error: 'too-large', message: 'That request was too large.' });
     }
@@ -326,6 +342,7 @@ function dispatch_(body) {
     if (action === 'logout') return logout_(body);
     if (action === 'listHomeTips') return listHomeTips_();
     if (action === 'ingestSalesDashboard') return ingestSalesDashboard_(body);
+    if (action === 'ingestGuestComments') return ingestGuestComments_(body);
 
     var realUser = requireUser_(body);
     var viewAs = resolveViewAs_(body, realUser);
@@ -9411,6 +9428,226 @@ function ingestSalesDashboard_(body) {
     };
 }
 
+function ensureGuestCommentsSheet_() {
+  var sheet = ensureCertSheet_(GUEST_COMMENTS_SHEET, GUEST_COMMENTS_HEADERS_);
+  return sheet;
+}
+
+// Idempotent sheet setup helper (creates missing tabs/headers, never wipes existing rows).
+function setupSheet() {
+  ensureGuestCommentsSheet_();
+  return { ok: true, sheets: [GUEST_COMMENTS_SHEET] };
+}
+
+function stripPiiText_(text) {
+  var s = String(text == null ? '' : text);
+  if (!s) return '';
+  s = s.replace(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi, '[redacted]');
+  s = s.replace(/(?:\+?1[-.\s]?)?(?:\(\d{3}\)|\d{3})[-.\s]?\d{3}[-.\s]?\d{4}\b/g, '[redacted]');
+  return s.replace(/[ \t]+/g, ' ').replace(/\s*\n\s*/g, '\n').trim();
+}
+
+function inferCommentSentiment_(rating, ratingMax) {
+  var r = Number(rating);
+  var m = Number(ratingMax);
+  if (!isFinite(r) || !isFinite(m) || m <= 0) return '';
+  var scaled = (r / m) * 5;
+  if (scaled >= 4) return 'positive';
+  if (scaled <= 2) return 'negative';
+  return 'neutral';
+}
+
+function buildGuestCommentId_(store, source, date, cleanComment) {
+  var norm = String(cleanComment || '').toLowerCase().replace(/\s+/g, ' ').trim();
+  var key = String(store || '').toUpperCase() + '|' + String(source || '').toLowerCase().trim() + '|' + String(date || '').slice(0, 10) + '|' + norm;
+  return 'gc_' + sha256Hex_(key).slice(0, 24);
+}
+
+function ingestGuestComments_(body) {
+  var props = PropertiesService.getScriptProperties();
+  var expected = String(props.getProperty(PROP_SALES_DASH_INGEST_KEY) || '').trim();
+  if (!expected) {
+    throw fail_('Sales dashboard ingest key is not configured.', 'ingest-not-configured');
+  }
+  var provided = String((body && body.ingestKey) || '').trim();
+  if (!constantTimeEqual_(provided, expected)) {
+    throw fail_('Invalid sales dashboard ingest key.', 'unauthorized');
+  }
+  var items = body && body.comments;
+  if (!Array.isArray(items)) {
+    throw fail_('comments must be an array.', 'bad-payload');
+  }
+
+  var sheet = ensureGuestCommentsSheet_();
+  var values = sheet.getDataRange().getValues();
+  var existingIds = {};
+  var headerRow = values.length ? values[0] : GUEST_COMMENTS_HEADERS_;
+  var idCol = -1;
+  for (var h = 0; h < headerRow.length; h++) {
+    if (String(headerRow[h] || '').trim() === 'commentId') {
+      idCol = h;
+      break;
+    }
+  }
+  var existingCount = 0;
+  for (var r = 1; r < values.length; r++) {
+    var cid = idCol >= 0 ? String(values[r][idCol] || '').trim() : '';
+    if (cid) existingIds[cid] = true;
+    existingCount++;
+  }
+
+  var ingestedAt = now_().toISOString();
+  var added = 0;
+  var skippedDuplicates = 0;
+  var skippedBlank = 0;
+
+  for (var i = 0; i < items.length; i++) {
+    var item = items[i];
+    if (!item || typeof item !== 'object') {
+      throw fail_('Each comment entry must be an object.', 'bad-payload');
+    }
+    var rawComment = String(item.comment == null ? '' : item.comment).trim();
+    if (!rawComment) {
+      skippedBlank++;
+      continue;
+    }
+    var store = String(item.store || '').toUpperCase().trim();
+    if (PHYSICAL_STORE_CODES.indexOf(store) === -1) {
+      throw fail_('Invalid store code in comment: ' + store, 'bad-payload');
+    }
+    var date = String(item.date || '').trim().slice(0, 10);
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) {
+      throw fail_('Invalid comment date (expected YYYY-MM-DD): ' + date, 'bad-payload');
+    }
+    var cleanComment = stripPiiText_(rawComment);
+    if (!cleanComment) {
+      skippedBlank++;
+      continue;
+    }
+    var source = String(item.source || 'Other').trim() || 'Other';
+    var hasRating = item.rating !== null && item.rating !== undefined && item.rating !== '' && isFinite(Number(item.rating));
+    var rating = hasRating ? Number(item.rating) : '';
+    var hasRatingMax = item.ratingMax !== null && item.ratingMax !== undefined && item.ratingMax !== '' && isFinite(Number(item.ratingMax)) && Number(item.ratingMax) > 0;
+    var ratingMax = hasRatingMax ? Number(item.ratingMax) : (hasRating ? 5 : '');
+    var reviewerName = stripPiiText_(item.reviewerName || '');
+    var employeeMentioned = stripPiiText_(item.employeeMentioned || '');
+    var sentiment = String(item.sentiment || '').toLowerCase().trim();
+    if (!sentiment && hasRating) {
+      sentiment = inferCommentSentiment_(rating, ratingMax);
+    }
+    var commentId = String(item.commentId || '').trim();
+    if (!commentId) {
+      commentId = buildGuestCommentId_(store, source, date, cleanComment);
+    }
+    if (existingIds[commentId]) {
+      skippedDuplicates++;
+      continue;
+    }
+    existingIds[commentId] = true;
+    sheet.appendRow([
+      commentId,
+      store,
+      date,
+      source,
+      rating,
+      ratingMax,
+      cleanComment,
+      reviewerName,
+      employeeMentioned,
+      sentiment,
+      ingestedAt
+    ]);
+    added++;
+  }
+
+  if (added > 0) {
+    forgetSheet_(GUEST_COMMENTS_SHEET);
+  }
+
+  return {
+    ok: true,
+    added: added,
+    skippedDuplicates: skippedDuplicates,
+    skippedBlank: skippedBlank,
+    total: existingCount + added
+  };
+}
+
+function readGuestCommentsForStores_(allowedStores) {
+  if (!allowedStores || !allowedStores.length) return [];
+  var ss = activeSpreadsheet_();
+  if (!ss) return [];
+  var sheet = ss.getSheetByName(GUEST_COMMENTS_SHEET);
+  if (!sheet) return [];
+  var values = sheet.getDataRange().getValues();
+  if (values.length < 2) return [];
+
+  var headers = values[0].map(function (h) { return String(h || '').trim(); });
+  var idx = {};
+  headers.forEach(function (h, i) { if (h) idx[h] = i; });
+
+  var cutoffDate = new Date(now_().getTime() - GUEST_COMMENTS_LOOKBACK_DAYS * 86400000);
+  var cutoffIso = cutoffDate.toISOString().slice(0, 10);
+
+  var out = [];
+  for (var r = 1; r < values.length; r++) {
+    var row = values[r];
+    var store = String(idx.store != null ? row[idx.store] : '').toUpperCase().trim();
+    if (allowedStores.indexOf(store) === -1) continue;
+
+    var comment = String(idx.comment != null ? row[idx.comment] : '').trim();
+    if (!comment) continue;
+
+    var rawDate = idx.date != null ? row[idx.date] : '';
+    var dateIso = '';
+    if (rawDate instanceof Date && !isNaN(rawDate.getTime())) {
+      dateIso = rawDate.toISOString().slice(0, 10);
+    } else {
+      dateIso = String(rawDate || '').trim().slice(0, 10);
+    }
+    if (dateIso && dateIso < cutoffIso) continue;
+
+    var rawRating = idx.rating != null ? row[idx.rating] : '';
+    var rating = (rawRating !== '' && rawRating !== null && rawRating !== undefined && isFinite(Number(rawRating)))
+      ? Number(rawRating)
+      : null;
+    var rawMax = idx.ratingMax != null ? row[idx.ratingMax] : '';
+    var ratingMax = (rawMax !== '' && rawMax !== null && rawMax !== undefined && isFinite(Number(rawMax)) && Number(rawMax) > 0)
+      ? Number(rawMax)
+      : (rating !== null ? 5 : null);
+
+    var rawIngested = idx.ingestedAt != null ? row[idx.ingestedAt] : '';
+    var ingestedIso = (rawIngested instanceof Date && !isNaN(rawIngested.getTime()))
+      ? rawIngested.toISOString()
+      : String(rawIngested || '').trim();
+
+    out.push({
+      commentId: String(idx.commentId != null ? row[idx.commentId] : '').trim(),
+      store: store,
+      date: dateIso,
+      source: String(idx.source != null ? row[idx.source] : 'Other').trim() || 'Other',
+      rating: rating,
+      ratingMax: ratingMax,
+      comment: comment,
+      reviewerName: String(idx.reviewerName != null ? row[idx.reviewerName] : '').trim(),
+      employeeMentioned: String(idx.employeeMentioned != null ? row[idx.employeeMentioned] : '').trim(),
+      sentiment: String(idx.sentiment != null ? row[idx.sentiment] : '').trim(),
+      ingestedAt: ingestedIso
+    });
+  }
+
+  out.sort(function (a, b) {
+    if (a.date !== b.date) return a.date < b.date ? 1 : -1;
+    if (a.ingestedAt !== b.ingestedAt) return a.ingestedAt < b.ingestedAt ? 1 : -1;
+    return 0;
+  });
+
+  if (out.length > GUEST_COMMENTS_MAX_RETURN) {
+    out = out.slice(0, GUEST_COMMENTS_MAX_RETURN);
+  }
+  return out;
+}
+
 function getSalesDashboard_(user) {
   if (!userHasCapability_(user, 'sales')) {
     throw fail_('You do not have access to the Sales & Labor dashboard.', 'forbidden');
@@ -9419,6 +9656,7 @@ function getSalesDashboard_(user) {
   if (!allowed.length) {
     throw fail_('No authorized stores for Sales & Labor.', 'forbidden');
   }
+  var comments = readGuestCommentsForStores_(allowed);
   var data = null;
   try {
     data = readSalesDashboardFile_();
@@ -9433,7 +9671,8 @@ function getSalesDashboard_(user) {
       updatedAt: null,
       timezone: 'America/Chicago',
       authorizedStores: allowed,
-      stores: {}
+      stores: {},
+      comments: comments
     };
   }
   var filteredStores = {};
@@ -9450,6 +9689,7 @@ function getSalesDashboard_(user) {
     ingestedAt: data.ingestedAt || null,
     timezone: data.timezone || 'America/Chicago',
     authorizedStores: allowed,
-    stores: filteredStores
+    stores: filteredStores,
+    comments: comments
   };
 }
