@@ -336,7 +336,16 @@ Created idempotently by `setupSheet()` or automatically on the first `ingestGues
 - **Action:** `getSalesDashboard`
 - **Auth:** Standard B6 Hub session `token` (plus `viewAs` support for Admins previewing a GM's view).
 - **Access control & strict server-side filtering:**
-  - Requires capability `sales` (granted by default to `admin` and `gm` / Senior Management; denied to `manager`, `trainer`, and `team` with `error: "forbidden"`).
+  - Requires capability `sales` (granted by default to `admin`, `gm` / Senior Management, and `manager`; denied to `trainer` and `team` with `error: "forbidden"`).
   - `admin` receives all 4 stores (`WPR`, `CPR`, `WZ`, `SPZ`) and comments for those stores.
-  - `gm` (Senior Management) receives **only** the store(s) they are assigned to with `sales` capability. Unauthorized store objects **and** unauthorized store comments are stripped on the server before returning JSON.
+  - `gm` (Senior Management) and `manager` receive **only** the store(s) they are assigned to with `sales` capability. Unauthorized store objects **and** unauthorized store comments are stripped on the server before returning JSON.
 - **`comments` field:** Array of up to `200` recent guest comments (newest first, within the last ~90 days) for the user's authorized stores only.
+
+---
+
+## 7. Guest Comments for people without Sales & Labor
+
+- **Action:** `getGuestComments` (lock-free read, allowed in View as).
+- **Auth:** Any signed-in user. Scoped on the server to the stores that user can access.
+- **Returns:** `{ ok, authorizedStores, comments }` with up to 20 of the newest comments per store. It never returns sales, labor, targets, or survey scores.
+- **Home page:** shows the latest 20 comments across the selected stores, newest first.
