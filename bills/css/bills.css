@@ -287,3 +287,45 @@ textarea.inp{resize:vertical}
 .pdfph.pdf{width:48px;height:56px;font-weight:800;font-size:13px;color:var(--bad);background:var(--bad-soft)}
 .topbar-in{gap:8px}
 .brand{flex:1}
+
+/* one-tap split presets */
+.preset-chips{display:flex;flex-wrap:wrap;gap:8px}
+.preset-chips.single{margin-bottom:10px}
+.pchip{border:1px solid var(--line-strong);background:#fff;border-radius:12px;padding:8px 12px;font-size:14px;font-weight:600;color:#334155;min-height:44px;min-width:64px;cursor:pointer;flex:1 1 auto;white-space:nowrap}
+.pchip.split{border-style:dashed}
+.pchip.on{background:var(--slate);border-color:var(--slate);border-style:solid;color:#fff}
+.preset-title{margin:2px 0 6px;font-weight:600}
+.preset-head{display:flex;justify-content:space-between;align-items:center;gap:8px}
+.preset-toggle{display:inline-flex;align-items:center;gap:6px;margin-top:6px;min-height:44px}
+.preset-toggle .ic{width:16px;height:16px}
+.preset-detail{display:flex;flex-direction:column;gap:8px;margin-top:10px;border:1px solid var(--line);border-radius:14px;padding:10px 12px;background:#FAFAFB}
+.preset-label{display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap}
+.swapbtn{min-height:44px}
+.swapbtn .ic{width:16px;height:16px}
+.preset-preview{display:flex;flex-wrap:wrap;gap:6px;font-size:14px;font-variant-numeric:tabular-nums}
+.preset-preview .dot{color:var(--muted)}
+.custom-pct{display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:14px;font-weight:600}
+.custom-pct .inp{width:96px;min-height:44px}
+.split-summary{font-weight:600;margin-bottom:4px}
+.split-line{display:flex;justify-content:space-between;gap:10px;font-variant-numeric:tabular-nums}
+.static-company{display:flex}
+.chip.static-ent,.static-company .chip{font-size:13px;padding:8px 12px;border-radius:999px;font-weight:600}
+
+/* iOS Safari date-input overflow fix: keep every field inside its column and the card */
+.card{box-sizing:border-box;max-width:100%}
+.field{min-width:0;max-width:100%}
+.two{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}
+.two>*{min-width:0}
+input,select,textarea{box-sizing:border-box;max-width:100%;min-width:0}
+input.inp,select.inp,textarea.inp{width:100%}
+input[type="date"],input[type="time"],input[type="datetime-local"]{
+  box-sizing:border-box;width:100%;max-width:100%;min-width:0;display:block;
+  -webkit-appearance:none;appearance:none;
+  min-height:44px;text-align:left;padding-right:12px;
+}
+.field input[type="date"]::-webkit-date-and-time-value{text-align:left;min-height:1.2em;margin:0}
+input[type="date"]::-webkit-calendar-picker-indicator{margin-left:auto}
+@media (max-width:420px){
+  .two{gap:10px}
+  input[type="date"],input[type="time"],input[type="datetime-local"]{padding-left:10px;padding-right:10px}
+}
