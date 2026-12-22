@@ -1,11 +1,11 @@
 /**
  * B6 Bill Approval & Reimbursement – private backend (Google Apps Script).
  *
- * This file is safe to keep in the public repo: it contains NO secrets. Everything private
- * (Sheet id, Drive folder id, Evan's webhook URL + secret, SMS provider keys) lives in
- * Apps Script → Project Settings → Script Properties:
+ * This file is safe to keep in the public repo: it contains NO secrets and NO real vendor/employee
+ * contact data. Everything private lives in Apps Script → Project Settings → Script Properties:
  *   BILLS_SHEET_ID        – the private "B6 Bills" Google Sheet
  *   BILLS_DRIVE_FOLDER_ID – private Drive folder for invoices, receipts, W-9s, check photos
+ *   HUB_SCRIPT_URL        – main B6 Hub Apps Script /exec URL for session token verification
  *   APP_BASE_URL          – https://app.b6management.com/bills/
  *   EVAN_WEBHOOK_URL      – where final-approved bill packets are posted for Evan
  *   EVAN_WEBHOOK_SECRET   – shared secret sent as X-B6-Signature (HMAC-SHA256 of the body)
@@ -13,23 +13,32 @@
  *   SMS_PROVIDER_AUTH     – optional Authorization header value for the SMS gateway
  *   QBO_VENDOR_SYNC       – "on" once a QuickBooks vendor export/sync writes the Vendors tab
  *
- * Setup: create the Sheet, paste this file into a new Apps Script project bound to it (or set
- * BILLS_SHEET_ID), run setupSheet(), fill in the Users tab (real emails/phones stay in the
- * private Sheet, never in the repo), run installTriggers(), then Deploy → Web app
- * (Execute as: Me, Access: Anyone) and paste the /exec URL into bills/js/config.js.
+ * Setup: create the private Sheet, paste this file into a new Apps Script project bound to it
+ * (or set BILLS_SHEET_ID), run setupBillsSheet(), import the private vendor seed CSV into the
+ * Vendors tab, fill in real emails/phones on Users/NotifyPrefs as needed, run installTriggers(),
+ * then Deploy → Web app (Execute as: Me, Access: Anyone) and paste the /exec URL into
+ * bills/js/config.js (SCRIPT_URL).
+ *
+ * Auth: every API call (except ping) validates the main B6 Hub session token ("b6audit.token")
+ * against HUB_SCRIPT_URL ({ action: "me", token }). Unauthenticated or expired tokens are rejected
+ * with { ok: false, error: "unauthorized" }.
  *
  * QuickBooks: bills are NOT pushed to QuickBooks by this app. On final approval the packet goes
  * to Evan's queue/webhook; Evan enters it in QBO. Vendor names + mailing addresses + W-9 flags
  * come from the Vendors tab, which is refreshed from a QuickBooks vendor export.
  */
 
+var DEFAULT_HUB_SCRIPT_URL = "https://script.google.com/macros/s/AKfycbyKHDcdkeCuG3smlzgaPTUubHIqs3S9zjqRLlXJrwTVnf5GI2r47f1-5rm19PUPseex/exec";
+
 var TABS = {
   Bills: ["id", "entity", "shortcut", "status", "stepIndex", "route", "submittedBy", "submittedAt", "vendorName", "vendorAddress",
     "vendorW9OnFile", "storeClass", "splits", "splitMode", "invoiceNumber", "invoiceDate", "dueDate", "eventDate", "serviceDate",
     "amount", "account", "memo", "employeeName", "reimbursementType", "reimbursementMethod", "alreadyPaid", "paymentChoice",
     "payment", "intercompany", "attachment", "w9", "finalApprovedAt", "audit", "updatedAt", "data"],
-  Vendors: ["id", "entity", "name", "address", "w9OnFile", "eligible1099", "account", "employee", "qboId", "updatedAt"],
+  Vendors: ["id", "entity", "name", "address", "w9OnFile", "eligible1099", "account", "employee", "qboId", "updatedAt",
+    "billStreet", "billCity", "billState", "billZip", "phone", "email", "w9VerifiedAt", "w9VerifiedBy"],
   Users: ["id", "name", "label", "role", "entity", "classes", "email", "emailOn", "phone", "smsOn", "digest", "active", "entities"],
+  NotifyPrefs: ["userId", "emailOn", "email", "smsOn", "phone", "digest", "updatedAt"],
   AuditLog: ["at", "billId", "actor", "action", "comment"],
   Settings: ["key", "value"],
   // One row per company: steps is the JSON array of approval steps
@@ -37,11 +46,20 @@ var TABS = {
   Workflows: ["entity", "steps", "updatedAt", "updatedBy"]
 };
 
+var ENTITY_ORDER = ["WPR", "CPR", "ZIG", "B6"];
 var ENTITIES = {
   WPR: { name: "Wentzville Pizza Ranch", legal: "B6 Ranch Prime, LLC" },
   CPR: { name: "Cottleville Pizza Ranch", legal: "B6 Ranch Cottleville, LLC" },
   ZIG: { name: "Ziggi's Coffee", legal: "JACK of Diamonds Java, LLC" },
   B6: { name: "B6 Management Group", legal: "B6 Management Group, LLC" }
+};
+var STORE_TO_ENTITY = {
+  WPR: "WPR",
+  CPR: "CPR",
+  WZ: "ZIG",
+  SPZ: "ZIG",
+  ZIG: "ZIG",
+  B6: "B6"
 };
 
 function props_() { return PropertiesService.getScriptProperties(); }
@@ -49,20 +67,43 @@ function ss_() {
   var id = props_().getProperty("BILLS_SHEET_ID");
   return id ? SpreadsheetApp.openById(id) : SpreadsheetApp.getActiveSpreadsheet();
 }
+function hubScriptUrl_() {
+  return String(props_().getProperty("HUB_SCRIPT_URL") || DEFAULT_HUB_SCRIPT_URL).trim();
+}
 function appBase_() { return props_().getProperty("APP_BASE_URL") || "https://app.b6management.com/bills/"; }
 function approvalLink_(id) { return appBase_().replace(/#.*$/, "") + "#approve/" + encodeURIComponent(id); }
 
-function setupSheet() {
+/**
+ * Idempotent setup: creates any missing tabs and header columns without touching existing data.
+ */
+function setupBillsSheet() {
   var ss = ss_();
+  var created = [];
+  var headersAdded = [];
   Object.keys(TABS).forEach(function (name) {
-    var sh = ss.getSheetByName(name) || ss.insertSheet(name);
+    var cols = TABS[name];
+    var sh = ss.getSheetByName(name);
+    if (!sh) {
+      sh = ss.insertSheet(name);
+      created.push(name);
+    }
     if (sh.getLastRow() === 0) {
-      sh.getRange(1, 1, 1, TABS[name].length).setValues([TABS[name]]).setFontWeight("bold");
+      sh.getRange(1, 1, 1, cols.length).setValues([cols]).setFontWeight("bold");
       sh.setFrozenRows(1);
+    } else {
+      var width = Math.max(sh.getLastColumn ? sh.getLastColumn() : cols.length, 1);
+      var existingHead = sh.getRange(1, 1, 1, width).getValues()[0].map(function (h) { return String(h || "").trim(); });
+      var missing = cols.filter(function (c) { return existingHead.indexOf(c) < 0; });
+      if (missing.length) {
+        var startCol = existingHead.length;
+        while (startCol > 0 && !existingHead[startCol - 1]) startCol--;
+        sh.getRange(1, startCol + 1, 1, missing.length).setValues([missing]).setFontWeight("bold");
+        headersAdded.push(name + ":" + missing.join(","));
+      }
     }
   });
   var users = ss.getSheetByName("Users");
-  if (users.getLastRow() < 2) {
+  if (users && users.getLastRow() < 2) {
     // Placeholder contacts only. Replace with real emails/phones in the PRIVATE Sheet.
     var rows = [
       ["chad", "Chad", "Chad (CFO)", "cfo", "", "", "", false, "", false, true, true, "WPR,CPR,ZIG,B6"],
@@ -81,7 +122,9 @@ function setupSheet() {
     var defaults = defaultWorkflows_();
     Object.keys(defaults).forEach(function (ent) { wf.appendRow([ent, JSON.stringify(defaults[ent].steps), new Date().toISOString(), "setup"]); });
   }
+  return { ok: true, tabs: Object.keys(TABS), created: created, headersAdded: headersAdded };
 }
+function setupSheet() { return setupBillsSheet(); }
 
 function installTriggers() {
   ScriptApp.getProjectTriggers().forEach(function (t) {
@@ -92,14 +135,20 @@ function installTriggers() {
 }
 
 // ---------- sheet helpers ----------
+function sheetHeaders_(sh, fallback) {
+  var width = sh.getLastColumn ? sh.getLastColumn() : (fallback ? fallback.length : 0);
+  if (!width) return (fallback || []).slice();
+  return sh.getRange(1, 1, 1, width).getValues()[0].map(function (h) { return String(h || "").trim(); });
+}
 function readTable_(name) {
   var sh = ss_().getSheetByName(name);
   if (!sh || sh.getLastRow() < 2) return [];
-  var values = sh.getRange(1, 1, sh.getLastRow(), TABS[name].length).getValues();
-  var head = values[0];
+  var width = Math.max(sh.getLastColumn ? sh.getLastColumn() : 0, (TABS[name] || []).length);
+  var values = sh.getRange(1, 1, sh.getLastRow(), width).getValues();
+  var head = values[0].map(function (h) { return String(h || "").trim(); });
   return values.slice(1).filter(function (r) { return String(r[0]) !== ""; }).map(function (r) {
     var o = {};
-    head.forEach(function (h, i) { o[h] = r[i]; });
+    head.forEach(function (h, i) { if (h) o[h] = r[i]; });
     return o;
   });
 }
@@ -124,118 +173,230 @@ function writeBill_(bill) {
   else sh.appendRow(row);
 }
 function logAudit_(billId, actor, action, comment) {
-  ss_().getSheetByName("AuditLog").appendRow([new Date().toISOString(), billId, actor, action, comment || ""]);
+  var sh = ss_().getSheetByName("AuditLog");
+  if (sh) sh.appendRow([new Date().toISOString(), billId, actor, action, comment || ""]);
 }
 function users_() {
   var out = {};
   readTable_("Users").forEach(function (u) {
-    out[u.id] = { id: u.id, name: u.name, label: u.label, role: u.role, email: String(u.email || ""), emailOn: truthy_(u.emailOn),
-      phone: String(u.phone || ""), smsOn: truthy_(u.smsOn), digest: truthy_(u.digest), active: u.active === "" ? true : truthy_(u.active),
-      entity: u.entity || "", entities: String(u.entities || "").split(",").map(function (x) { return x.trim(); }).filter(String) };
+    out[u.id] = {
+      id: String(u.id),
+      name: String(u.name || ""),
+      label: String(u.label || u.name || u.id),
+      role: String(u.role || ""),
+      email: String(u.email || ""),
+      emailOn: truthy_(u.emailOn),
+      phone: String(u.phone || ""),
+      smsOn: truthy_(u.smsOn),
+      digest: truthy_(u.digest),
+      active: u.active === "" || u.active === undefined ? true : truthy_(u.active),
+      entity: String(u.entity || ""),
+      classes: String(u.classes || "").split(",").map(function (x) { return x.trim(); }).filter(String),
+      entities: String(u.entities || "").split(",").map(function (x) { return x.trim().toUpperCase(); }).filter(function (x) { return ENTITY_ORDER.indexOf(x) >= 0; })
+    };
+  });
+  // Overlay NotifyPrefs tab when present
+  readTable_("NotifyPrefs").forEach(function (p) {
+    var uid = String(p.userId || "").trim();
+    if (!uid) return;
+    if (!out[uid]) {
+      out[uid] = { id: uid, name: uid, label: uid, role: "staff", email: "", emailOn: false, phone: "", smsOn: false, digest: false, active: true, entity: "", classes: [], entities: [] };
+    }
+    out[uid].emailOn = truthy_(p.emailOn);
+    if (p.email !== undefined && p.email !== "") out[uid].email = String(p.email);
+    out[uid].smsOn = truthy_(p.smsOn);
+    if (p.phone !== undefined && p.phone !== "") out[uid].phone = String(p.phone);
+    out[uid].digest = truthy_(p.digest);
   });
   return out;
 }
-function truthy_(v) { return v === true || String(v).toLowerCase() === "true" || String(v).toLowerCase() === "yes"; }
-
+function truthy_(v) { return v === true || String(v).toLowerCase() === "true" || String(v) === "1" || String(v).toLowerCase() === "yes"; }
 function allBills_() { return readTable_("Bills").map(billFromRow_); }
-function findBill_(id) { var all = allBills_(); for (var i = 0; i < all.length; i++) if (String(all[i].id) === String(id)) return all[i]; return null; }
+function findBill_(id) { return allBills_().filter(function (b) { return b.id === id; })[0] || null; }
 
-// ---------- approval workflows (mirrors bills/js/engine.js) ----------
+// ---------- Main B6 Hub session auth ----------
+function sha256Hex_(raw) {
+  var bytes = Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, String(raw || ""), Utilities.Charset.UTF_8);
+  return bytes.map(function (b) { return ("0" + ((b + 256) % 256).toString(16)).slice(-2); }).join("");
+}
+
+function parseEntityList_(raw) {
+  var arr = Array.isArray(raw) ? raw : String(raw || "").split(/[,|;]+/);
+  var seen = [];
+  arr.forEach(function (x) {
+    var code = String(x || "").trim().toUpperCase();
+    if (ENTITY_ORDER.indexOf(code) >= 0 && seen.indexOf(code) < 0) seen.push(code);
+  });
+  return ENTITY_ORDER.filter(function (c) { return seen.indexOf(c) >= 0; });
+}
+
+function mapHubRole_(hubUser) {
+  var raw = String((hubUser && hubUser.role) || "").trim().toLowerCase();
+  if ((hubUser && hubUser.admin === true) || raw === "admin" || raw === "owner" || raw === "cfo") return "cfo";
+  if (raw === "dm" || raw === "district_manager" || raw === "district manager") return "dm";
+  if (raw === "bookkeeper") return "bookkeeper";
+  if (raw === "gm") return "gm";
+  if (raw === "manager") return "manager";
+  return "staff";
+}
+
+function mapHubStoresToEntities_(hubUser, hubStores) {
+  var rawRole = String((hubUser && hubUser.role) || "").trim().toLowerCase();
+  var storeStr = String((hubUser && hubUser.store) || "").trim().toUpperCase();
+  var storeList = Array.isArray(hubStores) ? hubStores.slice() : [];
+  if (!storeList.length && hubUser && hubUser.storeRoles && typeof hubUser.storeRoles === "object") {
+    storeList = Object.keys(hubUser.storeRoles);
+  }
+  if (!storeList.length && storeStr && storeStr !== "ALL") {
+    storeList = storeStr.split(/[,|;]+/);
+  }
+  var hasAll = (hubUser && hubUser.admin === true) ||
+    rawRole === "admin" || rawRole === "owner" || rawRole === "cfo" || rawRole === "dm" || rawRole === "district_manager" || rawRole === "bookkeeper" ||
+    storeStr === "ALL" ||
+    storeList.some(function (s) { return String(s || "").trim().toUpperCase() === "ALL"; });
+  if (hasAll) return ENTITY_ORDER.slice();
+
+  var mapped = [];
+  storeList.forEach(function (s) {
+    var code = String(s || "").trim().toUpperCase();
+    var ent = STORE_TO_ENTITY[code];
+    if (ent && mapped.indexOf(ent) < 0) mapped.push(ent);
+  });
+  return ENTITY_ORDER.filter(function (c) { return mapped.indexOf(c) >= 0; });
+}
+
+function defaultClassesFromHubStores_(hubStores, entities) {
+  if (entities.indexOf("ZIG") >= 0) {
+    var upper = (Array.isArray(hubStores) ? hubStores : []).map(function (s) { return String(s || "").trim().toUpperCase(); });
+    var hasWZ = upper.indexOf("WZ") >= 0;
+    var hasSPZ = upper.indexOf("SPZ") >= 0;
+    if (hasWZ && !hasSPZ) return ["100 Wilmer Meadows (WZ)", "ZFT (Food Truck)"];
+    if (hasSPZ && !hasWZ) return ["661 Salt Lick (SPZ)", "ZFT (Food Truck)"];
+    if (hasWZ && hasSPZ) return ["100 Wilmer Meadows (WZ)", "661 Salt Lick (SPZ)", "ZFT (Food Truck)"];
+  }
+  if (entities.length === 1 && entities[0] === "WPR") return ["Restaurant", "Fun Zone"];
+  return [];
+}
+
+function findBillsUserOverride_(hubUser, allUsers) {
+  var email = String((hubUser && hubUser.email) || "").trim().toLowerCase();
+  var uid = String((hubUser && hubUser.userId) || "").trim();
+  if (uid && allUsers[uid]) return allUsers[uid];
+  var keys = Object.keys(allUsers);
+  if (email) {
+    for (var i = 0; i < keys.length; i++) {
+      var u = allUsers[keys[i]];
+      if (u.email && String(u.email).trim().toLowerCase() === email) return u;
+    }
+  }
+  return null;
+}
+
+function mapHubUser_(hubUser, hubStores) {
+  if (!hubUser || hubUser.active === false) return null;
+  var allUsers = users_();
+  var override = findBillsUserOverride_(hubUser, allUsers);
+  if (override && override.active === false) return null;
+
+  var role = (override && override.role) ? override.role : mapHubRole_(hubUser);
+  var entities = (override && override.entities && override.entities.length)
+    ? parseEntityList_(override.entities)
+    : mapHubStoresToEntities_(hubUser, hubStores);
+  var classes = (override && override.classes && override.classes.length)
+    ? override.classes.slice()
+    : defaultClassesFromHubStores_(hubStores, entities);
+  var id = override ? override.id : String(hubUser.userId || hubUser.email || "").trim();
+  var name = (override && override.name) || String(hubUser.name || "").trim() || id;
+  var roleTag = role === "cfo" ? "CFO" : role === "gm" ? (entities.length === 1 ? entities[0] + " GM" : "GM") : role === "bookkeeper" ? "Bookkeeper" : role === "dm" ? "DM" : role.toUpperCase();
+  var label = (override && override.label) || (name + " (" + roleTag + ")");
+  var isAdmin = !!(hubUser.admin === true || role === "cfo" || String(hubUser.role || "").toLowerCase() === "admin");
+
+  return {
+    id: id,
+    hubUserId: String(hubUser.userId || ""),
+    name: name,
+    label: label,
+    email: String(hubUser.email || (override && override.email) || ""),
+    role: role,
+    isAdmin: isAdmin,
+    entity: entities.length === 1 ? entities[0] : "",
+    entities: entities,
+    classes: classes
+  };
+}
+
+function verifyHubToken_(token) {
+  var raw = String(token || "").trim();
+  if (!raw) return null;
+
+  var cache = null;
+  var cacheKey = "";
+  try {
+    if (typeof CacheService !== "undefined" && CacheService && CacheService.getScriptCache) {
+      cache = CacheService.getScriptCache();
+      cacheKey = "hub_tok_" + sha256Hex_(raw).slice(0, 40);
+      var hit = cache.get(cacheKey);
+      if (hit) {
+        var parsedHit = json_(hit, null);
+        if (parsedHit && parsedHit.user) return mapHubUser_(parsedHit.user, parsedHit.stores || []);
+      }
+    }
+  } catch (e) {}
+
+  var res;
+  try {
+    res = UrlFetchApp.fetch(hubScriptUrl_(), {
+      method: "post",
+      contentType: "text/plain;charset=utf-8",
+      payload: JSON.stringify({ action: "me", token: raw }),
+      muteHttpExceptions: true
+    });
+  } catch (e) {
+    return null;
+  }
+  if (!res || (res.getResponseCode && res.getResponseCode() !== 200)) return null;
+  var text = res.getContentText ? res.getContentText() : "";
+  var data = json_(text, null);
+  if (!data || !data.ok || !data.user || data.user.active === false) return null;
+
+  if (cache && cacheKey) {
+    try { cache.put(cacheKey, JSON.stringify({ user: data.user, stores: data.stores || [] }), 60); } catch (e) {}
+  }
+  return mapHubUser_(data.user, data.stores || []);
+}
+
+function requireAuth_(token) {
+  var user = verifyHubToken_(token);
+  if (!user) return { ok: false, error: "unauthorized", message: "Sign in through B6 Hub to continue." };
+  return { ok: true, user: user };
+}
+
+// ---------- routing & configurable workflows ----------
 var STORE_GM_ = "store_gm";
-function defaultWorkflows_() {
-  var gm = function (approvers, skip) {
-    return { id: "gm", name: "GM Approval", approvers: approvers, mode: "any", skipVendors: skip || [], skipIfSubmitterIsApprover: true };
-  };
-  var cfo = function () { return { id: "cfo", name: "CFO Approval", approvers: ["chad", "joel"], mode: "any", skipVendors: [], skipIfSubmitterIsApprover: false }; };
-  return {
-    WPR: { steps: [gm(["josh"], ["Abbey Brenneman", "Chad Brenneman"]), cfo()] },
-    CPR: { steps: [gm(["sam"], ["Abbey Brenneman", "Chad Brenneman"]), cfo()] },
-    ZIG: { steps: [gm([STORE_GM_]), cfo()] },
-    B6: { steps: [cfo()] }
-  };
-}
-function normalizeStep_(s, i) {
-  s = s || {};
-  var list = function (v) { return (Array.isArray(v) ? v : String(v || "").split(",")).map(function (x) { return String(x).trim(); }).filter(function (x, k, arr) { return x && arr.indexOf(x) === k; }); };
-  return {
-    id: String(s.id || s.key || ("step" + (i + 1))),
-    name: String(s.name != null ? s.name : s.label != null ? s.label : "").trim(),
-    approvers: list(s.approvers),
-    mode: s.mode === "all" ? "all" : "any",
-    skipVendors: list(s.skipVendors),
-    skipIfSubmitterIsApprover: s.skipIfSubmitterIsApprover === undefined || s.skipIfSubmitterIsApprover === null || s.skipIfSubmitterIsApprover === "" ? false : truthy_(s.skipIfSubmitterIsApprover)
-  };
-}
-function validateWorkflow_(wf) {
-  var errors = [];
-  var steps = wf && wf.steps ? wf.steps : [];
-  if (!steps.length) errors.push("A workflow needs at least one approval step.");
-  steps.forEach(function (s, i) {
-    if (!String(s.name || "").trim()) errors.push("Step " + (i + 1) + " needs a name.");
-    if (!s.approvers || !s.approvers.length) errors.push("Step " + (i + 1) + " needs at least one approver.");
-  });
-  return { ok: errors.length === 0, errors: errors };
-}
-/** Per-company workflows from the Workflows tab, falling back to the defaults for missing/invalid rows. */
-function getWorkflows() {
-  var out = defaultWorkflows_();
-  var sh = ss_().getSheetByName("Workflows");
-  if (!sh || sh.getLastRow() < 2) return out;
-  var values = sh.getRange(2, 1, sh.getLastRow() - 1, TABS.Workflows.length).getValues();
-  values.forEach(function (r) {
-    var ent = String(r[0] || "").trim().toUpperCase();
-    if (!out[ent]) return;
-    var steps = json_(r[1], null);
-    if (!steps) return;
-    var wf = { steps: (Array.isArray(steps) ? steps : steps.steps || []).map(normalizeStep_) };
-    if (validateWorkflow_(wf).ok) out[ent] = wf;
-  });
-  return out;
-}
-/** Save one company's workflow (Admin / CFO only). Returns { ok, errors? , workflows? }. */
-function saveWorkflow(entity, workflow, actor) {
-  entity = String(entity || "").trim().toUpperCase();
-  if (!ENTITIES[entity]) return { ok: false, errors: ["Unknown company."] };
-  var users = users_();
-  if (actor && (!users[actor] || users[actor].role !== "cfo")) return { ok: false, errors: ["Only an Admin (CFO) can change approval workflows."] };
-  var raw = Array.isArray(workflow) ? workflow : (workflow && workflow.steps) || [];
-  var wf = { steps: raw.map(normalizeStep_) };
-  var v = validateWorkflow_(wf);
-  if (!v.ok) return { ok: false, errors: v.errors };
-  var ss = ss_();
-  var sh = ss.getSheetByName("Workflows") || ss.insertSheet("Workflows");
-  if (sh.getLastRow() === 0) { sh.getRange(1, 1, 1, TABS.Workflows.length).setValues([TABS.Workflows]).setFontWeight("bold"); sh.setFrozenRows(1); }
-  var row = [entity, JSON.stringify(wf.steps), new Date().toISOString(), actor || ""];
-  var ids = sh.getLastRow() > 1 ? sh.getRange(2, 1, sh.getLastRow() - 1, 1).getValues().map(function (r) { return String(r[0]).trim().toUpperCase(); }) : [];
-  var idx = ids.indexOf(entity);
-  if (idx >= 0) sh.getRange(idx + 2, 1, 1, row.length).setValues([row]);
-  else sh.appendRow(row);
-  logAudit_("", actor || "system", "Saved " + entity + " approval workflow", wf.steps.map(function (s) { return s.name; }).join(" → "));
-  return { ok: true, workflows: getWorkflows() };
-}
-
-// ---------- routing (mirrors bills/js/engine.js) ----------
+var DEFAULT_OWNER_SKIPS_ = ["Abbey Brenneman", "Chad Brenneman"];
 function normName_(s) {
-  var t = String(s || "").toLowerCase().replace(/&/g, " and ").replace(/[.'\u2019]/g, "").replace(/[^a-z0-9]+/g, " ").trim();
-  var w = t.split(" ").filter(String);
-  if (w[0] === "the") w.shift();
-  var suf = ["llc", "inc", "incorporated", "corp", "corporation", "co", "company", "ltd", "limited", "lp", "llp", "pllc", "pc"];
-  while (w.length > 1 && suf.indexOf(w[w.length - 1]) >= 0) w.pop();
-  return w.join(" ");
+  return String(s || "").toLowerCase().replace(/&/g, " and ").replace(/[^a-z0-9\s]/g, " ")
+    .replace(/\b(llc|inc|incorporated|corp|corporation|co|company|ltd|lp|pllc)\b/g, " ").replace(/\s+/g, " ").trim();
 }
-function hasSplitLines_(b) {
-  return !!(b.splits && b.splits.filter(function (s) { return s && s.storeClass; }).length >= 2);
+function hasSplitLines_(b) { return Array.isArray(b.splits) && b.splits.filter(function (s) { return s && s.storeClass; }).length >= 2; }
+function billClasses_(b) {
+  if ((b.shortcut === "split" || hasSplitLines_(b)) && Array.isArray(b.splits) && b.splits.length) {
+    var seen = [];
+    b.splits.forEach(function (s) { if (s && s.storeClass && seen.indexOf(s.storeClass) < 0) seen.push(s.storeClass); });
+    return seen;
+  }
+  return b.storeClass ? [b.storeClass] : [];
 }
 function splitSummary_(b) {
-  var t = Math.round((Number(b.amount) || 0) * 100) / 100;
   return (b.splits || []).filter(function (s) { return s && s.storeClass; }).map(function (s) {
-    var pct = s.pct != null ? Number(s.pct) : (b.splitMode === "percent" && s.value !== "" && s.value != null ? Number(s.value) : (t > 0 ? Math.round((Number(s.amount) || 0) * 10000 / t) / 100 : null));
-    return s.storeClass + (pct == null ? "" : " " + pct + "%") + " ($" + Number(s.amount || 0).toFixed(2) + ")";
-  }).join(" / ");
+    var amt = "$" + (Math.round((Number(s.amount) || 0) * 100) / 100).toFixed(2);
+    return s.storeClass + ": " + amt + (s.pct != null && s.pct !== "" ? " (" + s.pct + "%)" : "");
+  }).join("; ");
 }
-function billClasses_(b) {
-  if ((b.shortcut === "split" || hasSplitLines_(b)) && b.splits && b.splits.length) return b.splits.map(function (s) { return s.storeClass; }).filter(String);
-  return b.storeClass ? [b.storeClass] : [];
+function uniq_(arr) {
+  var out = [];
+  (arr || []).forEach(function (x) { if (x && out.indexOf(x) < 0) out.push(x); });
+  return out;
 }
 function gmApprovers_(entity, classes) {
   if (entity === "WPR") return ["josh"];
@@ -243,28 +404,95 @@ function gmApprovers_(entity, classes) {
   if (entity === "ZIG") {
     var out = [];
     (classes || []).forEach(function (c) {
-      var g = c.indexOf("(WZ)") >= 0 ? ["trey"] : c.indexOf("(SPZ)") >= 0 ? ["carter"] : ["trey", "carter"];
-      g.forEach(function (x) { if (out.indexOf(x) < 0) out.push(x); });
+      if (c.indexOf("WZ") >= 0) out.push("trey");
+      else if (c.indexOf("SPZ") >= 0) out.push("carter");
+      else { out.push("trey"); out.push("carter"); }
     });
-    return out.length ? out : ["trey", "carter"];
+    return out.length ? uniq_(out) : ["trey", "carter"];
   }
   return [];
 }
-var normPayee_ = function (s) { return String(s || "").trim().toLowerCase().replace(/\s+/g, " "); };
-function uniq_(arr) { return arr.filter(function (x, i) { return arr.indexOf(x) === i; }); }
-function isPending_(b) { return !!b && (b.status === "pending" || b.status === "pending_gm" || b.status === "pending_cfo"); }
-// Resolve a company's workflow into the steps for one bill (Store GM, skip rules). Used only when a
-// bill has no stored route snapshot; bills normally carry the steps captured at submission.
-function buildRoute_(b, workflows) {
-  var wfs = workflows || getWorkflows();
-  var wf = (wfs[b.entity] && wfs[b.entity].steps && wfs[b.entity].steps.length) ? wfs[b.entity] : defaultWorkflows_()[b.entity];
-  var steps = wf.steps.map(normalizeStep_);
-  var last = steps.length - 1;
-  var kept = [];
+function defaultWorkflows_() {
+  var cfo = { id: "cfo", name: "CFO Approval", approvers: ["chad", "joel"], mode: "any", skipVendors: [], skipIfSubmitterIsApprover: false };
+  var gm = function (skips) { return { id: "gm", name: "GM Approval", approvers: [STORE_GM_], mode: "any", skipVendors: skips, skipIfSubmitterIsApprover: true }; };
+  return {
+    WPR: { entity: "WPR", steps: [gm(DEFAULT_OWNER_SKIPS_.slice()), cfo] },
+    CPR: { entity: "CPR", steps: [gm(DEFAULT_OWNER_SKIPS_.slice()), cfo] },
+    ZIG: { entity: "ZIG", steps: [gm([]), cfo] },
+    B6:  { entity: "B6",  steps: [cfo] }
+  };
+}
+function cleanSteps_(steps) {
+  if (!Array.isArray(steps)) return [];
+  return steps.map(function (s, i) {
+    return {
+      id: String(s.id || s.key || ("step" + (i + 1))).trim(),
+      name: String(s.name || s.label || "").trim(),
+      approvers: uniq_((s.approvers || []).map(function (a) { return String(a).trim(); })),
+      mode: s.mode === "all" ? "all" : "any",
+      skipVendors: uniq_((s.skipVendors || []).map(function (v) { return String(v).trim(); })),
+      skipIfSubmitterIsApprover: !!s.skipIfSubmitterIsApprover
+    };
+  });
+}
+function getWorkflows() {
+  var out = defaultWorkflows_();
+  readTable_("Workflows").forEach(function (r) {
+    if (!ENTITIES[r.entity]) return;
+    var steps = cleanSteps_(json_(r.steps, null));
+    if (steps.length) out[r.entity] = { entity: r.entity, steps: steps, updatedAt: r.updatedAt || "", updatedBy: r.updatedBy || "" };
+  });
+  return out;
+}
+function validateWorkflow_(wf) {
+  var errs = [];
+  var steps = cleanSteps_(wf && wf.steps);
+  if (!steps.length) { errs.push("Add at least one approval step."); return errs; }
+  var validUsers = users_();
   steps.forEach(function (s, i) {
-    var approvers = uniq_(s.approvers.reduce(function (acc, a) { return acc.concat(a === STORE_GM_ ? gmApprovers_(b.entity, billClasses_(b)) : [a]); }, []));
-    var step = { id: s.id, key: s.id, name: s.name, label: s.name, approvers: approvers, mode: s.mode };
-    if (i !== last && b.vendorName && s.skipVendors.some(function (v) { return normPayee_(v) === normPayee_(b.vendorName); })) return;
+    if (!s.name) errs.push("Step " + (i + 1) + " needs a name.");
+    if (!s.approvers.length) errs.push("Step " + (i + 1) + " needs at least one approver.");
+    s.approvers.forEach(function (a) {
+      if (a !== STORE_GM_ && !validUsers[a]) errs.push("Step " + (i + 1) + " has an unknown approver: " + a);
+    });
+  });
+  return errs;
+}
+function saveWorkflow(entity, workflow, actor, authUser) {
+  if (!ENTITIES[entity]) return { ok: false, error: "Unknown company" };
+  var u = authUser || users_()[actor];
+  if (!u || (u.role !== "cfo" && !u.isAdmin)) return { ok: false, error: "Only CFOs can edit approval workflows." };
+  var errs = validateWorkflow_(workflow);
+  if (errs.length) return { ok: false, errors: errs };
+  var steps = cleanSteps_(workflow.steps);
+  var now = new Date().toISOString();
+  var sh = ss_().getSheetByName("Workflows") || ss_().insertSheet("Workflows");
+  if (sh.getLastRow() === 0) sh.getRange(1, 1, 1, TABS.Workflows.length).setValues([TABS.Workflows]).setFontWeight("bold");
+  var ents = sh.getLastRow() > 1 ? sh.getRange(2, 1, sh.getLastRow() - 1, 1).getValues().map(function (r) { return String(r[0]); }) : [];
+  var idx = ents.indexOf(entity);
+  var row = [entity, JSON.stringify(steps), now, actor];
+  if (idx >= 0) sh.getRange(idx + 2, 1, 1, row.length).setValues([row]);
+  else sh.appendRow(row);
+  logAudit_("WORKFLOW:" + entity, actor, "Updated approval workflow", steps.map(function (s) { return s.name; }).join(" → "));
+  return { ok: true, workflow: { entity: entity, steps: steps, updatedAt: now, updatedBy: actor } };
+}
+function isPending_(b) { return b && (b.status === "pending" || b.status === "pending_gm" || b.status === "pending_cfo"); }
+function buildRoute_(b) {
+  var wf = getWorkflows()[b.entity] || defaultWorkflows_()[b.entity];
+  var steps = (wf && wf.steps && wf.steps.length) ? wf.steps : defaultWorkflows_().B6.steps;
+  var classes = billClasses_(b);
+  var vendor = normName_(b.vendorName);
+  var kept = [];
+  var last = steps.length - 1;
+  steps.forEach(function (s, i) {
+    var approvers = [];
+    s.approvers.forEach(function (a) {
+      if (a === STORE_GM_) approvers = approvers.concat(gmApprovers_(b.entity, classes));
+      else approvers.push(a);
+    });
+    approvers = uniq_(approvers);
+    var step = { id: s.id, key: s.id, name: s.name, label: s.name, approvers: approvers, mode: s.mode === "all" ? "all" : "any" };
+    if (i !== last && vendor && (s.skipVendors || []).some(function (v) { return normName_(v) === vendor; })) return;
     if (i !== last && s.skipIfSubmitterIsApprover && b.submittedBy && approvers.length && approvers.every(function (a) { return a === b.submittedBy; })) return;
     kept.push(step);
   });
@@ -332,6 +560,56 @@ function w9Checks_(b) {
     ["line1", "classification", "address", "tin", "signed"].forEach(function (k) { if (!c[k]) errs.push("W-9 incomplete: " + k); });
   }
   return errs;
+}
+
+/**
+ * Mark w9OnFile = true (and w9VerifiedAt / w9VerifiedBy) on the Vendors tab once a bill's W-9
+ * passes verification so future events/bills for that vendor skip W-9 upload automatically.
+ */
+function markVendorW9Verified_(bill, actor) {
+  var sh = ss_().getSheetByName("Vendors");
+  if (!sh || !bill || !bill.entity || !bill.vendorName) return false;
+  var now = new Date().toISOString();
+  var targetNorm = normName_(bill.vendorName);
+  var head = sheetHeaders_(sh, TABS.Vendors);
+  var idxOf = function (col) { return head.indexOf(col); };
+  var entIdx = idxOf("entity");
+  var nameIdx = idxOf("name");
+  var w9Idx = idxOf("w9OnFile");
+  var updIdx = idxOf("updatedAt");
+  var verAtIdx = idxOf("w9VerifiedAt");
+  var verByIdx = idxOf("w9VerifiedBy");
+
+  if (sh.getLastRow() >= 2 && entIdx >= 0 && nameIdx >= 0 && w9Idx >= 0) {
+    var vals = sh.getRange(2, 1, sh.getLastRow() - 1, head.length).getValues();
+    for (var i = 0; i < vals.length; i++) {
+      if (String(vals[i][entIdx]) === String(bill.entity) && normName_(vals[i][nameIdx]) === targetNorm) {
+        vals[i][w9Idx] = true;
+        if (updIdx >= 0) vals[i][updIdx] = now;
+        if (verAtIdx >= 0) vals[i][verAtIdx] = now;
+        if (verByIdx >= 0) vals[i][verByIdx] = actor || "";
+        sh.getRange(i + 2, 1, 1, head.length).setValues([vals[i]]);
+        return true;
+      }
+    }
+  }
+  // Vendor not yet on the Vendors tab (e.g., new vendor submitted with a verified W-9): add it with w9OnFile = true.
+  var newRow = TABS.Vendors.map(function (h) {
+    if (h === "id") return "v_" + String(bill.entity).toLowerCase() + "_" + Utilities.getUuid().slice(0, 8);
+    if (h === "entity") return bill.entity;
+    if (h === "name") return bill.vendorName;
+    if (h === "address") return bill.vendorAddress || "";
+    if (h === "w9OnFile") return true;
+    if (h === "eligible1099") return !!(bill.newVendor1099 || bill.shortcut === "cifn" || bill.shortcut === "repairs");
+    if (h === "account") return bill.account || "";
+    if (h === "employee") return false;
+    if (h === "updatedAt") return now;
+    if (h === "w9VerifiedAt") return now;
+    if (h === "w9VerifiedBy") return actor || "";
+    return "";
+  });
+  sh.appendRow(newRow);
+  return true;
 }
 
 // ---------- files ----------
@@ -423,12 +701,14 @@ function evanPayload_(b) {
   var payment_status = b.status === "paid" ? "Paid" : b.alreadyPaid ? "Already Paid" : "Needs Payment";
   var p = b.payment;
   var users = users_();
+  var isReimb = b.shortcut === "reimbursement";
   return {
     bill_id: b.id,
     entity: e.name + " (" + e.legal + ")",
     store_class: b.shortcut === "split" || hasSplitLines_(b) ? splitSummary_(b) : (classes[0] || ""),
     splits: b.shortcut === "split" || hasSplitLines_(b) ? (b.splits || []).map(function (s) { return { store_class: s.storeClass, percent: s.pct != null ? Number(s.pct) : null, amount: Math.round((Number(s.amount) || 0) * 100) / 100 }; }) : [],
-    vendor_name: b.vendorName || "",
+    vendor_name: b.vendorName || (isReimb ? (b.employeeName || "") : ""),
+    employee_name: isReimb ? (b.employeeName || b.vendorName || "") : "",
     vendor_address: b.vendorAddress || "",
     invoice_number: b.invoiceNumber || "",
     invoice_date: b.invoiceDate || "",
@@ -461,20 +741,38 @@ function sendToEvan_(bill) {
 
 // ---------- QuickBooks vendor sync ----------
 /**
- * Refresh the Vendors tab from a QuickBooks vendor export (CSV columns: entity, qboId, name, address, w9OnFile, eligible1099, account).
- * Keeps W-9 flags already set in the Sheet when the export leaves them blank.
+ * Refresh the Vendors tab from a QuickBooks vendor export.
+ * Keeps W-9 flags and verification metadata already set in the Sheet when the export leaves them blank.
  */
 function importQboVendors(rows) {
   var sh = ss_().getSheetByName("Vendors");
   var existing = readTable_("Vendors");
   var flags = {};
   existing.forEach(function (v) { flags[v.entity + "|" + normName_(v.name)] = v; });
+  var now = new Date().toISOString();
   var out = rows.map(function (r) {
     var prev = flags[r.entity + "|" + normName_(r.name)] || {};
-    return [r.id || prev.id || Utilities.getUuid(), r.entity, r.name, r.address || prev.address || "",
-      r.w9OnFile === "" || r.w9OnFile === undefined ? truthy_(prev.w9OnFile) : truthy_(r.w9OnFile),
+    var w9 = r.w9OnFile === "" || r.w9OnFile === undefined ? truthy_(prev.w9OnFile) : truthy_(r.w9OnFile);
+    return [
+      r.id || prev.id || Utilities.getUuid(),
+      r.entity,
+      r.name,
+      r.address || prev.address || "",
+      w9,
       r.eligible1099 === "" || r.eligible1099 === undefined ? truthy_(prev.eligible1099) : truthy_(r.eligible1099),
-      r.account || prev.account || "", truthy_(r.employee), r.qboId || "", new Date().toISOString()];
+      r.account || prev.account || "",
+      truthy_(r.employee),
+      r.qboId || prev.qboId || "",
+      now,
+      r.billStreet || prev.billStreet || "",
+      r.billCity || prev.billCity || "",
+      r.billState || prev.billState || "",
+      r.billZip || prev.billZip || "",
+      r.phone || prev.phone || "",
+      r.email || prev.email || "",
+      r.w9VerifiedAt || prev.w9VerifiedAt || "",
+      r.w9VerifiedBy || prev.w9VerifiedBy || ""
+    ];
   });
   if (sh.getLastRow() > 1) sh.getRange(2, 1, sh.getLastRow() - 1, TABS.Vendors.length).clearContent();
   if (out.length) sh.getRange(2, 1, out.length, TABS.Vendors.length).setValues(out);
@@ -484,20 +782,104 @@ function importQboVendors(rows) {
 // ---------- web API ----------
 function out_(obj) { return ContentService.createTextOutput(JSON.stringify(obj)).setMimeType(ContentService.MimeType.JSON); }
 
+function bootstrapPayload_(authUser) {
+  var allowed = authUser.entities || [];
+  var vendors = readTable_("Vendors")
+    .filter(function (v) { return allowed.indexOf(v.entity) >= 0; })
+    .map(function (v) {
+      return {
+        id: String(v.id),
+        entity: v.entity,
+        name: v.name,
+        address: v.address || "",
+        w9OnFile: truthy_(v.w9OnFile),
+        eligible1099: truthy_(v.eligible1099),
+        account: v.account || "",
+        employee: truthy_(v.employee),
+        w9VerifiedAt: v.w9VerifiedAt || "",
+        w9VerifiedBy: v.w9VerifiedBy || ""
+      };
+    });
+  var bills = allBills_().filter(function (b) { return allowed.indexOf(b.entity) >= 0; });
+  var prefs = {};
+  var directory = {};
+  var us = users_();
+  Object.keys(us).forEach(function (k) {
+    var canSeeContact = authUser.isAdmin || k === authUser.id;
+    prefs[k] = {
+      emailOn: us[k].emailOn,
+      email: canSeeContact ? us[k].email : "",
+      smsOn: us[k].smsOn,
+      phone: canSeeContact ? us[k].phone : "",
+      digest: us[k].digest
+    };
+    directory[k] = {
+      id: us[k].id,
+      name: us[k].name,
+      label: us[k].label,
+      role: us[k].role,
+      entity: us[k].entity,
+      entities: us[k].entities,
+      classes: us[k].classes
+    };
+  });
+  return {
+    ok: true,
+    me: authUser,
+    users: directory,
+    bills: bills,
+    vendors: vendors,
+    prefs: prefs,
+    workflows: getWorkflows()
+  };
+}
+
+function saveNotifyPrefs_(userId, p) {
+  var now = new Date().toISOString();
+  // Persist to NotifyPrefs tab
+  var nsh = ss_().getSheetByName("NotifyPrefs");
+  if (!nsh) {
+    nsh = ss_().insertSheet("NotifyPrefs");
+    nsh.getRange(1, 1, 1, TABS.NotifyPrefs.length).setValues([TABS.NotifyPrefs]).setFontWeight("bold");
+  }
+  var nIds = nsh.getLastRow() > 1 ? nsh.getRange(2, 1, nsh.getLastRow() - 1, 1).getValues().map(function (r) { return String(r[0]); }) : [];
+  var ni = nIds.indexOf(String(userId));
+  var nrow = [String(userId), !!p.emailOn, String(p.email || ""), !!p.smsOn, String(p.phone || ""), !!p.digest, now];
+  if (ni >= 0) nsh.getRange(ni + 2, 1, 1, nrow.length).setValues([nrow]);
+  else nsh.appendRow(nrow);
+
+  // Mirror to Users tab if the user exists there
+  var sh = ss_().getSheetByName("Users");
+  if (sh && sh.getLastRow() > 1) {
+    var ids = sh.getRange(2, 1, sh.getLastRow() - 1, 1).getValues().map(function (r) { return String(r[0]); });
+    var i = ids.indexOf(String(userId));
+    if (i >= 0) {
+      sh.getRange(i + 2, 7, 1, 5).setValues([[p.email || "", !!p.emailOn, p.phone || "", !!p.smsOn, !!p.digest]]);
+    }
+  }
+  return { ok: true };
+}
+
 function doGet(e) {
   var p = (e && e.parameter) || {};
-  if (p.action === "bootstrap") {
-    var vendors = readTable_("Vendors").map(function (v) {
-      return { id: String(v.id), entity: v.entity, name: v.name, address: v.address || "", w9OnFile: truthy_(v.w9OnFile), eligible1099: truthy_(v.eligible1099), account: v.account || "", employee: truthy_(v.employee) };
-    });
-    var prefs = {};
-    var us = users_();
-    Object.keys(us).forEach(function (k) { prefs[k] = { emailOn: us[k].emailOn, email: us[k].email, smsOn: us[k].smsOn, phone: us[k].phone, digest: us[k].digest }; });
-    return out_({ ok: true, bills: allBills_(), vendors: vendors, prefs: prefs, workflows: getWorkflows() });
+  if (!p.action || p.action === "ping") {
+    return out_({ ok: true, app: "B6 Bills", status: "running" });
   }
+  var auth = requireAuth_(p.token);
+  if (!auth.ok) return out_(auth);
+  if (p.action === "me") return out_({ ok: true, me: auth.user });
+  if (p.action === "bootstrap") return out_(bootstrapPayload_(auth.user));
   if (p.action === "workflows") return out_({ ok: true, workflows: getWorkflows() });
-  if (p.action === "bookkeeperQueue") return out_({ ok: true, queue: allBills_().filter(function (b) { return b.status === "ready_to_pay" || b.status === "paid"; }).map(evanPayload_) });
-  return out_({ ok: true, app: "B6 Bills", status: "running" });
+  if (p.action === "bookkeeperQueue") {
+    var allowed = auth.user.entities || [];
+    return out_({
+      ok: true,
+      queue: allBills_()
+        .filter(function (b) { return allowed.indexOf(b.entity) >= 0 && (b.status === "ready_to_pay" || b.status === "paid"); })
+        .map(evanPayload_)
+    });
+  }
+  return out_({ ok: false, error: "Unknown action" });
 }
 
 function doPost(e) {
@@ -505,21 +887,52 @@ function doPost(e) {
   lock.waitLock(20000);
   try {
     var body = JSON.parse((e && e.postData && e.postData.contents) || "{}");
-    var actor = String(body.actor || "");
-    if (body.action === "saveBill") return out_(saveBill_(body.bill || {}, actor));
-    if (body.action === "savePrefs") {
-      var sh = ss_().getSheetByName("Users");
-      var ids = sh.getRange(2, 1, Math.max(sh.getLastRow() - 1, 1), 1).getValues().map(function (r) { return String(r[0]); });
-      var i = ids.indexOf(String(body.userId));
-      if (i < 0) return out_({ ok: false, error: "Unknown user" });
-      var pr = body.prefs || {};
-      sh.getRange(i + 2, 7, 1, 5).setValues([[pr.email || "", !!pr.emailOn, pr.phone || "", !!pr.smsOn, !!pr.digest]]);
-      return out_({ ok: true });
+    if (body.action === "ping") return out_({ ok: true, app: "B6 Bills", status: "running" });
+
+    var auth = requireAuth_(body.token);
+    if (!auth.ok) return out_(auth);
+    var authUser = auth.user;
+    var actor = authUser.id;
+
+    if (body.action === "me") return out_({ ok: true, me: authUser });
+    if (body.action === "bootstrap") return out_(bootstrapPayload_(authUser));
+    if (body.action === "workflows") return out_({ ok: true, workflows: getWorkflows() });
+    if (body.action === "bookkeeperQueue") {
+      var allowed = authUser.entities || [];
+      return out_({
+        ok: true,
+        queue: allBills_()
+          .filter(function (b) { return allowed.indexOf(b.entity) >= 0 && (b.status === "ready_to_pay" || b.status === "paid"); })
+          .map(evanPayload_)
+      });
     }
-    if (body.action === "saveWorkflow") return out_(saveWorkflow(body.entity, body.workflow, actor));
+    if (body.action === "saveBill") {
+      var bill = body.bill || {};
+      if (!bill.entity || authUser.entities.indexOf(bill.entity) < 0) {
+        return out_({ ok: false, error: "forbidden", message: "You do not have access to this company." });
+      }
+      return out_(saveBill_(bill, actor));
+    }
+    if (body.action === "savePrefs") {
+      var targetId = String(body.userId || actor);
+      if (targetId !== actor && !authUser.isAdmin && authUser.role !== "cfo") {
+        return out_({ ok: false, error: "forbidden", message: "You can only update your own notification preferences." });
+      }
+      return out_(saveNotifyPrefs_(targetId, body.prefs || {}));
+    }
+    if (body.action === "saveWorkflow") return out_(saveWorkflow(body.entity, body.workflow, actor, authUser));
     if (body.action === "addVendor") {
       var v = body.vendor || {};
-      ss_().getSheetByName("Vendors").appendRow([v.id || Utilities.getUuid(), v.entity, v.name, v.address || "", !!v.w9OnFile, !!v.eligible1099, v.account || "", false, "", new Date().toISOString()]);
+      if (!v.entity || authUser.entities.indexOf(v.entity) < 0) {
+        return out_({ ok: false, error: "forbidden", message: "You do not have access to this company." });
+      }
+      var now = new Date().toISOString();
+      ss_().getSheetByName("Vendors").appendRow([
+        v.id || Utilities.getUuid(), v.entity, v.name, v.address || "",
+        !!v.w9OnFile, !!v.eligible1099, v.account || "", !!v.employee, v.qboId || "", now,
+        v.billStreet || "", v.billCity || "", v.billState || "", v.billZip || "",
+        v.phone || "", v.email || "", v.w9OnFile ? now : "", v.w9OnFile ? actor : ""
+      ]);
       return out_({ ok: true });
     }
     return out_({ ok: false, error: "Unknown action" });
@@ -533,18 +946,24 @@ function doPost(e) {
 function saveBill_(bill, actor) {
   var prev = findBill_(bill.id);
   var errs = w9Checks_(bill);
-  if (!prev && errs.length) return { ok: false, errors: errs };
+  if ((!prev || (bill.w9 && bill.w9.file)) && errs.length) return { ok: false, errors: errs };
   if (bill.attachment) bill.attachment = saveFile_(bill.id, "invoice", bill.attachment);
+  var w9MarkedOnFile = false;
   if (bill.w9 && bill.w9.file) {
     bill.w9.file = saveFile_(bill.id, "w9", bill.w9.file);
     bill.w9.autoCheck = verifyW9Document(null, bill.vendorName);
+    if (errs.length === 0) {
+      w9MarkedOnFile = markVendorW9Verified_(bill, actor);
+      if (w9MarkedOnFile) bill.vendorW9OnFile = true;
+    }
   }
   if (bill.payment && bill.payment.photo) bill.payment.photo = saveFile_(bill.id, "check", bill.payment.photo);
   writeBill_(bill);
   var prevLen = prev && prev.audit ? prev.audit.length : 0;
   (bill.audit || []).slice(prevLen).forEach(function (a) { logAudit_(bill.id, a.actor, a.action, a.comment); });
+  if (w9MarkedOnFile) logAudit_(bill.id, actor || "system", "W-9 verified and marked on file", bill.vendorName || "");
   var becameFinal = (bill.status === "ready_to_pay" || bill.status === "paid") && (!prev || (prev.status !== "ready_to_pay" && prev.status !== "paid"));
-  var result = { ok: true, bill: bill };
+  var result = { ok: true, bill: bill, w9MarkedOnFile: w9MarkedOnFile };
   if (currentStep_(bill) && (!prev || prev.status !== bill.status)) result.notified = notifyApprovers_(bill);
   if (becameFinal) { sendToEvan_(bill); notifySubmitter_(bill, "was approved"); }
   if (bill.status === "rejected" && (!prev || prev.status !== "rejected")) notifySubmitter_(bill, "was rejected");
