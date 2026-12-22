@@ -17,13 +17,13 @@ export const ENTITIES = {
 export const ENTITY_IDS = ["WPR", "CPR", "ZIG", "B6"];
 
 export const USERS = {
-  chad:   { id: "chad", name: "Chad", label: "Chad (CFO)", role: "cfo" },
-  joel:   { id: "joel", name: "Joel", label: "Joel (CFO)", role: "cfo" },
-  josh:   { id: "josh", name: "Josh", label: "Josh (WPR GM)", role: "gm", entity: "WPR", classes: ["Restaurant", "Fun Zone"] },
-  sam:    { id: "sam", name: "Sam", label: "Sam (CPR GM)", role: "gm", entity: "CPR", classes: [] },
-  trey:   { id: "trey", name: "Trey", label: "Trey (Ziggi's WZ GM)", role: "gm", entity: "ZIG", classes: ["100 Wilmer Meadows (WZ)", "ZFT (Food Truck)"] },
-  carter: { id: "carter", name: "Carter", label: "Carter (Ziggi's SPZ GM)", role: "gm", entity: "ZIG", classes: ["661 Salt Lick (SPZ)", "ZFT (Food Truck)"] },
-  evan:   { id: "evan", name: "Evan", label: "Evan (Bookkeeper)", role: "bookkeeper" }
+  chad:   { id: "chad", name: "Chad", label: "Chad (CFO)", role: "cfo", entities: ["WPR", "CPR", "ZIG", "B6"] },
+  joel:   { id: "joel", name: "Joel", label: "Joel (CFO)", role: "cfo", entities: ["WPR", "CPR", "ZIG", "B6"] },
+  josh:   { id: "josh", name: "Josh", label: "Josh (WPR GM)", role: "gm", entity: "WPR", entities: ["WPR"], classes: ["Restaurant", "Fun Zone"] },
+  sam:    { id: "sam", name: "Sam", label: "Sam (CPR GM)", role: "gm", entity: "CPR", entities: ["CPR"], classes: [] },
+  trey:   { id: "trey", name: "Trey", label: "Trey (Ziggi's WZ GM)", role: "gm", entity: "ZIG", entities: ["ZIG"], defaultClass: "100 Wilmer Meadows (WZ)", classes: ["100 Wilmer Meadows (WZ)", "ZFT (Food Truck)"] },
+  carter: { id: "carter", name: "Carter", label: "Carter (Ziggi's SPZ GM)", role: "gm", entity: "ZIG", entities: ["ZIG"], defaultClass: "661 Salt Lick (SPZ)", classes: ["661 Salt Lick (SPZ)", "ZFT (Food Truck)"] },
+  evan:   { id: "evan", name: "Evan", label: "Evan (Bookkeeper)", role: "bookkeeper", entities: ["WPR", "CPR", "ZIG", "B6"] }
 };
 export const USER_IDS = Object.keys(USERS);
 export const CFO_IDS = ["chad", "joel"];
@@ -63,11 +63,41 @@ export function round2(n) { return Math.round((Number(n) + Number.EPSILON) * 100
 export function money(n) { const v = Number(n) || 0; return (v < 0 ? "-$" : "$") + Math.abs(v).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 }); }
 export function isOwnerPayee(name) { return OWNER_PAYEES.some(p => norm(p) === norm(name)); }
 function dayNum(d) { const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(d || "")); return m ? Date.UTC(+m[1], +m[2] - 1, +m[3]) / 86400000 : null; }
+
+// ---------- company access ----------
+// Which companies a person can submit for / filter by. An explicit entities list wins; otherwise a
+// GM is limited to their own company and everyone else sees all four.
+export function allowedEntities(user) {
+  const u = typeof user === "string" ? USERS[user] : user;
+  if (!u) return ENTITY_IDS.slice();
+  let list = Array.isArray(u.entities) ? u.entities : typeof u.entities === "string" ? u.entities.split(",") : null;
+  if (list) list = list.map(x => String(x).trim().toUpperCase()).filter(x => ENTITY_IDS.includes(x));
+  if (!list || !list.length) list = u.role === "gm" && u.entity ? [u.entity] : ENTITY_IDS.slice();
+  return ENTITY_IDS.filter(id => list.includes(id));
+}
+export function canSwitchEntities(user) { return allowedEntities(user).length > 1; }
+export function canAccessEntity(user, entity) { return allowedEntities(user).includes(entity); }
+// Keep an entity (form draft or list filter) inside what the user may see; "all" stays "all" for filters.
+export function clampEntity(user, entity, fallbackAll) {
+  const allowed = allowedEntities(user);
+  if (entity === "all" && fallbackAll) return "all";
+  if (allowed.includes(entity)) return entity;
+  return allowed.length === 1 ? allowed[0] : (fallbackAll ? "all" : allowed[0]);
+}
+export function defaultClassFor(user, entity) {
+  const u = typeof user === "string" ? USERS[user] : user;
+  return u && u.entity === entity && u.defaultClass ? u.defaultClass : "";
+}
+
 export function daysBetween(a, b) { const x = dayNum(a), y = dayNum(b); return x == null || y == null ? null : Math.abs(x - y); }
 
 // ---------- routing ----------
+export function hasSplitLines(bill) {
+  return Array.isArray(bill.splits) && bill.splits.filter(s => s && s.storeClass).length >= 2;
+}
+
 export function billClasses(bill) {
-  if (bill.shortcut === "split" && Array.isArray(bill.splits) && bill.splits.length) {
+  if ((bill.shortcut === "split" || hasSplitLines(bill)) && Array.isArray(bill.splits) && bill.splits.length) {
     return [...new Set(bill.splits.map(s => s.storeClass).filter(Boolean))];
   }
   return bill.storeClass ? [bill.storeClass] : [];
@@ -312,6 +342,79 @@ export function validateSplits(splits, total, mode) {
   return { ok: errors.length === 0, errors, amounts: amounts.map((a, i) => ({ storeClass: rows[i] && rows[i].storeClass, amount: a })) };
 }
 
+// ---------- one-tap split presets ----------
+// The two classes a one-tap preset splits between, per company.
+export const SPLIT_PAIRS = {
+  WPR: ["Restaurant", "Fun Zone"],
+  CPR: ["Restaurant", "Fun Zone"],
+  ZIG: ["100 Wilmer Meadows (WZ)", "661 Salt Lick (SPZ)"]
+};
+export const SPLIT_PRESETS = [50, 70, 80];
+export function splitPair(entity) { return SPLIT_PAIRS[entity] ? SPLIT_PAIRS[entity].slice() : null; }
+export function classChoices(entity) {
+  const e = ENTITIES[entity];
+  if (!e) return [];
+  if (e.classes.length) return e.classes.slice();
+  return SPLIT_PAIRS[entity] ? SPLIT_PAIRS[entity].slice() : ["Main", "Other"];
+}
+export function shortClass(c) {
+  if (c === "100 Wilmer Meadows (WZ)") return "WZ";
+  if (c === "661 Salt Lick (SPZ)") return "SPZ";
+  if (c === "ZFT (Food Truck)") return "Food Truck";
+  return c || "";
+}
+// Where the preset bar appears. Pizza Ranch: standard / repairs / receipt / split / reimbursement
+// (CIFN stays single-class unless its "Split" toggle is on). Ziggi's: anywhere a store/class is picked.
+export function presetSplitAvailable(entity, shortcut, cifnSplitOn) {
+  if (!SPLIT_PAIRS[entity]) return false;
+  if (entity === "ZIG") return true;
+  if (shortcut === "cifn") return !!cifnSplitOn;
+  return ["standard", "repairs", "receipt", "split", "reimbursement"].includes(shortcut);
+}
+
+// Exact cent math: line A is rounded to the nearest cent, line B takes whatever is left, so the two
+// lines ALWAYS add up to the bill total exactly (e.g. $100.01 at 50/50 -> $50.01 / $50.00).
+export function applySplitPreset(amount, classA, classB, pctA) {
+  const totalCents = Math.round(round2(Number(String(amount == null ? "" : amount).replace(/[^0-9.\-]/g, "")) || 0) * 100);
+  let p = Number(pctA);
+  if (!Number.isFinite(p)) p = 0;
+  p = Math.min(100, Math.max(0, p));
+  const aCents = Math.round(totalCents * p / 100);
+  const bCents = totalCents - aCents;
+  const pctB = round2(100 - p);
+  return [
+    { storeClass: classA, value: round2(p), pct: round2(p), amount: aCents / 100 },
+    { storeClass: classB, value: pctB, pct: pctB, amount: bCents / 100 }
+  ];
+}
+
+// Recompute a preset split's dollars for the current amount (used when the Amount changes).
+export function recalcPresetSplit(bill) {
+  const sp = bill && bill.splitPreset;
+  const pair = sp && splitPair(bill.entity);
+  if (!pair) return bill.splits || [];
+  const [a, b] = sp.swapped ? [pair[1], pair[0]] : pair;
+  return applySplitPreset(bill.amount, a, b, sp.pctA);
+}
+
+const pctText = p => String(round2(p)).replace(/\.0+$/, "");
+function linePct(bill, s) {
+  const t = round2(bill.amount);
+  if (s.pct != null) return round2(s.pct);
+  if (bill.splitMode === "percent" && s.value !== "" && s.value != null) return round2(Number(s.value));
+  return t > 0 ? round2((Number(s.amount) || 0) * 100 / t) : null;
+}
+export function splitPctLabel(bill) {
+  const rows = (bill.splits || []).filter(s => s && s.storeClass);
+  if (rows.length < 2) return "";
+  return rows.map(s => { const p = linePct(bill, s); return (p == null ? "" : pctText(p) + "% ") + shortClass(s.storeClass); }).join(" / ");
+}
+// "Restaurant 70% ($70.00) / Fun Zone 30% ($30.00)"
+export function splitSummary(bill) {
+  const rows = (bill.splits || []).filter(s => s && s.storeClass);
+  return rows.map(s => { const p = linePct(bill, s); return s.storeClass + (p == null ? "" : " " + pctText(p) + "%") + " (" + money(s.amount) + ")"; }).join(" / ");
+}
+
 // ---------- entry validation ----------
 export function validateBill(bill, ctx) {
   ctx = ctx || {};
@@ -330,14 +433,20 @@ export function validateBill(bill, ctx) {
   }
   if (!String(bill.vendorName || "").trim()) errors.push("Choose or add the vendor or payee.");
 
-  if (e && e.classRequired && bill.shortcut !== "split") {
+  const splitBill = bill.shortcut === "split" || hasSplitLines(bill);
+  if (e && e.classRequired && !splitBill) {
     if (!bill.storeClass) errors.push(bill.entity === "ZIG" ? "Choose the Ziggi's store / class." : "Choose Restaurant or Fun Zone.");
     else if (!e.classes.includes(bill.storeClass)) errors.push("That store / class isn't one of the choices for " + e.name + ".");
   }
-  if (bill.shortcut === "split" && e) {
-    for (const s of bill.splits || []) if (s.storeClass && e.classes.length && !e.classes.includes(s.storeClass)) errors.push("Split line \u201c" + s.storeClass + "\u201d isn't a class for " + e.name + ".");
+  if (splitBill && e) {
+    const choices = classChoices(bill.entity);
+    for (const s of bill.splits || []) if (s.storeClass && !choices.includes(s.storeClass)) errors.push("Split line \u201c" + s.storeClass + "\u201d isn't a class for " + e.name + ".");
     errors.push(...validateSplits(bill.splits, bill.amount, bill.splitMode).errors);
+    const t = round2(bill.amount);
+    const sum = round2((bill.splits || []).reduce((a, s) => a + (Number(s.amount) || 0), 0));
+    if (t > 0 && (bill.splits || []).length && (bill.splits || []).every(s => s.amount != null) && Math.abs(sum - t) > 0.001) errors.push("The split lines add up to " + money(sum) + ", but the bill is " + money(t) + ". Re-apply the split.");
   }
+  if (bill.splitPreset && !splitBill) errors.push("Finish the split or pick a single store / class.");
 
   if (!(Number(bill.amount) > 0)) errors.push("Enter the amount.");
   if (!bill.invoiceDate) errors.push(bill.shortcut === "receipt" ? "Enter the receipt date." : "Enter the invoice date.");
@@ -423,7 +532,8 @@ export function evanPayload(bill) {
   return {
     bill_id: bill.id,
     entity: e.legal ? e.name + " (" + e.legal + ")" : bill.entity,
-    store_class: bill.shortcut === "split" ? (bill.splits || []).map(s => s.storeClass + " " + money(s.amount)).join("; ") : (classes[0] || ""),
+    store_class: bill.shortcut === "split" || hasSplitLines(bill) ? splitSummary(bill) : (classes[0] || ""),
+    splits: bill.shortcut === "split" || hasSplitLines(bill) ? (bill.splits || []).map(s => ({ store_class: s.storeClass, percent: linePct(bill, s), amount: round2(s.amount) })) : [],
     vendor_name: bill.vendorName || "",
     vendor_address: bill.vendorAddress || "",
     invoice_number: bill.invoiceNumber || "",
@@ -444,7 +554,7 @@ export function evanPayload(bill) {
   };
 }
 
-export const EVAN_FIELDS = ["entity", "store_class", "vendor_name", "vendor_address", "invoice_number", "invoice_date", "due_date", "amount", "shortcut_type", "suggested_account", "memo", "payment_status", "payment_details", "approval_audit_trail", "w9_verification", "invoice_file", "w9_file"];
+export const EVAN_FIELDS = ["entity", "store_class", "splits", "vendor_name", "vendor_address", "invoice_number", "invoice_date", "due_date", "amount", "shortcut_type", "suggested_account", "memo", "payment_status", "payment_details", "approval_audit_trail", "w9_verification", "invoice_file", "w9_file"];
 
 export function inBookkeeperQueue(bill) { return bill.status === "ready_to_pay" || bill.status === "paid"; }
 

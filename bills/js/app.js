@@ -146,7 +146,9 @@ function viewHome() {
     ready: ready.length,
     paid: db.bills.filter(b => b.status === "paid").length
   };
-  let list = db.bills.slice();
+  const allowed = E.allowedEntities(u);
+  entityFilter = E.clampEntity(u, entityFilter, true);
+  let list = db.bills.filter(b => allowed.includes(b.entity));
   if (entityFilter !== "all") list = list.filter(b => b.entity === entityFilter);
   if (listFilter === "pending") list = list.filter(b => b.status === "pending_gm" || b.status === "pending_cfo");
   else if (listFilter !== "all") list = list.filter(b => b.status === listFilter);
@@ -164,7 +166,9 @@ function viewHome() {
       '<button class="stat" data-filter="paid"><b>' + counts.paid + '</b><span>Paid</span></button></section>' +
     '<section class="section"><div class="sec-h"><h2>All bills</h2></div>' +
       '<div class="seg" role="tablist">' + [["all", "All"], ["pending", "In approval"], ["ready_to_pay", "Ready to pay"], ["paid", "Paid"], ["rejected", "Rejected"]].map(([k, l]) => '<button role="tab" class="' + (listFilter === k ? "on" : "") + '" data-filter="' + k + '">' + l + '</button>').join("") + '</div>' +
-      '<div class="chips-scroll">' + [["all", "All companies"]].concat(E.ENTITY_IDS.map(id => [id, E.ENTITIES[id].short])).map(([k, l]) => '<button class="chipbtn' + (entityFilter === k ? " on" : "") + '" data-entity="' + k + '">' + esc(l) + '</button>').join("") + '</div>' +
+      (allowed.length > 1
+        ? '<div class="chips-scroll">' + [["all", "All companies"]].concat(allowed.map(id => [id, E.ENTITIES[id].short])).map(([k, l]) => '<button class="chipbtn' + (entityFilter === k ? " on" : "") + '" data-entity="' + k + '">' + esc(l) + '</button>').join("") + '</div>'
+        : '<div class="chips-scroll"><span class="chip ent-' + allowed[0] + ' static-ent">' + esc(E.ENTITIES[allowed[0]].name) + '</span></div>') +
       '<div class="stack">' + (list.length ? list.map(b => billCard(b)).join("") : '<div class="empty">Nothing here yet.</div>') + '</div></section>' +
     '<footer class="foot">Prototype for B6 Management · <button class="linklike" data-act="resetDemo">Reset demo data</button></footer>' +
     '</main>';
@@ -173,12 +177,13 @@ function viewHome() {
 // ---------- NEW BILL ----------
 function blankForm(shortcut) {
   const u = me();
-  const entity = u.role === "gm" ? u.entity : "WPR";
+  const entity = E.clampEntity(u, u.role === "gm" ? u.entity : "WPR", false);
   return {
     id: null, shortcut: shortcut || null, entity, vendorId: "", vendorName: "", vendorAddress: "", newVendor: false, newVendor1099: false,
-    storeClass: "", invoiceNumber: "", invoiceDate: todayISO(), dueDate: "", eventDate: "", serviceDate: "", amount: "",
+    storeClass: E.defaultClassFor(u, entity), invoiceNumber: "", invoiceDate: todayISO(), dueDate: "", eventDate: "", serviceDate: "", amount: "",
     memo: "", account: "", employeeName: "", reimbursementType: "", reimbursementMethod: "",
     splitMode: "percent", splits: [{ storeClass: "", value: "" }, { storeClass: "", value: "" }],
+    splitPreset: null, splitOn: false, cifnSplitOn: false,
     alreadyPaid: false, paymentChoice: "", payment: { method: "", account: "", date: todayISO(), ref: "", photo: null },
     intercompany: { otherEntity: "" }, intercompanyOn: false,
     attachment: null, w9: { file: null, line1: "", line2: "", checks: {} }, duplicateAcknowledged: false,
@@ -220,15 +225,78 @@ function vendorBadges(v) {
 
 function classPicker() {
   const e = E.ENTITIES[form.entity];
-  if (!e.classRequired || form.shortcut === "split") return "";
+  if (form.shortcut === "split") return presetAvailable() ? '<div class="field preset-field">' + presetBar(true) + '</div>' : "";
+  const cifnToggle = form.shortcut === "cifn" && E.splitPair(form.entity);
+  if (cifnToggle && form.cifnSplitOn) {
+    return '<div class="field preset-field"><div class="preset-head"><span class="fl">Restaurant / Fun Zone split</span><button type="button" class="linklike small" data-act="cifnSplitOff">Back to one class</button></div>' + presetBar(false) + '</div>';
+  }
+  if (!e.classRequired && presetAvailable()) {
+    return '<div class="field preset-field"><span class="fl">Restaurant / Fun Zone <span class="muted small">(optional – or split)</span></span>' + presetBar(false) + '</div>';
+  }
+  const toggle = cifnToggle ? '<button type="button" class="linklike small preset-toggle" data-act="cifnSplitOn">' + icon("split") + 'Split between Restaurant and Fun Zone</button>' : "";
+  if (!e.classRequired) return toggle ? '<div class="field">' + toggle + '</div>' : "";
+  if (presetAvailable()) {
+    return '<div class="field preset-field"><span class="fl">' + esc(e.classLabel) + ' <i class="req">*</i></span>' + presetBar(false) + '</div>';
+  }
   return '<div class="field"><span class="fl">' + esc(e.classLabel) + ' <i class="req">*</i></span><div class="seg wide">' +
-    e.classes.map(c => '<button type="button" class="' + (form.storeClass === c ? "on" : "") + '" data-class="' + esc(c) + '">' + esc(c) + '</button>').join("") + '</div></div>';
+    e.classes.map(c => '<button type="button" class="' + (form.storeClass === c ? "on" : "") + '" data-class="' + esc(c) + '">' + esc(c) + '</button>').join("") + '</div>' + toggle + '</div>';
+}
+
+function presetAvailable() { return E.presetSplitAvailable(form.entity, form.shortcut, form.cifnSplitOn); }
+function presetOn() { return !!(form.splitPreset && presetAvailable()); }
+
+// Keep the preset split lines in sync with the current amount (cent-exact).
+function syncPreset() {
+  if (!form) return;
+  if (form.splitPreset && E.splitPair(form.entity)) {
+    form.splits = E.recalcPresetSplit(Object.assign({}, form, { amount: parseAmount(form.amount) }));
+    form.splitMode = "percent";
+    form.splitOn = true;
+  }
+}
+const parseAmount = v => E.round2(String(v == null ? "" : v).replace(/[^0-9.]/g, "")) || 0;
+
+function presetBar(inSplitShortcut) {
+  const pair = E.splitPair(form.entity);
+  const [A, B] = pair;
+  const sp = form.splitPreset;
+  const on = presetOn();
+  const singles = inSplitShortcut ? "" : '<div class="preset-chips single">' + pair.concat(form.entity === "ZIG" ? ["ZFT (Food Truck)"] : []).map(c =>
+    '<button type="button" class="pchip' + (!on && form.storeClass === c ? " on" : "") + '" data-class="' + esc(c) + '" aria-pressed="' + (!on && form.storeClass === c) + '">100% ' + esc(E.shortClass(c)) + '</button>').join("") + '</div>';
+  const isPresetPct = on && !sp.custom && E.SPLIT_PRESETS.includes(Number(sp.pctA));
+  const chips = '<div class="preset-chips">' +
+    E.SPLIT_PRESETS.map(p => '<button type="button" class="pchip split' + (isPresetPct && Number(sp.pctA) === p ? " on" : "") + '" data-preset="' + p + '" aria-pressed="' + (isPresetPct && Number(sp.pctA) === p) + '">' + p + ' / ' + (100 - p) + '</button>').join("") +
+    '<button type="button" class="pchip split' + (on && sp.custom ? " on" : "") + '" data-preset="custom" aria-pressed="' + (on && sp.custom) + '">Custom %</button>' +
+    (inSplitShortcut && !on ? '<button type="button" class="pchip" data-preset="manual">Enter lines manually</button>' : "") + '</div>';
+  let detail = "";
+  if (on) {
+    const [first, second] = sp.swapped ? [B, A] : [A, B];
+    const lines = E.recalcPresetSplit(Object.assign({}, form, { amount: parseAmount(form.amount) }));
+    const amt = parseAmount(form.amount);
+    const pctOk = sp.custom ? (Number(sp.pctA) > 0 && Number(sp.pctA) < 100) : true;
+    detail = '<div class="preset-detail" id="presetDetail">' +
+      (sp.custom ? '<label class="custom-pct"><span>' + esc(E.shortClass(first)) + ' %</span><input class="inp" id="splitCustomPct" inputmode="decimal" data-custompct value="' + esc(sp.pctA) + '" placeholder="e.g. 60"><span class="muted small">' + esc(E.shortClass(second)) + ' gets ' + esc(E.round2(100 - (Number(sp.pctA) || 0))) + '%</span></label>' : "") +
+      '<div class="preset-label"><b>' + esc(lines[0].pct) + '% ' + esc(E.shortClass(lines[0].storeClass)) + ' / ' + esc(lines[1].pct) + '% ' + esc(E.shortClass(lines[1].storeClass)) + '</b>' +
+        '<button type="button" class="btn small ghost swapbtn" data-act="splitSwap" aria-label="Swap which class gets the larger share">' + icon("split") + 'Swap</button></div>' +
+      (!pctOk ? '<div class="inline-warn">Enter a ' + esc(E.shortClass(first)) + ' percent between 1 and 99.</div>' : "") +
+      '<div class="preset-preview" id="presetPreview">' + presetPreviewHtml(lines, amt) + '</div>' +
+      (inSplitShortcut ? '<button type="button" class="linklike small" data-preset="manual">Edit lines manually instead</button>' : "") +
+      '</div>';
+  } else if (inSplitShortcut) {
+    detail = '<div class="hint">Tap a preset to fill both lines automatically, or enter lines manually below.</div>';
+  }
+  const title = form.entity === "ZIG" ? "Quick split: WZ / SPZ" : "Quick split: Restaurant / Fun Zone";
+  return singles + '<div class="preset-title small muted">' + title + '</div>' + chips + detail;
+}
+function presetPreviewHtml(lines, amt) {
+  if (!(amt > 0)) return '<span class="muted">Enter the amount to see the dollar split.</span>';
+  return lines.map(l => '<span><b>' + esc(E.shortClass(l.storeClass)) + ':</b> ' + money(l.amount) + '</span>').join('<span class="dot">·</span>') + '<span class="dot">·</span><span><b>Total:</b> ' + money(amt) + '</span>';
 }
 
 function splitEditor() {
   if (form.shortcut !== "split") return "";
-  const e = E.ENTITIES[form.entity];
-  const opts = e.classes.length ? e.classes : (e.id === "WPR" ? ["Restaurant", "Fun Zone"] : ["Main", "Other"]);
+  if (presetOn()) return "";
+  const opts = E.classChoices(form.entity);
   const v = E.validateSplits(form.splits, form.amount, form.splitMode);
   const sum = form.splitMode === "percent" ? E.round2(form.splits.reduce((a, s) => a + (Number(s.value) || 0), 0)) + "%" : money(form.splits.reduce((a, s) => a + (Number(s.value) || 0), 0));
   return '<section class="card sub"><div class="sec-h"><h3>Split across stores / classes</h3><div class="seg tiny"><button type="button" class="' + (form.splitMode === "percent" ? "on" : "") + '" data-splitmode="percent">%</button><button type="button" class="' + (form.splitMode === "amount" ? "on" : "") + '" data-splitmode="amount">$</button></div></div>' +
@@ -331,11 +399,14 @@ function viewNew() {
   const sc = E.SHORTCUTS[form.shortcut];
   const e = E.ENTITIES[form.entity];
   const isReimb = form.shortcut === "reimbursement";
-  const allowedEntities = E.ENTITY_IDS.filter(id => sc.entities.includes(id));
+  if (!E.canAccessEntity(me(), form.entity) || !sc.entities.includes(form.entity)) form.entity = E.allowedEntities(me()).find(id => sc.entities.includes(id)) || form.entity;
+  const allowedEntities = E.allowedEntities(me()).filter(id => sc.entities.includes(id));
   const acct = E.suggestedAccount(form);
   return '<main class="page"><div class="pt-row"><button class="iconbtn" data-act="backShortcut" aria-label="Back">' + icon("back") + '</button><div><h1 class="pt">' + esc(sc.name) + '</h1><div class="sub">' + esc(sc.blurb) + '</div></div></div>' +
     '<section class="card form">' +
-    '<div class="field"><span class="fl">Company <i class="req">*</i></span><div class="seg wrap">' + allowedEntities.map(id => '<button type="button" class="' + (form.entity === id ? "on" : "") + '" data-ent="' + id + '">' + esc(E.ENTITIES[id].short) + '</button>').join("") + '</div><span class="hint">' + esc(e.legal) + '</span></div>' +
+    '<div class="field"><span class="fl">Company <i class="req">*</i></span>' + (allowedEntities.length > 1
+      ? '<div class="seg wrap">' + allowedEntities.map(id => '<button type="button" class="' + (form.entity === id ? "on" : "") + '" data-ent="' + id + '">' + esc(E.ENTITIES[id].short) + '</button>').join("") + '</div>'
+      : '<div class="static-company"><span class="chip ent-' + form.entity + '">' + esc(e.name) + '</span></div>') + '<span class="hint">' + esc(e.legal) + '</span></div>' +
     reimbursementSection() +
     '<div class="field"><span class="fl">' + (isReimb ? "Payee (employee)" : form.shortcut === "cifn" ? "Organization / payee" : "Vendor") + ' <i class="req">*</i></span>' + vendorPicker() +
       (form.vendorName && !form.newVendor && form.vendorAddress ? '<span class="hint">Mailing address filled in from QuickBooks.</span>' : "") + '</div>' +
@@ -377,7 +448,7 @@ function detailRows(b) {
     ["Type", (E.SHORTCUTS[b.shortcut] || {}).name],
     [b.shortcut === "reimbursement" ? "Payee (employee)" : "Vendor / payee", b.vendorName],
     ["Mailing address", b.vendorAddress || "—"],
-    b.shortcut === "split" ? ["Split", (b.splits || []).map(s => esc(s.storeClass) + " – " + money(s.amount)).join("<br>"), true] : ["Store / class", b.storeClass || "—"],
+    b.shortcut === "split" || E.hasSplitLines(b) ? ["Split", '<div class="split-summary">' + esc(E.splitPctLabel(b)) + '</div>' + (b.splits || []).map(s => '<div class="split-line"><span>' + esc(s.storeClass) + '</span><b>' + money(s.amount) + '</b></div>').join(""), true] : ["Store / class", b.storeClass || "—"],
     ["Amount", money(b.amount)],
     ["Invoice #", b.invoiceNumber || "—"],
     ["Invoice date", fmtDate(b.invoiceDate)],
@@ -570,10 +641,14 @@ function buildBillFromForm() {
   const b = structuredClone(form);
   delete b.errors; delete b.showErrors;
   b.amount = E.round2(String(b.amount).replace(/[^0-9.]/g, ""));
-  if (b.shortcut === "split") {
+  if (b.splitPreset && E.presetSplitAvailable(b.entity, b.shortcut, b.cifnSplitOn)) {
+    b.splits = E.recalcPresetSplit(b);
+    b.splitMode = "percent";
+    b.storeClass = "";
+  } else if (b.shortcut === "split") {
     const v = E.validateSplits(b.splits, b.amount, b.splitMode);
     b.splits = b.splits.map((s, i) => ({ storeClass: s.storeClass, value: s.value, amount: v.amounts[i] ? v.amounts[i].amount : 0 }));
-  } else b.splits = [];
+  } else { b.splits = []; b.splitPreset = null; }
   if (b.shortcut === "receipt") b.alreadyPaid = true;
   if (b.shortcut === "cifn") b.alreadyPaid = b.paymentChoice === "store_check";
   if (!b.alreadyPaid) b.payment = null;
@@ -640,7 +715,17 @@ function render() {
 // ---------- events ----------
 document.addEventListener("change", async ev => {
   const t = ev.target;
-  if (t.id === "roleSel") { db.setRole(t.value); linkCard = null; render(); return; }
+  if (t.id === "roleSel") {
+    db.setRole(t.value); linkCard = null;
+    entityFilter = E.clampEntity(db.role, entityFilter, true);
+    if (form) {
+      const sc = E.SHORTCUTS[form.shortcut];
+      const ok = E.allowedEntities(db.role).filter(id => !sc || sc.entities.includes(id));
+      if (ok.length && !ok.includes(form.entity)) switchFormEntity(ok[0]);
+      else if (!form.storeClass) form.storeClass = E.defaultClassFor(db.role, form.entity);
+    }
+    render(); return;
+  }
   if (t.dataset && t.dataset.file && form) {
     const f = t.files && t.files[0]; if (!f) return;
     const data = await readFile(f); if (!data) return;
@@ -661,9 +746,10 @@ document.addEventListener("change", async ev => {
     setPath(form, t.dataset.f, t.type === "checkbox" ? t.checked : t.value);
     if (t.dataset.f === "intercompanyOn" && !t.checked) form.intercompany.otherEntity = "";
     if (t.tagName === "SELECT" || t.type === "checkbox" || t.type === "date") render();
-    else if (["amount", "invoiceNumber", "vendorName", "invoiceDate"].includes(t.dataset.f)) render();
+    else if (["amount", "invoiceNumber", "vendorName", "invoiceDate"].includes(t.dataset.f)) { if (t.dataset.f === "amount") syncPreset(); render(); }
     return;
   }
+  if (t.dataset && t.dataset.custompct !== undefined) { setCustomPct(t.value); render(); return; }
   if (t.dataset && t.dataset.w9check) { form.w9.checks[t.dataset.w9check] = t.checked; render(); return; }
   if (t.dataset && t.dataset.split !== undefined) { form.splits[+t.dataset.split][t.dataset.k] = t.value; render(); }
 });
@@ -675,7 +761,33 @@ document.addEventListener("input", ev => {
   if (t.dataset && t.dataset.f && t.type !== "checkbox") setPath(form, t.dataset.f, t.value);
   if (t.dataset && /^w9\.line/.test(t.dataset.f || "") && form.w9 && form.w9.file) updateMatchBox();
   if (t.dataset && t.dataset.split !== undefined) form.splits[+t.dataset.split][t.dataset.k] = t.value;
+  if (t.dataset && t.dataset.f === "amount" && presetOn()) { syncPreset(); refreshPresetPreview(); }
+  if (t.dataset && t.dataset.custompct !== undefined) { setCustomPct(t.value); refreshPresetPreview(); }
 });
+
+function setCustomPct(v) {
+  if (!form || !form.splitPreset) return;
+  form.splitPreset.pctA = v;
+  form.splitPreset.custom = true;
+  syncPreset();
+}
+function refreshPresetPreview() {
+  if (!presetOn()) return;
+  const lines = form.splits;
+  const amt = parseAmount(form.amount);
+  const pv = document.getElementById("presetPreview");
+  if (pv) pv.innerHTML = presetPreviewHtml(lines, amt);
+  const lab = document.querySelector("#presetDetail .preset-label b");
+  if (lab && lines.length === 2) lab.textContent = lines[0].pct + "% " + E.shortClass(lines[0].storeClass) + " / " + lines[1].pct + "% " + E.shortClass(lines[1].storeClass);
+  const hint = document.querySelector("#presetDetail .custom-pct .muted");
+  if (hint && lines.length === 2) hint.textContent = E.shortClass(lines[1].storeClass) + " gets " + lines[1].pct + "%";
+}
+
+function switchFormEntity(id) {
+  form.entity = id; form.vendorId = ""; form.vendorName = ""; form.vendorAddress = ""; form.newVendor = false;
+  form.storeClass = E.defaultClassFor(db.role, id); form.splitPreset = null; form.splitOn = false; form.cifnSplitOn = false;
+  if (form.shortcut === "split") form.splits = [{ storeClass: "", value: "" }, { storeClass: "", value: "" }];
+}
 
 document.addEventListener("click", ev => {
   const el = ev.target.closest("button, a, [data-act]");
@@ -685,8 +797,18 @@ document.addEventListener("click", ev => {
   if (d.entity) { entityFilter = d.entity; render(); return; }
   if (d.book) { bookSel = d.book; render(); return; }
   if (d.shortcut) { form = blankForm(d.shortcut); vendorQuery = ""; vendorOpen = false; render(); window.scrollTo(0, 0); return; }
-  if (d.ent && form) { form.entity = d.ent; form.vendorId = ""; form.vendorName = ""; form.vendorAddress = ""; form.newVendor = false; form.storeClass = ""; if (form.shortcut === "split") form.splits = [{ storeClass: "", value: "" }, { storeClass: "", value: "" }]; render(); return; }
-  if (d["class"] && form) { form.storeClass = d["class"]; render(); return; }
+  if (d.ent && form) { if (E.canAccessEntity(db.role, d.ent)) switchFormEntity(d.ent); render(); return; }
+  if (d["class"] && form) { form.storeClass = d["class"]; form.splitPreset = null; form.splitOn = false; if (form.shortcut === "split") form.splits = [{ storeClass: "", value: "" }, { storeClass: "", value: "" }]; render(); return; }
+  if (d.preset && form) {
+    if (d.preset === "manual") { form.splitPreset = null; form.splitOn = false; if (!form.splits || form.splits.length < 2) form.splits = [{ storeClass: "", value: "" }, { storeClass: "", value: "" }]; render(); return; }
+    const prev = form.splitPreset || {};
+    if (d.preset === "custom") form.splitPreset = { pctA: prev.pctA != null && prev.custom ? prev.pctA : (prev.pctA != null ? prev.pctA : 60), swapped: !!prev.swapped, custom: true };
+    else form.splitPreset = { pctA: Number(d.preset), swapped: !!prev.swapped, custom: false };
+    form.storeClass = "";
+    syncPreset(); render();
+    if (d.preset === "custom") { const c = document.getElementById("splitCustomPct"); if (c) { c.focus(); c.select(); } }
+    return;
+  }
   if (d.rtype && form) { form.reimbursementType = d.rtype; render(); return; }
   if (d.splitmode && form) { form.splitMode = d.splitmode; render(); return; }
   if (d.splitdel !== undefined && form) { form.splits.splice(+d.splitdel, 1); render(); return; }
@@ -699,6 +821,9 @@ document.addEventListener("click", ev => {
   if (act === "changeVendor") { vendorOpen = true; render(); setTimeout(() => { const s = document.getElementById("vendorSearch"); if (s) s.focus(); }, 0); return; }
   if (act === "newVendor" && form) { form.newVendor = true; form.vendorId = ""; form.vendorName = vendorQuery; form.vendorAddress = ""; vendorOpen = true; render(); return; }
   if (act === "matchW9" && form) { form.vendorName = d.name; if (form.shortcut === "reimbursement") form.employeeName = d.name; const v = db.vendorsFor(form.entity).find(x => E.normalizeName(x.name) === E.normalizeName(d.name)); if (v) { form.vendorId = v.id; form.newVendor = false; if (v.address) form.vendorAddress = v.address; } render(); return; }
+  if (act === "splitSwap" && form && form.splitPreset) { form.splitPreset.swapped = !form.splitPreset.swapped; syncPreset(); render(); return; }
+  if (act === "cifnSplitOn" && form) { form.cifnSplitOn = true; render(); return; }
+  if (act === "cifnSplitOff" && form) { form.cifnSplitOn = false; form.splitPreset = null; form.splitOn = false; form.splits = []; render(); return; }
   if (act === "splitAdd" && form) { form.splits.push({ storeClass: "", value: "" }); render(); return; }
   if (act === "sampleFile" && form) { form.attachment = demoDoc("Sample " + (form.shortcut === "reimbursement" ? "Receipt" : "Invoice"), [form.vendorName || "Sample vendor", "Amount " + money(form.amount || 0)]); render(); return; }
   if (act === "submit") { doSubmit(); return; }
