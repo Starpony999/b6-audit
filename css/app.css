@@ -519,6 +519,14 @@ form {
   min-width: 0;
   overflow: hidden;
 }
+.todo-created {
+  margin: 6px 0 2px;
+  max-width: 100%;
+  min-width: 0;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
 .todo-due-edit input[type="date"] {
   margin-top: 8px;
 }

@@ -108,6 +108,10 @@ var TODO_MARKER_COLUMNS = [
   'reminderDueSoonSentOn',
   'reminderDueDaySentOn'
 ];
+var TODO_CREATED_COLUMNS = [
+  'created_by',
+  'created_by_name'
+];
 
 var PHYSICAL_STORE_CODES = ['WPR', 'CPR', 'WZ', 'SPZ'];
 var PHYSICAL_STORE_LABELS = {
@@ -3526,8 +3530,82 @@ function listTodoCreateForm_(user) {
   return { ok: true, stores: stores, assigneesByStore: assigneesByStore };
 }
 
+function cleanTodoMeta_(value) {
+  var text = String(value == null ? '' : value).trim();
+  if (!text || text === 'undefined' || text === 'null' || text === 'Invalid Date') return '';
+  return text;
+}
+
+function todoCreatedAtValue_(row) {
+  if (!row) return '';
+  var raw = row.createdAt;
+  if (raw == null || raw === '') raw = row.created_at;
+  return cleanTodoMeta_(raw);
+}
+
+function todoCreatedByValue_(row) {
+  if (!row) return '';
+  return cleanTodoMeta_(row.created_by || row.createdBy || row.assignedBy);
+}
+
+function resolveTodoCreatorName_(email, storedName) {
+  var saved = cleanTodoMeta_(storedName);
+  if (saved) return saved;
+  var ref = cleanTodoMeta_(email);
+  if (!ref) return '';
+  var record = personRecord_(ref);
+  if (record && cleanTodoMeta_(record.name)) return cleanTodoMeta_(record.name);
+  if (record && cleanTodoMeta_(record.email)) return cleanTodoMeta_(record.email);
+  return ref;
+}
+
+function todoLooksAutomated_(row) {
+  return !!(row && cleanTodoMeta_(row.scheduleId));
+}
+
+function todoCreatedByNameValue_(row) {
+  var stored = row && (row.created_by_name || row.createdByName);
+  var email = todoCreatedByValue_(row);
+  var name = resolveTodoCreatorName_(email, stored);
+  if (name) return name;
+  if (todoLooksAutomated_(row)) return 'System';
+  return '';
+}
+
+function publicTodoCreated_(row) {
+  var createdAt = todoCreatedAtValue_(row);
+  return {
+    createdAt: createdAt,
+    created_at: createdAt,
+    created_by: todoCreatedByValue_(row),
+    created_by_name: todoCreatedByNameValue_(row)
+  };
+}
+
+function todoCreatorStamp_(user) {
+  var email = cleanTodoMeta_(user && user.email);
+  var name = resolveTodoCreatorName_(email, user && user.name);
+  return {
+    createdAt: now_().toISOString(),
+    assignedBy: email,
+    created_by: email,
+    created_by_name: name
+  };
+}
+
+function scheduledTodoCreatorStamp_(schedule) {
+  var email = cleanTodoMeta_(schedule && schedule.created_by);
+  return {
+    createdAt: now_().toISOString(),
+    assignedBy: email,
+    created_by: email,
+    created_by_name: email ? resolveTodoCreatorName_(email, '') : 'System'
+  };
+}
+
 function publicCreatedTodo_(row) {
   var due = parseDueCalendarDay_(row.dueDate);
+  var created = publicTodoCreated_(row);
   return {
     todoId: String(row.todoId || ''),
     title: String(row.title || ''),
@@ -3537,7 +3615,11 @@ function publicCreatedTodo_(row) {
     dueDate: due ? due.key : String(row.dueDate || ''),
     status: canonicalTodoStatus_(row.status) || 'todo',
     kind: String(row.kind || ''),
-    auditId: String(row.auditId || '')
+    auditId: String(row.auditId || ''),
+    createdAt: created.createdAt,
+    created_at: created.created_at,
+    created_by: created.created_by,
+    created_by_name: created.created_by_name
   };
 }
 
@@ -3554,9 +3636,10 @@ function createStandaloneTodo_(body, user) {
   var peopleMode = standalonePeopleMode_(body.peopleMode || body.assignMode, assignees.length);
   var storeMode = standaloneStoreMode_(body.storeMode, stores.length);
   var plan = standaloneCreatePlan_(stores, assignees, peopleMode, storeMode);
-  ensureNamedColumns_('Todos', TODO_MARKER_COLUMNS);
+  ensureNamedColumns_('Todos', TODO_MARKER_COLUMNS.concat(TODO_CREATED_COLUMNS));
   var createdRows = [];
   var notifyRows = [];
+  var creator = todoCreatorStamp_(user);
   plan.forEach(function (item) {
     var todoId = Utilities.getUuid();
     var row = {
@@ -3566,12 +3649,14 @@ function createStandaloneTodo_(body, user) {
       title: title,
       details: details,
       assignedTo: item.assignedTo,
-      assignedBy: user.email,
+      assignedBy: creator.assignedBy,
       store: item.store,
       dueDate: dueKey,
       status: 'todo',
       mediaUrls: '',
-      createdAt: now_().toISOString(),
+      createdAt: creator.createdAt,
+      created_by: creator.created_by,
+      created_by_name: creator.created_by_name,
       completedAt: '',
       lastDueDateChange: '',
       kind: 'manual'
@@ -3739,6 +3824,7 @@ function listMyTodos_(user) {
       else dueState = 'upcoming';
     }
     var assignedBy = String(t.assignedBy || '');
+    var created = publicTodoCreated_(t);
     return {
       todoId: String(t.todoId || ''),
       title: String(t.title || ''),
@@ -3755,7 +3841,11 @@ function listMyTodos_(user) {
       kind: String(t.kind || ''),
       templateId: String(t.templateId || ''),
       scheduleId: String(t.scheduleId || ''),
-      builderLink: certReportBuilderLink_(t)
+      builderLink: certReportBuilderLink_(t),
+      createdAt: created.createdAt,
+      created_at: created.created_at,
+      created_by: created.created_by,
+      created_by_name: created.created_by_name
     };
   });
 }
@@ -3838,8 +3928,9 @@ function createTodos_(body, user) {
   if (auditHasPersistedTodos_(meta.auditId)) {
     throw fail_('To-dos were already created for this audit. Create them once; manage existing tasks under My to-dos.', 'locked');
   }
-  ensureNamedColumns_('Todos', TODO_MARKER_COLUMNS);
+  ensureNamedColumns_('Todos', TODO_MARKER_COLUMNS.concat(TODO_CREATED_COLUMNS));
   var created = [];
+  var creator = todoCreatorStamp_(user);
   (body.todos || []).forEach(function (t) {
     if (!t || !String(t.title || '').trim()) return;
     var dueKey = resolveTodoDueKey_(t.dueDate);
@@ -3858,12 +3949,14 @@ function createTodos_(body, user) {
       title: String(t.title).trim(),
       details: String(t.details || ''),
       assignedTo: assignedTo,
-      assignedBy: user.email,
+      assignedBy: creator.assignedBy,
       store: meta.store,
       dueDate: dueKey,
       status: 'todo',
       mediaUrls: mediaUrls,
-      createdAt: now_().toISOString(),
+      createdAt: creator.createdAt,
+      created_by: creator.created_by,
+      created_by_name: creator.created_by_name,
       completedAt: '',
       lastDueDateChange: ''
     });
@@ -4005,7 +4098,7 @@ function sendTodoRemindersBody_() {
   } catch (err) {
     generated = { created: 0, skipped: 0, error: err && err.message ? err.message : String(err) };
   }
-  ensureNamedColumns_('Todos', TODO_MARKER_COLUMNS);
+  ensureNamedColumns_('Todos', TODO_MARKER_COLUMNS.concat(TODO_CREATED_COLUMNS));
   var todos = rowsToObjects_(getSheet_('Todos'));
   var today = calendarTodayParts_();
   var byEmail = {};
@@ -4171,7 +4264,11 @@ function pastDue_(admin) {
       displayName: shownName,
       inactiveUser: !!(known && !known.active),
       unassigned: !emailRaw && !roleAssigned,
-      assignedBy: String(t.assignedBy || '')
+      assignedBy: String(t.assignedBy || ''),
+      createdAt: todoCreatedAtValue_(t),
+      created_at: todoCreatedAtValue_(t),
+      created_by: todoCreatedByValue_(t),
+      created_by_name: todoCreatedByNameValue_(t)
     });
     if (isClosedTodoStatus_(status)) return;
     if (!dueParts || delta === null || delta >= 0) return;
@@ -4433,7 +4530,7 @@ function ensureSchema_(admin) {
     ensureColumn_(questions, 'fullPointsAnswer');
     added.push('Questions.fullPointsAnswer');
   }
-  added = added.concat(ensureNamedColumns_('Todos', TODO_MARKER_COLUMNS));
+  added = added.concat(ensureNamedColumns_('Todos', TODO_MARKER_COLUMNS.concat(TODO_CREATED_COLUMNS)));
   var logSheets = ensureLogSheets_();
   if (logSheets.created.length) added = added.concat(logSheets.created);
   return {
@@ -5920,6 +6017,7 @@ function reportCertQuestion_(body, user) {
     resolved_at: '',
     todo_id: todoId
   });
+  var certCreator = todoCreatorStamp_(user);
   appendRowByHeaders_(getSheet_('Todos'), {
     todoId: todoId,
     auditId: '',
@@ -5927,12 +6025,14 @@ function reportCertQuestion_(body, user) {
     title: title,
     details: todoDetails,
     assignedTo: '',
-    assignedBy: String(user.email || ''),
+    assignedBy: certCreator.assignedBy,
     store: String(session.store || ''),
     dueDate: certToday_(),
     status: 'todo',
     mediaUrls: '',
-    createdAt: now_().toISOString(),
+    createdAt: certCreator.createdAt,
+    created_by: certCreator.created_by,
+    created_by_name: certCreator.created_by_name,
     completedAt: '',
     lastDueDateChange: '',
     kind: 'cert_report',
@@ -6397,6 +6497,7 @@ function createScheduledTodo_(schedule, store, runParts, assignee) {
   var due = addCalendarDaysKey_(runParts, Number(schedule.due_in_days) || 0);
   var todoId = Utilities.getUuid();
   var kind = String(schedule.kind || 'task');
+  var scheduledCreator = scheduledTodoCreatorStamp_(schedule);
   appendRowByHeaders_(getSheet_('Todos'), {
     todoId: todoId,
     auditId: '',
@@ -6404,12 +6505,14 @@ function createScheduledTodo_(schedule, store, runParts, assignee) {
     title: String(schedule.title || 'Scheduled task'),
     details: String(schedule.details || ''),
     assignedTo: assignee,
-    assignedBy: String(schedule.created_by || ''),
+    assignedBy: scheduledCreator.assignedBy,
     store: store,
     dueDate: due.key,
     status: 'todo',
     mediaUrls: '',
-    createdAt: now_().toISOString(),
+    createdAt: scheduledCreator.createdAt,
+    created_by: scheduledCreator.created_by,
+    created_by_name: scheduledCreator.created_by_name,
     completedAt: '',
     lastDueDateChange: '',
     scheduleId: String(schedule.schedule_id),
@@ -6863,6 +6966,7 @@ function issueToTodo_(body, user) {
   var todoId = Utilities.getUuid();
   var details = String(row.description || '');
   if (row.equipment_name) details = (details ? details + '\n' : '') + 'Equipment: ' + row.equipment_name;
+  var issueCreator = todoCreatorStamp_(user);
   appendRowByHeaders_(getSheet_('Todos'), {
     todoId: todoId,
     auditId: '',
@@ -6870,12 +6974,14 @@ function issueToTodo_(body, user) {
     title: String(row.title || 'Reported problem'),
     details: details,
     assignedTo: assignee,
-    assignedBy: user.email,
+    assignedBy: issueCreator.assignedBy,
     store: row.store,
     dueDate: dueKey,
     status: 'todo',
     mediaUrls: '',
-    createdAt: now_().toISOString(),
+    createdAt: issueCreator.createdAt,
+    created_by: issueCreator.created_by,
+    created_by_name: issueCreator.created_by_name,
     completedAt: '',
     lastDueDateChange: '',
     kind: 'issue',

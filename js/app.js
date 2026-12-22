@@ -94,6 +94,7 @@ import {
   paintTodoTabs,
   resolveTodoStatusFilter,
   resolveTodoTab,
+  formatTodoCreatedLine,
   showAssignedByYou,
   todoTabCounts,
   todosForTab,
@@ -1784,10 +1785,12 @@ function renderMyTodos(all) {
     const assignedByYou = myTodosTab === "other" && showAssignedByYou(todo, email)
       ? ' <span class="todo-assigned-by">Assigned by you</span>'
       : "";
+    const createdLine = formatTodoCreatedLine(todo);
     card.innerHTML =
       "<strong>" + escapeHtml(todo.title) + "</strong>" +
       '<p class="muted todo-details">' + escapeHtml(todo.details || "") + "</p>" +
       '<p class="muted">Assigned to: ' + escapeHtml(formatTodoAssignees(todo.assignedTo)) + assignedByYou + "</p>" +
+      (createdLine ? '<p class="muted todo-created">' + escapeHtml(createdLine) + "</p>" : "") +
       '<p class="muted">Due: ' + escapeHtml(formatCalendarDay(todo.dueDate) || "No due date") + "</p>" +
       '<div class="todo-due-edit"><input type="date" id="due-' + todo.todoId + '" value="' + escapeHtml(dateInputValue(todo.dueDate)) + '"></div>' +
       '<p id="status-' + todo.todoId + '" class="muted"></p>';
