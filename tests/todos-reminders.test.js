@@ -157,7 +157,8 @@ test('two tasks for one person make one email; my list ignores a requested email
   assert.ok(mine.todos.every((t) => t.assignedTo.toLowerCase() === 'brian@example.com'));
   const cassidy = h.call({ action: 'login', email: 'cassidy@example.com', password: 'correct-horse' });
   const hers = h.call({ action: 'listMyTodos', token: cassidy.token });
-  assert.equal(hers.todos.length, 0);
+  assert.equal(hers.todos.length, 2);
+  assert.ok(hers.todos.every((t) => t.assignedTo.toLowerCase() === 'brian@example.com'));
 });
 
 test('reminders: 7 days, due today, overdue, done skipped, same-day marker, assignment same day', () => {

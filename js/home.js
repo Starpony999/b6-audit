@@ -14,6 +14,7 @@ import {
 } from "./home-layout.js";
 import { createLinkMark, homeQuickLinks, payrollBrand } from "./links.js";
 import { filterToStores } from "./profile.js";
+import { mineTodos } from "./todos.js";
 
 let viewState = { filter: "ALL" };
 let homeEpoch = 0;
@@ -595,7 +596,7 @@ export async function renderHome(root, ctx) {
     const bundle = await loadHomeBundle(ctx);
     if (epoch !== homeEpoch) return;
     paused = bundle.paused || [];
-    todos = bundle.todos || [];
+    todos = mineTodos(bundle.todos || [], ctx.user && ctx.user.email);
     certs = bundle.sessions || [];
     pastDueReport = bundle.pastDue || null;
     logs = bundle.logs || [];
