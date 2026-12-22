@@ -57,7 +57,7 @@ import { mediaPickerSpecs, uploadAuditFile } from "./media.js";
 import { invalidateHome, renderHome } from "./home.js";
 import { invalidateLogsView, renderBuilderChecklists, renderLogs } from "./logs.js";
 import { readHomeLayout, settleHomeStore } from "./home-layout.js";
-import { renderSchedules } from "./schedules.js";
+import { renderRecurringTodos } from "./schedules.js";
 import { renderIssues, renderReport } from "./issues.js";
 import { openChecklistPoster } from "./checklist-qr.js";
 import { buildAuditReport, renderAuditReportHtml } from "./audit-report.js";
@@ -92,6 +92,7 @@ import {
 } from "./todo-store-filter.js";
 import {
   canSeeOtherTodos,
+  canSeeRecurringTodos,
   emptyTodoTabMessage,
   filterTodosByStatus,
   isMineTodo,
@@ -116,6 +117,7 @@ import {
 } from "./todo-updates.js";
 import {
   bindTodoCreatePeoplePicker,
+  bindTodoCreateRepeat,
   bindTodoCreateStorePicker,
   canCreateStandaloneTodo,
   closeTodoCreatePeoplePicker,
@@ -127,6 +129,7 @@ import {
   paintReportsHeader,
   paintTodoCreateForm,
   readTodoCreateForm,
+  schedulePayloadFromTodoCreate,
   storesForTodoCreate,
 } from "./todo-create.js";
 import { detectPhotoEnvironment, mountRequiredPhoto } from "./profile-photo.js";
@@ -134,6 +137,7 @@ import { bindPhotoModal, renderSettings } from "./settings.js";
 import {
   NEXT_KEY,
   canonicalReportsHash,
+  canonicalSchedulesHash,
   clearDraft,
   draftForUser,
   forcedSessionRoute,
@@ -147,7 +151,7 @@ import {
   submitLogin,
 } from "./login-submit.js";
 
-const VIEWS = ["login", "password", "photo", "settings", "home", "links", "templates", "users", "audit", "todos", "mytodos", "pastdue", "schedules", "issues", "report", "start", "builder", "builder-detail", "builder-checklists", "certs", "cert-builder", "logs"];
+const VIEWS = ["login", "password", "photo", "settings", "home", "links", "templates", "users", "audit", "todos", "mytodos", "pastdue", "issues", "report", "start", "builder", "builder-detail", "builder-checklists", "certs", "cert-builder", "logs"];
 
 let photoModal = { open() {}, close() {}, isOpen() { return false; } };
 let photoGate = null;
@@ -426,8 +430,18 @@ function rewriteLegacyReportsHash() {
   history.replaceState(null, "", canonical);
 }
 
+function rewriteLegacySchedulesHash() {
+  const current = String(location.hash || "");
+  if (!current) return;
+  const canonical = canonicalSchedulesHash(current);
+  if (!canonical || current === canonical) return;
+  history.replaceState(null, "", canonical);
+}
+
 function applyRoute(route) {
   rewriteLegacyReportsHash();
+  rewriteLegacySchedulesHash();
+  route = routeFromHash(location.hash || "#/home");
   state.focusedStore = "";
   state.storeFocusSet = false;
   const forced = forcedSessionRoute(state.user, route, state.viewingAs);
@@ -468,9 +482,8 @@ function applyRoute(route) {
   if (route.name === "audit") restoreAudit(route);
   if (route.name === "todos") restoreReview(route);
   if (route.name === "users") loadUsers();
-  if (route.name === "mytodos") loadMyTodos();
+  if (route.name === "mytodos") loadMyTodos(route);
   if (route.name === "pastdue") loadPastDue();
-  if (route.name === "schedules") renderSchedules(state.user);
   if (route.name === "issues") renderIssues(route, state.user);
   if (String(route.name || "").indexOf("logs") === 0) {
     renderLogs(route, state.user, { stores: viewingStores(), storage: localStorage });
@@ -739,7 +752,6 @@ function showHome() {
     canCerts: canUseCerts(state.user),
     canAudits: hasCapability(state.user, "audits"),
     canTodos: hasCapability(state.user, "todos"),
-    canSchedules: hasCapability(state.user, "schedules"),
     canIssues: hasCapability(state.user, "issues"),
     canLogs: hasCapability(state.user, "logs"),
     canPastDue: hasCapability(state.user, "pastdue"),
@@ -969,7 +981,7 @@ function paintHome() {
   paintViewAsBanner();
   paintLinks();
   paintAccount();
-  const loggedOutHidden = { certs: true, schedules: true, people: true, builder: true, pastdue: true, "certs.edit": true, logs: true, "logs.edit": true, todos: true };
+  const loggedOutHidden = { certs: true, people: true, builder: true, pastdue: true, "certs.edit": true, logs: true, "logs.edit": true, todos: true };
   document.querySelectorAll("[data-cap]").forEach((el) => {
     const cap = el.dataset.cap;
     el.hidden = state.user ? !hasCapability(state.user, cap) : !!loggedOutHidden[cap];
@@ -1704,16 +1716,18 @@ async function loadUsers() {
 let myTodosRequest = 0;
 let myTodosTab = "mine";
 let myTodosStatus = "all";
+let myRecurringCount = 0;
 let myTodosCache = [];
 let myTodoUndos = [];
 let pastDueUndos = [];
 
-async function loadMyTodos() {
+async function loadMyTodos(route) {
   const box = document.getElementById("myTodosList");
   const bar = document.getElementById("myTodosStore");
   const tabs = document.getElementById("myTodosTabs");
   const statusBar = document.getElementById("myTodosStatus");
   const request = ++myTodosRequest;
+  if (route && route.tab) myTodosTab = route.tab;
   paintMyTodosHeader(state.user);
   if (bar) bar.textContent = "";
   if (tabs) tabs.textContent = "";
@@ -1722,7 +1736,19 @@ async function loadMyTodos() {
   try {
     const data = await api("listMyTodos");
     if (request !== myTodosRequest) return;
-    renderMyTodos(data.todos || []);
+    myTodosCache = data.todos || [];
+    if (canSeeRecurringTodos(state.user)) {
+      try {
+        const listed = await api("listSchedules");
+        if (request !== myTodosRequest) return;
+        myRecurringCount = (listed.schedules || []).length;
+      } catch (err) {
+        myRecurringCount = 0;
+      }
+    } else {
+      myRecurringCount = 0;
+    }
+    renderMyTodos(myTodosCache);
   } catch (err) {
     if (request !== myTodosRequest) return;
     if (bar) bar.textContent = "";
@@ -1804,6 +1830,7 @@ function renderMyTodos(all) {
   const counts = todoTabCounts(
     applyTodoStoreFilter(scoped, stores, choice).todos,
     email,
+    myRecurringCount,
   );
   if (tabs) {
     paintTodoTabs(tabs, {
@@ -1812,9 +1839,34 @@ function renderMyTodos(all) {
       counts,
       onChange(next) {
         myTodosTab = next;
+        const hash = hashForRoute({ name: "mytodos", tab: next === "mine" ? "" : next });
+        if ((location.hash || "") !== hash) history.replaceState(null, "", hash);
         renderMyTodos(all);
       },
     });
+  }
+  if (myTodosTab === "recurring") {
+    if (statusBar) statusBar.textContent = "";
+    if (bar) bar.textContent = "";
+    renderRecurringTodos(box, state.user, {
+      onChange(listed) {
+        myRecurringCount = ((listed && listed.schedules) || []).length;
+        if (tabs) {
+          paintTodoTabs(tabs, {
+            user: state.user,
+            tab: "recurring",
+            counts: todoTabCounts(applyTodoStoreFilter(scoped, stores, choice).todos, email, myRecurringCount),
+            onChange(next) {
+              myTodosTab = next;
+              const hash = hashForRoute({ name: "mytodos", tab: next === "mine" ? "" : next });
+              if ((location.hash || "") !== hash) history.replaceState(null, "", hash);
+              renderMyTodos(all);
+            },
+          });
+        }
+      },
+    });
+    return;
   }
   if (statusBar) {
     paintTodoStatusFilter(statusBar, {
@@ -2002,6 +2054,7 @@ async function openTodoCreateModal() {
       user: state.user,
       stores,
       assigneesByStore: todoCreateFormData.assigneesByStore,
+      templates: payload.templates || [],
     });
     if (status) status.textContent = stores.length ? "" : "Your account cannot add a to-do at any store.";
     const title = document.getElementById("todoCreateTitleInput");
@@ -2020,9 +2073,16 @@ async function submitTodoCreate(event) {
   const status = document.getElementById("todoCreateStatus");
   const button = document.getElementById("todoCreateSave");
   const fields = readTodoCreateForm(form);
-  if (!fields.title) {
+  if (fields.kind !== "audit" && !fields.title) {
     if (status) {
       status.textContent = "A task title is required.";
+      status.className = "error";
+    }
+    return;
+  }
+  if (fields.kind === "audit" && !fields.templateId) {
+    if (status) {
+      status.textContent = "Pick a checklist.";
       status.className = "error";
     }
     return;
@@ -2040,9 +2100,30 @@ async function submitTodoCreate(event) {
     status.className = "muted";
   }
   try {
+    const notice = document.getElementById("myTodosNotice");
+    if (fields.createsSchedule) {
+      const saved = await api("saveSchedule", schedulePayloadFromTodoCreate(fields));
+      const generated = await api("generateSchedules");
+      closeTodoCreateModal();
+      myTodosTab = "recurring";
+      myRecurringCount = (saved.schedules || []).length;
+      const created = Number(generated.created) || 0;
+      let message = "Saved repeating work";
+      if (fields.title) message += " “" + fields.title + "”";
+      message += ".";
+      if (created) message += " Created " + created + " item" + (created === 1 ? "" : "s") + " that " + (created === 1 ? "is" : "are") + " due.";
+      if (notice) {
+        notice.hidden = false;
+        notice.textContent = message;
+        notice.className = "muted";
+      }
+      const hash = hashForRoute({ name: "mytodos", tab: "recurring" });
+      if ((location.hash || "") !== hash) history.replaceState(null, "", hash);
+      await loadMyTodos({ tab: "recurring" });
+      return;
+    }
     const payload = await api("createStandaloneTodo", fields);
     closeTodoCreateModal();
-    const notice = document.getElementById("myTodosNotice");
     const createdCount = Number(payload.count) || ((payload.created && payload.created.length) || 1);
     let message = createdCount > 1
       ? "Created " + createdCount + " to-dos for “" + fields.title + "”."
@@ -2096,6 +2177,7 @@ function bindTodoCreate() {
   if (form) {
     bindTodoCreatePeoplePicker(form);
     bindTodoCreateStorePicker(form);
+    bindTodoCreateRepeat(form);
   }
   if (modal) {
     modal.addEventListener("click", (event) => {

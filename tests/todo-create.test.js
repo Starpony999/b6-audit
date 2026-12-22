@@ -21,6 +21,9 @@ import {
   paintTodoCreateForm,
   peopleForSelectedStores,
   readTodoCreateForm,
+  refreshTodoCreateRepeat,
+  schedulePayloadFromTodoCreate,
+  todoCreateUsesSchedule,
   refreshTodoCreateAssignees,
   removeTodoCreatePerson,
   removeTodoCreateStore,
@@ -138,7 +141,55 @@ function makeCreateForm() {
   const dueLocked = document.createElement("input");
   dueLocked.type = "checkbox";
   dueLocked.id = "todoCreateDueLocked";
-  form.append(wrap, storeMode, title, details, assign, peopleMode, due, dueLocked);
+  const kind = document.createElement("select");
+  kind.id = "todoCreateKind";
+  ["task", "audit"].forEach((value) => {
+    const option = document.createElement("option");
+    option.value = value;
+    option.textContent = value;
+    kind.appendChild(option);
+  });
+  const frequency = document.createElement("select");
+  frequency.id = "todoCreateFrequency";
+  ["once", "daily", "weekly", "monthly"].forEach((value) => {
+    const option = document.createElement("option");
+    option.value = value;
+    option.textContent = value;
+    frequency.appendChild(option);
+  });
+  const weekday = document.createElement("select");
+  weekday.id = "todoCreateWeekday";
+  ["0", "1", "2", "3", "4", "5", "6"].forEach((value) => {
+    const option = document.createElement("option");
+    option.value = value;
+    option.textContent = value;
+    weekday.appendChild(option);
+  });
+  const monthDay = document.createElement("select");
+  monthDay.id = "todoCreateMonthDay";
+  const start = document.createElement("input");
+  start.id = "todoCreateStart";
+  const dueIn = document.createElement("input");
+  dueIn.id = "todoCreateDueInDays";
+  dueIn.value = "0";
+  const template = document.createElement("select");
+  template.id = "todoCreateTemplate";
+  const weekdayWrap = document.createElement("p");
+  weekdayWrap.id = "todoCreateWeekdayWrap";
+  weekdayWrap.appendChild(weekday);
+  const monthWrap = document.createElement("p");
+  monthWrap.id = "todoCreateMonthDayWrap";
+  monthWrap.appendChild(monthDay);
+  const startWrap = document.createElement("p");
+  startWrap.id = "todoCreateStartWrap";
+  startWrap.appendChild(start);
+  const dueInWrap = document.createElement("p");
+  dueInWrap.id = "todoCreateDueInWrap";
+  dueInWrap.appendChild(dueIn);
+  const templateWrap = document.createElement("p");
+  templateWrap.id = "todoCreateTemplateWrap";
+  templateWrap.appendChild(template);
+  form.append(kind, templateWrap, wrap, storeMode, title, details, assign, peopleMode, due, dueLocked, frequency, weekdayWrap, monthWrap, startWrap, dueInWrap);
   document.body.appendChild(form);
   return form;
 }
@@ -192,6 +243,11 @@ test("the To-Dos page has an Add To-Do button and a create form", () => {
   assert.match(html, /<textarea id="todoCreateDetails" rows="5"/);
   assert.match(html, /id="todoCreateDueLocked"/);
   assert.match(html, /Lock due date \(cannot be edited\)/);
+  assert.match(html, /id="todoCreateRepeat"/);
+  assert.match(html, /id="todoCreateKind"/);
+  assert.match(html, /Scheduled audit/);
+  assert.match(html, /Every day/);
+  assert.match(app, /saveSchedule/);
   assert.match(html, /Anyone can finish it/);
   assert.match(html, /Everyone must finish it/);
   assert.match(html, /Any store can finish it/);
@@ -709,6 +765,14 @@ test("selecting two people in the checkbox dropdown keeps the same save payload"
     due_date_locked: false,
     peopleMode: "anyone",
     storeMode: "any",
+    kind: "task",
+    frequency: "once",
+    weekday: "1",
+    monthDay: "1",
+    startDate: "",
+    dueInDays: 0,
+    templateId: "",
+    createsSchedule: false,
   });
   const everyone = Array.from(form.querySelectorAll("input"))
     .find((input) => input.name === "todoCreatePeopleMode" && input.value === "everyone");
@@ -962,6 +1026,14 @@ test("selecting two stores keeps the same save payload", () => {
     due_date_locked: false,
     peopleMode: "anyone",
     storeMode: "each",
+    kind: "task",
+    frequency: "once",
+    weekday: "1",
+    monthDay: "1",
+    startDate: "",
+    dueInDays: 0,
+    templateId: "",
+    createsSchedule: false,
   });
   const any = Array.from(form.querySelectorAll("input"))
     .find((input) => input.name === "todoCreateStoreMode" && input.value === "any");
@@ -975,4 +1047,50 @@ test("selecting two stores keeps the same save payload", () => {
   assert.equal(storeTriggerText(form), "Pizza Ranch Wentzville");
   assert.equal(isTodoCreateStorePickerOpen(form), false);
   assert.deepEqual(storeChipLabels(form), ["WPR"]);
+});
+
+test("Add To-Do can save a repeating task or a scheduled audit", () => {
+  const form = makeCreateForm();
+  paintTodoCreateForm(form, {
+    user: { role: "admin", admin: true },
+    stores: [{ code: "WPR", label: "Pizza Ranch Wentzville" }],
+    assigneesByStore: { WPR: [{ name: "Pat", email: "pat@example.com", roleAtStore: "team" }] },
+    templates: [{ templateId: "tpl-open", name: "Opening" }],
+  });
+  form.querySelector("#todoCreateTitleInput").value = "Weekly floors";
+  form.querySelector("#todoCreateFrequency").value = "weekly";
+  form.querySelector("#todoCreateWeekday").value = "1";
+  form.querySelector("#todoCreateStart").value = "2026-04-06";
+  form.querySelector("#todoCreateDueInDays").value = "2";
+  refreshTodoCreateRepeat(form);
+  const weekly = readTodoCreateForm(form);
+  assert.equal(weekly.createsSchedule, true);
+  assert.equal(todoCreateUsesSchedule(weekly), true);
+  assert.deepEqual(schedulePayloadFromTodoCreate(weekly), {
+    scheduleId: "",
+    kind: "task",
+    frequency: "weekly",
+    weekday: "1",
+    monthDay: "1",
+    title: "Weekly floors",
+    details: "",
+    templateId: "",
+    stores: ["WPR"],
+    assigneeEmail: "",
+    assignees: [],
+    dueInDays: 2,
+    startDate: "2026-04-06",
+    due_date_locked: false,
+    peopleMode: "anyone",
+    active: true,
+  });
+
+  form.querySelector("#todoCreateKind").value = "audit";
+  form.querySelector("#todoCreateFrequency").value = "once";
+  form.querySelector("#todoCreateTemplate").value = "tpl-open";
+  refreshTodoCreateRepeat(form);
+  const audit = readTodoCreateForm(form);
+  assert.equal(audit.kind, "audit");
+  assert.equal(audit.createsSchedule, true);
+  assert.equal(audit.templateId, "tpl-open");
 });

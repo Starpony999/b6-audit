@@ -209,7 +209,6 @@ test("team member and trainer homes keep only the work those levels can do", () 
     canAudits: false,
     canTodos: false,
     canCerts: false,
-    canSchedules: false,
     canIssues: false,
   }, shared));
   assert.equal(team.counts.pastDue, 0);
@@ -226,14 +225,12 @@ test("team member and trainer homes keep only the work those levels can do", () 
     canAudits: false,
     canTodos: false,
     canCerts: true,
-    canSchedules: false,
     canIssues: false,
   }, shared));
   assert.equal(trainer.paused.length, 0);
   assert.equal(trainer.counts.pastDue, 0);
   assert.equal(trainer.recentCerts.length, 1);
   assert.equal(trainer.access.certs, true);
-  assert.equal(trainer.access.schedules, false);
   assert.equal(trainer.access.audits, false);
   assert.equal(trainer.feed.some((item) => item.kind === "done"), true);
   assert.equal(trainer.feed.some((item) => item.kind === "past"), false);

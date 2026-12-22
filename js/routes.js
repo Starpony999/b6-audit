@@ -65,7 +65,10 @@ export function routeFromHash(hash) {
       section: Number.isFinite(section) && section >= 0 ? Math.floor(section) : 0,
     };
   }
-  if (head === "my-todos" || head === "todos") return { name: "mytodos" };
+  if (head === "my-todos" || head === "todos") {
+    const tab = String(query.tab || "").toLowerCase();
+    return { name: "mytodos", tab: tab === "recurring" || tab === "other" ? tab : "" };
+  }
   if (head === "builder" && String(parts[1] || "").toLowerCase() === "certifications") {
     return {
       name: "cert-builder",
@@ -92,7 +95,7 @@ export function routeFromHash(hash) {
   }
   if (head === "users") return { name: "users" };
   if (head === "reports" || head === "past-due" || head === "pastdue") return { name: "pastdue" };
-  if (head === "schedules") return { name: "schedules" };
+  if (head === "schedules") return { name: "mytodos", tab: "recurring", legacySchedules: true };
   if (head === "report") {
     return {
       name: "report",
@@ -188,7 +191,11 @@ export function hashForRoute(route) {
   if (name === "todos") {
     return "#/audit/" + encodeURIComponent(route.auditId || "missing") + "/review";
   }
-  if (name === "mytodos") return "#/my-todos";
+  if (name === "mytodos") {
+    if (route.tab === "recurring") return "#/todos?tab=recurring";
+    if (route.tab === "other") return "#/todos?tab=other";
+    return "#/my-todos";
+  }
   if (name === "builder-detail") return "#/builder/" + encodeURIComponent(route.templateId || "missing");
   if (name === "builder") return "#/builder";
   if (name === "builder-checklists") return "#/builder/checklists";
@@ -211,7 +218,6 @@ export function hashForRoute(route) {
   }
   if (name === "users") return "#/users";
   if (name === "pastdue") return "#/reports";
-  if (name === "schedules") return "#/schedules";
   if (name === "report") {
     const params = [];
     const store = String(route.store || "").toUpperCase();
@@ -242,6 +248,14 @@ export function canonicalReportsHash(hash) {
   if (!raw) return raw;
   if (routeFromHash(raw).name !== "pastdue") return raw;
   return hashForRoute({ name: "pastdue" });
+}
+
+export function canonicalSchedulesHash(hash) {
+  const raw = String(hash || "");
+  if (!raw) return raw;
+  const route = routeFromHash(raw);
+  if (!route.legacySchedules) return raw;
+  return hashForRoute({ name: "mytodos", tab: "recurring" });
 }
 
 // Signed-out people can open Links. Everyone else needs a password change
