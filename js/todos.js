@@ -3,7 +3,12 @@
 // applies the status pills inside the active tab.
 
 import { hasCapability, isAdmin } from "./roles.js";
-import { normalizeTodoStatus } from "./past-due-filters.js";
+import {
+  TODO_STATUSES,
+  isClosedStatus,
+  normalizeTodoStatus,
+  statusLabel,
+} from "./past-due-filters.js";
 import { formatChicagoCreatedWhen } from "./dates.js";
 
 export const TODO_TABS = [
@@ -239,4 +244,154 @@ export function paintTodoStatusFilter(root, model) {
     });
     root.appendChild(button);
   });
+}
+
+export const TODO_STATUS_BUTTON_TITLE = "Click to change status";
+
+export function todoStatusButtonAriaLabel(status) {
+  return "Status: " + statusLabel(status) + ". " + TODO_STATUS_BUTTON_TITLE;
+}
+
+export function applyTodoStatus(todo, status) {
+  if (!todo) return "todo";
+  const next = normalizeTodoStatus(status);
+  todo.status = next;
+  return next;
+}
+
+export function paintTodoStatusButton(button, status, extras) {
+  if (!button) return;
+  const current = normalizeTodoStatus(status);
+  const info = extras || {};
+  button.className = "status-pill status-" + current + (info.saving ? " is-saving" : "");
+  button.setAttribute("data-status", current);
+  button.setAttribute("title", TODO_STATUS_BUTTON_TITLE);
+  button.setAttribute("aria-label", todoStatusButtonAriaLabel(current));
+  button.setAttribute("aria-busy", info.saving ? "true" : "false");
+  let label = button.querySelector(".status-pill-label");
+  let cue = button.querySelector(".status-pill-cue");
+  if (!label) {
+    button.textContent = "";
+    label = document.createElement("span");
+    label.className = "status-pill-label";
+    cue = document.createElement("span");
+    cue.className = "status-pill-cue";
+    cue.setAttribute("aria-hidden", "true");
+    cue.textContent = "▾";
+    button.append(label, cue);
+  }
+  label.textContent = statusLabel(current);
+  if (cue) cue.textContent = "▾";
+}
+
+function closeStatusMenu(wrap) {
+  if (!wrap) return;
+  const button = wrap.querySelector("button.status-pill");
+  const menu = wrap.querySelector(".status-menu");
+  if (menu) menu.hidden = true;
+  if (button) button.setAttribute("aria-expanded", "false");
+}
+
+function closeOtherStatusMenus(except) {
+  if (!document.querySelectorAll) return;
+  Array.from(document.querySelectorAll(".status-control")).forEach((wrap) => {
+    if (wrap !== except) closeStatusMenu(wrap);
+  });
+}
+
+let statusMenuCloserDoc = null;
+
+function bindStatusMenuCloser() {
+  if (!document.addEventListener) return;
+  if (statusMenuCloserDoc === document) return;
+  statusMenuCloserDoc = document;
+  document.addEventListener("click", (event) => {
+    const target = event && event.target;
+    Array.from(document.querySelectorAll(".status-control")).forEach((wrap) => {
+      if (target && wrap.contains && wrap.contains(target)) return;
+      closeStatusMenu(wrap);
+    });
+  });
+  document.addEventListener("keydown", (event) => {
+    if (event && event.key === "Escape") {
+      Array.from(document.querySelectorAll(".status-control")).forEach(closeStatusMenu);
+    }
+  });
+}
+
+export function createTodoStatusControl(todo, options) {
+  const info = options || {};
+  const wrap = document.createElement("div");
+  wrap.className = "status-control";
+  const button = document.createElement("button");
+  button.type = "button";
+  button.setAttribute("aria-haspopup", "listbox");
+  button.setAttribute("aria-expanded", "false");
+  paintTodoStatusButton(button, todo && todo.status);
+  const menu = document.createElement("div");
+  menu.className = "status-menu";
+  menu.hidden = true;
+  menu.setAttribute("role", "listbox");
+  let busy = false;
+
+  function currentStatus() {
+    return normalizeTodoStatus(todo && todo.status);
+  }
+
+  async function choose(nextId) {
+    const previous = currentStatus();
+    const next = normalizeTodoStatus(nextId);
+    closeStatusMenu(wrap);
+    if (busy || next === previous) return;
+    busy = true;
+    button.disabled = true;
+    applyTodoStatus(todo, next);
+    paintTodoStatusButton(button, next, { saving: true });
+    if (info.onSaving) info.onSaving(todo, next, previous);
+    try {
+      if (info.saveStatus) await info.saveStatus(todo && todo.todoId, next, todo);
+      paintTodoStatusButton(button, next);
+      if (info.onApplied) info.onApplied(todo, next, previous);
+    } catch (err) {
+      applyTodoStatus(todo, previous);
+      paintTodoStatusButton(button, previous);
+      if (info.onError) info.onError(err, todo, previous);
+    } finally {
+      busy = false;
+      button.disabled = false;
+      button.setAttribute("aria-busy", "false");
+    }
+  }
+
+  TODO_STATUSES.forEach((status) => {
+    const option = document.createElement("button");
+    option.type = "button";
+    option.className = "status-option status-" + status.id;
+    option.textContent = status.label;
+    option.setAttribute("role", "option");
+    option.setAttribute("data-status", status.id);
+    option.addEventListener("click", (event) => {
+      if (event && event.stopPropagation) event.stopPropagation();
+      choose(status.id);
+    });
+    menu.appendChild(option);
+  });
+
+  button.addEventListener("click", (event) => {
+    if (event && event.stopPropagation) event.stopPropagation();
+    if (busy) return;
+    const open = menu.hidden;
+    closeOtherStatusMenus(wrap);
+    menu.hidden = !open;
+    button.setAttribute("aria-expanded", open ? "true" : "false");
+  });
+
+  wrap.append(button, menu);
+  bindStatusMenuCloser();
+  wrap.chooseStatus = choose;
+  return wrap;
+}
+
+export function todoStillOpenOnList(todo) {
+  return !isClosedStatus(todo && todo.status);
 }
