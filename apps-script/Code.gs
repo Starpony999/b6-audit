@@ -403,11 +403,11 @@ function dispatch_(body) {
     if (action === 'saveCertTemplate') return saveCertTemplate_(body, requireCapability_(user, 'certs.edit'));
     if (action === 'saveCertQuestions') return saveCertQuestions_(body, requireCapability_(user, 'certs.edit'));
 
-    if (action === 'listSchedules') return listSchedules_(requireCapability_(user, 'schedules'));
-    if (action === 'saveSchedule') return saveSchedule_(body, requireCapability_(user, 'schedules'));
-    if (action === 'setScheduleActive') return setScheduleActive_(body, requireCapability_(user, 'schedules'));
-    if (action === 'deleteSchedule') return deleteSchedule_(body, requireCapability_(user, 'schedules'));
-    if (action === 'generateSchedules') return generateSchedules_(body, requireCapability_(user, 'schedules'));
+    if (action === 'listSchedules') return listSchedules_(requireCapability_(user, 'todos'));
+    if (action === 'saveSchedule') return saveSchedule_(body, requireCapability_(user, 'todos'));
+    if (action === 'setScheduleActive') return setScheduleActive_(body, requireCapability_(user, 'todos'));
+    if (action === 'deleteSchedule') return deleteSchedule_(body, requireCapability_(user, 'todos'));
+    if (action === 'generateSchedules') return generateSchedules_(body, requireCapability_(user, 'todos'));
 
     if (action === 'listIssues') return listIssues_(body, user);
     if (action === 'createIssue') return createIssue_(body, user);
@@ -1171,12 +1171,12 @@ function normalizeEmailKey_(email) {
 var LEVEL_CAPABILITIES_ = {
   team: ['home', 'links', 'profile'],
   trainer: ['home', 'links', 'profile', 'certs', 'logs'],
-  manager: ['home', 'links', 'profile', 'certs', 'certs.override', 'certs.export', 'audits', 'todos', 'schedules', 'issues', 'logs', 'logs.report'],
-  gm: ['home', 'links', 'profile', 'certs', 'certs.override', 'certs.export', 'audits', 'todos', 'schedules', 'issues', 'people', 'logs', 'logs.report', 'logs.edit']
+  manager: ['home', 'links', 'profile', 'certs', 'certs.override', 'certs.export', 'audits', 'todos', 'issues', 'logs', 'logs.report'],
+  gm: ['home', 'links', 'profile', 'certs', 'certs.override', 'certs.export', 'audits', 'todos', 'issues', 'people', 'logs', 'logs.report', 'logs.edit']
 };
 var ADMIN_CAPABILITIES_ = [
   'home', 'links', 'profile', 'certs', 'certs.override', 'certs.export',
-  'audits', 'todos', 'schedules', 'issues', 'people',
+  'audits', 'todos', 'issues', 'people',
   'builder', 'pastdue', 'certs.edit',
   'logs', 'logs.report', 'logs.edit'
 ];
@@ -1334,6 +1334,23 @@ function permissionList_(raw) {
   return seen;
 }
 
+function foldLegacyPermissionList_(list, asRemoved) {
+  var seen = [];
+  (list || []).forEach(function (item) {
+    var cap = String(item || '').trim();
+    if (cap === 'schedules') {
+      if (asRemoved) return;
+      cap = 'todos';
+    }
+    if (cap && seen.indexOf(cap) === -1) seen.push(cap);
+  });
+  return seen;
+}
+
+function canonicalCapability_(cap) {
+  return String(cap || '') === 'schedules' ? 'todos' : cap;
+}
+
 function permissionListJson_(list) {
   return list && list.length ? JSON.stringify(list) : '';
 }
@@ -1361,10 +1378,10 @@ function baseCapabilitiesForUser_(user) {
 function normalizeOverrides_(user, extraRaw, removedRaw) {
   var base = baseCapabilitiesForUser_(user);
   var toggleable = toggleableCapabilities_();
-  var extra = permissionList_(extraRaw).filter(function (cap) {
+  var extra = foldLegacyPermissionList_(permissionList_(extraRaw), false).filter(function (cap) {
     return toggleable.indexOf(cap) !== -1 && base.indexOf(cap) === -1;
   });
-  var removed = permissionList_(removedRaw).filter(function (cap) {
+  var removed = foldLegacyPermissionList_(permissionList_(removedRaw), true).filter(function (cap) {
     return toggleable.indexOf(cap) !== -1 && base.indexOf(cap) !== -1;
   });
   return { extraPermissions: extra, removedPermissions: removed };
@@ -1396,6 +1413,7 @@ function baseHasCapability_(user, cap) {
 
 function userHasCapability_(user, cap) {
   if (!user) return false;
+  cap = canonicalCapability_(cap);
   if (CORE_CAPABILITIES_.indexOf(cap) !== -1 && baseHasCapability_(user, cap)) return true;
   var overrides = userOverrides_(user);
   if (overrides.removedPermissions.indexOf(cap) !== -1) return false;
@@ -1405,6 +1423,7 @@ function userHasCapability_(user, cap) {
 
 function userHasCapabilityAtStore_(user, storeCode, cap) {
   if (!user) return false;
+  cap = canonicalCapability_(cap);
   if (!userHasCapability_(user, cap)) return false;
   if (isAdmin_(user)) return userCanAccessStore_(user, storeCode);
   var overrides = userOverrides_(user);
@@ -3693,7 +3712,22 @@ function listTodoCreateForm_(user) {
   stores.forEach(function (store) {
     assigneesByStore[store.code] = listStandaloneAssigneesForStore_(user, store.code);
   });
-  return { ok: true, stores: stores, assigneesByStore: assigneesByStore };
+  var templates = [];
+  var seen = {};
+  listTemplates().forEach(function (template) {
+    stores.forEach(function (store) {
+      if (seen[template.templateId]) return;
+      if (templateAppliesToStore_(template, store.code)) {
+        seen[template.templateId] = true;
+        templates.push({
+          templateId: String(template.templateId),
+          name: String(template.name || ''),
+          appliesTo: String(template.appliesTo || 'ALL')
+        });
+      }
+    });
+  });
+  return { ok: true, stores: stores, assigneesByStore: assigneesByStore, templates: templates };
 }
 
 function cleanTodoMeta_(value) {
@@ -6384,7 +6418,8 @@ function deleteCertReport_(body, user) {
 var SCHEDULE_HEADERS = [
   'schedule_id', 'kind', 'title', 'details', 'template_id', 'stores', 'assignee_email',
   'frequency', 'weekday', 'month_day', 'due_in_days', 'active', 'start_date',
-  'next_run_date', 'last_generated_date', 'created_by', 'created_at', 'updated_at'
+  'next_run_date', 'last_generated_date', 'created_by', 'created_at', 'updated_at',
+  'due_date_locked', 'people_mode'
 ];
 
 function ensureSchedulesSheet_() {
@@ -6410,7 +6445,7 @@ function scheduleStores_(raw) {
 
 function assertEditorCoversStores_(user, stores) {
   if (isAdmin_(user)) return stores;
-  stores.forEach(function (code) { requireCapabilityAtStore_(user, code, 'schedules'); });
+  stores.forEach(function (code) { requireCapabilityAtStore_(user, code, 'todos'); });
   return stores;
 }
 
@@ -6419,7 +6454,7 @@ function editorCanSeeSchedule_(row, user) {
   var stores = String(row.stores || '').split(',').filter(Boolean);
   if (!stores.length) return false;
   for (var i = 0; i < stores.length; i++) {
-    if (!userHasCapabilityAtStore_(user, stores[i], 'schedules')) return false;
+    if (!userHasCapabilityAtStore_(user, stores[i], 'todos')) return false;
   }
   return true;
 }
@@ -6524,20 +6559,49 @@ function normalizeScheduleSpec_(body) {
   if (kind === 'task' && !title) throw fail_('Task title is required.', 'bad-request');
   if (kind === 'audit' && !templateId) throw fail_('Pick a checklist.', 'bad-request');
   var stores = assertEditorCoversStores_({ role: 'admin', store: 'ALL' }, scheduleStores_(Array.isArray(body.stores) ? body.stores.join(',') : body.stores));
+  var assigneeRaw = body.assignees != null ? body.assignees : (body.assigneeEmail || body.assignedTo || '');
+  var peopleMode = String(body.peopleMode || body.people_mode || 'anyone').toLowerCase();
+  if (peopleMode !== 'everyone') peopleMode = 'anyone';
   return {
     kind: kind,
     title: title,
     details: String(body.details || '').trim(),
     templateId: templateId,
     stores: stores,
-    assigneeEmail: String(body.assigneeEmail || '').trim(),
+    assigneeEmail: splitTodoList_(assigneeRaw).join(','),
     frequency: frequency,
     weekday: weekday,
     monthDay: monthDay,
     dueInDays: dueIn,
     active: !(body.active === false || String(body.active).toLowerCase() === 'false'),
-    startDate: String(body.startDate || '').trim()
+    startDate: String(body.startDate || '').trim(),
+    dueDateLocked: dueDateLockedFromBody_(body),
+    peopleMode: peopleMode
   };
+}
+
+function assertScheduleAssignees_(raw, stores) {
+  var emails = splitTodoList_(raw);
+  var saved = [];
+  emails.forEach(function (email) {
+    var kept = '';
+    stores.forEach(function (code) {
+      kept = assertAssigneeEligibleForStore_(email, code);
+    });
+    if (kept && saved.indexOf(kept) === -1) saved.push(kept);
+  });
+  return saved.join(',');
+}
+
+function scheduleAssigneesForStore_(row, store) {
+  var kept = [];
+  splitTodoList_(row && row.assignee_email).forEach(function (email) {
+    try {
+      var next = assertAssigneeEligibleForStore_(email, store);
+      if (next && kept.indexOf(next) === -1) kept.push(next);
+    } catch (err) {}
+  });
+  return kept;
 }
 
 function ordinalDay_(n) {
@@ -6582,11 +6646,14 @@ function publicSchedule_(row) {
     templateId: String(row.template_id || ''),
     stores: String(row.stores || '').split(',').filter(Boolean),
     assigneeEmail: String(row.assignee_email || ''),
-    assigneeName: String(row.assignee_email || '').trim() ? displayPersonName_(row.assignee_email, '') : '',
+    assigneeName: scheduleAssigneeNames_(row.assignee_email),
     frequency: String(row.frequency || 'once'),
     weekday: String(row.weekday || ''),
     monthDay: String(row.month_day || ''),
     dueInDays: Number(row.due_in_days) || 0,
+    dueDateLocked: todoDueDateLocked_(row),
+    due_date_locked: todoDueDateLocked_(row),
+    peopleMode: String(row.people_mode || 'anyone') === 'everyone' ? 'everyone' : 'anyone',
     active: isTruthyActive_(row.active),
     completed: scheduleIsComplete_(row),
     startDate: String(row.start_date || ''),
@@ -6594,6 +6661,12 @@ function publicSchedule_(row) {
     lastGeneratedDate: String(row.last_generated_date || ''),
     summary: scheduleSummary_(row)
   };
+}
+
+function scheduleAssigneeNames_(raw) {
+  var emails = splitTodoList_(raw);
+  if (!emails.length) return '';
+  return emails.map(function (email) { return displayPersonName_(email, ''); }).join(', ');
 }
 
 function writeScheduleFields_(scheduleId, fields) {
@@ -6664,12 +6737,7 @@ function saveSchedule_(body, user) {
     });
     if (!spec.title) spec.title = String(template.name || 'Scheduled audit');
   }
-  var assignee = '';
-  if (spec.assigneeEmail) {
-    spec.stores.forEach(function (code) {
-      assignee = assertAssigneeEligibleForStore_(spec.assigneeEmail, code);
-    });
-  }
+  var assignee = spec.assigneeEmail ? assertScheduleAssignees_(spec.assigneeEmail, spec.stores) : '';
   var start = parseDueCalendarDay_(spec.startDate) || calendarTodayParts_();
   var next = nextRunOnOrAfter_(spec, start);
   var nowIso = now_().toISOString();
@@ -6688,6 +6756,8 @@ function saveSchedule_(body, user) {
       weekday: spec.weekday,
       month_day: spec.monthDay,
       due_in_days: spec.dueInDays,
+      due_date_locked: spec.dueDateLocked ? 'true' : 'false',
+      people_mode: spec.peopleMode,
       active: spec.active ? 'true' : 'false',
       start_date: start.key,
       next_run_date: next.key,
@@ -6714,6 +6784,8 @@ function saveSchedule_(body, user) {
       weekday: spec.weekday,
       month_day: spec.monthDay,
       due_in_days: spec.dueInDays,
+      due_date_locked: spec.dueDateLocked ? 'true' : 'false',
+      people_mode: spec.peopleMode,
       active: keepComplete ? 'false' : (wasComplete ? 'true' : (spec.active ? 'true' : 'false')),
       start_date: start.key,
       next_run_date: keepComplete ? (existing.next_run_date || next.key) : next.key,
@@ -6744,8 +6816,10 @@ function deleteSchedule_(body, user) {
   return listSchedules_(user);
 }
 
-function occurrenceKey_(scheduleId, runKey, store) {
-  return String(scheduleId) + '|' + runKey + '|' + store;
+function occurrenceKey_(scheduleId, runKey, store, extra) {
+  var key = String(scheduleId) + '|' + runKey + '|' + store;
+  if (extra) key += '|' + String(extra).toLowerCase();
+  return key;
 }
 
 function scheduleOccurrenceExists_(key) {
@@ -6761,13 +6835,14 @@ function scheduleOccurrenceExists_(key) {
   return false;
 }
 
-function createScheduledTodo_(schedule, store, runParts, assignee) {
-  var key = occurrenceKey_(schedule.schedule_id, runParts.key, store);
+function createScheduledTodo_(schedule, store, runParts, assignee, extraKey) {
+  var key = occurrenceKey_(schedule.schedule_id, runParts.key, store, extraKey);
   if (scheduleOccurrenceExists_(key)) return null;
   var due = addCalendarDaysKey_(runParts, Number(schedule.due_in_days) || 0);
   var todoId = Utilities.getUuid();
   var kind = String(schedule.kind || 'task');
   var scheduledCreator = scheduledTodoCreatorStamp_(schedule);
+  var locked = todoDueDateLocked_(schedule);
   appendRowByHeaders_(getSheet_('Todos'), {
     todoId: todoId,
     auditId: '',
@@ -6778,7 +6853,7 @@ function createScheduledTodo_(schedule, store, runParts, assignee) {
     assignedBy: scheduledCreator.assignedBy,
     store: store,
     dueDate: due.key,
-    due_date_locked: false,
+    due_date_locked: locked,
     status: 'todo',
     mediaUrls: '',
     createdAt: scheduledCreator.createdAt,
@@ -6798,7 +6873,7 @@ function createScheduledTodo_(schedule, store, runParts, assignee) {
     assignedTo: assignee,
     store: store,
     dueDate: due.key,
-    due_date_locked: false,
+    due_date_locked: locked,
     mediaUrls: ''
   };
 }
@@ -6835,11 +6910,17 @@ function generateDueSchedules_(user, onlyId) {
       var stores = String(row.stores || '').split(',').filter(Boolean);
       var made = [];
       stores.forEach(function (store) {
-        var assignee = '';
-        if (String(row.assignee_email || '').trim()) {
-          try { assignee = assertAssigneeEligibleForStore_(row.assignee_email, store); } catch (err) { assignee = ''; }
+        var assignees = scheduleAssigneesForStore_(row, store);
+        var everyone = String(row.people_mode || '') === 'everyone' && assignees.length > 1;
+        if (everyone) {
+          assignees.forEach(function (email) {
+            var item = createScheduledTodo_(row, store, next, email, email);
+            if (item) made.push(item);
+            else skipped++;
+          });
+          return;
         }
-        var item = createScheduledTodo_(row, store, next, assignee);
+        var item = createScheduledTodo_(row, store, next, assignees.join(','));
         if (item) made.push(item);
         else skipped++;
       });

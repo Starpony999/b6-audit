@@ -9,6 +9,7 @@ import { formatChicagoCreatedWhen } from "./dates.js";
 export const TODO_TABS = [
   { id: "mine", label: "My To-Dos" },
   { id: "other", label: "Other To-Dos" },
+  { id: "recurring", label: "Recurring" },
 ];
 
 export const TODO_STATUS_FILTERS = [
@@ -54,6 +55,10 @@ export function canSeeOtherTodos(user) {
   return isAdmin(user) || hasCapability(user, "todos");
 }
 
+export function canSeeRecurringTodos(user) {
+  return isAdmin(user) || hasCapability(user, "todos");
+}
+
 // Assigned to you, including a shared task where you are one of the people,
 // plus store-wide unassigned work. Everything else visible belongs on Other.
 export function isMineTodo(todo, email) {
@@ -73,11 +78,14 @@ export function otherTodos(todos, email) {
 }
 
 export function todosForTab(todos, tab, email) {
+  if (String(tab || "") === "recurring") return [];
   return String(tab || "mine") === "other" ? otherTodos(todos, email) : mineTodos(todos, email);
 }
 
 export function resolveTodoTab(tab, user) {
-  if (String(tab || "") === "other" && canSeeOtherTodos(user)) return "other";
+  const id = String(tab || "");
+  if (id === "other" && canSeeOtherTodos(user)) return "other";
+  if (id === "recurring" && canSeeRecurringTodos(user)) return "recurring";
   return "mine";
 }
 
@@ -103,15 +111,17 @@ export function showAssignedByYou(todo, email) {
   return todoAssignedByMe(todo, email) && isOtherTodo(todo, email);
 }
 
-export function todoTabCounts(todos, email) {
+export function todoTabCounts(todos, email, recurringCount) {
   return {
     mine: mineTodos(todos, email).length,
     other: otherTodos(todos, email).length,
+    recurring: Number(recurringCount) || 0,
   };
 }
 
 export function emptyTodoTabMessage(tab, fallback, tabCount) {
   if (String(tab || "") === "other" && !tabCount) return "No other to-dos.";
+  if (String(tab || "") === "recurring" && !tabCount) return "No recurring to-dos or scheduled audits.";
   return fallback || "No open to-dos.";
 }
 
@@ -185,8 +195,9 @@ export function paintTodoTabs(root, model) {
   const info = model || {};
   const user = info.user;
   const showOther = canSeeOtherTodos(user);
+  const showRecurring = canSeeRecurringTodos(user);
   const tab = resolveTodoTab(info.tab, user);
-  const counts = info.counts || { mine: 0, other: 0 };
+  const counts = info.counts || { mine: 0, other: 0, recurring: 0 };
   root.textContent = "";
   if (root.classList) {
     root.classList.add("nav-row");
@@ -196,7 +207,8 @@ export function paintTodoTabs(root, model) {
   root.setAttribute("aria-label", "To-Dos");
   TODO_TABS.forEach((item) => {
     if (item.id === "other" && !showOther) return;
-    const count = item.id === "other" ? counts.other : counts.mine;
+    if (item.id === "recurring" && !showRecurring) return;
+    const count = item.id === "other" ? counts.other : item.id === "recurring" ? counts.recurring : counts.mine;
     const button = tabButton(item, item.id === tab, count);
     button.addEventListener("click", () => {
       if (item.id === tab) return;

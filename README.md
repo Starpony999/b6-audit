@@ -22,9 +22,10 @@ https://app.b6management.com/
 | `js/api.js` | The website. Sends each action to the script. Do not put secrets here. |
 | `js/view-as.js` | The website. The admin "View as" preview. |
 | `js/app.js` | The website. Login, audits, to-dos, users, past due, certifications. |
-| `js/todo-create.js` | The website. The Add To-Do form on the To-Dos page, including stores, assignees, and who can finish the task. |
-| `js/todos.js` | The website. My To-Dos and Other To-Dos tabs, plus the status pills on that page. |
+| `js/todo-create.js` | The website. The Add To-Do form on the To-Dos page, including stores, assignees, who can finish the task, Repeat, and scheduled audits. |
+| `js/todos.js` | The website. My To-Dos, Other To-Dos, and Recurring tabs, plus the status pills on that page. |
 | `js/todo-updates.js` | The website. Dated progress updates on a to-do. Assigned people can post; posted notes stay read-only. |
+| `js/schedules.js` | The website. The Recurring tab list, with edit, pause, generate, and delete. |
 | `js/logs.js` | The website. Food-safety checklists: today's list, filling a log, history, and the template editor. |
 | `js/log-rules.js` | The website. Safe temperature ranges, waste dollars, and due times. |
 | `js/install.js` | The website. The Add to Home Screen button and the short instructions. |
@@ -284,7 +285,7 @@ Each screen has its own address after the `#`. The host cannot route paths like 
 | Store picker | `#/audits` or `#/audits/CPR` (also WPR, WZ, SPZ) |
 | Audit section | `#/audit/<audit id>/section/0` (0 is the first section, then 1, 2, …) |
 | To-do review | `#/audit/<audit id>/review` |
-| My to-dos | `#/my-todos` |
+| To-Dos | `#/my-todos` or `#/todos` (old `#/schedules` bookmarks open the Recurring tab at `#/todos?tab=recurring`) |
 | Template builder | `#/builder` |
 | Checklist editor | `#/builder/<checklist id>` |
 | Users | `#/users` |
@@ -326,7 +327,7 @@ Roles stored in the sheet: **admin**, **gm**, **manager**, **trainer**, and **te
 - If `store_roles` is blank, the older `role` and `store` columns still decide access. A manager with RANCH is a Manager at WPR and CPR. Nothing has to be retyped for people already on the sheet.
 - The server rejects the audit template builder (`#/builder`) and Past due for anyone who is not an admin, even if a button were visible. Senior Management can open the Builder Checklists tab (`#/builder/checklists`). That uses the same permission as Checklists → Edit templates.
 - To-do assignees must be active people who can open the audited store. Leaving a to-do unassigned is allowed. Unassigned to-dos do not send email.
-- Managers, Senior Management, and admins can also tap **+ Add To-Do** on the To-Dos page to create a task that is not tied to an audit. They can assign it to an active person at that store whose level is the same or lower: a Manager cannot assign to Senior Management or an admin, and Senior Management cannot assign to an admin. The new task is marked as added on To-Dos.
+- Managers, Senior Management, and admins can also tap **+ Add To-Do** on the To-Dos page to create a task that is not tied to an audit. They can assign it to an active person at that store whose level is the same or lower: a Manager cannot assign to Senior Management or an admin, and Senior Management cannot assign to an admin. The new task is marked as added on To-Dos. The same form can make a repeating to-do or a scheduled audit. Those saved items show on the Recurring tab, where they can be edited, paused, generated, or deleted. Repeating work uses the To-dos permission. A saved custom extra of the old Schedules permission still grants To-dos.
 - A person can update or finish their own to-do. An admin can too. Another person cannot finish someone else's to-do. Team Members and Trainers can open To-Dos to work a task assigned to them. They cannot add a to-do for someone else.
 - An unassigned to-do can be updated by an admin or by someone whose access covers that store.
 
@@ -401,7 +402,7 @@ Only an admin sees **Delete** on a saved record, and the button asks for confirm
 - **To-dos** (My to-dos, and each task on Past due). Delete removes that task. A task that came from a reported certification question also removes that report.
 - **Reported certification questions** (Manage certifications, under Reported questions). Delete removes the report and its admin to-do.
 
-Paused audits, schedules, and user accounts already had Delete. The Alert Feed on the home screen is a layout of those same tasks, issues, and certifications. It is not a separate list. Deleting the record takes it off the feed.
+Paused audits, repeating work on the Recurring tab, and user accounts already had Delete. The Alert Feed on the home screen is a layout of those same tasks, issues, and certifications. It is not a separate list. Deleting the record takes it off the feed.
 
 This change is in `apps-script/Code.gs`. After it is on `main`, the Deploy Apps Script workflow uploads that file. Until that deploy, Delete says the action is unknown. The website updates from GitHub Pages when `main` changes.
 

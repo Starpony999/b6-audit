@@ -251,6 +251,35 @@ test('a blank first date on Dec 15 Central is due that day, and a finished one-t
   assert.equal(objectsFrom(h.sheets.Todos).length, 1);
 });
 
+test('repeating work uses the todos permission, including a saved schedules extra', () => {
+  const { h, admin, templateId } = setup();
+  h.call({
+    action: 'addUser', token: admin.token, name: 'Riley', email: 'riley@example.com',
+    storeRoles: { WPR: 'trainer' }, extraPermissions: ['schedules'],
+    password: 'shared-secret', mustChangePassword: false,
+  });
+  const riley = h.call({ action: 'login', email: 'riley@example.com', password: 'shared-secret' });
+  assert.equal(riley.ok, true, riley.message);
+  assert.equal(riley.user.extraPermissions.includes('todos'), true);
+  const listed = h.call({ action: 'listSchedules', token: riley.token });
+  assert.equal(listed.ok, true, listed.message);
+  const saved = h.call({
+    action: 'saveSchedule',
+    token: riley.token,
+    kind: 'audit',
+    templateId,
+    stores: ['WPR'],
+    frequency: 'daily',
+    startDate: '2026-04-01',
+    due_date_locked: true,
+  });
+  assert.equal(saved.ok, true, saved.message);
+  const generated = h.call({ action: 'generateSchedules', token: riley.token, scheduleId: saved.schedules[0].scheduleId });
+  assert.equal(generated.ok, true, generated.message);
+  const todo = objectsFrom(h.sheets.Todos).find((row) => row.kind === 'audit');
+  assert.equal(String(todo.due_date_locked), 'true');
+});
+
 test('home loads from one request', () => {
   const { h, admin } = setup();
   const home = h.call({ action: 'getHome', token: admin.token });
