@@ -2776,6 +2776,7 @@ function leaveForFaqPage() {
 
 async function init() {
   if (leaveForFaqPage()) return;
+  rewriteLegacyReportsHash();
   startInstallOffer(window);
   if (!getToken()) paintLinks();
   document.body.addEventListener("click", (event) => {
@@ -2802,9 +2803,9 @@ async function init() {
     }
   });
   window.addEventListener("hashchange", () => {
-    if (!state.ready) return;
     if (leaveForFaqPage()) return;
     rewriteLegacyReportsHash();
+    if (!state.ready) return;
     applyRoute(routeFromHash(location.hash));
   });
   window.addEventListener("b6-needs-photo", () => {
