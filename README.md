@@ -22,6 +22,7 @@ https://app.b6management.com/
 | `js/api.js` | The website. Sends each action to the script. Do not put secrets here. |
 | `js/view-as.js` | The website. The admin "View as" preview. |
 | `js/app.js` | The website. Login, audits, to-dos, users, past due, certifications. |
+| `js/feedback.js` | The website. The signed-in Feedback page. |
 | `js/todo-create.js` | The website. The Add To-Do form on the To-Dos page, including stores, assignees, who can finish the task, Repeat, and scheduled audits. |
 | `js/todos.js` | The website. My To-Dos, Other To-Dos, and Recurring tabs, plus the status pills on that page. |
 | `js/todo-updates.js` | The website. Dated progress updates on a to-do. Assigned people can post; posted notes stay read-only. |
@@ -84,7 +85,7 @@ Do these in order. Skip a step only if it is already done.
 
 The script has to be **bound to that spreadsheet** (Extensions → Apps Script from the sheet). A standalone script will not see the tabs.
 
-The tabs stay named: **Users, Templates, Questions, Audits, Answers, Todos**. A **Sessions** tab is created the first time someone signs in. A **TodoUpdates** tab is created the first time someone opens To-Dos or posts a progress update. Each posted update is its own row and is not edited later. A **PausedAudits** tab and a **PausedAnswers** tab are created the first time someone pauses an audit or opens a list of paused audits. The first time a manager opens Certifications, the script adds **CertTemplates**, **CertQuestions**, **CertSessions**, and **CertAnswers** if they are missing. An existing **Certifications** tab is left alone. You do not type those by hand. Each saved answer is its own row, so a long audit is not squeezed into one spreadsheet cell.
+The tabs stay named: **Users, Templates, Questions, Audits, Answers, Todos**. A **Sessions** tab is created the first time someone signs in. A **TodoUpdates** tab is created the first time someone opens To-Dos or posts a progress update. A **Feedback** tab is created the first time someone sends feedback. Each posted update is its own row and is not edited later. A **PausedAudits** tab and a **PausedAnswers** tab are created the first time someone pauses an audit or opens a list of paused audits. The first time a manager opens Certifications, the script adds **CertTemplates**, **CertQuestions**, **CertSessions**, and **CertAnswers** if they are missing. An existing **Certifications** tab is left alone. You do not type those by hand. Each saved answer is its own row, so a long audit is not squeezed into one spreadsheet cell.
 
 Do not insert a new column in front of column A on any tab. Column A is the id. New columns go at the end. The "Add missing columns" button does that and does not rewrite existing cells.
 
@@ -284,6 +285,8 @@ Each screen has its own address after the `#`. The host cannot route paths like 
 | Home | `#/home` (old `#/issues` bookmarks open Home and rewrite to `#/home`) |
 | Sign in | `#/login` |
 | Change password | `#/password` |
+| Settings | `#/settings` |
+| Feedback | `#/feedback` |
 | Store picker | `#/audits` or `#/audits/CPR` (also WPR, WZ, SPZ) |
 | Audit section | `#/audit/<audit id>/section/0` (0 is the first section, then 1, 2, …) |
 | To-do review | `#/audit/<audit id>/review` |
@@ -430,7 +433,7 @@ node --test
 
 They use a fake spreadsheet, fake mail, and a fake Apps Script `Utilities` in Node. They do **not** call Google, Gmail, or Backblaze.
 
-They do check: password scrambling against a known PBKDF2 result, sessions stored only as a hash, lockout, logout, role and active re-read, forced password change, admin-only builder / past due / users, store and assignee filtering, scoring (including "No gets full points"), save-all refusing a bad row without writing, to-do creation, the 30-day default, reminder dates, past-due grouping, media rules, and the AWS sample signature for presigned URLs. They also check that an admin can delete a certification, audit, checklist run, equipment row, issue, to-do, or reported question, that linked answer rows go with them, and that a manager cannot. They also check that every JavaScript file parses, that `js/config.js` points at this deployed `/exec` URL, and that pause/resume permissions, the 7-day discard, and save/restore work on a fake sheet. Auto-save checks that a repeated save does not add a second paused row, that an unchanged timer tick does not save, and that submit removes the paused row. View as checks that only an admin can preview someone, that the preview uses that person's level, and that a preview cannot save, upload, or delete.
+They do check: password scrambling against a known PBKDF2 result, sessions stored only as a hash, lockout, logout, role and active re-read, forced password change, admin-only builder / past due / users, store and assignee filtering, scoring (including "No gets full points"), save-all refusing a bad row without writing, to-do creation, the 30-day default, reminder dates, past-due grouping, media rules, and the AWS sample signature for presigned URLs. They also check that an admin can delete a certification, audit, checklist run, equipment row, issue, to-do, or reported question, that linked answer rows go with them, and that a manager cannot. They also check that every JavaScript file parses, that `js/config.js` points at this deployed `/exec` URL, and that pause/resume permissions, the 7-day discard, and save/restore work on a fake sheet. Feedback checks that the page is only linked from the footer, profile menu, and Settings, that the four types are exact, and that `submitFeedback` writes the signed-in person to the Feedback tab. Auto-save checks that a repeated save does not add a second paused row, that an unchanged timer tick does not save, and that submit removes the paused row. View as checks that only an admin can preview someone, that the preview uses that person's level, and that a preview cannot save, upload, or delete.
 
 Not verified live: a real deploy, a real sign-in through Google's web app, a real MailApp delivery, a real Backblaze upload from a phone, or GitHub Pages itself.
 

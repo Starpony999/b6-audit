@@ -17,6 +17,8 @@
  * Each row belongs to one person (owner_email). Views are not shared.
  * To-do progress notes live on TodoUpdates. That tab is created the first
  * time someone lists to-dos or posts an update. Rows are append-only.
+ * Feedback notes live on Feedback. That tab is created the first time
+ * someone sends feedback. Each note is its own row.
  *
  * Deploy as a web app: Execute as me, Who has access: Anyone.
  * The phone page is the GitHub Pages site. This script only answers JSON.
@@ -343,6 +345,8 @@ function dispatch_(body) {
     if (!viewAs && !hasProfilePhoto_(realUser)) {
       throw fail_('Add your profile photo before continuing.', 'needs-profile-photo');
     }
+
+    if (action === 'submitFeedback') return submitFeedback_(body, user);
 
     if (action === 'listTemplatesForStore') return listTemplatesForStore_(body, requireCapability_(user, 'audits'));
     if (action === 'beginAudit') return beginAudit_(body, requireCapability_(user, 'audits'));
@@ -4061,6 +4065,46 @@ function listMyTodos_(user) {
       canPostUpdate: userCanPostTodoUpdate_(t, user)
     };
   });
+}
+
+var FEEDBACK_HEADERS_ = ['id', 'submittedAt', 'username', 'email', 'name', 'role', 'feedbackType', 'feedback'];
+var FEEDBACK_TYPES_ = ['Suggestions', 'Visual improvements', 'Bugs', 'Other'];
+var FEEDBACK_MAX_CHARS_ = 5000;
+
+function ensureFeedbackSheet_() {
+  return ensureCertSheet_('Feedback', FEEDBACK_HEADERS_);
+}
+
+function feedbackUsername_(user) {
+  var named = String(user && user.username || '').trim();
+  if (named) return named;
+  return String(user && user.email || '').trim();
+}
+
+function submitFeedback_(body, user) {
+  var type = String(body && body.feedbackType || '').trim();
+  if (FEEDBACK_TYPES_.indexOf(type) === -1) {
+    throw fail_('Choose a feedback type.', 'bad-request');
+  }
+  var text = String(body && body.feedback != null ? body.feedback : '').trim();
+  if (!text) throw fail_('Write your feedback before sending.', 'bad-request');
+  if (text.length > FEEDBACK_MAX_CHARS_) {
+    throw fail_('Feedback can be up to ' + FEEDBACK_MAX_CHARS_ + ' characters.', 'bad-request');
+  }
+  ensureFeedbackSheet_();
+  var id = Utilities.getUuid();
+  var submittedAt = now_().toISOString();
+  appendRowByHeaders_(getSheet_('Feedback'), {
+    id: id,
+    submittedAt: submittedAt,
+    username: feedbackUsername_(user),
+    email: String(user && user.email || '').trim(),
+    name: String(user && user.name || '').trim(),
+    role: String(user && user.role || '').trim(),
+    feedbackType: type,
+    feedback: text
+  });
+  return { ok: true, id: id, submittedAt: submittedAt };
 }
 
 var TODO_UPDATE_HEADERS_ = ['id', 'todo_id', 'author_email', 'author_name', 'text', 'created_at'];

@@ -55,6 +55,7 @@ export function routeFromHash(hash) {
     const section = query.section === "password" || query.section === "view-as" ? query.section : "";
     return { name: "settings", section: section };
   }
+  if (head === "feedback") return { name: "feedback" };
   if (head === "audits") return { name: "templates", store: String(parts[1] || "").toUpperCase() };
   if (head === "audit" && parts[1]) {
     if ((parts[2] || "").toLowerCase() === "review") return { name: "todos", auditId: parts[1] };
@@ -174,6 +175,7 @@ export function hashForRoute(route) {
     if (route.section === "view-as") return "#/settings?section=view-as";
     return "#/settings";
   }
+  if (name === "feedback") return "#/feedback";
   if (name === "templates") {
     const store = String(route.store || "").toUpperCase();
     return /^[A-Z0-9]+$/.test(store) ? "#/audits/" + store : "#/audits";
