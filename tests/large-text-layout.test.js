@@ -138,6 +138,8 @@ test("To-Do and Reports action buttons share one height and an even gap", () => 
   const app = fs.readFileSync(new URL("../js/app.js", import.meta.url), "utf8");
   assert.match(app, /actions\.className = "todo-card-actions"/);
   assert.match(app, /todo-due-edit/);
+  assert.match(app, /todoDueDateEditor\(todo\)/);
+  assert.equal(app.includes("Update due date"), false);
   assert.match(app, /appendRecordDelete\(actions, state\.user/);
   const row = appCss.match(/\.todo-card-actions,\s*#view-pastdue \.past-due-actions\s*\{([^}]+)\}/);
   assert.ok(row);
@@ -156,6 +158,17 @@ test("To-Do and Reports action buttons share one height and an even gap", () => 
   assert.match(buttons[1], /font-size:\s*1rem/);
   assert.match(buttons[1], /border:\s*2px solid transparent/);
   assert.match(buttons[1], /margin:\s*0/);
+  const dueEdit = appCss.match(/\.todo-card-actions \.todo-due-edit\s*\{([^}]+)\}/);
+  assert.ok(dueEdit);
+  assert.match(dueEdit[1], /max-width:\s*100%/);
+  assert.match(dueEdit[1], /min-width:\s*0/);
+  const dueInput = appCss.match(/\.todo-card-actions \.todo-due-edit input\[type="date"\]\s*\{([^}]+)\}/);
+  assert.ok(dueInput);
+  assert.match(dueInput[1], /min-height:\s*44px/);
+  assert.match(dueInput[1], /height:\s*auto/);
+  assert.match(dueInput[1], /margin:\s*0/);
+  assert.match(dueInput[1], /max-width:\s*100%/);
+  assert.match(appCss, /@media \(max-width: 699px\) \{\s*\.todo-card-actions \.todo-due-edit \{\s*flex:\s*1 1 100%;/);
 });
 
 test("the default header app icons and 40px people avatars stay in place", () => {

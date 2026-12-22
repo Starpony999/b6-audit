@@ -111,6 +111,10 @@ import {
   todoDueDateCanEdit,
   todoDueDateLockedHtml,
   todoDueDateText,
+  applyTodoDueDate,
+  canSaveTodoDueDate,
+  createTodoDueDateConfirmController,
+  todoDueDateChangeDecision,
   todoStillOpenOnList,
   todoTabCounts,
   todosForTab,
@@ -1938,8 +1942,7 @@ function buildMyTodoCard(todo, all) {
     (createdLine ? '<p class="muted todo-created">' + escapeHtml(createdLine) + "</p>" : "") +
     (dueLocked
       ? todoDueDateLockedHtml(todo, dueText, escapeHtml)
-      : '<p class="muted">Due: ' + escapeHtml(dueText) + "</p>" +
-        '<div class="todo-due-edit"><input type="date" id="due-' + todo.todoId + '" value="' + escapeHtml(dateInputValue(todo.dueDate)) + '"></div>') +
+      : '<p class="muted todo-due-label">Due: ' + escapeHtml(dueText) + "</p>") +
     '<p id="status-' + todo.todoId + '" class="muted"></p>';
   const marks = todoMarksRow(todo);
   if (marks) card.insertBefore(marks, card.firstChild);
@@ -1952,11 +1955,7 @@ function buildMyTodoCard(todo, all) {
   const actions = document.createElement("div");
   actions.className = "todo-card-actions";
   if (todoDueDateCanEdit(todo)) {
-    const dueBtn = document.createElement("button");
-    dueBtn.type = "button";
-    dueBtn.textContent = "Update due date";
-    dueBtn.addEventListener("click", () => saveDueDate(todo.todoId));
-    actions.appendChild(dueBtn);
+    actions.appendChild(todoDueDateEditor(todo));
   }
   if (todo.kind === "audit" && todo.templateId) {
     const start = document.createElement("button");
@@ -1979,10 +1978,10 @@ function buildMyTodoCard(todo, all) {
     alsoReport: todo.kind === "cert_report",
     action: "deleteTodo",
     payload: { todoId: todo.todoId },
-    }, () => {
-      myTodosCache = all.filter((row) => row.todoId !== todo.todoId);
-      renderMyTodos(myTodosCache);
-    });
+  }, () => {
+    myTodosCache = all.filter((row) => row.todoId !== todo.todoId);
+    renderMyTodos(myTodosCache);
+  });
   String(todo.mediaUrls || "").split("|").filter(Boolean).forEach((key) => {
     const open = document.createElement("button");
     open.type = "button";
@@ -2154,6 +2153,111 @@ async function submitTodoCreate(event) {
   }
 }
 
+let todoDueConfirm = null;
+let todoDueConfirmBusy = false;
+
+function todoDueConfirmController() {
+  if (!todoDueConfirm) {
+    todoDueConfirm = createTodoDueDateConfirmController(document.getElementById("todoDueConfirmModal"));
+  }
+  return todoDueConfirm;
+}
+
+function bindTodoDueDateConfirm() {
+  const modal = document.getElementById("todoDueConfirmModal");
+  const yes = document.getElementById("todoDueConfirmYes");
+  const cancel = document.getElementById("todoDueConfirmCancel");
+  const confirm = todoDueConfirmController();
+  if (yes) yes.addEventListener("click", () => confirm.accept());
+  if (cancel) cancel.addEventListener("click", () => confirm.cancel());
+  if (modal) {
+    modal.addEventListener("click", (event) => {
+      if (event.target === modal) confirm.cancel();
+    });
+  }
+  document.addEventListener("keydown", (event) => {
+    if (event.key !== "Escape" || !confirm.isOpen()) return;
+    confirm.cancel();
+  });
+}
+
+function todoDueDateEditor(todo) {
+  const wrap = document.createElement("div");
+  wrap.className = "todo-due-edit";
+  const input = document.createElement("input");
+  input.type = "date";
+  input.id = "due-" + todo.todoId;
+  input.value = dateInputValue(todo.dueDate);
+  input.setAttribute("aria-label", "Due date");
+  if (!canSaveTodoDueDate(todo, state.viewingAs)) {
+    input.disabled = true;
+  } else {
+    input.addEventListener("change", () => {
+      onTodoDueDatePicked(todo, input);
+    });
+  }
+  wrap.appendChild(input);
+  return wrap;
+}
+
+function refreshTodoDueOnCard(todo) {
+  const card = document.querySelector('#myTodosList [data-todo-id="' + todo.todoId + '"]');
+  if (!card) return;
+  const dueText = formatCalendarDay(todo.dueDate) || "No due date";
+  const label = card.querySelector(".todo-due-label");
+  if (label) label.textContent = "Due: " + dueText;
+  const input = card.querySelector("#due-" + todo.todoId);
+  if (input) input.value = dateInputValue(todo.dueDate);
+  const oldMarks = card.querySelector(".todo-card-badges");
+  const marks = todoMarksRow(todo);
+  if (oldMarks && marks) card.replaceChild(marks, oldMarks);
+  else if (oldMarks && !marks) oldMarks.remove();
+  else if (!oldMarks && marks) card.insertBefore(marks, card.firstChild);
+}
+
+function applyTodoDueDateInPlace(todo, dueDate) {
+  applyTodoDueDate(todo, dueDate);
+  refreshTodoDueOnCard(todo);
+  const visible = refreshMyTodosChrome();
+  const stillShown = visible.some((row) => String(row.todoId) === String(todo.todoId));
+  if (!stillShown) {
+    const card = document.querySelector('#myTodosList [data-todo-id="' + todo.todoId + '"]');
+    if (card) card.remove();
+    showMyTodosEmptyIfNeeded(visible);
+  }
+}
+
+async function onTodoDueDatePicked(todo, input) {
+  if (!input) return;
+  const decision = todoDueDateChangeDecision(todo, input.value, state.viewingAs);
+  if (decision.action === "ignore") {
+    input.value = decision.previous;
+    return;
+  }
+  if (decision.action === "reset") {
+    input.value = decision.previous;
+    if (decision.reason === "empty") setStatus("status-" + todo.todoId, "Pick a due date.", true);
+    else if (decision.reason === "view-as") noteViewAsBlocked();
+    else setStatus("status-" + todo.todoId, "This To-Do's due date is locked and cannot be edited.", true);
+    return;
+  }
+  if (todoDueConfirmBusy) {
+    input.value = decision.previous;
+    return;
+  }
+  todoDueConfirmBusy = true;
+  try {
+    const accepted = await todoDueConfirmController().ask(decision.previous, decision.next);
+    if (!accepted) {
+      input.value = decision.previous;
+      return;
+    }
+    await saveDueDate(todo, decision.next, input);
+  } finally {
+    todoDueConfirmBusy = false;
+  }
+}
+
 function bindTodoCreate() {
   const add = document.getElementById("addTodoBtn");
   const form = document.getElementById("todoCreateForm");
@@ -2186,19 +2290,25 @@ function bindTodoCreate() {
   }
 }
 
-async function saveDueDate(todoId) {
-  const input = document.getElementById("due-" + todoId);
-  if (!input) {
-    setStatus("status-" + todoId, "This To-Do's due date is locked and cannot be edited.", true);
-    return;
+async function saveDueDate(todo, dueDate, input) {
+  const todoId = todo && todo.todoId;
+  const field = input || document.getElementById("due-" + todoId);
+  if (!canSaveTodoDueDate(todo, state.viewingAs)) {
+    if (field) field.value = dateInputValue(todo && todo.dueDate);
+    if (state.viewingAs) noteViewAsBlocked();
+    else setStatus("status-" + todoId, "This To-Do's due date is locked and cannot be edited.", true);
+    return false;
   }
   setStatus("status-" + todoId, "Saving…");
   try {
-    await api("updateTodoDueDate", { todoId, dueDate: input.value });
+    const saved = await api("updateTodoDueDate", { todoId, dueDate });
+    applyTodoDueDateInPlace(todo, (saved && saved.dueDate) || dueDate);
     setStatus("status-" + todoId, "Due date updated.");
-    await loadMyTodos();
+    return true;
   } catch (err) {
+    if (field) field.value = dateInputValue(todo && todo.dueDate);
     setStatus("status-" + todoId, err.message, true);
+    return false;
   }
 }
 
@@ -3324,6 +3434,7 @@ async function init() {
   document.getElementById("bootstrapForm").addEventListener("submit", onBootstrap);
   document.getElementById("passwordForm").addEventListener("submit", onPassword);
   bindTodoCreate();
+  bindTodoDueDateConfirm();
   photoModal = bindPhotoModal({
     getUser: () => state.user,
     savePhoto: saveProfilePhoto,

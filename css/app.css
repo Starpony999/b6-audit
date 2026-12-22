@@ -608,6 +608,15 @@ form {
   min-width: 0;
   overflow: hidden;
 }
+.todo-card-actions .todo-due-edit {
+  display: inline-flex;
+  align-items: center;
+  flex: 0 1 11.5rem;
+  width: auto;
+  max-width: 100%;
+  min-width: 0;
+  overflow: hidden;
+}
 .todo-created {
   margin: 6px 0 2px;
   max-width: 100%;
@@ -618,6 +627,27 @@ form {
 }
 .todo-due-edit input[type="date"] {
   margin-top: 8px;
+}
+.todo-card-actions .todo-due-edit input[type="date"] {
+  display: block;
+  width: 100%;
+  inline-size: 100%;
+  max-width: 100%;
+  min-width: 0;
+  min-height: 44px;
+  height: auto;
+  margin: 0;
+  padding: 8px 10px;
+  box-sizing: border-box;
+}
+.todo-card-actions .todo-due-edit input[type="date"]:disabled {
+  opacity: 0.72;
+  cursor: not-allowed;
+}
+@media (max-width: 699px) {
+  .todo-card-actions .todo-due-edit {
+    flex: 1 1 100%;
+  }
 }
 .todo-due-locked {
   display: flex;
