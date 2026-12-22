@@ -45,6 +45,7 @@ const ADMIN_ACTIONS = [
   ['listUsers', {}],
   ['addUser', { name: 'X', email: 'x@example.com', role: 'manager', store: 'ALL', password: 'long-password' }],
   ['resetUserPassword', { userId: 'nope' }],
+  ['resendUserInvite', { userId: 'nope' }],
   ['setUserActive', { userId: 'nope', active: false }],
   ['deleteUser', { userId: 'nope' }],
 ];

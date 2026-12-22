@@ -81,6 +81,7 @@ function setupPeople() {
   });
   const inactive = addUser(h, admin.token, { name: "Idle", email: "idle@example.com", storeRoles: { WPR: "manager" } });
   h.call({ action: "setUserActive", token: admin.token, userId: inactive.user.userId, active: false });
+  h.emails.length = 0;
   return {
     h,
     admin,

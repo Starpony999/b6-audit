@@ -515,6 +515,28 @@ button:disabled { opacity: 0.6; cursor: default; }
 form label, .card > label { display: block; margin-top: 8px; }
 label.choice { display: inline-flex; align-items: center; gap: 6px; margin: 8px 12px 0 0; color: var(--ink); }
 label.choice input { width: auto; margin: 0; }
+.warning { color: #8A5A12; font-weight: 700; }
+.password-mode {
+  margin: 12px 0 0;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+}
+.password-mode legend {
+  padding: 0 4px;
+  font-weight: 700;
+  font-size: 1.05rem;
+}
+.password-mode-choice {
+  display: flex;
+  gap: 8px;
+  align-items: flex-start;
+  margin-top: 10px;
+  font-size: 1.05rem;
+  font-weight: 400;
+}
+.password-mode-choice input { width: auto; margin-top: 4px; }
+.last-login { margin: 6px 0 0; font-size: 1.05rem; }
 .media-block { margin-top: 12px; padding-top: 10px; border-top: 1px solid var(--line); }
 .autosave-status { margin: 4px 0 0; min-height: 1.2em; }
 .media-actions { display: flex; flex-wrap: wrap; gap: 8px; margin: 8px 0; }

@@ -20,6 +20,7 @@ function setupAudit() {
     action: 'addUser', token: admin.token, name: 'Carter', email: 'carter@example.com',
     role: 'gm', store: 'SPZ', password: 'shared-secret', mustChangePassword: false,
   });
+  h.emails.length = 0;
   const template = h.call({
     action: 'createTemplate', token: admin.token, name: 'Walk', appliesTo: 'RANCH',
   });
@@ -354,6 +355,7 @@ test('old open and done values stay readable, and closed statuses skip reminders
     action: 'addUser', token: admin.token, name: 'Carter', email: 'carter@example.com',
     role: 'gm', store: 'SPZ', password: 'shared-secret', mustChangePassword: false,
   });
+  h.emails.length = 0;
   const carter = h.call({ action: 'login', email: 'carter@example.com', password: 'shared-secret' });
   assert.equal(h.call({
     action: 'setTodoStatus', token: carter.token, todoId: 'id-Working', status: 'complete',

@@ -361,6 +361,13 @@ test("a level preview uses that level's permissions and does not write", () => {
   });
   assert.equal(saved.error, "view-as-readonly");
   assert.equal(userRow(h, "pat@example.com"), undefined);
+  const resent = h.call({
+    action: "resendUserInvite",
+    token: admin.token,
+    viewAs: { role: "gm", stores: ["WPR"] },
+    userId: "missing",
+  });
+  assert.equal(resent.error, "view-as-readonly");
 
   const missing = h.call({
     action: "me",

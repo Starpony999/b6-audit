@@ -99,6 +99,7 @@ var USER_AUTH_COLUMNS = [
   'mustChangePassword',
   'failedLoginCount',
   'lockedUntil',
+  'last_login_at',
   'store_roles',
   'extraPermissions',
   'removedPermissions'
@@ -379,11 +380,13 @@ function dispatch_(body) {
     if (action === 'deleteReportView') return deleteReportView_(body, requireCapability_(user, 'pastdue'));
     if (action === 'listUsers') {
       var editor = requireUserEditor_(user);
+      ensureNamedColumns_('Users', USER_AUTH_COLUMNS);
       return { ok: true, users: listUsersWithAvatars_().map(toListedUser_), editor: editorPayload_(editor) };
     }
     if (action === 'addUser') return addUserAction_(body, requireUserEditor_(user));
     if (action === 'updateUser') return updateUserAction_(body, requireUserEditor_(user));
     if (action === 'resetUserPassword') return resetPassword_(body, requireUserEditor_(user));
+    if (action === 'resendUserInvite') return resendUserInvite_(body, requireUserEditor_(user));
     if (action === 'setUserActive') return setActive_(body, requireUserEditor_(user));
     if (action === 'deleteUser') return deleteUser_(body, requireAdmin_(user));
     if (action === 'deleteTodo') return deleteTodo_(body, requireAdmin_(user));
@@ -940,12 +943,114 @@ function normalizeNewPassword_(password) {
   return p;
 }
 
-function temporaryPassword_() {
+function temporaryPassword_(length) {
   var alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789';
-  var bytes = randomBytes_(18);
+  var size = Number(length) || 18;
+  if (size < PASSWORD_MIN_LENGTH) size = PASSWORD_MIN_LENGTH;
+  var bytes = randomBytes_(size);
   var out = '';
   for (var i = 0; i < bytes.length; i++) out += alphabet.charAt(bytes[i] % alphabet.length);
   return out;
+}
+
+function flagIsTrue_(value) {
+  return value === true || value === 'true' || value === 1 || value === '1';
+}
+
+function flagIsFalse_(value) {
+  return value === false || value === 'false' || value === 0 || value === '0';
+}
+
+// Default is generate. A provided password still works for older callers.
+function wantsGeneratedTempPassword_(body) {
+  body = body || {};
+  if (flagIsTrue_(body.generate_temp_password) || flagIsTrue_(body.generateTempPassword)) return true;
+  if (flagIsFalse_(body.generate_temp_password) || flagIsFalse_(body.generateTempPassword)) return false;
+  return body.password == null || String(body.password) === '';
+}
+
+function resolveNewUserPassword_(body) {
+  if (wantsGeneratedTempPassword_(body)) {
+    return { password: normalizeNewPassword_(temporaryPassword_(12)), generated: true };
+  }
+  return { password: normalizeNewPassword_(body && body.password), generated: false };
+}
+
+function escapeMailHtml_(value) {
+  return String(value == null ? '' : value)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
+function inviteAppUrl_() {
+  var url = getAppUrl_();
+  if (url) return url;
+  return 'https://app.b6management.com/';
+}
+
+function inviteMailError_(err) {
+  var message = '';
+  if (err && err.message) message = String(err.message);
+  else if (err) message = String(err);
+  message = message.split('\n')[0].replace(/\s+/g, ' ').trim();
+  if (!message) return 'The invite email could not be sent.';
+  if (message.length > 180) message = message.slice(0, 180);
+  return message;
+}
+
+function userInviteEmail_(name, email, password) {
+  var appUrl = inviteAppUrl_();
+  var who = String(name || '').trim();
+  var greeting = who ? ('Hi ' + who + ',') : 'Hi,';
+  var subject = 'Welcome to the B6 Management App — Your Login Info';
+  var body = greeting + '\n\n' +
+    'Welcome to the B6 Management App.\n\n' +
+    'Open the app: ' + appUrl + '\n\n' +
+    'Username: ' + email + '\n' +
+    'Temporary password: ' + password + '\n\n' +
+    'How to start:\n' +
+    '1. Open the app link on your phone, tablet, or computer.\n' +
+    '2. Sign in using your username and temporary password above.\n' +
+    '3. Follow the prompt to choose your own permanent password.\n' +
+    '4. Tip: bookmark it or add it to your home screen for quick access.\n\n' +
+    '— B6 Management App';
+  var htmlBody = '<div style="font-family:Arial,Helvetica,sans-serif;color:#2B2118;line-height:1.5;max-width:560px;">' +
+    '<div style="background:#451C1D;color:#F0E5D1;padding:16px 20px;border-radius:12px 12px 0 0;">' +
+    '<strong style="font-size:20px;">B6 Management App</strong></div>' +
+    '<div style="background:#FFFDF8;border:1px solid #E4D5BC;border-top:0;padding:20px;border-radius:0 0 12px 12px;">' +
+    '<p>' + escapeMailHtml_(greeting) + '</p>' +
+    '<p>Welcome to the B6 Management App.</p>' +
+    '<p><a href="' + escapeMailHtml_(appUrl) + '" style="color:#451C1D;font-weight:700;">Open the app</a><br>' +
+    escapeMailHtml_(appUrl) + '</p>' +
+    '<p><strong>Username:</strong> ' + escapeMailHtml_(email) + '<br>' +
+    '<strong>Temporary password:</strong> ' + escapeMailHtml_(password) + '</p>' +
+    '<p><strong>How to start</strong></p>' +
+    '<ol>' +
+    '<li>Open the app link on your phone, tablet, or computer.</li>' +
+    '<li>Sign in using your username and temporary password above.</li>' +
+    '<li>Follow the prompt to choose your own permanent password.</li>' +
+    '<li>Tip: bookmark it or add it to your home screen for quick access.</li>' +
+    '</ol>' +
+    '<p>— B6 Management App</p>' +
+    '</div></div>';
+  return { subject: subject, body: body, htmlBody: htmlBody };
+}
+
+function sendUserInvite_(name, email, password) {
+  try {
+    var copy = userInviteEmail_(name, email, password);
+    MailApp.sendEmail({
+      to: email,
+      subject: copy.subject,
+      body: copy.body,
+      htmlBody: copy.htmlBody
+    });
+    return { invite_sent: true, invite_error: '' };
+  } catch (err) {
+    return { invite_sent: false, invite_error: inviteMailError_(err) };
+  }
 }
 
 // --- SigV4 presign (S3 / Backblaze B2) ---
@@ -1600,6 +1705,7 @@ function toAdminUser_(u) {
   delete pub.avatarDataUrl;
   pub.hasPassword = !!String(u.passwordHash || '').trim();
   pub.locked = userLockActive_(u);
+  pub.last_login_at = String(u.last_login_at || '').trim();
   return pub;
 }
 
@@ -1944,6 +2050,11 @@ function login_(body) {
     } catch (err) {}
   }
   var session = issueSession_(user.userId);
+  if (!VIEW_AS_ACTIVE_) {
+    try {
+      setUserFields_(user.userId, { last_login_at: now_().toISOString() });
+    } catch (err) {}
+  }
   var fresh = findUserById_(user.userId) || user;
   return {
     ok: true,
@@ -2083,7 +2194,8 @@ function addUserAction_(body, actor) {
   var email = normalizeEmailKey_(body.email);
   if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) throw fail_('Enter a real email address.', 'bad-email');
   if (findUserByEmail_(email)) throw fail_('That email is already in Users.', 'duplicate');
-  var password = normalizeNewPassword_(body.password);
+  var chosen = resolveNewUserPassword_(body);
+  var password = chosen.password;
   var salt = newSaltB64_();
   var userId = Utilities.getUuid();
   var role;
@@ -2140,11 +2252,20 @@ function addUserAction_(body, actor) {
     passwordIterations: PASSWORD_ITERATIONS,
     mustChangePassword: body.mustChangePassword === false ? false : true,
     failedLoginCount: 0,
-    lockedUntil: ''
+    lockedUntil: '',
+    last_login_at: ''
   };
   if (avatar != null) row.avatarDataUrl = avatar;
   appendRowByHeaders_(getSheet_('Users'), row);
-  return { ok: true, user: toAdminUser_(findUserById_(userId)) };
+  var invite = sendUserInvite_(name, email, password);
+  var result = {
+    ok: true,
+    user: toAdminUser_(findUserById_(userId)),
+    invite_sent: invite.invite_sent,
+    invite_error: invite.invite_error
+  };
+  if (chosen.generated) result.temporaryPassword = password;
+  return result;
 }
 
 function requireUserEditor_(user) {
@@ -2252,6 +2373,31 @@ function updateUserAction_(body, actor) {
   if (!Object.keys(fields).length) throw fail_('Nothing to change.', 'bad-request');
   setUserFields_(user.userId, fields);
   return { ok: true, user: toAdminUser_(findUserById_(user.userId)) };
+}
+
+function resendUserInvite_(body, actor) {
+  var user = findUserById_(body.userId) || findUserByEmail_(body.email);
+  if (!user) throw fail_('User not found.', 'not-found');
+  assertCanTouchUser_(actor, user, true);
+  var temp = temporaryPassword_(12);
+  var salt = newSaltB64_();
+  setUserFields_(user.userId, {
+    salt: salt,
+    passwordHash: hashPassword_(temp, salt, PASSWORD_ITERATIONS),
+    passwordIterations: PASSWORD_ITERATIONS,
+    mustChangePassword: true,
+    failedLoginCount: 0,
+    lockedUntil: ''
+  });
+  clearFailState_(user.email);
+  var invite = sendUserInvite_(user.name, user.email, temp);
+  return {
+    ok: true,
+    user: toAdminUser_(findUserById_(user.userId)),
+    invite_sent: invite.invite_sent,
+    invite_error: invite.invite_error,
+    temporaryPassword: temp
+  };
 }
 
 function resetPassword_(body, admin) {
