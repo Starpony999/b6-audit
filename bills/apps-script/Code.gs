@@ -29,7 +29,7 @@ var TABS = {
     "amount", "account", "memo", "employeeName", "reimbursementType", "reimbursementMethod", "alreadyPaid", "paymentChoice",
     "payment", "intercompany", "attachment", "w9", "finalApprovedAt", "audit", "updatedAt", "data"],
   Vendors: ["id", "entity", "name", "address", "w9OnFile", "eligible1099", "account", "employee", "qboId", "updatedAt"],
-  Users: ["id", "name", "label", "role", "entity", "classes", "email", "emailOn", "phone", "smsOn", "digest", "active"],
+  Users: ["id", "name", "label", "role", "entity", "classes", "email", "emailOn", "phone", "smsOn", "digest", "active", "entities"],
   AuditLog: ["at", "billId", "actor", "action", "comment"],
   Settings: ["key", "value"]
 };
@@ -62,13 +62,13 @@ function setupSheet() {
   if (users.getLastRow() < 2) {
     // Placeholder contacts only. Replace with real emails/phones in the PRIVATE Sheet.
     var rows = [
-      ["chad", "Chad", "Chad (CFO)", "cfo", "", "", "", false, "", false, true, true],
-      ["joel", "Joel", "Joel (CFO)", "cfo", "", "", "", false, "", false, true, true],
-      ["josh", "Josh", "Josh (WPR GM)", "gm", "WPR", "Restaurant,Fun Zone", "", false, "", false, false, true],
-      ["sam", "Sam", "Sam (CPR GM)", "gm", "CPR", "", "", false, "", false, false, true],
-      ["trey", "Trey", "Trey (Ziggi's WZ GM)", "gm", "ZIG", "100 Wilmer Meadows (WZ),ZFT (Food Truck)", "", false, "", false, false, true],
-      ["carter", "Carter", "Carter (Ziggi's SPZ GM)", "gm", "ZIG", "661 Salt Lick (SPZ),ZFT (Food Truck)", "", false, "", false, false, true],
-      ["evan", "Evan", "Evan (Bookkeeper)", "bookkeeper", "", "", "", false, "", false, true, true]
+      ["chad", "Chad", "Chad (CFO)", "cfo", "", "", "", false, "", false, true, true, "WPR,CPR,ZIG,B6"],
+      ["joel", "Joel", "Joel (CFO)", "cfo", "", "", "", false, "", false, true, true, "WPR,CPR,ZIG,B6"],
+      ["josh", "Josh", "Josh (WPR GM)", "gm", "WPR", "Restaurant,Fun Zone", "", false, "", false, false, true, "WPR"],
+      ["sam", "Sam", "Sam (CPR GM)", "gm", "CPR", "", "", false, "", false, false, true, "CPR"],
+      ["trey", "Trey", "Trey (Ziggi's WZ GM)", "gm", "ZIG", "100 Wilmer Meadows (WZ),ZFT (Food Truck)", "", false, "", false, false, true, "ZIG"],
+      ["carter", "Carter", "Carter (Ziggi's SPZ GM)", "gm", "ZIG", "661 Salt Lick (SPZ),ZFT (Food Truck)", "", false, "", false, false, true, "ZIG"],
+      ["evan", "Evan", "Evan (Bookkeeper)", "bookkeeper", "", "", "", false, "", false, true, true, "WPR,CPR,ZIG,B6"]
     ];
     users.getRange(2, 1, rows.length, rows[0].length).setValues(rows);
   }
@@ -121,7 +121,8 @@ function users_() {
   var out = {};
   readTable_("Users").forEach(function (u) {
     out[u.id] = { id: u.id, name: u.name, label: u.label, role: u.role, email: String(u.email || ""), emailOn: truthy_(u.emailOn),
-      phone: String(u.phone || ""), smsOn: truthy_(u.smsOn), digest: truthy_(u.digest), active: u.active === "" ? true : truthy_(u.active) };
+      phone: String(u.phone || ""), smsOn: truthy_(u.smsOn), digest: truthy_(u.digest), active: u.active === "" ? true : truthy_(u.active),
+      entity: u.entity || "", entities: String(u.entities || "").split(",").map(function (x) { return x.trim(); }).filter(String) };
   });
   return out;
 }
@@ -139,8 +140,18 @@ function normName_(s) {
   while (w.length > 1 && suf.indexOf(w[w.length - 1]) >= 0) w.pop();
   return w.join(" ");
 }
+function hasSplitLines_(b) {
+  return !!(b.splits && b.splits.filter(function (s) { return s && s.storeClass; }).length >= 2);
+}
+function splitSummary_(b) {
+  var t = Math.round((Number(b.amount) || 0) * 100) / 100;
+  return (b.splits || []).filter(function (s) { return s && s.storeClass; }).map(function (s) {
+    var pct = s.pct != null ? Number(s.pct) : (b.splitMode === "percent" && s.value !== "" && s.value != null ? Number(s.value) : (t > 0 ? Math.round((Number(s.amount) || 0) * 10000 / t) / 100 : null));
+    return s.storeClass + (pct == null ? "" : " " + pct + "%") + " ($" + Number(s.amount || 0).toFixed(2) + ")";
+  }).join(" / ");
+}
 function billClasses_(b) {
-  if (b.shortcut === "split" && b.splits && b.splits.length) return b.splits.map(function (s) { return s.storeClass; }).filter(String);
+  if ((b.shortcut === "split" || hasSplitLines_(b)) && b.splits && b.splits.length) return b.splits.map(function (s) { return s.storeClass; }).filter(String);
   return b.storeClass ? [b.storeClass] : [];
 }
 function gmApprovers_(entity, classes) {
@@ -300,7 +311,8 @@ function evanPayload_(b) {
   return {
     bill_id: b.id,
     entity: e.name + " (" + e.legal + ")",
-    store_class: b.shortcut === "split" ? (b.splits || []).map(function (s) { return s.storeClass + " $" + Number(s.amount).toFixed(2); }).join("; ") : (classes[0] || ""),
+    store_class: b.shortcut === "split" || hasSplitLines_(b) ? splitSummary_(b) : (classes[0] || ""),
+    splits: b.shortcut === "split" || hasSplitLines_(b) ? (b.splits || []).map(function (s) { return { store_class: s.storeClass, percent: s.pct != null ? Number(s.pct) : null, amount: Math.round((Number(s.amount) || 0) * 100) / 100 }; }) : [],
     vendor_name: b.vendorName || "",
     vendor_address: b.vendorAddress || "",
     invoice_number: b.invoiceNumber || "",
