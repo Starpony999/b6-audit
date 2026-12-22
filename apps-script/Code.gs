@@ -61,7 +61,7 @@ var GUEST_COMMENTS_SHEET = 'GuestComments';
 var SALES_DASH_CACHE_PREFIX = 'salesDash:v1:';
 var SALES_DASH_CACHE_CHUNK_SIZE = 80000;
 var SALES_DASH_CACHE_TTL_SEC = 600;
-var GUEST_COMMENTS_CACHE_KEY = 'guestComments:v1';
+var GUEST_COMMENTS_CACHE_KEY = 'guestComments:v2';
 var GUEST_COMMENTS_CACHE_TTL_SEC = 300;
 var GUEST_COMMENTS_CACHE_MAX_CHARS = 90000;
 var GUEST_COMMENTS_HEADERS_ = [
@@ -78,6 +78,7 @@ var GUEST_COMMENTS_HEADERS_ = [
   'ingestedAt'
 ];
 var GUEST_COMMENTS_MAX_RETURN = 200;
+var GUEST_COMMENTS_TEAM_MAX_PER_STORE = 20;
 var GUEST_COMMENTS_LOOKBACK_DAYS = 90;
 var VIEW_AS_READONLY_MESSAGE_ = 'You\'re looking at the app as someone else, so this can\'t be saved. Tap Exit to go back to your own account.';
 // Reads a preview may make. Keep this identical to VIEW_AS_READ_ACTIONS
@@ -109,7 +110,8 @@ var VIEW_AS_READ_ACTIONS_ = [
   'openLog',
   'listLogReport',
   'listLogTemplates',
-  'getSalesDashboard'
+  'getSalesDashboard',
+  'getGuestComments'
 ];
 
 var PROP_APP_URL = 'APP_URL';
@@ -263,7 +265,8 @@ var READ_ACTIONS_ = {
   openLog: true,
   listLogReport: true,
   listLogTemplates: true,
-  getSalesDashboard: true
+  getSalesDashboard: true,
+  getGuestComments: true
 };
 
 function isReadAction_(action) {
@@ -378,6 +381,7 @@ function dispatch_(body) {
 
     if (action === 'submitFeedback') return submitFeedback_(body, user);
     if (action === 'getSalesDashboard') return getSalesDashboard_(user);
+    if (action === 'getGuestComments') return getGuestComments_(user);
 
     if (action === 'listTemplatesForStore') return listTemplatesForStore_(body, requireCapability_(user, 'audits'));
     if (action === 'beginAudit') return beginAudit_(body, requireCapability_(user, 'audits'));
@@ -1209,7 +1213,7 @@ function normalizeEmailKey_(email) {
 var LEVEL_CAPABILITIES_ = {
   team: ['home', 'links', 'profile'],
   trainer: ['home', 'links', 'profile', 'certs', 'logs'],
-  manager: ['home', 'links', 'profile', 'certs', 'certs.override', 'certs.export', 'audits', 'todos', 'issues', 'logs', 'logs.report'],
+  manager: ['home', 'links', 'profile', 'certs', 'certs.override', 'certs.export', 'audits', 'todos', 'issues', 'logs', 'logs.report', 'sales'],
   gm: ['home', 'links', 'profile', 'certs', 'certs.override', 'certs.export', 'audits', 'todos', 'issues', 'people', 'logs', 'logs.report', 'logs.edit', 'sales']
 };
 var ADMIN_CAPABILITIES_ = [
@@ -9558,6 +9562,31 @@ function buildGuestCommentId_(store, source, date, cleanComment) {
   return 'gc_' + sha256Hex_(key).slice(0, 24);
 }
 
+// Reviewer names are shown as the first name only. Generic labels stay whole.
+var GENERIC_REVIEWER_NAMES_ = {
+  'anonymous': true,
+  'guest': true,
+  'valued guest': true,
+  'verified guest': true,
+  'google user': true,
+  'a google user': true
+};
+
+function firstNameOnly_(name) {
+  var s = String(name == null ? '' : name).replace(/\s+/g, ' ').trim();
+  if (!s) return '';
+  if (GENERIC_REVIEWER_NAMES_[s.toLowerCase()]) return s;
+  var parts = s.split(' ');
+  var first = parts[0];
+  if (/^(dr|mr|mrs|ms)\.?$/i.test(first) && parts.length > 1) first = parts[1];
+  // "Smith, Jane" style: the first name comes after the comma.
+  if (/,$/.test(first) && parts.length > 1) first = parts[1];
+  first = first.replace(/,$/, '');
+  var initials = first.match(/^([^\s.]\.)[^\s.]+\.$/);
+  if (initials) first = initials[1];
+  return first;
+}
+
 function ingestGuestComments_(body) {
   var props = PropertiesService.getScriptProperties();
   var expected = String(props.getProperty(PROP_SALES_DASH_INGEST_KEY) || '').trim();
@@ -9624,7 +9653,7 @@ function ingestGuestComments_(body) {
     var rating = hasRating ? Number(item.rating) : '';
     var hasRatingMax = item.ratingMax !== null && item.ratingMax !== undefined && item.ratingMax !== '' && isFinite(Number(item.ratingMax)) && Number(item.ratingMax) > 0;
     var ratingMax = hasRatingMax ? Number(item.ratingMax) : (hasRating ? 5 : '');
-    var reviewerName = stripPiiText_(item.reviewerName || '');
+    var reviewerName = firstNameOnly_(stripPiiText_(item.reviewerName || ''));
     var employeeMentioned = stripPiiText_(item.employeeMentioned || '');
     var sentiment = String(item.sentiment || '').toLowerCase().trim();
     if (!sentiment && hasRating) {
@@ -9752,7 +9781,7 @@ function readGuestCommentsForStores_(allowedStores) {
       rating: rating,
       ratingMax: ratingMax,
       comment: comment,
-      reviewerName: String(idx.reviewerName != null ? row[idx.reviewerName] : '').trim(),
+      reviewerName: firstNameOnly_(idx.reviewerName != null ? row[idx.reviewerName] : ''),
       employeeMentioned: String(idx.employeeMentioned != null ? row[idx.employeeMentioned] : '').trim(),
       sentiment: String(idx.sentiment != null ? row[idx.sentiment] : '').trim(),
       ingestedAt: ingestedIso
@@ -9769,6 +9798,26 @@ function readGuestCommentsForStores_(allowedStores) {
     out = out.slice(0, GUEST_COMMENTS_MAX_RETURN);
   }
   return out;
+}
+
+// Guest comments for people without Sales & Labor. This never reads the sales
+// snapshot, so it cannot return sales, labor, targets, or survey scores.
+function getGuestComments_(user) {
+  var allowed = PHYSICAL_STORE_CODES.filter(function (code) {
+    return isAdmin_(user) || userCanAccessStore_(user, code);
+  });
+  var comments = [];
+  try {
+    comments = readGuestCommentsForStores_(allowed) || [];
+  } catch (err) {
+    comments = [];
+  }
+  var counts = {};
+  comments = comments.filter(function (c) {
+    counts[c.store] = (counts[c.store] || 0) + 1;
+    return counts[c.store] <= GUEST_COMMENTS_TEAM_MAX_PER_STORE;
+  });
+  return { ok: true, authorizedStores: allowed, comments: comments };
 }
 
 function getSalesDashboard_(user) {
