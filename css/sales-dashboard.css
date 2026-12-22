@@ -1,0 +1,463 @@
+/* Sales & Labor dashboard panel embedded on the B6 Hub Home page */
+
+.sales-dash-panel {
+  margin: 16px 0;
+  padding: 16px;
+  min-width: 0;
+  max-width: 100%;
+  box-sizing: border-box;
+}
+
+.sales-dash-panel *,
+.sales-dash-panel *::before,
+.sales-dash-panel *::after {
+  box-sizing: border-box;
+}
+
+.sales-dash-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px 12px;
+  margin-bottom: 12px;
+}
+
+.sales-dash-title-wrap {
+  min-width: 0;
+}
+
+.sales-dash-title-wrap h2 {
+  margin: 0 0 2px;
+  font-size: 1.2rem;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.sales-dash-freshness {
+  margin: 0;
+  font-size: 0.85rem;
+  color: var(--ink);
+  opacity: 0.72;
+}
+
+.sales-dash-seg {
+  display: inline-flex;
+  background: var(--cream);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 3px;
+  gap: 3px;
+  flex-shrink: 0;
+}
+
+.sales-dash-seg button {
+  margin: 0;
+  min-height: 36px;
+  padding: 6px 14px;
+  border-radius: 8px;
+  border: 0;
+  background: transparent;
+  color: var(--ink);
+  font-size: 0.9rem;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.sales-dash-seg button.is-active {
+  background: var(--maroon);
+  color: var(--on-brand);
+}
+
+.sales-dash-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 14px;
+}
+
+.sales-dash-stores {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-width: 0;
+}
+
+.sales-store-chip {
+  margin: 0;
+  min-height: 36px;
+  padding: 6px 12px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: var(--cream);
+  color: var(--ink);
+  font-size: 0.86rem;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.sales-store-chip.is-active {
+  background: var(--maroon);
+  border-color: var(--maroon);
+  color: var(--on-brand);
+}
+
+.sales-store-single {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-weight: 700;
+  font-size: 0.95rem;
+}
+
+.sales-dash-stepper {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+}
+
+.sales-dash-stepper button {
+  margin: 0;
+  min-height: 36px;
+  min-width: 36px;
+  padding: 4px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+  background: var(--cream);
+  color: var(--ink);
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.sales-dash-stepper select {
+  margin: 0;
+  min-height: 36px;
+  padding: 4px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+  background: var(--card);
+  color: var(--ink);
+  font-size: 0.9rem;
+  max-width: 210px;
+}
+
+.sales-dash-meta-banner {
+  margin: 0 0 12px;
+  padding: 8px 12px;
+  border-radius: 8px;
+  background: var(--cream);
+  border: 1px solid var(--line);
+  font-size: 0.86rem;
+  color: var(--ink);
+}
+
+.sales-kpi-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+  margin-bottom: 14px;
+}
+
+@media (min-width: 700px) {
+  .sales-kpi-grid {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+}
+
+.sales-kpi-card {
+  background: var(--cream);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.sales-kpi-card.is-primary {
+  background: var(--maroon);
+  border-color: var(--maroon);
+  color: var(--on-brand);
+}
+
+.sales-kpi-label {
+  font-size: 0.78rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+  opacity: 0.82;
+}
+
+.sales-kpi-value {
+  font-size: 1.35rem;
+  font-weight: 700;
+  line-height: 1.15;
+  overflow-wrap: anywhere;
+}
+
+.sales-kpi-sub {
+  font-size: 0.8rem;
+  opacity: 0.85;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+}
+
+.sales-delta {
+  display: inline-block;
+  padding: 1px 6px;
+  border-radius: 999px;
+  font-size: 0.75rem;
+  font-weight: 700;
+}
+
+.sales-delta.is-up {
+  background: rgba(24, 121, 78, 0.16);
+  color: #14633e;
+}
+
+.sales-delta.is-down {
+  background: rgba(173, 31, 42, 0.14);
+  color: #9b1b24;
+}
+
+.sales-kpi-card.is-primary .sales-delta.is-up {
+  background: rgba(255, 255, 255, 0.22);
+  color: var(--on-brand);
+}
+
+.sales-kpi-card.is-primary .sales-delta.is-down {
+  background: rgba(0, 0, 0, 0.25);
+  color: var(--on-brand);
+}
+
+.sales-dash-expand-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding-top: 8px;
+  border-top: 1px solid var(--line);
+}
+
+.sales-expand-btn {
+  margin: 0;
+  min-height: 38px;
+  padding: 7px 14px;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+  background: var(--cream);
+  color: var(--brand-text);
+  font-weight: 700;
+  font-size: 0.9rem;
+  cursor: pointer;
+}
+
+.sales-dash-details {
+  margin-top: 14px;
+  display: grid;
+  gap: 14px;
+}
+
+.sales-subcard {
+  background: var(--cream);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 12px 14px;
+  min-width: 0;
+}
+
+.sales-subcard-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 6px 12px;
+  margin-bottom: 10px;
+}
+
+.sales-subcard-head h3 {
+  margin: 0;
+  font-size: 1rem;
+}
+
+.sales-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  font-size: 0.8rem;
+  opacity: 0.85;
+}
+
+.sales-legend-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.sales-legend-dot {
+  width: 10px;
+  height: 10px;
+  border-radius: 3px;
+  display: inline-block;
+}
+
+.sales-legend-dot.is-cur {
+  background: var(--maroon);
+}
+
+.sales-legend-dot.is-ly {
+  background: var(--accent);
+}
+
+.sales-chart-wrap {
+  position: relative;
+  width: 100%;
+  min-width: 0;
+}
+
+.sales-chart-svg {
+  display: block;
+  width: 100%;
+  height: auto;
+  overflow: visible;
+}
+
+.sales-chart-tooltip {
+  margin-top: 8px;
+  padding: 6px 10px;
+  border-radius: 8px;
+  background: var(--card);
+  border: 1px solid var(--line);
+  font-size: 0.84rem;
+  color: var(--ink);
+  min-height: 32px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.sales-qualtrics-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 10px;
+}
+
+.sales-qualtrics-controls button {
+  margin: 0;
+  min-height: 34px;
+  padding: 5px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: var(--card);
+  color: var(--ink);
+  font-size: 0.82rem;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.sales-qualtrics-controls button.is-active {
+  background: var(--maroon);
+  border-color: var(--maroon);
+  color: var(--on-brand);
+}
+
+.sales-qualtrics-controls select {
+  margin: 0;
+  min-height: 34px;
+  padding: 4px 8px;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+  background: var(--card);
+  color: var(--ink);
+  font-size: 0.82rem;
+  max-width: 100%;
+}
+
+.sales-q-summary {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+.sales-q-stat {
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 8px 10px;
+  text-align: center;
+}
+
+.sales-q-stat strong {
+  display: block;
+  font-size: 1.2rem;
+  color: var(--brand-text);
+}
+
+.sales-q-stat span {
+  font-size: 0.76rem;
+  opacity: 0.8;
+}
+
+.sales-q-bars {
+  display: grid;
+  gap: 7px;
+}
+
+.sales-q-bar-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 4px 10px;
+  align-items: center;
+  font-size: 0.84rem;
+}
+
+.sales-q-track {
+  grid-column: 1 / -1;
+  height: 7px;
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  overflow: hidden;
+}
+
+.sales-q-fill {
+  height: 100%;
+  background: var(--maroon);
+  border-radius: 999px;
+}
+
+.sales-q-note {
+  margin: 10px 0 0;
+  font-size: 0.8rem;
+  opacity: 0.8;
+}
+
+.sales-dash-empty {
+  padding: 12px 0 4px;
+  margin: 0;
+  font-size: 0.92rem;
+}
+
+.sales-dash-error {
+  margin: 8px 0 0;
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: rgba(143, 16, 32, 0.1);
+  border: 1px solid var(--danger);
+  color: var(--danger);
+  font-size: 0.88rem;
+}
