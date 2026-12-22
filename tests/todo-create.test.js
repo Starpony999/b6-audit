@@ -6,23 +6,30 @@ import { installDom } from "./dom-harness.js";
 import { canOpenScreen } from "../js/roles.js";
 import {
   bindTodoCreatePeoplePicker,
+  bindTodoCreateStorePicker,
   canAssignTodoTo,
   canCreateStandaloneTodo,
   clearTodoCreatePeople,
+  clearTodoCreateStores,
   closeTodoCreatePeoplePicker,
+  closeTodoCreateStorePicker,
   filterTodoAssignees,
   isTodoCreatePeoplePickerOpen,
+  isTodoCreateStorePickerOpen,
   openTodoCreatePeoplePicker,
+  openTodoCreateStorePicker,
   paintTodoCreateForm,
   peopleForSelectedStores,
   readTodoCreateForm,
   refreshTodoCreateAssignees,
   removeTodoCreatePerson,
+  removeTodoCreateStore,
   searchTodoCreatePeople,
   storesForTodoCreate,
-  toggleTodoCreateChip,
   toggleTodoCreatePerson,
   toggleTodoCreatePeoplePicker,
+  toggleTodoCreateStore,
+  toggleTodoCreateStorePicker,
 } from "../js/todo-create.js";
 import { VIEW_AS_BLOCKED_MESSAGE, viewAsBlocks } from "../js/view-as.js";
 
@@ -133,20 +140,15 @@ function makeCreateForm() {
   return form;
 }
 
-function chipValues(root, attr) {
-  return Array.from(root.querySelectorAll("[data-" + attr + "]")).map((node) => node.getAttribute("data-" + attr));
-}
-
-function pressChip(root, attr, value) {
-  const chip = Array.from(root.querySelectorAll("[data-" + attr + "]"))
-    .find((node) => node.getAttribute("data-" + attr) === value);
-  toggleTodoCreateChip(chip);
-  return chip;
-}
-
 function peopleEmails(form) {
   return Array.from(form.querySelectorAll("#todoCreatePeopleList input"))
     .map((node) => node.getAttribute("data-email"))
+    .filter(Boolean);
+}
+
+function storeCodes(form) {
+  return Array.from(form.querySelectorAll("#todoCreateStoreList input"))
+    .map((node) => node.getAttribute("data-store"))
     .filter(Boolean);
 }
 
@@ -154,8 +156,21 @@ function pickPerson(form, email) {
   toggleTodoCreatePerson(form, email);
 }
 
+function pickStore(form, code) {
+  toggleTodoCreateStore(form, code);
+}
+
 function triggerText(form) {
   return String((form.querySelector("#todoCreatePeopleTriggerText") || {}).textContent || "");
+}
+
+function storeTriggerText(form) {
+  return String((form.querySelector("#todoCreateStoreTriggerText") || {}).textContent || "");
+}
+
+function storeChipLabels(form) {
+  return Array.from(form.querySelectorAll(".todo-store-chip"))
+    .map((chip) => String((chip.querySelector("span") || chip).textContent || "").replace("×", "").trim());
 }
 
 test("the To-Dos page has an Add To-Do button and a create form", () => {
@@ -165,6 +180,8 @@ test("the To-Dos page has an Add To-Do button and a create form", () => {
   assert.match(html, /\+ Add To-Do/);
   assert.match(html, /id="todoCreateModal"/);
   assert.match(html, /id="todoCreateStore"/);
+  assert.match(html, /id="todoCreateStoreTrigger"/);
+  assert.match(html, /Select stores…/);
   assert.match(html, /id="todoCreateAssign"/);
   assert.match(html, /id="todoCreatePeopleTrigger"/);
   assert.match(html, /Anyone at store \(optional\)/);
@@ -177,6 +194,8 @@ test("the To-Dos page has an Add To-Do button and a create form", () => {
   assert.equal(html.includes("level or below"), false);
   assert.match(app, /createStandaloneTodo/);
   assert.match(app, /listTodoCreateForm/);
+  assert.match(app, /isTodoCreateStorePickerOpen/);
+  assert.match(app, /bindTodoCreateStorePicker/);
   assert.equal(canOpenScreen({ role: "team", storeRoles: { WPR: "team" } }, "mytodos"), true);
   assert.equal(canCreateStandaloneTodo({ role: "team", storeRoles: { WPR: "team" } }), false);
   assert.equal(canCreateStandaloneTodo({ role: "manager", storeRoles: { WPR: "manager" } }), true);
@@ -247,14 +266,8 @@ test("the create form locks a single store and refreshes assignees", () => {
     },
   });
   assert.equal(form.querySelector("#todoCreateStore").hidden, false);
-  pressChip(form.querySelector("#todoCreateStore"), "store", "WPR");
-  pressChip(form.querySelector("#todoCreateStore"), "store", "CPR");
-  refreshTodoCreateAssignees(form, {
-    assigneesByStore: {
-      WPR: [{ name: "Brian", email: "brian@example.com", roleAtStore: "manager" }],
-      CPR: [{ name: "Gina", email: "gina@example.com", roleAtStore: "gm" }],
-    },
-  });
+  pickStore(form, "WPR");
+  pickStore(form, "CPR");
   assert.deepEqual(peopleEmails(form), ["gina@example.com"]);
   assert.equal(form.querySelector("#todoCreateStoreMode").hidden, true);
 });
@@ -276,8 +289,7 @@ test("choosing two people or two stores shows the plain-language finish choice",
     },
   };
   paintTodoCreateForm(form, spec);
-  pressChip(form.querySelector("#todoCreateStore"), "store", "CPR");
-  refreshTodoCreateAssignees(form, spec);
+  pickStore(form, "CPR");
   assert.equal(form.querySelector("#todoCreateStoreMode").hidden, false);
   pickPerson(form, "pat@example.com");
   pickPerson(form, "gina@example.com");
@@ -716,9 +728,8 @@ test("changing stores drops people who are no longer available", () => {
   paintTodoCreateForm(form, spec);
   pickPerson(form, "pat@example.com");
   pickPerson(form, "tess@example.com");
-  pressChip(form.querySelector("#todoCreateStore"), "store", "WPR");
-  pressChip(form.querySelector("#todoCreateStore"), "store", "CPR");
-  refreshTodoCreateAssignees(form, spec);
+  pickStore(form, "WPR");
+  pickStore(form, "CPR");
   assert.deepEqual(peopleEmails(form), ["gina@example.com"]);
   assert.deepEqual(readTodoCreateForm(form).assignees, []);
   assert.equal(triggerText(form), "Anyone at store (optional)");
@@ -787,4 +798,169 @@ test("Details is a tall scrollable box and saved lists keep their line breaks", 
   const row = listed.todos.find((todo) => todo.title === "Closing list");
   assert.equal(row.details, notes);
   assert.match(row.details, /\n- Sweep lobby\n- Wipe tables\n- Lock back door/);
+});
+
+test("the store picker opens, checks stores, and keeps abbreviation chips", () => {
+  const form = makeCreateForm();
+  const spec = {
+    user: { role: "admin", admin: true },
+    stores: [
+      { code: "WPR", label: "Pizza Ranch Wentzville" },
+      { code: "CPR", label: "Pizza Ranch Cottleville" },
+      { code: "WZ", label: "Ziggi's Wentzville" },
+      { code: "SPZ", label: "Ziggi's St. Peters" },
+    ],
+    assigneesByStore: {
+      WPR: [
+        { name: "Pat", email: "pat@example.com", roleAtStore: "team" },
+        { name: "Tess", email: "tess@example.com", roleAtStore: "trainer" },
+      ],
+      CPR: [{ name: "Gina", email: "gina@example.com", roleAtStore: "gm" }],
+      WZ: [{ name: "Omar", email: "omar@example.com", roleAtStore: "manager" }],
+      SPZ: [{ name: "Omar", email: "omar@example.com", roleAtStore: "manager" }],
+    },
+  };
+  paintTodoCreateForm(form, spec);
+  bindTodoCreateStorePicker(form);
+  bindTodoCreatePeoplePicker(form);
+  assert.equal(form.querySelector("#todoCreateStore").hidden, false);
+  assert.equal(form.querySelector("#todoCreateStoreStatic").hidden, true);
+  assert.equal(isTodoCreateStorePickerOpen(form), false);
+  assert.equal(storeTriggerText(form), "Pizza Ranch Wentzville");
+  assert.deepEqual(storeChipLabels(form), ["WPR"]);
+  assert.equal(form.querySelector(".todo-store-chip").getAttribute("title"), "Pizza Ranch Wentzville");
+  assert.equal(
+    form.querySelector(".todo-store-chip-remove").getAttribute("aria-label"),
+    "Remove Pizza Ranch Wentzville",
+  );
+  assert.deepEqual(storeCodes(form), ["WPR", "CPR", "WZ", "SPZ"]);
+  assert.match(form.querySelector("#todoCreateStoreList").textContent, /Pizza Ranch Wentzville/);
+  assert.match(form.querySelector("#todoCreateStoreList").textContent, /WPR/);
+  assert.match(form.querySelector("#todoCreateStoreList").textContent, /Ziggi's St. Peters/);
+
+  form.querySelector("#todoCreateStoreTrigger").click();
+  assert.equal(isTodoCreateStorePickerOpen(form), true);
+  assert.equal(form.querySelector("#todoCreateStoreTrigger").getAttribute("aria-expanded"), "true");
+
+  pickStore(form, "CPR");
+  pickStore(form, "WZ");
+  pickStore(form, "SPZ");
+  assert.equal(storeTriggerText(form), "4 stores selected");
+  assert.deepEqual(storeChipLabels(form), ["WPR", "CPR", "WZ", "SPZ"]);
+  assert.equal(form.querySelector("#todoCreateStoreMode").hidden, false);
+  assert.equal(form.querySelector("#todoCreateStoreClear").hidden, false);
+  assert.deepEqual(readTodoCreateForm(form).stores, ["WPR", "CPR", "WZ", "SPZ"]);
+
+  pickStore(form, "WZ");
+  assert.equal(isTodoCreateStorePickerOpen(form), true);
+  assert.equal(storeTriggerText(form), "3 stores selected");
+  assert.deepEqual(storeChipLabels(form), ["WPR", "CPR", "SPZ"]);
+
+  pickPerson(form, "pat@example.com");
+  pickPerson(form, "gina@example.com");
+  const remove = Array.from(form.querySelectorAll(".todo-store-chip-remove"))
+    .find((node) => node.getAttribute("data-store") === "WPR");
+  remove.click();
+  assert.deepEqual(readTodoCreateForm(form).stores, ["CPR", "SPZ"]);
+  assert.deepEqual(storeChipLabels(form), ["CPR", "SPZ"]);
+  assert.deepEqual(peopleEmails(form).sort(), ["gina@example.com", "omar@example.com"]);
+  assert.deepEqual(readTodoCreateForm(form).assignees, ["gina@example.com"]);
+  assert.equal(storeTriggerText(form), "2 stores selected");
+
+  form.querySelector("#todoCreateStoreClear").click();
+  assert.deepEqual(readTodoCreateForm(form).stores, []);
+  assert.equal(storeTriggerText(form), "Select stores…");
+  assert.equal(form.querySelector("#todoCreateStoreChips").hidden, true);
+  assert.equal(form.querySelector("#todoCreateStoreMode").hidden, true);
+  assert.deepEqual(peopleEmails(form), []);
+  assert.deepEqual(readTodoCreateForm(form).assignees, []);
+
+  form.querySelector("#todoCreateStoreTrigger").click();
+  assert.equal(isTodoCreateStorePickerOpen(form), false);
+
+  openTodoCreateStorePicker(form);
+  document.dispatchEvent({ type: "click", target: document.body });
+  assert.equal(isTodoCreateStorePickerOpen(form), false);
+
+  openTodoCreateStorePicker(form);
+  const escape = { type: "keydown", key: "Escape", target: document, preventDefault() {}, stopPropagation() {} };
+  document.dispatchEvent(escape);
+  assert.equal(isTodoCreateStorePickerOpen(form), false);
+
+  openTodoCreatePeoplePicker(form);
+  assert.equal(isTodoCreatePeoplePickerOpen(form), true);
+  openTodoCreateStorePicker(form);
+  assert.equal(isTodoCreateStorePickerOpen(form), true);
+  assert.equal(isTodoCreatePeoplePickerOpen(form), false);
+  openTodoCreatePeoplePicker(form);
+  assert.equal(isTodoCreatePeoplePickerOpen(form), true);
+  assert.equal(isTodoCreateStorePickerOpen(form), false);
+  closeTodoCreatePeoplePicker(form);
+  closeTodoCreateStorePicker(form);
+  toggleTodoCreateStorePicker(form);
+  assert.equal(isTodoCreateStorePickerOpen(form), true);
+});
+
+test("a single-store user still sees the plain store label", () => {
+  const form = makeCreateForm();
+  paintTodoCreateForm(form, {
+    user: { role: "manager", storeRoles: { SPZ: "manager" } },
+    stores: [{ code: "SPZ", label: "Ziggi's St. Peters" }],
+    assigneesByStore: {
+      SPZ: [{ name: "Omar", email: "omar@example.com", roleAtStore: "manager" }],
+    },
+  });
+  assert.equal(form.querySelector("#todoCreateStore").hidden, true);
+  assert.equal(form.querySelector("#todoCreateStoreStatic").hidden, false);
+  assert.equal(form.querySelector("#todoCreateStoreStatic").textContent, "SPZ — Ziggi's St. Peters");
+  assert.equal(isTodoCreateStorePickerOpen(form), false);
+  assert.deepEqual(readTodoCreateForm(form).stores, ["SPZ"]);
+});
+
+test("selecting two stores keeps the same save payload", () => {
+  const form = makeCreateForm();
+  const spec = {
+    user: { role: "admin", admin: true },
+    stores: [
+      { code: "WPR", label: "Pizza Ranch Wentzville" },
+      { code: "CPR", label: "Pizza Ranch Cottleville" },
+    ],
+    assigneesByStore: {
+      WPR: [{ name: "Pat", email: "pat@example.com", roleAtStore: "team" }],
+      CPR: [{ name: "Gina", email: "gina@example.com", roleAtStore: "gm" }],
+    },
+  };
+  paintTodoCreateForm(form, spec);
+  form.querySelector("#todoCreateTitleInput").value = "Update the poster";
+  form.querySelector("#todoCreateDetails").value = "Front door";
+  form.querySelector("#todoCreateDue").value = "2026-05-15";
+  pickStore(form, "CPR");
+  pickPerson(form, "pat@example.com");
+  assert.equal(form.querySelector("#todoCreateStoreMode").hidden, false);
+  assert.match(fs.readFileSync(new URL("../index.html", import.meta.url), "utf8"), /Any store can finish it/);
+  assert.match(fs.readFileSync(new URL("../index.html", import.meta.url), "utf8"), /Each store must finish it/);
+  const each = readTodoCreateForm(form);
+  assert.deepEqual(each, {
+    store: "WPR",
+    stores: ["WPR", "CPR"],
+    title: "Update the poster",
+    details: "Front door",
+    assignedTo: "pat@example.com",
+    assignees: ["pat@example.com"],
+    dueDate: "2026-05-15",
+    peopleMode: "anyone",
+    storeMode: "each",
+  });
+  const any = Array.from(form.querySelectorAll("input"))
+    .find((input) => input.name === "todoCreateStoreMode" && input.value === "any");
+  any.checked = true;
+  const shared = readTodoCreateForm(form);
+  assert.equal(shared.storeMode, "any");
+  assert.deepEqual(shared.stores, ["WPR", "CPR"]);
+  removeTodoCreateStore(form, "CPR");
+  clearTodoCreateStores(form);
+  paintTodoCreateForm(form, spec);
+  assert.equal(storeTriggerText(form), "Pizza Ranch Wentzville");
+  assert.equal(isTodoCreateStorePickerOpen(form), false);
+  assert.deepEqual(storeChipLabels(form), ["WPR"]);
 });

@@ -513,7 +513,19 @@
       <form id="todoCreateForm">
         <p id="todoCreateStoreWrap">
           <span class="todo-create-label" id="todoCreateStoreLabel">Stores</span>
-          <span id="todoCreateStore" class="todo-create-chips" role="group" aria-labelledby="todoCreateStoreLabel"></span>
+          <span id="todoCreateStore" class="todo-store-picker" role="group" aria-labelledby="todoCreateStoreLabel">
+            <button type="button" id="todoCreateStoreTrigger" class="todo-store-trigger" aria-haspopup="listbox" aria-expanded="false" aria-controls="todoCreateStorePanel">
+              <span id="todoCreateStoreTriggerText" class="todo-store-trigger-text">Select stores…</span>
+              <span class="todo-store-caret" aria-hidden="true"></span>
+            </button>
+            <span id="todoCreateStoreChips" class="todo-store-chips" hidden></span>
+            <span id="todoCreateStorePanel" class="todo-store-panel" hidden role="group" aria-labelledby="todoCreateStoreLabel">
+              <span class="todo-store-panel-head">
+                <button type="button" id="todoCreateStoreClear" class="todo-store-clear" hidden>Clear</button>
+              </span>
+              <span id="todoCreateStoreList" class="todo-store-list" role="listbox" aria-multiselectable="true"></span>
+            </span>
+          </span>
           <span id="todoCreateStoreStatic" class="todo-create-store" hidden></span>
         </p>
         <fieldset id="todoCreateStoreMode" class="todo-create-mode" hidden>

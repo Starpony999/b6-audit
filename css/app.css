@@ -576,36 +576,18 @@ button.status-option { display: block; width: 100%; margin: 4px 0; }
   margin-top: 8px;
   font-weight: 700;
 }
-.todo-create-chips {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-  margin-top: 8px;
-}
-button.todo-create-chip {
-  margin: 0;
-  padding: 8px 12px;
-  border: 1px solid var(--maroon);
-  border-radius: 999px;
-  background: var(--card);
-  color: var(--brand-text);
-  text-align: left;
-  line-height: 1.25;
-}
-button.todo-create-chip.is-current {
-  background: var(--maroon);
-  color: var(--on-brand);
-}
 .todo-create-hint {
   display: block;
   margin-top: 6px;
 }
-.todo-people-picker {
+.todo-people-picker,
+.todo-store-picker {
   display: block;
   position: relative;
   margin-top: 8px;
 }
-button.todo-people-trigger {
+button.todo-people-trigger,
+button.todo-store-trigger {
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -622,11 +604,13 @@ button.todo-people-trigger {
   text-align: left;
   box-shadow: none;
 }
-.todo-people-trigger-text {
+.todo-people-trigger-text,
+.todo-store-trigger-text {
   flex: 1 1 auto;
   min-width: 0;
 }
-.todo-people-caret {
+.todo-people-caret,
+.todo-store-caret {
   width: 0;
   height: 0;
   border-left: 5px solid transparent;
@@ -634,14 +618,17 @@ button.todo-people-trigger {
   border-top: 6px solid currentColor;
   flex: 0 0 auto;
 }
-button.todo-people-trigger[aria-expanded="true"] .todo-people-caret { transform: scaleY(-1); }
-.todo-people-chips {
+button.todo-people-trigger[aria-expanded="true"] .todo-people-caret,
+button.todo-store-trigger[aria-expanded="true"] .todo-store-caret { transform: scaleY(-1); }
+.todo-people-chips,
+.todo-store-chips {
   display: flex;
   flex-wrap: wrap;
   gap: 6px;
   margin-top: 8px;
 }
-.todo-people-chip {
+.todo-people-chip,
+.todo-store-chip {
   display: inline-flex;
   align-items: center;
   gap: 4px;
@@ -653,7 +640,8 @@ button.todo-people-trigger[aria-expanded="true"] .todo-people-caret { transform:
   font-size: 0.92rem;
   line-height: 1.2;
 }
-button.todo-people-chip-remove {
+button.todo-people-chip-remove,
+button.todo-store-chip-remove {
   margin: 0;
   padding: 0 6px;
   min-height: 28px;
@@ -667,7 +655,8 @@ button.todo-people-chip-remove {
   line-height: 1;
   box-shadow: none;
 }
-.todo-people-panel {
+.todo-people-panel,
+.todo-store-panel {
   display: block;
   margin-top: 8px;
   border: 1px solid var(--line);
@@ -676,7 +665,8 @@ button.todo-people-chip-remove {
   box-shadow: 0 8px 20px rgba(69, 28, 29, 0.12);
   overflow: hidden;
 }
-.todo-people-panel-head {
+.todo-people-panel-head,
+.todo-store-panel-head {
   display: flex;
   align-items: center;
   gap: 8px;
@@ -685,6 +675,14 @@ button.todo-people-chip-remove {
   border-bottom: 1px solid var(--line);
   background: var(--card);
 }
+.todo-store-panel-head {
+  justify-content: flex-end;
+  padding: 4px 8px;
+}
+button.todo-store-clear {
+  min-height: 36px;
+  padding: 4px 10px;
+}
 #todoCreatePeopleSearch {
   flex: 1 1 auto;
   width: auto;
@@ -692,7 +690,8 @@ button.todo-people-chip-remove {
   margin: 0;
   min-height: 44px;
 }
-button.todo-people-clear {
+button.todo-people-clear,
+button.todo-store-clear {
   margin: 0;
   padding: 8px 10px;
   min-height: 44px;
@@ -704,7 +703,8 @@ button.todo-people-clear {
   box-shadow: none;
   flex: 0 0 auto;
 }
-.todo-people-list {
+.todo-people-list,
+.todo-store-list {
   display: block;
   max-height: 240px;
   overflow: auto;
@@ -714,7 +714,9 @@ button.todo-people-clear {
   margin: 8px 10px;
 }
 #todoCreateForm label.todo-people-option,
-label.todo-people-option {
+label.todo-people-option,
+#todoCreateForm label.todo-store-option,
+label.todo-store-option {
   display: flex;
   align-items: center;
   gap: 10px;
@@ -725,21 +727,26 @@ label.todo-people-option {
   font-weight: 400;
   cursor: pointer;
 }
-label.todo-people-option.is-checked {
+label.todo-people-option.is-checked,
+label.todo-store-option.is-checked {
   background: var(--cream);
 }
-label.todo-people-option input {
+label.todo-people-option input,
+label.todo-store-option input {
   width: auto;
   margin: 0;
   flex: 0 0 auto;
 }
-.todo-people-copy {
+.todo-people-copy,
+.todo-store-copy {
   display: flex;
   flex-direction: column;
   min-width: 0;
 }
-.todo-people-name { font-weight: 700; }
-.todo-people-meta {
+.todo-people-name,
+.todo-store-name { font-weight: 700; }
+.todo-people-meta,
+.todo-store-meta {
   color: var(--accent);
   font-size: 0.85rem;
   font-weight: 400;

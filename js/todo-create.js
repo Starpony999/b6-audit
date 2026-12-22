@@ -133,16 +133,6 @@ function clearNode(node) {
   while (node.firstChild) node.removeChild(node.firstChild);
 }
 
-function chipButton(kind, value, label, pressed) {
-  const button = document.createElement("button");
-  button.type = "button";
-  button.className = "todo-create-chip" + (pressed ? " is-current" : "");
-  button.setAttribute("data-" + kind, value);
-  button.setAttribute("aria-pressed", pressed ? "true" : "false");
-  button.textContent = label;
-  return button;
-}
-
 function selectedChipValues(root, attr) {
   if (!root) return [];
   return Array.from(root.querySelectorAll("[data-" + attr + "]"))
@@ -151,22 +141,31 @@ function selectedChipValues(root, attr) {
     .filter(Boolean);
 }
 
-function paintChips(root, items, selected, kind, labelFn) {
-  if (!root) return;
-  const keep = new Set((selected || []).map((value) => String(value || "").toLowerCase()));
-  clearNode(root);
-  (items || []).forEach((item) => {
-    const value = kind === "store" ? String(item.code || item).toUpperCase() : String(item.email || "");
-    if (!value) return;
-    const pressed = keep.has(value.toLowerCase());
-    root.appendChild(chipButton(kind, value, labelFn(item), pressed));
-  });
+function storeCode(store) {
+  return String((store && store.code) || store || "").trim().toUpperCase();
+}
+
+function storeName(store) {
+  const code = storeCode(store);
+  const label = String((store && store.label) || "").trim();
+  return label || code;
 }
 
 function storeChipLabel(store) {
-  const code = String((store && store.code) || store || "").toUpperCase();
+  const code = storeCode(store);
   const label = String((store && store.label) || "").trim();
   return label ? code + " — " + label : code;
+}
+
+export function todoCreateStoreSummary(selected, stores) {
+  const codes = (selected || []).map((code) => storeCode(code)).filter(Boolean);
+  if (!codes.length) return "Select stores…";
+  if (codes.length === 1) {
+    const needle = codes[0];
+    const store = (stores || []).find((item) => storeCode(item) === needle);
+    return storeName(store || needle);
+  }
+  return codes.length + " stores selected";
 }
 
 function modeValue(form, name, fallback) {
@@ -392,6 +391,7 @@ export function setTodoCreatePeoplePickerOpen(form, open) {
   const trigger = root.querySelector("#todoCreatePeopleTrigger");
   const search = root.querySelector("#todoCreatePeopleSearch");
   const next = !!open;
+  if (next) closeTodoCreateStorePicker(form);
   if (panel) panel.hidden = !next;
   if (trigger) trigger.setAttribute("aria-expanded", next ? "true" : "false");
   if (root.classList) root.classList.toggle("is-open", next);
@@ -573,12 +573,341 @@ export function bindTodoCreatePeoplePicker(form) {
   return root;
 }
 
+function storeRoot(form) {
+  return form && form.querySelector("#todoCreateStore");
+}
+
+function storePickerState(root) {
+  if (!root) return null;
+  if (!root._todoStores) {
+    root._todoStores = [];
+    root._todoSelectedStores = [];
+  }
+  return root;
+}
+
+function selectedStoreCodes(root) {
+  const state = storePickerState(root);
+  return state ? state._todoSelectedStores.slice() : [];
+}
+
+function setSelectedStoreCodes(root, codes) {
+  const state = storePickerState(root);
+  if (!state) return;
+  const allowed = (state._todoStores || []).map((store) => storeCode(store)).filter(Boolean);
+  const keep = new Set((codes || []).map((code) => storeCode(code)).filter(Boolean));
+  state._todoSelectedStores = allowed.filter((code) => keep.has(code));
+}
+
+function storeByCode(root, code) {
+  const needle = storeCode(code);
+  return ((root && root._todoStores) || []).find((store) => storeCode(store) === needle) || null;
+}
+
+function ensureStorePicker(root) {
+  if (!root) return null;
+  storePickerState(root);
+  if (root.querySelector("#todoCreateStoreTrigger")) return root;
+  clearNode(root);
+  root.classList.remove("todo-create-chips");
+  root.classList.add("todo-store-picker");
+
+  const trigger = document.createElement("button");
+  trigger.type = "button";
+  trigger.id = "todoCreateStoreTrigger";
+  trigger.className = "todo-store-trigger";
+  trigger.setAttribute("aria-haspopup", "listbox");
+  trigger.setAttribute("aria-expanded", "false");
+  trigger.setAttribute("aria-controls", "todoCreateStorePanel");
+  const triggerText = document.createElement("span");
+  triggerText.id = "todoCreateStoreTriggerText";
+  triggerText.className = "todo-store-trigger-text";
+  triggerText.textContent = "Select stores…";
+  const caret = document.createElement("span");
+  caret.className = "todo-store-caret";
+  caret.setAttribute("aria-hidden", "true");
+  trigger.append(triggerText, caret);
+
+  const chips = document.createElement("div");
+  chips.id = "todoCreateStoreChips";
+  chips.className = "todo-store-chips";
+  chips.hidden = true;
+
+  const panel = document.createElement("div");
+  panel.id = "todoCreateStorePanel";
+  panel.className = "todo-store-panel";
+  panel.hidden = true;
+  panel.setAttribute("role", "group");
+  panel.setAttribute("aria-labelledby", "todoCreateStoreLabel");
+
+  const head = document.createElement("div");
+  head.className = "todo-store-panel-head";
+  const clear = document.createElement("button");
+  clear.type = "button";
+  clear.id = "todoCreateStoreClear";
+  clear.className = "todo-store-clear";
+  clear.textContent = "Clear";
+  clear.hidden = true;
+  head.appendChild(clear);
+
+  const list = document.createElement("div");
+  list.id = "todoCreateStoreList";
+  list.className = "todo-store-list";
+  list.setAttribute("role", "listbox");
+  list.setAttribute("aria-multiselectable", "true");
+
+  panel.append(head, list);
+  root.append(trigger, chips, panel);
+  return root;
+}
+
+function paintStoreList(root) {
+  const list = root && root.querySelector("#todoCreateStoreList");
+  if (!list) return;
+  const selected = new Set(selectedStoreCodes(root));
+  clearNode(list);
+  (root._todoStores || []).forEach((store) => {
+    const code = storeCode(store);
+    if (!code) return;
+    const row = document.createElement("label");
+    row.className = "todo-store-option" + (selected.has(code) ? " is-checked" : "");
+    row.setAttribute("data-store", code);
+    const box = document.createElement("input");
+    box.type = "checkbox";
+    box.setAttribute("type", "checkbox");
+    box.setAttribute("data-store", code);
+    box.checked = selected.has(code);
+    const copy = document.createElement("span");
+    copy.className = "todo-store-copy";
+    const name = document.createElement("span");
+    name.className = "todo-store-name";
+    name.textContent = storeName(store);
+    const detail = document.createElement("span");
+    detail.className = "todo-store-meta";
+    detail.textContent = code;
+    copy.append(name, detail);
+    row.append(box, copy);
+    list.appendChild(row);
+  });
+}
+
+function paintStoreChips(root) {
+  const chips = root && root.querySelector("#todoCreateStoreChips");
+  if (!chips) return;
+  const selected = selectedStoreCodes(root);
+  clearNode(chips);
+  chips.hidden = !selected.length;
+  selected.forEach((code) => {
+    const store = storeByCode(root, code);
+    const fullName = storeName(store || code);
+    const chip = document.createElement("span");
+    chip.className = "todo-store-chip";
+    chip.setAttribute("data-store", code);
+    chip.setAttribute("title", fullName);
+    const label = document.createElement("span");
+    label.textContent = code;
+    const remove = document.createElement("button");
+    remove.type = "button";
+    remove.className = "todo-store-chip-remove";
+    remove.setAttribute("data-store", code);
+    remove.setAttribute("aria-label", "Remove " + fullName);
+    remove.setAttribute("title", fullName);
+    remove.textContent = "×";
+    chip.append(label, remove);
+    chips.appendChild(chip);
+  });
+}
+
+function paintStoreTrigger(root) {
+  const text = root && root.querySelector("#todoCreateStoreTriggerText");
+  if (text) text.textContent = todoCreateStoreSummary(selectedStoreCodes(root), root._todoStores);
+  const clear = root && root.querySelector("#todoCreateStoreClear");
+  if (clear) clear.hidden = !selectedStoreCodes(root).length;
+}
+
+function syncStoreChecks(root) {
+  if (!root) return;
+  const selected = new Set(selectedStoreCodes(root));
+  Array.from(root.querySelectorAll("#todoCreateStoreList input")).forEach((box) => {
+    const code = storeCode(box.getAttribute("data-store"));
+    const on = selected.has(code);
+    box.checked = on;
+    const row = box.closest ? box.closest(".todo-store-option") : box.parentElement;
+    if (row && row.classList) row.classList.toggle("is-checked", on);
+  });
+}
+
+function paintStorePicker(root, stores, selected) {
+  const picker = ensureStorePicker(root);
+  if (!picker) return;
+  picker._todoStores = (stores || []).slice();
+  setSelectedStoreCodes(picker, selected || []);
+  paintStoreList(picker);
+  paintStoreChips(picker);
+  paintStoreTrigger(picker);
+}
+
+function afterStoreSelectionChange(form) {
+  if (form && form._todoCreateSpec) refreshTodoCreateAssignees(form, form._todoCreateSpec);
+  else refreshTodoCreateModes(form);
+}
+
+export function isTodoCreateStorePickerOpen(form) {
+  const panel = form && form.querySelector("#todoCreateStorePanel");
+  return !!(panel && !panel.hidden);
+}
+
+export function setTodoCreateStorePickerOpen(form, open) {
+  const root = ensureStorePicker(storeRoot(form));
+  if (!root) return false;
+  const panel = root.querySelector("#todoCreateStorePanel");
+  const trigger = root.querySelector("#todoCreateStoreTrigger");
+  const next = !!open;
+  if (next) closeTodoCreatePeoplePicker(form);
+  if (panel) panel.hidden = !next;
+  if (trigger) trigger.setAttribute("aria-expanded", next ? "true" : "false");
+  if (root.classList) root.classList.toggle("is-open", next);
+  return next;
+}
+
+export function openTodoCreateStorePicker(form) {
+  return setTodoCreateStorePickerOpen(form, true);
+}
+
+export function closeTodoCreateStorePicker(form) {
+  return setTodoCreateStorePickerOpen(form, false);
+}
+
+export function toggleTodoCreateStorePicker(form) {
+  return setTodoCreateStorePickerOpen(form, !isTodoCreateStorePickerOpen(form));
+}
+
+export function setTodoCreateStoreSelected(form, code, selected) {
+  const root = ensureStorePicker(storeRoot(form));
+  if (!root) return selectedStoreCodes(root);
+  const value = storeCode(code);
+  if (!value) return selectedStoreCodes(root);
+  const allowed = new Set((root._todoStores || []).map((store) => storeCode(store)));
+  if (!allowed.has(value)) return selectedStoreCodes(root);
+  const current = selectedStoreCodes(root);
+  const has = current.indexOf(value) !== -1;
+  let next = current;
+  if (selected && !has) next = current.concat([value]);
+  if (!selected && has) next = current.filter((item) => item !== value);
+  setSelectedStoreCodes(root, next);
+  syncStoreChecks(root);
+  paintStoreChips(root);
+  paintStoreTrigger(root);
+  afterStoreSelectionChange(form);
+  return selectedTodoCreateStores(form);
+}
+
+export function toggleTodoCreateStore(form, code) {
+  const current = selectedTodoCreateStores(form);
+  const on = current.indexOf(storeCode(code)) !== -1;
+  return setTodoCreateStoreSelected(form, code, !on);
+}
+
+export function removeTodoCreateStore(form, code) {
+  return setTodoCreateStoreSelected(form, code, false);
+}
+
+export function clearTodoCreateStores(form) {
+  const root = ensureStorePicker(storeRoot(form));
+  if (!root) return [];
+  setSelectedStoreCodes(root, []);
+  syncStoreChecks(root);
+  paintStoreChips(root);
+  paintStoreTrigger(root);
+  afterStoreSelectionChange(form);
+  return [];
+}
+
+export function handleTodoCreateStoreEvent(form, event) {
+  if (!form || !event) return false;
+  const root = storeRoot(form);
+  if (!root || root.hidden) return false;
+  ensureStorePicker(root);
+  const target = event.target;
+  if (event.type === "keydown" && event.key === "Escape" && isTodoCreateStorePickerOpen(form)) {
+    closeTodoCreateStorePicker(form);
+    if (event.preventDefault) event.preventDefault();
+    if (event.stopPropagation) event.stopPropagation();
+    return true;
+  }
+  if (event.type === "change" && target && target.getAttribute && target.getAttribute("data-store") && target.type === "checkbox") {
+    setTodoCreateStoreSelected(form, target.getAttribute("data-store"), !!target.checked);
+    return true;
+  }
+  if (event.type !== "click") return false;
+  if (eventInside(root, event) && event.stopPropagation) event.stopPropagation();
+  if (target && target.closest) {
+    const trigger = target.closest("#todoCreateStoreTrigger") || (target.id === "todoCreateStoreTrigger" ? target : null);
+    if (trigger && nodeContains(root, trigger)) {
+      toggleTodoCreateStorePicker(form);
+      return true;
+    }
+    const remove = target.closest(".todo-store-chip-remove");
+    if (remove && nodeContains(root, remove)) {
+      removeTodoCreateStore(form, remove.getAttribute("data-store"));
+      return true;
+    }
+    const clear = target.closest("#todoCreateStoreClear") || (target.id === "todoCreateStoreClear" ? target : null);
+    if (clear && nodeContains(root, clear)) {
+      clearTodoCreateStores(form);
+      return true;
+    }
+    const option = target.closest(".todo-store-option");
+    if (option && nodeContains(root, option) && String(target.tagName || "").toUpperCase() !== "INPUT") {
+      if (event.preventDefault) event.preventDefault();
+      toggleTodoCreateStore(form, option.getAttribute("data-store"));
+      return true;
+    }
+  }
+  if (isTodoCreateStorePickerOpen(form) && !eventInside(root, event)) {
+    closeTodoCreateStorePicker(form);
+    return true;
+  }
+  return false;
+}
+
+export function bindTodoCreateStorePicker(form) {
+  const root = ensureStorePicker(storeRoot(form));
+  if (!root || root._todoStoresBound) return root;
+  root._todoStoresBound = true;
+  root.addEventListener("click", (event) => {
+    handleTodoCreateStoreEvent(form, event);
+  });
+  root.addEventListener("change", (event) => {
+    handleTodoCreateStoreEvent(form, event);
+  });
+  const list = root.querySelector("#todoCreateStoreList");
+  if (list) {
+    list.addEventListener("change", (event) => {
+      handleTodoCreateStoreEvent(form, event);
+    });
+  }
+  if (typeof document !== "undefined" && document.addEventListener) {
+    document.addEventListener("click", (event) => {
+      if (!isTodoCreateStorePickerOpen(form)) return;
+      if (eventInside(root, event)) return;
+      closeTodoCreateStorePicker(form);
+    });
+    document.addEventListener("keydown", (event) => {
+      handleTodoCreateStoreEvent(form, event);
+    });
+  }
+  return root;
+}
+
 export function selectedTodoCreateStores(form) {
   const storeStatic = form && form.querySelector("#todoCreateStoreStatic");
   if (storeStatic && !storeStatic.hidden && storeStatic.textContent) {
     return [String(storeStatic.textContent).split(" — ")[0].trim().toUpperCase()].filter(Boolean);
   }
-  return selectedChipValues(form && form.querySelector("#todoCreateStore"), "store").map((code) => code.toUpperCase());
+  const root = storeRoot(form);
+  if (root && root._todoSelectedStores) return selectedStoreCodes(root);
+  return [];
 }
 
 export function selectedTodoCreateStore(form) {
@@ -604,17 +933,20 @@ export function paintTodoCreateForm(form, spec) {
   if (title) title.value = "";
   if (details) details.value = "";
   if (due) due.value = info.dueDate || defaultDueDate();
+  if (form) form._todoCreateSpec = info;
   const only = stores.length === 1 ? stores[0] : null;
-  if (storeRoot) {
-    storeRoot.hidden = !!only;
-    paintChips(storeRoot, stores, only ? [only.code] : (stores[0] ? [stores[0].code] : []), "store", storeChipLabel);
+  const storePicker = ensureStorePicker(storeRoot);
+  if (storeRoot) storeRoot.hidden = !!only;
+  if (storePicker) {
+    closeTodoCreateStorePicker(form);
+    paintStorePicker(storePicker, only ? [] : stores, only ? [] : (stores[0] ? [storeCode(stores[0])] : []));
   }
   if (storeStatic) {
     storeStatic.hidden = !only;
     storeStatic.textContent = only ? storeChipLabel(only) : "";
   }
   if (storeWrap) storeWrap.hidden = !stores.length;
-  const selectedStores = only ? [only.code] : selectedTodoCreateStores(form);
+  const selectedStores = only ? [storeCode(only)] : selectedTodoCreateStores(form);
   const people = peopleForSelectedStores(info.assigneesByStore, selectedStores);
   const picker = ensurePeoplePicker(assign);
   if (picker) {
@@ -643,13 +975,6 @@ export function refreshTodoCreateModes(form) {
   const people = selectedTodoCreateAssignees(form);
   setModeVisible(form.querySelector("#todoCreateStoreMode"), stores.length >= 2);
   setModeVisible(form.querySelector("#todoCreatePeopleMode"), people.length >= 2);
-}
-
-export function toggleTodoCreateChip(button) {
-  if (!button || !button.getAttribute) return;
-  const on = button.getAttribute("aria-pressed") !== "true";
-  button.setAttribute("aria-pressed", on ? "true" : "false");
-  if (button.classList) button.classList.toggle("is-current", on);
 }
 
 export function readTodoCreateForm(form) {
