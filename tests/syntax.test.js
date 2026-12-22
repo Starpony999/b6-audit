@@ -34,6 +34,7 @@ test('every JavaScript file parses, including Apps Script', () => {
 });
 
 const DEPLOYED_WEB_APP = 'https://script.google.com/macros/s/AKfycbyKHDcdkeCuG3smlzgaPTUubHIqs3S9zjqRLlXJrwTVnf5GI2r47f1-5rm19PUPseex/exec';
+const DEPLOYED_BILLS_WEB_APP = 'https://script.google.com/macros/s/AKfycbw0TOBM-N8DQTNOcb5qy9kVzSmlU0g8FiCZt-HCY_KTPxeWeXpgDSdSzxXIMA1v1ejQ/exec';
 
 test('the manifest is an anonymous web app and the config uses the deployed URL', () => {
   const manifest = JSON.parse(fs.readFileSync(path.join(root, 'apps-script', 'appsscript.json'), 'utf8'));
@@ -54,7 +55,7 @@ test('the repo does not contain another web-app URL or a private key', () => {
   ];
   files.forEach((file) => {
     if (!/\.(js|gs|json|html|css|md|yml)$/.test(file)) return;
-    const text = fs.readFileSync(file, 'utf8').split(DEPLOYED_WEB_APP).join('');
+    const text = fs.readFileSync(file, 'utf8').split(DEPLOYED_WEB_APP).join('').split(DEPLOYED_BILLS_WEB_APP).join('');
     banned.forEach((pattern) => {
       assert.equal(pattern.test(text), false, file + ' matched ' + pattern);
     });
