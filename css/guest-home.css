@@ -51,6 +51,8 @@ html.is-guest #view-login.view {
 #view-login .gh-mission {
   font-family: Bevan, Georgia, serif;
   font-weight: 400;
+  overflow-wrap: break-word;
+  max-width: 100%;
 }
 #view-login a { color: inherit; }
 
@@ -60,11 +62,13 @@ html.is-guest #view-login.view {
   padding: 0 20px;
 }
 .gh-top { background: var(--gh-cream); color: var(--gh-ink); position: relative; z-index: 1; }
-.gh-bar { height: 68px; display: flex; align-items: center; }
+.gh-bar { min-height: 68px; height: auto; display: flex; align-items: center; }
 .gh-bar .gh-wrap {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
+  gap: 8px;
   width: 100%;
 }
 .gh-logo { height: 58px; width: auto; display: block; }
@@ -74,7 +78,7 @@ html.is-guest #view-login.view {
   font-family: Inter, Arial, Helvetica, sans-serif;
   font-weight: 800;
   font-size: 15px;
-  height: 40px;
+  height: auto;
   min-height: 40px;
   padding: 0 22px;
   border: 0;
@@ -189,11 +193,21 @@ html.is-guest #view-login.view {
   margin: 16px 0 6px;
   color: var(--gh-ink);
 }
+#view-login input,
+#view-login select,
+#view-login textarea {
+  box-sizing: border-box;
+  max-width: 100%;
+  min-width: 0;
+}
 #view-login .gh-signin input[type="email"],
 #view-login .gh-signin input[type="password"] {
   display: block;
   width: 100%;
-  height: 48px;
+  max-width: 100%;
+  min-width: 0;
+  min-height: 48px;
+  height: auto;
   margin: 0;
   padding: 0 14px;
   border-radius: 10px;
@@ -211,7 +225,7 @@ html.is-guest #view-login.view {
   font-family: Inter, Arial, Helvetica, sans-serif;
   font-weight: 800;
   font-size: 17px;
-  height: 52px;
+  height: auto;
   min-height: 52px;
   border: 0;
   border-radius: 12px;
@@ -292,6 +306,9 @@ html.is-guest #view-login.view {
 #view-login .gh-bootstrap label { display: block; margin-top: 10px; font-weight: 700; }
 #view-login .gh-bootstrap input {
   width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
   margin-top: 4px;
   min-height: 44px;
 }
@@ -514,9 +531,9 @@ html.is-guest #view-login.view {
 
 @media (min-width: 900px) {
   .gh-wrap { padding: 0 56px; }
-  .gh-bar { height: 84px; }
+  .gh-bar { min-height: 84px; height: auto; }
   .gh-logo { height: 72px; }
-  #view-login button.gh-login { height: 44px; min-height: 44px; font-size: 16px; padding: 0 26px; }
+  #view-login button.gh-login { height: auto; min-height: 44px; font-size: 16px; padding: 0 26px; }
   .gh-hero { padding: 50px 0 44px; }
   .gh-hero-grid { grid-template-columns: 1.1fr 0.9fr; gap: 70px; align-items: center; }
   #view-login .gh-hero h1 { font-size: 74px; }
@@ -526,7 +543,7 @@ html.is-guest #view-login.view {
   #view-login .gh-signin h2 { font-size: 32px; }
   #view-login .gh-signin .note { font-size: 15px; }
   #view-login .gh-signin input[type="email"],
-  #view-login .gh-signin input[type="password"] { height: 52px; }
+  #view-login .gh-signin input[type="password"] { min-height: 52px; height: auto; }
   .gh-brands { padding: 50px 0 16px; }
   #view-login .gh-brands h2,
   #view-login .gh-band h2 { font-size: 46px; }
