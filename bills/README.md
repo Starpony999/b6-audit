@@ -16,6 +16,15 @@ A streamlined replacement for ApprovalMax across all four B6 companies, with rei
 
 Extra rule: if the GM submits their own bill, the GM step is skipped. Nobody gives final CFO approval to a bill they submitted; the other CFO does.
 
+## Approval workflows (configurable per company)
+**Alerts → Approval workflows**. Chad and Joel (CFO / Admin) can edit each company's ordered steps; everyone else sees their company's path read-only.
+- Each step has a **name**, **approvers** (checkbox list of people with access to that company; Ziggi's also offers **Store GM (by store / class)**, which routes WZ → Trey, SPZ → Carter, ZFT → either), an **approval mode** (**Any one** or **All must approve**), and skip rules: **skip when the payee is…** (comma-separated names) and **skip if the submitter is the approver here**.
+- **+ District Manager**, **+ Bookkeeper Check (Evan)** and **+ Custom Step** insert a step just before the final step; **↑ / ↓** reorder and **✕** removes. A live preview shows the path. **Save Workflow** validates (at least one step, every step named, every step has an approver). **Reset to default** restores the table above.
+- Defaults match the table above. Bills copy their company's steps when submitted, so changing a workflow only affects new bills.
+- Status badges use the step name: *Pending GM*, *Pending Bookkeeper Check*, *Pending District Manager*, *Pending CFO*. A custom step uses status `pending`. For **All must approve**, the screen shows e.g. *1 of 2 approved — waiting on Joel*.
+- The final step is never skipped by these rules, and nobody approves their own bill at the final step when someone else on that step can.
+- Storage: demo mode keeps workflows in localStorage key `bills.workflows`. The backend keeps them in the **Workflows** tab (`getWorkflows()`, `saveWorkflow(entity, workflow, actor)`, `GET ?action=workflows`, `POST {action:"saveWorkflow"}`; bootstrap also returns workflows).
+
 Lifecycle: **Draft → Pending GM → Pending CFO → Ready to Pay → Paid** (plus **Rejected**).
 Bills marked **Already paid** at submission (store check / card, CIFN paid by store check) go Pending → **Paid**, skipping Ready to Pay so they can't be paid twice.
 
