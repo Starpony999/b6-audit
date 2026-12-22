@@ -127,6 +127,9 @@ test("form controls stay inside their cards, including date inputs", () => {
   assert.match(dateRule[1], /-webkit-appearance:\s*none/);
   assert.match(rule(appCss, ".todo-due-edit"), /max-width:\s*100%/);
   assert.match(rule(appCss, ".todo-due-edit"), /min-width:\s*0/);
+  assert.match(rule(appCss, ".todo-due-locked"), /max-width:\s*100%/);
+  assert.match(rule(appCss, ".todo-due-locked"), /min-width:\s*0/);
+  assert.match(rule(appCss, ".todo-due-locked"), /flex-wrap:\s*wrap/);
   assert.match(guestCss, /#view-login input,\s*#view-login select,\s*#view-login textarea \{[^}]*min-width:\s*0/);
   assert.match(faqCss, /#faqRoot input,\s*#faqRoot select,\s*#faqRoot textarea \{[^}]*max-width:\s*100%/);
 });

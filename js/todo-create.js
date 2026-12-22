@@ -974,11 +974,13 @@ export function paintTodoCreateForm(form, spec) {
   const storeWrap = form.querySelector("#todoCreateStoreWrap");
   const assign = form.querySelector("#todoCreateAssign");
   const due = form.querySelector("#todoCreateDue");
+  const dueLocked = form.querySelector("#todoCreateDueLocked");
   const title = form.querySelector("#todoCreateTitleInput");
   const details = form.querySelector("#todoCreateDetails");
   if (title) title.value = "";
   if (details) details.value = "";
   if (due) due.value = info.dueDate || defaultDueDate();
+  if (dueLocked) dueLocked.checked = false;
   if (form) form._todoCreateSpec = info;
   const only = stores.length === 1 ? stores[0] : null;
   const storePicker = ensureStorePicker(storeRoot);
@@ -1034,6 +1036,7 @@ export function readTodoCreateForm(form) {
     assignedTo: assignees[0] || "",
     assignees,
     dueDate: String((form.querySelector("#todoCreateDue") || {}).value || ""),
+    due_date_locked: !!(form.querySelector("#todoCreateDueLocked") || {}).checked,
     peopleMode: assignees.length >= 2 ? modeValue(form, "todoCreatePeopleMode", "anyone") : "anyone",
     storeMode: stores.length >= 2 ? modeValue(form, "todoCreateStoreMode", "each") : "any",
   };
