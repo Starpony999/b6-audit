@@ -40,7 +40,7 @@ function mountTodosHeader() {
   pastDue.setAttribute("data-nav", "pastdue");
   pastDue.setAttribute("data-cap", "pastdue");
   pastDue.hidden = true;
-  pastDue.textContent = "Past Due";
+  pastDue.textContent = "Reports";
   actions.append(add, pastDue);
   section.appendChild(actions);
   document.body.appendChild(section);
@@ -57,14 +57,15 @@ function headerAfterPaint(user) {
   };
 }
 
-test("the To-Dos page has a Past Due link beside Add To-Do that points at #/past-due", () => {
+test("the To-Dos page has a Reports link beside Add To-Do that points at #/past-due", () => {
   const html = fs.readFileSync(new URL("../index.html", import.meta.url), "utf8");
   const app = fs.readFileSync(new URL("../js/app.js", import.meta.url), "utf8");
   const css = fs.readFileSync(new URL("../css/app.css", import.meta.url), "utf8");
   assert.match(html, /id="myTodosActions"[\s\S]*id="addTodoBtn"[\s\S]*id="myTodosPastDue"/);
   assert.match(html, /id="myTodosPastDue"[^>]*href="#\/past-due"/);
   assert.match(html, /id="myTodosPastDue"[^>]*data-cap="pastdue"/);
-  assert.match(html, />Past Due</);
+  assert.match(html, /id="myTodosPastDue"[^>]*>Reports</);
+  assert.doesNotMatch(html, /id="myTodosPastDue"[^>]*>Past Due</);
   assert.match(html, /class="button secondary"[^>]*id="myTodosPastDue"|id="myTodosPastDue"[^>]*class="button secondary"/);
   assert.equal(hashForRoute({ name: "pastdue" }), "#/past-due");
   assert.match(app, /paintMyTodosHeader\(state\.user\)/);
@@ -72,7 +73,7 @@ test("the To-Dos page has a Past Due link beside Add To-Do that points at #/past
   assert.match(css, /\.nav-row \{[^}]*flex-wrap:\s*wrap/);
 });
 
-test("an admin sees the Past Due link on To-Dos and it uses the Past Due route", () => {
+test("an admin sees the Reports link on To-Dos and it uses the past-due route", () => {
   const admin = person("admin");
   assert.equal(hasCapability(admin, "pastdue"), true);
   assert.equal(canSeePastDuePage(admin), true);
@@ -85,9 +86,10 @@ test("an admin sees the Past Due link on To-Dos and it uses the Past Due route",
   assert.equal(painted.pastDue.hidden, false);
   assert.equal(painted.actions.hidden, false);
   assert.equal(painted.pastDue.getAttribute("href"), "#/past-due");
+  assert.equal(painted.pastDue.textContent, "Reports");
 });
 
-test("a manager, senior manager, or trainer without pastdue does not see the Past Due link", () => {
+test("a manager, senior manager, or trainer without pastdue does not see the Reports link", () => {
   ["manager", "gm", "trainer"].forEach((role) => {
     const user = person(role);
     assert.equal(hasCapability(user, "pastdue"), false, role);
@@ -105,7 +107,7 @@ test("a manager, senior manager, or trainer without pastdue does not see the Pas
   assert.equal(trainer.actions.hidden, true);
 });
 
-test("custom pastdue permissions and View as control the To-Dos Past Due link", () => {
+test("custom pastdue permissions and View as control the To-Dos Reports link", () => {
   const granted = person("manager", { extraPermissions: ["pastdue"] });
   assert.equal(hasCapability(granted, "pastdue"), true);
   assert.equal(canOpenScreen(granted, "pastdue"), true);

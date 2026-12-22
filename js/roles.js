@@ -67,7 +67,7 @@ export const CAPABILITY_COPY = {
   "logs.report": { label: "Checklist history", description: "See completed checklists and follow-ups." },
   "logs.edit": { label: "Edit checklist templates", description: "Change food-safety checklist templates." },
   builder: { label: "Audit templates", description: "Edit scored audit checklists." },
-  pastdue: { label: "Past due", description: "See open tasks across stores." },
+  pastdue: { label: "Reports", description: "Open the Reports page." },
   "certs.edit": { label: "Manage certifications", description: "Edit certification templates and reported questions." },
 };
 

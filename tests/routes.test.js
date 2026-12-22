@@ -82,6 +82,11 @@ test("every screen has a stable hash and parses back", () => {
   assert.equal(routeFromHash("#/audit/audit-1").section, 0);
   assert.equal(routeFromHash("#/builder/Checklists").name, "builder-checklists");
   assert.equal(routeFromHash("#/builder/tpl-9").name, "builder-detail");
+  assert.equal(routeFromHash("#/past-due").name, "pastdue");
+  assert.equal(routeFromHash("#/pastdue").name, "pastdue");
+  assert.equal(routeFromHash("#/reports").name, "pastdue");
+  assert.equal(routeFromHash("#/report").name, "report");
+  assert.equal(hashForRoute({ name: "pastdue" }), "#/past-due");
   assert.equal(
     hashForRoute({ name: "logs-fill", templateId: "tpl-1", store: "WPR", dayKey: "2026-12-21T00:00:00.000Z", slotKey: "daily" }),
     "#/logs/fill?store=WPR&template=tpl-1&day=2026-12-21&slot=daily",
