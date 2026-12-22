@@ -247,6 +247,42 @@
   color: var(--on-brand);
 }
 
+/* Four-week comparison line. Opaque fills keep green and red readable on the maroon card too. */
+.sales-kpi-trend {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 3px 5px;
+  min-width: 0;
+  font-size: 0.75rem;
+  line-height: 1.25;
+}
+
+.sales-trend-pill {
+  display: inline-block;
+  padding: 2px 7px;
+  border-radius: 999px;
+  font-weight: 700;
+  white-space: nowrap;
+  background: #e6e2dc;
+  color: #4a4540;
+}
+
+.sales-trend-pill.is-good {
+  background: #d3eedf;
+  color: #14633e;
+}
+
+.sales-trend-pill.is-bad {
+  background: #fadadd;
+  color: #9b1b24;
+}
+
+.sales-trend-label {
+  min-width: 0;
+  opacity: 0.85;
+}
+
 /* Guest Comments Carousel */
 .sales-comments-card {
   background: var(--cream);
@@ -255,6 +291,10 @@
   padding: 12px 14px;
   margin-bottom: 14px;
   min-width: 0;
+}
+
+.sales-dash-panel > .sales-comments-card:only-child {
+  margin-bottom: 0;
 }
 
 .sales-comments-head {
@@ -328,6 +368,18 @@
   gap: 6px 8px;
   margin-bottom: 7px;
   font-size: 0.8rem;
+}
+
+.sales-comment-store {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 0;
+  min-height: 0;
+  padding: 2px 7px;
+  border-radius: 6px;
+  font-size: 0.72rem;
+  font-weight: 700;
 }
 
 .sales-comment-source {
@@ -628,7 +680,20 @@
   gap: 6px;
 }
 
+.sales-ry-caption {
+  margin: 8px 0 0;
+  font-size: 0.8rem;
+}
+
 /* Qualtrics Benchmarks & History */
+.sales-q-pair {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr));
+  gap: 14px;
+  align-items: start;
+  min-width: 0;
+}
+
 .sales-q-head-title {
   display: flex;
   flex-wrap: wrap;
