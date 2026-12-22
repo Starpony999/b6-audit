@@ -28,6 +28,13 @@ import {
   savePastDueFilters,
   statusLabel,
 } from "./past-due-filters.js";
+import {
+  buildReportsExport,
+  downloadReportsExcel,
+  printReportsPdf,
+  renderReportsPdfHtml,
+  reportsSheetPayload,
+} from "./past-due-export.js";
 import { isAppNavClick, renderUsefulLinks } from "./links.js";
 import {
   bannerText,
@@ -1938,6 +1945,8 @@ async function completeTodo(todoId) {
 let pastDueReport = null;
 let pastDueFilters = null;
 let pastDueOpenPanel = "";
+let pastDueExportPayload = null;
+let pastDueSheetBusy = false;
 
 function forgetPastDueTodo(todoId) {
   if (!pastDueReport) return;
@@ -2054,6 +2063,11 @@ function renderPastDuePage() {
   const sourceItems = company === "all" ? pastDueItems(report) : filterToStores(pastDueItems(report), viewingStores());
   const items = filterPastDueItems(sourceItems, pastDueFilters, today);
   const groups = groupPastDueItems(items);
+  pastDueExportPayload = buildReportsExport(report, pastDueFilters, {
+    company,
+    stores: viewingStores(),
+    storeLabel: company === "all" ? "" : companyLabel(company),
+  });
   renderPastDueFilters(report, items.length);
   const companyNote = company === "all" ? "" : ("Showing " + companyLabel(company) + ". ");
   setStatus("pastDueAuth", companyNote + "As of " + (today || "") + " (" + (report.timezone || "America/Chicago") + "). " +
@@ -2150,6 +2164,98 @@ function renderPastDuePage() {
       card.appendChild(row);
     });
     box.appendChild(card);
+  });
+}
+
+function setPastDueExportStatus(message, isError) {
+  const note = document.getElementById("pastDueExportStatus");
+  if (!note) return;
+  note.className = isError ? "error" : "muted";
+  if (message && typeof message !== "string") {
+    note.textContent = "";
+    note.appendChild(message);
+    return;
+  }
+  note.textContent = message || "";
+}
+
+function closePastDueExportMenu() {
+  const button = document.getElementById("pastDueExportBtn");
+  const menu = document.getElementById("pastDueExportMenu");
+  if (menu) menu.hidden = true;
+  if (button) button.setAttribute("aria-expanded", "false");
+}
+
+function currentPastDueExport() {
+  if (pastDueExportPayload) return pastDueExportPayload;
+  return buildReportsExport(pastDueReport || {}, pastDueFilters, {
+    company: currentCompany(),
+    stores: viewingStores(),
+    storeLabel: currentCompany() === "all" ? "" : companyLabel(currentCompany()),
+  });
+}
+
+async function exportPastDue(kind) {
+  closePastDueExportMenu();
+  const payload = currentPastDueExport();
+  if (!payload.resultCount) {
+    setPastDueExportStatus("0 results matching filters. The export still includes the active filters.");
+  } else {
+    setPastDueExportStatus("");
+  }
+  if (kind === "pdf") {
+    await printReportsPdf(payload, renderReportsPdfHtml(payload));
+    return;
+  }
+  if (kind === "excel") {
+    downloadReportsExcel(payload);
+    setPastDueExportStatus("Downloaded " + payload.fileName + ".");
+    return;
+  }
+  if (kind !== "sheet" || pastDueSheetBusy) return;
+  pastDueSheetBusy = true;
+  const exportBtn = document.getElementById("pastDueExportBtn");
+  if (exportBtn) exportBtn.disabled = true;
+  setPastDueExportStatus("Creating Google Sheet…");
+  try {
+    const result = await api("exportReportsSheet", reportsSheetPayload(payload));
+    const wrap = document.createElement("span");
+    wrap.appendChild(document.createTextNode("Google Sheet ready. "));
+    const link = document.createElement("a");
+    link.href = result.url;
+    link.target = "_blank";
+    link.rel = "noopener noreferrer";
+    link.textContent = "Open Google Sheet";
+    wrap.appendChild(link);
+    setPastDueExportStatus(wrap);
+    if (result.url) window.open(result.url, "_blank", "noopener");
+  } catch (err) {
+    setPastDueExportStatus(err.message, true);
+  } finally {
+    pastDueSheetBusy = false;
+    if (exportBtn) exportBtn.disabled = false;
+  }
+}
+
+function bindPastDueExport() {
+  const button = document.getElementById("pastDueExportBtn");
+  const menu = document.getElementById("pastDueExportMenu");
+  const host = document.getElementById("pastDueExport");
+  if (!button || !menu || !host) return;
+  button.addEventListener("click", (event) => {
+    event.stopPropagation();
+    const open = menu.hidden;
+    menu.hidden = !open;
+    button.setAttribute("aria-expanded", open ? "true" : "false");
+  });
+  menu.querySelectorAll("[data-export]").forEach((item) => {
+    item.addEventListener("click", () => exportPastDue(item.getAttribute("data-export")));
+  });
+  document.addEventListener("click", (event) => {
+    if (!host.contains(event.target)) closePastDueExportMenu();
+  });
+  document.addEventListener("keydown", (event) => {
+    if (event.key === "Escape") closePastDueExportMenu();
   });
 }
 
@@ -2574,6 +2680,7 @@ async function init() {
     go({ name: "templates", store: storeValue() });
   });
   document.getElementById("refreshPastDue").addEventListener("click", loadPastDue);
+  bindPastDueExport();
   bindBuilderControls();
   if (!scriptConfigured()) {
     state.ready = true;

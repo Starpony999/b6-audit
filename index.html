@@ -382,7 +382,18 @@
       <p><a class="button" href="#/home" data-nav="home">← Home</a></p>
       <h1>Past due</h1>
       <p class="muted">Admins only. The first view is still open tasks due before today. Filters can show other dates and statuses.</p>
-      <p><button type="button" id="refreshPastDue">Refresh</button></p>
+      <p class="past-due-toolbar">
+        <button type="button" id="refreshPastDue">Refresh</button>
+        <span class="export-menu" id="pastDueExport">
+          <button type="button" id="pastDueExportBtn" aria-haspopup="true" aria-expanded="false" aria-controls="pastDueExportMenu">Export ▾</button>
+          <span class="export-menu-list" id="pastDueExportMenu" hidden role="menu">
+            <button type="button" role="menuitem" data-export="pdf">Export as PDF</button>
+            <button type="button" role="menuitem" data-export="excel">Download Excel (.xlsx)</button>
+            <button type="button" role="menuitem" data-export="sheet">Create Google Sheet</button>
+          </span>
+        </span>
+      </p>
+      <p id="pastDueExportStatus" class="muted" role="status"></p>
       <p id="pastDueAuth" class="muted">Checking access…</p>
       <div id="pastDueFilters"></div>
       <div id="pastDueBox"></div>

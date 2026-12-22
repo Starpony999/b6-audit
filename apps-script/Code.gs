@@ -357,6 +357,7 @@ function dispatch_(body) {
     if (action === 'updateBuilderQuestion') return updateBuilderQ_(body, requireCapability_(user, 'builder'));
     if (action === 'saveAllBuilderTemplate') return saveAll_(body, requireCapability_(user, 'builder'));
     if (action === 'getPastDueReport') return pastDue_(requireCapability_(user, 'pastdue'));
+    if (action === 'exportReportsSheet') return exportReportsSheet_(body, requireCapability_(user, 'pastdue'));
     if (action === 'listUsers') {
       var editor = requireUserEditor_(user);
       return { ok: true, users: listUsersWithAvatars_().map(toListedUser_), editor: editorPayload_(editor) };
@@ -4089,7 +4090,8 @@ function pastDue_(admin) {
       builderLink: certReportBuilderLink_(t),
       displayName: shownName,
       inactiveUser: !!(known && !known.active),
-      unassigned: !emailRaw && !roleAssigned
+      unassigned: !emailRaw && !roleAssigned,
+      assignedBy: String(t.assignedBy || '')
     });
     if (isClosedTodoStatus_(status)) return;
     if (!dueParts || delta === null || delta >= 0) return;
@@ -4150,6 +4152,69 @@ function pastDue_(admin) {
       return String(a.name).localeCompare(String(b.name));
     })
   };
+}
+
+function clipReportsText_(value, max) {
+  var text = String(value == null ? '' : value);
+  if (text.length > max) return text.slice(0, max);
+  return text;
+}
+
+function reportsSheetAuthMessage_() {
+  return 'Google Sheets is not turned on for the audit script yet. ' +
+    'Sign in as the Google account that owns the script, open the audit spreadsheet, ' +
+    'and choose Extensions, then Apps Script. Run a function that creates a spreadsheet once and click Allow.';
+}
+
+function exportReportsSheet_(body, user) {
+  var asOf = clipReportsText_(body && body.asOf, 40).trim();
+  var filterSummary = clipReportsText_(body && body.filterSummary, 1000).trim();
+  var rawRows = body && Array.isArray(body.rows) ? body.rows : [];
+  if (rawRows.length > 2000) rawRows = rawRows.slice(0, 2000);
+  var headers = ['Assignee', 'Email', 'Store', 'Task', 'Details', 'Due Date', 'Days Overdue', 'Status', 'Assigned By'];
+  var keys = ['assignee', 'email', 'store', 'task', 'details', 'dueDate', 'daysOverdue', 'status', 'assignedBy'];
+  var rows = rawRows.map(function (row) {
+    var source = row && typeof row === 'object' ? row : {};
+    return keys.map(function (key) { return clipReportsText_(source[key], 500); });
+  });
+  var dateStr = asOf || Utilities.formatDate(now_(), Session.getScriptTimeZone() || 'America/Chicago', 'yyyy-MM-dd');
+  var title = 'B6 Reports — ' + dateStr;
+  var ss;
+  try {
+    ss = SpreadsheetApp.create(title);
+  } catch (err) {
+    var message = err && err.message ? String(err.message) : String(err || '');
+    if (/permission|auth\/spreadsheets|SpreadsheetApp/i.test(message)) {
+      throw fail_(reportsSheetAuthMessage_(), 'sheets-auth');
+    }
+    throw err;
+  }
+  var sheet = ss.getActiveSheet();
+  if (sheet.setName) sheet.setName('B6 Reports');
+  sheet.getRange(1, 1).setValue('B6 Reports');
+  if (sheet.getRange(1, 1).setFontWeight) sheet.getRange(1, 1).setFontWeight('bold');
+  if (sheet.getRange(1, 1).setFontSize) sheet.getRange(1, 1).setFontSize(16);
+  var summary = 'As of ' + (asOf || dateStr) + (filterSummary ? ' · Filters: ' + filterSummary : '');
+  if (!rows.length) summary += ' · 0 results matching filters';
+  else summary += ' · ' + rows.length + ' result' + (rows.length === 1 ? '' : 's');
+  sheet.getRange(2, 1).setValue(summary);
+  sheet.getRange(3, 1).setValue('');
+  var headerRange = sheet.getRange(4, 1, 1, headers.length);
+  headerRange.setValues([headers]);
+  if (headerRange.setFontWeight) headerRange.setFontWeight('bold');
+  if (headerRange.setBackground) headerRange.setBackground('#4B2E1E');
+  if (headerRange.setFontColor) headerRange.setFontColor('#FFFFFF');
+  if (rows.length) sheet.getRange(5, 1, rows.length, headers.length).setValues(rows);
+  if (sheet.setFrozenRows) sheet.setFrozenRows(4);
+  if (sheet.autoResizeColumns) sheet.autoResizeColumns(1, headers.length);
+  else if (sheet.autoResizeColumn) {
+    for (var c = 1; c <= headers.length; c++) sheet.autoResizeColumn(c);
+  }
+  try { ss.addEditor(user.email); } catch (e) {}
+  try {
+    DriveApp.getFileById(ss.getId()).setSharing(DriveApp.Access.ANYONE_WITH_LINK, DriveApp.Permission.VIEW);
+  } catch (e) {}
+  return { ok: true, url: ss.getUrl(), title: title, rowCount: rows.length };
 }
 
 // --- template builder (admin) ---

@@ -23,6 +23,7 @@ export function createHarness() {
   const cache = new Map();
   const emails = [];
   const docs = [];
+  const spreadsheets = [];
   let lockHeld = false;
   let uuidN = 0;
 
@@ -149,6 +150,76 @@ export function createHarness() {
         };
         return builder;
       },
+      create(title) {
+        const id = 'sheet-' + spreadsheets.length;
+        const grid = [];
+        const styles = {};
+        function ensure(row, col) {
+          while (grid.length < row) grid.push([]);
+          const line = grid[row - 1];
+          while (line.length < col) line.push('');
+          return line;
+        }
+        const sheet = {
+          _name: 'Sheet1',
+          _frozen: 0,
+          _resized: [],
+          setName(next) { sheet._name = String(next); },
+          getRange(row, col, numRows, numCols) {
+            const rCount = numRows == null ? 1 : numRows;
+            const cCount = numCols == null ? 1 : numCols;
+            const range = {
+              setValue(value) {
+                ensure(row, col)[col - 1] = value;
+                return range;
+              },
+              setValues(values) {
+                (values || []).forEach((line, r) => {
+                  (line || []).forEach((value, c) => {
+                    ensure(row + r, col + c)[col + c - 1] = value;
+                  });
+                });
+                return range;
+              },
+              getValues() {
+                const out = [];
+                for (let r = 0; r < rCount; r += 1) {
+                  const line = [];
+                  for (let c = 0; c < cCount; c += 1) {
+                    const src = grid[row - 1 + r];
+                    line.push(src && src[col - 1 + c] != null ? src[col - 1 + c] : '');
+                  }
+                  out.push(line);
+                }
+                return out;
+              },
+              setFontWeight(value) { styles.headerWeight = value; return range; },
+              setFontSize(value) { styles.titleSize = value; return range; },
+              setBackground(value) { styles.headerBackground = value; return range; },
+              setFontColor(value) { styles.headerColor = value; return range; },
+            };
+            return range;
+          },
+          setFrozenRows(count) { sheet._frozen = count; },
+          autoResizeColumns(start, count) { sheet._resized.push([start, count]); },
+          autoResizeColumn(col) { sheet._resized.push([col, 1]); },
+        };
+        const book = {
+          getId: () => id,
+          getUrl: () => 'https://docs.google.com/spreadsheets/d/' + id + '/edit',
+          getName: () => String(title || ''),
+          getActiveSheet: () => sheet,
+          addEditor(email) { book._editors.push(String(email || '')); },
+          _title: String(title || ''),
+          _editors: [],
+          _sheet: sheet,
+          _grid: grid,
+          _styles: styles,
+          _sharing: null,
+        };
+        spreadsheets.push(book);
+        return book;
+      },
     },
     PropertiesService: {
       getScriptProperties: () => ({
@@ -250,6 +321,8 @@ export function createHarness() {
           setSharing(access, permission) {
             const doc = docs.find((item) => item.getId() === id);
             if (doc) doc._sharing = { access, permission };
+            const book = spreadsheets.find((item) => item.getId() === id);
+            if (book) book._sharing = { access, permission };
           },
         };
       },
@@ -328,6 +401,7 @@ export function createHarness() {
     seed('Todos', ['todoId', 'auditId', 'questionId', 'title', 'details', 'assignedTo', 'assignedBy', 'store', 'dueDate', 'status', 'mediaUrls', 'createdAt', 'completedAt', 'lastDueDateChange']);
     emails.length = 0;
     docs.length = 0;
+    spreadsheets.length = 0;
     cache.clear();
     lockHeld = false;
     context.B6_TEST_NOW = '2026-04-01T15:00:00.000Z';
@@ -337,7 +411,7 @@ export function createHarness() {
   props.BOOTSTRAP_SECRET = 'setup-phrase-for-tests-only';
   props.APP_URL = 'https://app.b6management.com/';
 
-  return { context, sheets, props, emails, docs, cache, seed, call, raw, resetSheets };
+  return { context, sheets, props, emails, docs, spreadsheets, cache, seed, call, raw, resetSheets };
 }
 
 export function objectsFrom(sheet) {
