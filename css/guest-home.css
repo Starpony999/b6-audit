@@ -6,7 +6,8 @@ html.is-guest body {
   overflow-x: hidden;
 }
 html.is-guest .site-header,
-html.is-guest #viewAsBanner {
+html.is-guest #viewAsBanner,
+html.is-guest .site-footer {
   display: none !important;
 }
 html.is-guest main#app {

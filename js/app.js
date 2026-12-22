@@ -151,6 +151,7 @@ import {
 } from "./todo-create.js";
 import { detectPhotoEnvironment, mountRequiredPhoto } from "./profile-photo.js";
 import { bindPhotoModal, renderSettings } from "./settings.js";
+import { renderFeedback } from "./feedback.js";
 import {
   NEXT_KEY,
   canonicalReportsHash,
@@ -168,7 +169,7 @@ import {
   submitLogin,
 } from "./login-submit.js";
 
-const VIEWS = ["login", "password", "photo", "settings", "home", "links", "templates", "users", "audit", "todos", "mytodos", "pastdue", "issues", "report", "start", "builder", "builder-detail", "builder-checklists", "certs", "cert-builder", "logs"];
+const VIEWS = ["login", "password", "photo", "settings", "feedback", "home", "links", "templates", "users", "audit", "todos", "mytodos", "pastdue", "issues", "report", "start", "builder", "builder-detail", "builder-checklists", "certs", "cert-builder", "logs"];
 
 let photoModal = { open() {}, close() {}, isOpen() { return false; } };
 let photoGate = null;
@@ -424,6 +425,7 @@ function activate(name) {
   paintHome();
   markAdminNavCurrent(viewName);
   document.documentElement.classList.toggle("is-guest", viewName === "login");
+  paintSiteFooter();
   if (viewName === "login") {
     restoreLoginSubmitForLoginScreen(document, !!state.user);
     loadGuestTips(document, { api });
@@ -480,6 +482,7 @@ function applyRoute(route) {
   if (route.name === "home") showHome();
   if (route.name === "photo") renderPhotoGate();
   if (route.name === "settings") renderSettingsPage(route);
+  if (route.name === "feedback") renderFeedbackPage();
   if (route.name === "templates") {
     fillStores();
     const select = document.getElementById("auditStore");
@@ -879,6 +882,25 @@ function finishAfterPhoto(user) {
 function paintAccount() {
   paintAccountMenu(state.user, accountStores(), localStorage, {
     canViewAs: state.actorAdmin && !state.viewingAs,
+  });
+  paintSiteFooter();
+}
+
+function paintSiteFooter() {
+  const footer = document.getElementById("siteFooter");
+  if (!footer) return;
+  footer.hidden = !state.user;
+}
+
+function renderFeedbackPage() {
+  const root = document.getElementById("feedbackRoot");
+  renderFeedback(root, {
+    user: state.user,
+    viewingAs: state.viewingAs,
+    api,
+    onAuthError: (err) => {
+      if (err && (err.code === "unauthorized" || err.code === "session-expired")) showView("login");
+    },
   });
 }
 

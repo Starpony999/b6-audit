@@ -21,6 +21,7 @@ const screens = [
   [{ name: "photo" }, "#/photo"],
   [{ name: "settings" }, "#/settings"],
   [{ name: "settings", section: "password" }, "#/settings?section=password"],
+  [{ name: "feedback" }, "#/feedback"],
   [{ name: "templates" }, "#/audits"],
   [{ name: "templates", store: "cpr" }, "#/audits/CPR"],
   [{ name: "audit", auditId: "audit-1", section: 2 }, "#/audit/audit-1/section/2"],
