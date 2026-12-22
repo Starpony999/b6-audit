@@ -102,7 +102,6 @@ function accessOf(model) {
     audits: true,
     todos: true,
     certs: !!(model && model.canCerts),
-    schedules: !!(model && model.canCerts),
     issues: true,
     people: !!(model && model.canManageUsers),
     links: true,
@@ -287,7 +286,6 @@ function launcherView(model, ctx) {
   if (access.certs) grid.appendChild(actionCard("#/certifications", "certs", "Certify Employee", model.recentCerts.length + " on file", ""));
   if (access.todos) grid.appendChild(actionCard(access.pastdue ? "#/reports" : "#/my-todos", access.pastdue ? "pastdue" : "mytodos", access.pastdue ? "Reports" : "Past Due", model.counts.pastDue ? "Oldest needs attention" : "None right now", model.counts.pastDue ? "warn" : ""));
   grid.appendChild(actionCard("#/links", "links", "Links", "Forms and pages", ""));
-  if (access.schedules) grid.appendChild(actionCard("#/schedules", "schedules", "Schedules", "Repeating work", ""));
   if (access.people && !model.isAdmin) grid.appendChild(actionCard("#/users", "users", "People", "Store access", ""));
   if (access.builder) grid.appendChild(actionCard("#/builder", "builder", "Templates", "Admin", "admin"));
   page.appendChild(grid);
@@ -434,16 +432,14 @@ function scoreView(model) {
     if (access.builder) row.appendChild(actionCard("#/builder", "builder", "Templates", "Edit checklists", "admin"));
     if (access.people) row.appendChild(actionCard("#/users", "users", "Users", "People and passwords", "admin"));
     if (access.pastdue) row.appendChild(actionCard("#/reports", "pastdue", "Reports", "Open tasks", "admin"));
-    if (access.schedules) row.appendChild(actionCard("#/schedules", "schedules", "Schedules", "Repeating work", "admin"));
     if (row.childElementCount) {
       shortcuts.appendChild(row);
       split.appendChild(shortcuts);
     }
-  } else if (access.schedules || access.people) {
+  } else if (access.people) {
     const shortcuts = el("section", "home-panel");
-    shortcuts.appendChild(section(access.people ? "Shortcuts" : "Schedules"));
-    if (access.people) shortcuts.appendChild(actionCard("#/users", "users", "People", "Store access", ""));
-    if (access.schedules) shortcuts.appendChild(actionCard("#/schedules", "schedules", "Schedules", "Repeating tasks and audits", ""));
+    shortcuts.appendChild(section("Shortcuts"));
+    shortcuts.appendChild(actionCard("#/users", "users", "People", "Store access", ""));
     split.appendChild(shortcuts);
   }
   if (!access.audits && !access.todos && !access.certs) split.appendChild(linksCallout());
@@ -610,7 +606,6 @@ export async function renderHome(root, ctx) {
     canCerts: ctx.canCerts,
     canAudits: ctx.canAudits,
     canTodos: ctx.canTodos,
-    canSchedules: ctx.canSchedules,
     canIssues: ctx.canIssues,
     canLogs: ctx.canLogs,
     logs,

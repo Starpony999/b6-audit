@@ -1321,6 +1321,69 @@ button.cert-report-btn {
 .cert-notes-hint { margin: 4px 0 0; }
 .cert-card textarea.cert-notes[aria-invalid="true"] { border-color: #8f1020; }
 .cert-note, .todo-details { margin: 0 0 8px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.todo-updates {
+  margin-top: 12px;
+  padding-top: 10px;
+  border-top: 1px solid var(--line);
+  max-width: 100%;
+  box-sizing: border-box;
+}
+.todo-updates-title {
+  margin: 0 0 8px;
+  font-size: 1rem;
+  color: var(--brand-text);
+  font-family: var(--font-display);
+}
+.todo-update-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-width: 100%;
+}
+.todo-update {
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--cream);
+  max-width: 100%;
+  box-sizing: border-box;
+}
+.todo-update-meta { margin: 0 0 4px; overflow-wrap: anywhere; }
+.todo-update-text {
+  margin: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+.todo-update-form {
+  margin-top: 10px;
+  max-width: 100%;
+  box-sizing: border-box;
+}
+.todo-update-form label {
+  display: block;
+  font-weight: 700;
+  color: var(--ink);
+}
+.todo-update-form textarea {
+  width: 100%;
+  max-width: 100%;
+  min-height: 72px;
+  box-sizing: border-box;
+}
+.todo-update-form button { margin-top: 8px; }
+.todo-update-status { margin: 6px 0 0; }
+.todo-updates-report {
+  margin-top: 8px;
+  max-width: 100%;
+  box-sizing: border-box;
+}
+.todo-updates-report summary {
+  cursor: pointer;
+  font-weight: 700;
+  color: var(--brand-text);
+}
+#view-pastdue .past-due-copy .todo-updates { margin-top: 8px; }
 .cert-review-item { margin-top: 8px; }
 .cert-report-form {
   margin-top: 10px;

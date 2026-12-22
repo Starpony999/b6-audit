@@ -4,6 +4,7 @@ import fs from "node:fs";
 import { installDom } from "./dom-harness.js";
 import {
   canSeeOtherTodos,
+  canSeeRecurringTodos,
   emptyTodoTabMessage,
   filterTodosByStatus,
   isMineTodo,
@@ -86,14 +87,22 @@ const SAMPLE = [
   },
 ];
 
-test("the To-Dos page has My To-Dos and Other To-Dos tabs", () => {
+test("the To-Dos page has My To-Dos, Other To-Dos, and Recurring tabs", () => {
   const html = fs.readFileSync(new URL("../index.html", import.meta.url), "utf8");
   const app = fs.readFileSync(new URL("../js/app.js", import.meta.url), "utf8");
   assert.match(html, /id="myTodosTabs"/);
   assert.match(html, /id="myTodosStatus"/);
+  assert.match(html, /id="todoCreateRepeat"/);
+  assert.match(html, /id="todoCreateFrequency"/);
+  assert.equal(html.includes("#/schedules"), false);
+  assert.equal(html.includes("view-schedules"), false);
+  assert.equal(html.includes(">Schedules<"), false);
   assert.match(app, /paintTodoTabs\(/);
   assert.match(app, /todosForTab\(/);
   assert.match(app, /Assigned by you/);
+  assert.match(app, /renderRecurringTodos/);
+  assert.match(app, /canonicalSchedulesHash/);
+  assert.equal(app.includes("renderSchedules"), false);
 });
 
 test("My To-Dos keeps assigned and unassigned work, and Other To-Dos keeps the rest", () => {
@@ -112,14 +121,18 @@ test("My To-Dos keeps assigned and unassigned work, and Other To-Dos keeps the r
     "Ask Cassidy",
     "Tess trainer",
   ]);
-  assert.deepEqual(todoTabCounts(SAMPLE, MANAGER.email), { mine: 3, other: 3 });
+  assert.deepEqual(todoTabCounts(SAMPLE, MANAGER.email, 2), { mine: 3, other: 3, recurring: 2 });
   assert.equal(showAssignedByYou(SAMPLE[4], MANAGER.email), true);
   assert.equal(showAssignedByYou(SAMPLE[2], MANAGER.email), false);
   assert.equal(showAssignedByYou(SAMPLE[3], MANAGER.email), false);
   assert.equal(canSeeOtherTodos(MANAGER), true);
   assert.equal(canSeeOtherTodos(TEAM), false);
+  assert.equal(canSeeRecurringTodos(MANAGER), true);
+  assert.equal(canSeeRecurringTodos(TEAM), false);
   assert.equal(resolveTodoTab("other", TEAM), "mine");
   assert.equal(resolveTodoTab("other", MANAGER), "other");
+  assert.equal(resolveTodoTab("recurring", TEAM), "mine");
+  assert.equal(resolveTodoTab("recurring", MANAGER), "recurring");
 });
 
 test("status pills filter the active tab without mixing My and Other", () => {
@@ -139,6 +152,7 @@ test("status pills filter the active tab without mixing My and Other", () => {
   assert.deepEqual(filterTodosByStatus(other, "past").map((todo) => todo.title), ["Ask Cassidy"]);
   assert.deepEqual(filterTodosByStatus(other, "in progress").map((todo) => todo.title), ["Ask Cassidy"]);
   assert.equal(emptyTodoTabMessage("other", "No open to-dos.", 0), "No other to-dos.");
+  assert.equal(emptyTodoTabMessage("recurring", "No open to-dos.", 0), "No recurring to-dos or scheduled audits.");
   assert.equal(emptyTodoTabMessage("mine", "No open to-dos.", 0), "No open to-dos.");
 });
 
@@ -152,11 +166,11 @@ test("tab buttons switch views and keep counts on each tab", () => {
   paintTodoTabs(tabs, {
     user: MANAGER,
     tab: "mine",
-    counts: todoTabCounts(SAMPLE, MANAGER.email),
+    counts: todoTabCounts(SAMPLE, MANAGER.email, 2),
     onChange: (id) => { pickedTab = id; },
   });
   const labels = Array.from(tabs.querySelectorAll("button")).map((button) => button.textContent);
-  assert.deepEqual(labels, ["My To-Dos (3)", "Other To-Dos (3)"]);
+  assert.deepEqual(labels, ["My To-Dos (3)", "Other To-Dos (3)", "Recurring (2)"]);
   assert.equal(tabs.querySelector('[data-todo-tab="mine"]').getAttribute("aria-current"), "page");
   tabs.querySelector('[data-todo-tab="other"]').click();
   assert.equal(pickedTab, "other");
@@ -164,7 +178,7 @@ test("tab buttons switch views and keep counts on each tab", () => {
   paintTodoTabs(tabs, {
     user: MANAGER,
     tab: "other",
-    counts: todoTabCounts(SAMPLE, MANAGER.email),
+    counts: todoTabCounts(SAMPLE, MANAGER.email, 2),
     onChange: (id) => { pickedTab = id; },
   });
   assert.equal(tabs.querySelector('[data-todo-tab="other"]').getAttribute("aria-current"), "page");

@@ -44,13 +44,13 @@ globalThis.fetch = async () => ({
   }),
 });
 
-const { renderSchedules } = await import("../js/schedules.js");
+const { renderRecurringTodos } = await import("../js/schedules.js");
 
 test("Edit opens the saved weekly schedule instead of doing nothing", async () => {
   const root = document.createElement("div");
-  root.id = "schedulesRoot";
+  root.id = "myTodosList";
   document.body.appendChild(root);
-  await renderSchedules({ role: "admin", email: "tester@example.com", name: "Tester McTesterston" });
+  await renderRecurringTodos(root, { role: "admin", email: "tester@example.com", name: "Tester McTesterston" });
   const edit = Array.from(root.querySelectorAll("button")).find((button) => button.textContent === "Edit");
   assert.ok(edit);
   edit.click();
@@ -59,5 +59,8 @@ test("Edit opens the saved weekly schedule instead of doing nothing", async () =
   const titles = Array.from(root.querySelectorAll("input")).filter((input) => input.type === "text").map((input) => input.value);
   assert.ok(titles.includes("Weekly floors"));
   assert.ok(selects.some((select) => select.value === "1"));
-  assert.match(root.textContent, /Edit schedule/);
+  assert.match(root.textContent, /Edit repeating work/);
+  assert.match(root.textContent, /Pause/);
+  assert.match(root.textContent, /Generate now/);
+  assert.match(root.textContent, /Delete/);
 });
