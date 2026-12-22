@@ -18,6 +18,7 @@ import {
   DEFAULT_PAST_DUE_FILTERS,
   DUE_MODES,
   TODO_STATUSES,
+  applySavedViewFilters,
   cloneFilters,
   filterChips,
   filterPastDueItems,
@@ -26,12 +27,22 @@ import {
   normalizeTodoStatus,
   removeFilterChip,
   savePastDueFilters,
+  savedViewMatches,
+  serializeSavedViewFilters,
   statusLabel,
 } from "./past-due-filters.js";
+import {
+  buildReportsExport,
+  downloadReportsExcel,
+  printReportsPdf,
+  renderReportsPdfHtml,
+  reportsSheetPayload,
+} from "./past-due-export.js";
 import { isAppNavClick, renderUsefulLinks } from "./links.js";
 import {
   bannerText,
   clearViewAs,
+  noteViewAsBlocked,
   readViewAs,
   setViewAsBlockedHandler,
   shouldForceLoginSteps,
@@ -1990,6 +2001,11 @@ async function completeTodo(todoId) {
 let pastDueReport = null;
 let pastDueFilters = null;
 let pastDueOpenPanel = "";
+let pastDueExportPayload = null;
+let pastDueSheetBusy = false;
+let pastDueViews = [];
+let pastDueSaveOpen = false;
+let pastDueSaveDraft = "";
 
 function forgetPastDueTodo(todoId) {
   if (!pastDueReport) return;
@@ -2085,6 +2101,25 @@ function changePastDueFilters(next) {
   renderPastDuePage();
 }
 
+function viewingPastDueAsOther() {
+  return !!state.viewingAs;
+}
+
+function blockPastDueViewAsWrite() {
+  if (!viewingPastDueAsOther()) return false;
+  noteViewAsBlocked();
+  return true;
+}
+
+async function loadPastDueViews() {
+  try {
+    const listed = await api("listReportViews");
+    pastDueViews = Array.isArray(listed.views) ? listed.views : [];
+  } catch (err) {
+    pastDueViews = [];
+  }
+}
+
 async function loadPastDue() {
   setStatus("pastDueAuth", "Loading Reports…");
   document.getElementById("pastDueBox").textContent = "";
@@ -2093,9 +2128,52 @@ async function loadPastDue() {
   try {
     pastDueReport = await api("getPastDueReport");
     pastDueFilters = loadPastDueFilters(localStorage, state.user && state.user.email);
+    await loadPastDueViews();
     renderPastDuePage();
   } catch (err) {
     setStatus("pastDueAuth", err.message, true);
+  }
+}
+
+function applySavedReportView(view) {
+  const report = pastDueReport || {};
+  const next = applySavedViewFilters(view && view.filters, (report && report.people) || []);
+  if (next.store && state.user) {
+    writeCompany(localStorage, state.user.email, next.store, accountStores());
+    refreshTheme();
+    paintAccount();
+  }
+  changePastDueFilters(next);
+}
+
+async function saveCurrentReportView() {
+  if (blockPastDueViewAsWrite()) return;
+  const name = String(pastDueSaveDraft || "").trim();
+  if (!name) return;
+  try {
+    const saved = await api("saveReportView", {
+      name,
+      filters: serializeSavedViewFilters(pastDueFilters, currentCompany()),
+    });
+    pastDueViews = Array.isArray(saved.views) ? saved.views : pastDueViews;
+    pastDueSaveOpen = false;
+    pastDueSaveDraft = "";
+    renderPastDuePage();
+  } catch (err) {
+    window.alert(err.message || "Could not save that view.");
+  }
+}
+
+async function deleteSavedReportView(view) {
+  if (blockPastDueViewAsWrite()) return;
+  const name = (view && view.name) || "this view";
+  if (!window.confirm('Delete saved view "' + name + '"?')) return;
+  try {
+    const deleted = await api("deleteReportView", { id: view.id });
+    pastDueViews = Array.isArray(deleted.views) ? deleted.views : pastDueViews.filter((item) => item.id !== view.id);
+    renderPastDuePage();
+  } catch (err) {
+    window.alert(err.message || "Could not delete that view.");
   }
 }
 
@@ -2106,6 +2184,11 @@ function renderPastDuePage() {
   const sourceItems = company === "all" ? pastDueItems(report) : filterToStores(pastDueItems(report), viewingStores());
   const items = filterPastDueItems(sourceItems, pastDueFilters, today);
   const groups = groupPastDueItems(items);
+  pastDueExportPayload = buildReportsExport(report, pastDueFilters, {
+    company,
+    stores: viewingStores(),
+    storeLabel: company === "all" ? "" : companyLabel(company),
+  });
   renderPastDueFilters(report, items.length);
   const companyNote = company === "all" ? "" : ("Showing " + companyLabel(company) + ". ");
   setStatus("pastDueAuth", companyNote + "As of " + (today || "") + " (" + (report.timezone || "America/Chicago") + "). " +
@@ -2210,6 +2293,175 @@ function renderPastDuePage() {
   });
 }
 
+function setPastDueExportStatus(message, isError) {
+  const note = document.getElementById("pastDueExportStatus");
+  if (!note) return;
+  note.className = isError ? "error" : "muted";
+  if (message && typeof message !== "string") {
+    note.textContent = "";
+    note.appendChild(message);
+    return;
+  }
+  note.textContent = message || "";
+}
+
+function closePastDueExportMenu() {
+  const button = document.getElementById("pastDueExportBtn");
+  const menu = document.getElementById("pastDueExportMenu");
+  if (menu) menu.hidden = true;
+  if (button) button.setAttribute("aria-expanded", "false");
+}
+
+function currentPastDueExport() {
+  if (pastDueExportPayload) return pastDueExportPayload;
+  return buildReportsExport(pastDueReport || {}, pastDueFilters, {
+    company: currentCompany(),
+    stores: viewingStores(),
+    storeLabel: currentCompany() === "all" ? "" : companyLabel(currentCompany()),
+  });
+}
+
+async function exportPastDue(kind) {
+  closePastDueExportMenu();
+  const payload = currentPastDueExport();
+  if (!payload.resultCount) {
+    setPastDueExportStatus("0 results matching filters. The export still includes the active filters.");
+  } else {
+    setPastDueExportStatus("");
+  }
+  if (kind === "pdf") {
+    await printReportsPdf(payload, renderReportsPdfHtml(payload));
+    return;
+  }
+  if (kind === "excel") {
+    downloadReportsExcel(payload);
+    setPastDueExportStatus("Downloaded " + payload.fileName + ".");
+    return;
+  }
+  if (kind !== "sheet" || pastDueSheetBusy) return;
+  pastDueSheetBusy = true;
+  const exportBtn = document.getElementById("pastDueExportBtn");
+  if (exportBtn) exportBtn.disabled = true;
+  setPastDueExportStatus("Creating Google Sheet…");
+  try {
+    const result = await api("exportReportsSheet", reportsSheetPayload(payload));
+    const wrap = document.createElement("span");
+    wrap.appendChild(document.createTextNode("Google Sheet ready. "));
+    const link = document.createElement("a");
+    link.href = result.url;
+    link.target = "_blank";
+    link.rel = "noopener noreferrer";
+    link.textContent = "Open Google Sheet";
+    wrap.appendChild(link);
+    setPastDueExportStatus(wrap);
+    if (result.url) window.open(result.url, "_blank", "noopener");
+  } catch (err) {
+    setPastDueExportStatus(err.message, true);
+  } finally {
+    pastDueSheetBusy = false;
+    if (exportBtn) exportBtn.disabled = false;
+  }
+}
+
+function bindPastDueExport() {
+  const button = document.getElementById("pastDueExportBtn");
+  const menu = document.getElementById("pastDueExportMenu");
+  const host = document.getElementById("pastDueExport");
+  if (!button || !menu || !host) return;
+  button.addEventListener("click", (event) => {
+    event.stopPropagation();
+    const open = menu.hidden;
+    menu.hidden = !open;
+    button.setAttribute("aria-expanded", open ? "true" : "false");
+  });
+  menu.querySelectorAll("[data-export]").forEach((item) => {
+    item.addEventListener("click", () => exportPastDue(item.getAttribute("data-export")));
+  });
+  document.addEventListener("click", (event) => {
+    if (!host.contains(event.target)) closePastDueExportMenu();
+  });
+  document.addEventListener("keydown", (event) => {
+    if (event.key === "Escape") closePastDueExportMenu();
+  });
+}
+
+function renderSavedViewsBar() {
+  const wrap = document.createElement("div");
+  wrap.className = "saved-views";
+  const heading = document.createElement("p");
+  heading.className = "saved-views-label";
+  heading.textContent = "Saved Views";
+  wrap.appendChild(heading);
+  const row = document.createElement("div");
+  row.className = "saved-views-row";
+  const filters = pastDueFilters || cloneFilters(DEFAULT_PAST_DUE_FILTERS);
+  (pastDueViews || []).forEach((view) => {
+    const pill = document.createElement("span");
+    pill.className = "saved-view-pill" + (savedViewMatches(view, filters, currentCompany()) ? " active" : "");
+    const apply = document.createElement("button");
+    apply.type = "button";
+    apply.className = "saved-view-apply";
+    apply.textContent = view.name || "Saved view";
+    apply.addEventListener("click", () => applySavedReportView(view));
+    const del = document.createElement("button");
+    del.type = "button";
+    del.className = "saved-view-delete";
+    del.textContent = "×";
+    del.setAttribute("aria-label", "Delete view " + (view.name || "Saved view"));
+    if (viewingPastDueAsOther()) {
+      del.setAttribute("aria-disabled", "true");
+      del.classList.add("is-view-as-blocked");
+      del.title = "You're looking at the app as someone else, so this can't be saved. Tap Exit to go back to your own account.";
+    }
+    del.addEventListener("click", (event) => {
+      if (event && event.stopPropagation) event.stopPropagation();
+      deleteSavedReportView(view);
+    });
+    pill.append(apply, del);
+    row.appendChild(pill);
+  });
+  wrap.appendChild(row);
+  if (pastDueSaveOpen) {
+    const form = document.createElement("div");
+    form.className = "saved-view-form";
+    const input = document.createElement("input");
+    input.type = "text";
+    input.id = "pastDueSaveViewName";
+    input.placeholder = "View name…";
+    input.maxLength = 80;
+    input.value = pastDueSaveDraft;
+    input.setAttribute("aria-label", "View name");
+    input.addEventListener("input", () => { pastDueSaveDraft = input.value; });
+    input.addEventListener("keydown", (event) => {
+      if (event.key === "Enter") {
+        event.preventDefault();
+        saveCurrentReportView();
+      } else if (event.key === "Escape") {
+        event.preventDefault();
+        pastDueSaveOpen = false;
+        pastDueSaveDraft = "";
+        renderPastDuePage();
+      }
+    });
+    const save = document.createElement("button");
+    save.type = "button";
+    save.textContent = "Save";
+    save.addEventListener("click", () => saveCurrentReportView());
+    const cancel = document.createElement("button");
+    cancel.type = "button";
+    cancel.className = "secondary";
+    cancel.textContent = "Cancel";
+    cancel.addEventListener("click", () => {
+      pastDueSaveOpen = false;
+      pastDueSaveDraft = "";
+      renderPastDuePage();
+    });
+    form.append(input, save, cancel);
+    wrap.appendChild(form);
+  }
+  return wrap;
+}
+
 function renderPastDueFilters(report, resultCount) {
   const host = document.getElementById("pastDueFilters");
   if (!host) return;
@@ -2217,6 +2469,7 @@ function renderPastDueFilters(report, resultCount) {
   host.innerHTML = "";
   const bar = document.createElement("div");
   bar.className = "card filter-bar";
+  bar.appendChild(renderSavedViewsBar());
 
   const row = document.createElement("div");
   row.className = "filter-controls";
@@ -2256,6 +2509,23 @@ function renderPastDueFilters(report, resultCount) {
   reset.textContent = "Remove all filters";
   reset.addEventListener("click", () => changePastDueFilters(DEFAULT_PAST_DUE_FILTERS));
   chips.appendChild(reset);
+  const saveView = document.createElement("button");
+  saveView.type = "button";
+  saveView.className = "secondary filter-reset";
+  saveView.textContent = "Save view";
+  if (viewingPastDueAsOther()) {
+    saveView.setAttribute("aria-disabled", "true");
+    saveView.classList.add("is-view-as-blocked");
+    saveView.title = "You're looking at the app as someone else, so this can't be saved. Tap Exit to go back to your own account.";
+  }
+  saveView.addEventListener("click", () => {
+    if (blockPastDueViewAsWrite()) return;
+    pastDueSaveOpen = true;
+    renderPastDuePage();
+    const input = document.getElementById("pastDueSaveViewName");
+    if (input) input.focus();
+  });
+  chips.appendChild(saveView);
   bar.appendChild(chips);
   host.appendChild(bar);
   if (pastDueOpenPanel) {
@@ -2619,6 +2889,7 @@ async function init() {
     go({ name: "templates", store: storeValue() });
   });
   document.getElementById("refreshPastDue").addEventListener("click", loadPastDue);
+  bindPastDueExport();
   bindBuilderControls();
   if (!scriptConfigured()) {
     state.ready = true;

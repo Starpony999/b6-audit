@@ -36,6 +36,7 @@ export const VIEW_AS_READ_ACTIONS = [
   "getBuilderHome",
   "listBuilderQuestions",
   "getPastDueReport",
+  "listReportViews",
   "listUsers",
   "listCertHome",
   "getCertSession",

@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {
   DEFAULT_PAST_DUE_FILTERS,
   addDays,
+  applySavedViewFilters,
   filterChips,
   filterPastDueItems,
   groupPastDueItems,
@@ -10,7 +11,10 @@ import {
   loadPastDueFilters,
   normalizeTodoStatus,
   removeFilterChip,
+  reportFiltersMatch,
   savePastDueFilters,
+  savedViewMatches,
+  serializeSavedViewFilters,
 } from '../js/past-due-filters.js';
 
 const today = '2026-04-01';
@@ -97,4 +101,52 @@ test('filter chips can be removed, and the choice is remembered per person', () 
   const loaded = loadPastDueFilters(storage, 'cassidy@example.com');
   assert.deepEqual(loaded.people, ['__unassigned__', 'brian@example.com']);
   assert.equal(loadPastDueFilters(storage, 'brian@example.com').due, 'past');
+});
+
+test('saved views serialize every report filter and reapply them in one step', () => {
+  const filters = {
+    people: ['pat@example.com', 'brian@example.com'],
+    due: 'range',
+    before: '',
+    after: '',
+    from: '2026-03-01',
+    to: '2026-03-31',
+    statuses: ['in_progress', 'todo'],
+    hideClosed: false,
+  };
+  const saved = serializeSavedViewFilters(filters, 'Pizza-Ranch');
+  assert.deepEqual(saved.people, ['brian@example.com', 'pat@example.com']);
+  assert.deepEqual(saved.statuses, ['in_progress', 'todo']);
+  assert.equal(saved.due, 'range');
+  assert.equal(saved.from, '2026-03-01');
+  assert.equal(saved.to, '2026-03-31');
+  assert.equal(saved.hideClosed, false);
+  assert.equal(saved.store, 'pizza-ranch');
+
+  const applied = applySavedViewFilters(saved, [
+    { email: 'brian@example.com', name: 'Brian' },
+    { email: 'pat@example.com', name: 'Pat' },
+  ]);
+  const ranged = filterPastDueItems(sample, applied, today).map((row) => row.title).sort();
+  assert.deepEqual(ranged, ['Old open', 'Working']);
+  assert.equal(reportFiltersMatch(filters, saved, 'pizza-ranch'), true);
+  assert.equal(savedViewMatches({ name: 'March', filters: saved }, filters, 'pizza-ranch'), true);
+  assert.equal(savedViewMatches({ name: 'March', filters: saved }, DEFAULT_PAST_DUE_FILTERS, 'pizza-ranch'), false);
+});
+
+test('a saved view still applies when an assignee is gone from the current report', () => {
+  const saved = serializeSavedViewFilters({
+    people: ['gone@example.com', 'brian@example.com'],
+    due: 'all',
+    statuses: [],
+    hideClosed: false,
+  }, 'all');
+  const applied = applySavedViewFilters(saved, [{ email: 'brian@example.com', name: 'Brian' }]);
+  assert.deepEqual(applied.people.slice().sort(), ['brian@example.com', 'gone@example.com']);
+  const rows = filterPastDueItems(sample, applied, today);
+  assert.ok(rows.every((row) => row.email === 'brian@example.com' || row.email === 'gone@example.com'));
+  assert.ok(rows.some((row) => row.title === 'Old open'));
+  const chips = filterChips(applied, [{ email: 'brian@example.com', name: 'Brian' }]);
+  assert.ok(chips.some((chip) => chip.label === 'Assignee: gone@example.com'));
+  assert.ok(chips.some((chip) => chip.label === 'Assignee: Brian'));
 });

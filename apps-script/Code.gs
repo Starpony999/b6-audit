@@ -12,6 +12,9 @@
  * Incomplete-checklist emails stay off until an admin turns them on from
  * Builder → Checklists. That switch is an AppSettings row. A missing row
  * means off, so a deploy stops those emails without a sheet edit.
+ * Saved report views live on ReportViews. That tab is created the first
+ * time someone with Past due access lists, saves, or deletes a view.
+ * Each row belongs to one person (owner_email). Views are not shared.
  *
  * Deploy as a web app: Execute as me, Who has access: Anyone.
  * The phone page is the GitHub Pages site. This script only answers JSON.
@@ -63,6 +66,7 @@ var VIEW_AS_READ_ACTIONS_ = [
   'getBuilderHome',
   'listBuilderQuestions',
   'getPastDueReport',
+  'listReportViews',
   'listUsers',
   'listCertHome',
   'getCertSession',
@@ -206,6 +210,7 @@ var READ_ACTIONS_ = {
   getBuilderHome: true,
   listBuilderQuestions: true,
   getPastDueReport: true,
+  listReportViews: true,
   listUsers: true,
   listCertHome: true,
   getCertSession: true,
@@ -357,6 +362,10 @@ function dispatch_(body) {
     if (action === 'updateBuilderQuestion') return updateBuilderQ_(body, requireCapability_(user, 'builder'));
     if (action === 'saveAllBuilderTemplate') return saveAll_(body, requireCapability_(user, 'builder'));
     if (action === 'getPastDueReport') return pastDue_(requireCapability_(user, 'pastdue'));
+    if (action === 'exportReportsSheet') return exportReportsSheet_(body, requireCapability_(user, 'pastdue'));
+    if (action === 'listReportViews') return listReportViews_(requireCapability_(user, 'pastdue'));
+    if (action === 'saveReportView') return saveReportView_(body, requireCapability_(user, 'pastdue'));
+    if (action === 'deleteReportView') return deleteReportView_(body, requireCapability_(user, 'pastdue'));
     if (action === 'listUsers') {
       var editor = requireUserEditor_(user);
       return { ok: true, users: listUsersWithAvatars_().map(toListedUser_), editor: editorPayload_(editor) };
@@ -4161,7 +4170,8 @@ function pastDue_(admin) {
       builderLink: certReportBuilderLink_(t),
       displayName: shownName,
       inactiveUser: !!(known && !known.active),
-      unassigned: !emailRaw && !roleAssigned
+      unassigned: !emailRaw && !roleAssigned,
+      assignedBy: String(t.assignedBy || '')
     });
     if (isClosedTodoStatus_(status)) return;
     if (!dueParts || delta === null || delta >= 0) return;
@@ -4222,6 +4232,186 @@ function pastDue_(admin) {
       return String(a.name).localeCompare(String(b.name));
     })
   };
+}
+
+function clipReportsText_(value, max) {
+  var text = String(value == null ? '' : value);
+  if (text.length > max) return text.slice(0, max);
+  return text;
+}
+
+function reportsSheetAuthMessage_() {
+  return 'Google Sheets is not turned on for the audit script yet. ' +
+    'Sign in as the Google account that owns the script, open the audit spreadsheet, ' +
+    'and choose Extensions, then Apps Script. Run a function that creates a spreadsheet once and click Allow.';
+}
+
+function exportReportsSheet_(body, user) {
+  var asOf = clipReportsText_(body && body.asOf, 40).trim();
+  var filterSummary = clipReportsText_(body && body.filterSummary, 1000).trim();
+  var rawRows = body && Array.isArray(body.rows) ? body.rows : [];
+  if (rawRows.length > 2000) rawRows = rawRows.slice(0, 2000);
+  var headers = ['Assignee', 'Email', 'Store', 'Task', 'Details', 'Due Date', 'Days Overdue', 'Status', 'Assigned By'];
+  var keys = ['assignee', 'email', 'store', 'task', 'details', 'dueDate', 'daysOverdue', 'status', 'assignedBy'];
+  var rows = rawRows.map(function (row) {
+    var source = row && typeof row === 'object' ? row : {};
+    return keys.map(function (key) { return clipReportsText_(source[key], 500); });
+  });
+  var dateStr = asOf || Utilities.formatDate(now_(), Session.getScriptTimeZone() || 'America/Chicago', 'yyyy-MM-dd');
+  var title = 'B6 Reports — ' + dateStr;
+  var ss;
+  try {
+    ss = SpreadsheetApp.create(title);
+  } catch (err) {
+    var message = err && err.message ? String(err.message) : String(err || '');
+    if (/permission|auth\/spreadsheets|SpreadsheetApp/i.test(message)) {
+      throw fail_(reportsSheetAuthMessage_(), 'sheets-auth');
+    }
+    throw err;
+  }
+  var sheet = ss.getActiveSheet();
+  if (sheet.setName) sheet.setName('B6 Reports');
+  sheet.getRange(1, 1).setValue('B6 Reports');
+  if (sheet.getRange(1, 1).setFontWeight) sheet.getRange(1, 1).setFontWeight('bold');
+  if (sheet.getRange(1, 1).setFontSize) sheet.getRange(1, 1).setFontSize(16);
+  var summary = 'As of ' + (asOf || dateStr) + (filterSummary ? ' · Filters: ' + filterSummary : '');
+  if (!rows.length) summary += ' · 0 results matching filters';
+  else summary += ' · ' + rows.length + ' result' + (rows.length === 1 ? '' : 's');
+  sheet.getRange(2, 1).setValue(summary);
+  sheet.getRange(3, 1).setValue('');
+  var headerRange = sheet.getRange(4, 1, 1, headers.length);
+  headerRange.setValues([headers]);
+  if (headerRange.setFontWeight) headerRange.setFontWeight('bold');
+  if (headerRange.setBackground) headerRange.setBackground('#4B2E1E');
+  if (headerRange.setFontColor) headerRange.setFontColor('#FFFFFF');
+  if (rows.length) sheet.getRange(5, 1, rows.length, headers.length).setValues(rows);
+  if (sheet.setFrozenRows) sheet.setFrozenRows(4);
+  if (sheet.autoResizeColumns) sheet.autoResizeColumns(1, headers.length);
+  else if (sheet.autoResizeColumn) {
+    for (var c = 1; c <= headers.length; c++) sheet.autoResizeColumn(c);
+  }
+  try { ss.addEditor(user.email); } catch (e) {}
+  try {
+    DriveApp.getFileById(ss.getId()).setSharing(DriveApp.Access.ANYONE_WITH_LINK, DriveApp.Permission.VIEW);
+  } catch (e) {}
+  return { ok: true, url: ss.getUrl(), title: title, rowCount: rows.length };
+}
+
+var REPORT_VIEW_HEADERS_ = ['id', 'name', 'filters_json', 'created_by', 'created_at', 'owner_email'];
+var REPORT_VIEW_NAME_MAX_ = 80;
+
+function ensureReportViewsSheet_() {
+  return ensureCertSheet_('ReportViews', REPORT_VIEW_HEADERS_);
+}
+
+function reportViewOwnerEmail_(user) {
+  return normalizeEmailKey_(user && user.email);
+}
+
+function reportViewOwnedBy_(row, user) {
+  var owner = normalizeEmailKey_(row && row.owner_email);
+  var email = reportViewOwnerEmail_(user);
+  return !!(owner && email && owner === email);
+}
+
+function parseReportViewFilters_(raw) {
+  var value = raw;
+  if (typeof value === 'string') {
+    try { value = JSON.parse(value); } catch (err) { value = null; }
+  }
+  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+    throw fail_('Saved view filters are required.', 'bad-request');
+  }
+  return value;
+}
+
+function publicReportView_(row) {
+  var filters = {};
+  try {
+    filters = parseReportViewFilters_(row && row.filters_json);
+  } catch (err) {
+    filters = {};
+  }
+  return {
+    id: String(row && row.id || ''),
+    name: String(row && row.name || ''),
+    filters: filters,
+    createdBy: String(row && row.created_by || ''),
+    createdAt: String(row && row.created_at || '')
+  };
+}
+
+function listReportViewRows_(user) {
+  ensureReportViewsSheet_();
+  return rowsToObjects_(getSheet_('ReportViews')).filter(function (row) {
+    return String(row.id || '').trim() && reportViewOwnedBy_(row, user);
+  }).map(publicReportView_).sort(function (a, b) {
+    var byName = String(a.name).toLowerCase().localeCompare(String(b.name).toLowerCase());
+    if (byName) return byName;
+    return String(a.createdAt).localeCompare(String(b.createdAt));
+  });
+}
+
+function listReportViews_(user) {
+  return { ok: true, views: listReportViewRows_(user) };
+}
+
+function reportViewName_(raw) {
+  var name = String(raw == null ? '' : raw).trim();
+  if (!name) throw fail_('Give this view a name.', 'bad-request');
+  if (name.length > REPORT_VIEW_NAME_MAX_) {
+    throw fail_('View names can be up to ' + REPORT_VIEW_NAME_MAX_ + ' characters.', 'bad-request');
+  }
+  return name;
+}
+
+function saveReportView_(body, user) {
+  var name = reportViewName_(body && body.name);
+  var filters = parseReportViewFilters_(body && body.filters);
+  var id = String(body && body.id || '').trim();
+  ensureReportViewsSheet_();
+  var stamp = now_().toISOString();
+  var ownerEmail = reportViewOwnerEmail_(user);
+  var createdBy = user && user.email ? String(user.email) : '';
+  if (!ownerEmail) throw fail_('Your account cannot do that.', 'forbidden');
+  if (id) {
+    var existing = findSheetRow_('ReportViews', 'id', id);
+    if (!existing || !reportViewOwnedBy_(existing, user)) {
+      throw fail_('That saved view was not found.', 'not-found');
+    }
+    writeSheetFields_('ReportViews', 'id', id, {
+      name: name,
+      filters_json: JSON.stringify(filters)
+    });
+  } else {
+    id = Utilities.getUuid();
+    appendRowByHeaders_(getSheet_('ReportViews'), {
+      id: id,
+      name: name,
+      filters_json: JSON.stringify(filters),
+      created_by: createdBy,
+      created_at: stamp,
+      owner_email: ownerEmail
+    });
+  }
+  var views = listReportViewRows_(user);
+  var view = null;
+  for (var i = 0; i < views.length; i++) {
+    if (views[i].id === id) view = views[i];
+  }
+  return { ok: true, view: view, views: views };
+}
+
+function deleteReportView_(body, user) {
+  var id = String(body && body.id || '').trim();
+  if (!id) throw fail_('That saved view was not found.', 'bad-request');
+  ensureReportViewsSheet_();
+  var existing = findSheetRow_('ReportViews', 'id', id);
+  if (!existing || !reportViewOwnedBy_(existing, user)) {
+    throw fail_('That saved view was not found.', 'not-found');
+  }
+  deleteRowsWhere_('ReportViews', 'id', id);
+  return { ok: true, views: listReportViewRows_(user) };
 }
 
 // --- template builder (admin) ---
