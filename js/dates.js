@@ -114,6 +114,10 @@ export function formatChicagoCreatedWhen(value) {
   return day + " · " + hour + ":" + pad(Number(parts.mm) || 0) + " " + suffix;
 }
 
+export function formatTodoUpdateWhen(value) {
+  return formatChicagoCreatedWhen(value);
+}
+
 export function chicagoDueInDays(days, now) {
   return addCalendarDays(chicagoDateKey(now || new Date()), days);
 }

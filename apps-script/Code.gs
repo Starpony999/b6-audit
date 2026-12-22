@@ -15,6 +15,8 @@
  * Saved report views live on ReportViews. That tab is created the first
  * time someone with Past due access lists, saves, or deletes a view.
  * Each row belongs to one person (owner_email). Views are not shared.
+ * To-do progress notes live on TodoUpdates. That tab is created the first
+ * time someone lists to-dos or posts an update. Rows are append-only.
  *
  * Deploy as a web app: Execute as me, Who has access: Anyone.
  * The phone page is the GitHub Pages site. This script only answers JSON.
@@ -355,6 +357,7 @@ function dispatch_(body) {
     if (action === 'updateTodoDueDate') return updateDue_(body, user);
     if (action === 'markTodoDone') return markDone_(body, user);
     if (action === 'setTodoStatus') return setTodoStatus_(body, user);
+    if (action === 'addTodoUpdate') return addTodoUpdate_(body, user);
     if (action === 'signMediaUpload') return signUpload_(body, requireCapability_(user, 'audits'));
     if (action === 'signMediaRead') return signRead_(body, user);
 
@@ -3832,6 +3835,7 @@ function listMyTodos_(user) {
   ensureNamedColumns_('Todos', TODO_MARKER_COLUMNS);
   var today = calendarTodayParts_();
   var people = usersByEmailMap_();
+  var updatesByTodo = todoUpdatesByTodoId_();
   return rowsToObjects_(getSheet_('Todos')).filter(function (t) {
     if (isClosedTodoStatus_(t.status)) return false;
     return userCanSeeTodo_(t, user, people);
@@ -3846,8 +3850,9 @@ function listMyTodos_(user) {
     }
     var assignedBy = String(t.assignedBy || '');
     var created = publicTodoCreated_(t);
+    var todoId = String(t.todoId || '');
     return {
-      todoId: String(t.todoId || ''),
+      todoId: todoId,
       title: String(t.title || ''),
       details: String(t.details || ''),
       assignedTo: String(t.assignedTo || ''),
@@ -3867,9 +3872,92 @@ function listMyTodos_(user) {
       createdAt: created.createdAt,
       created_at: created.created_at,
       created_by: created.created_by,
-      created_by_name: created.created_by_name
+      created_by_name: created.created_by_name,
+      updates: updatesByTodo[todoId] || [],
+      canPostUpdate: userCanPostTodoUpdate_(t, user)
     };
   });
+}
+
+var TODO_UPDATE_HEADERS_ = ['id', 'todo_id', 'author_email', 'author_name', 'text', 'created_at'];
+var TODO_UPDATE_MAX_CHARS_ = 2000;
+
+function ensureTodoUpdatesSheet_() {
+  return ensureCertSheet_('TodoUpdates', TODO_UPDATE_HEADERS_);
+}
+
+function publicTodoUpdate_(row) {
+  return {
+    id: String(row && row.id || ''),
+    todo_id: String(row && row.todo_id || ''),
+    author_email: String(row && row.author_email || ''),
+    author_name: String(row && row.author_name || ''),
+    text: String(row && row.text || ''),
+    created_at: String(row && row.created_at || '')
+  };
+}
+
+function todoUpdatesByTodoId_() {
+  ensureTodoUpdatesSheet_();
+  var map = {};
+  rowsToObjects_(getSheet_('TodoUpdates')).forEach(function (row) {
+    var todoId = String(row.todo_id || '').trim();
+    var id = String(row.id || '').trim();
+    if (!todoId || !id) return;
+    if (!map[todoId]) map[todoId] = [];
+    map[todoId].push(publicTodoUpdate_(row));
+  });
+  Object.keys(map).forEach(function (todoId) {
+    map[todoId].sort(function (a, b) {
+      var byTime = String(a.created_at).localeCompare(String(b.created_at));
+      if (byTime) return byTime;
+      return String(a.id).localeCompare(String(b.id));
+    });
+  });
+  return map;
+}
+
+// Assigned people can post. That is a named assignee, anyone on a shared
+// task, or a person whose My To-Dos list includes a store-wide unassigned
+// task. Managers who only see someone else's task on Other To-Dos cannot.
+function userCanPostTodoUpdate_(todo, user) {
+  if (!todo || !user) return false;
+  if (!userCanSeeTodo_(todo, user)) return false;
+  if (todoHasAssignee_(todo, user.email)) {
+    return userCanAccessAnyTodoStore_(user, todo);
+  }
+  if (todoAssigneeKeys_(todo.assignedTo).length) return false;
+  if (todoIsAdminOnly_(todo)) return isAdmin_(user);
+  return todoUnassignedVisible_(todo, user);
+}
+
+function todoUpdateText_(raw) {
+  var text = String(raw == null ? '' : raw).trim();
+  if (!text) throw fail_('Write an update before posting.', 'bad-request');
+  if (text.length > TODO_UPDATE_MAX_CHARS_) {
+    throw fail_('Updates can be up to ' + TODO_UPDATE_MAX_CHARS_ + ' characters.', 'bad-request');
+  }
+  return text;
+}
+
+function addTodoUpdate_(body, user) {
+  var todo = findTodo_(body && body.todoId);
+  if (!userCanSeeTodo_(todo, user)) throw fail_('You cannot view that to-do.', 'forbidden');
+  if (!userCanPostTodoUpdate_(todo, user)) {
+    throw fail_('Only people assigned to this to-do can add an update.', 'forbidden');
+  }
+  var text = todoUpdateText_(body && body.text);
+  ensureTodoUpdatesSheet_();
+  var update = {
+    id: Utilities.getUuid(),
+    todo_id: String(todo.todoId || ''),
+    author_email: String(user && user.email || ''),
+    author_name: displayPersonName_(user && user.email, user && user.name),
+    text: text,
+    created_at: now_().toISOString()
+  };
+  appendRowByHeaders_(getSheet_('TodoUpdates'), update);
+  return { ok: true, update: publicTodoUpdate_(update) };
 }
 
 function updateDue_(body, user) {
@@ -4237,6 +4325,7 @@ function pastDue_(admin) {
   var groupMap = {};
   var items = [];
   var peopleMap = {};
+  var updatesByTodo = todoUpdatesByTodoId_();
   rowsToObjects_(getSheet_('Todos')).forEach(function (t) {
     var dueParts = parseDueCalendarDay_(t.dueDate);
     var delta = dueParts ? daysFromToCalendar_(today, dueParts) : null;
@@ -4296,7 +4385,8 @@ function pastDue_(admin) {
       createdAt: todoCreatedAtValue_(t),
       created_at: todoCreatedAtValue_(t),
       created_by: todoCreatedByValue_(t),
-      created_by_name: todoCreatedByNameValue_(t)
+      created_by_name: todoCreatedByNameValue_(t),
+      updates: updatesByTodo[String(t.todoId || '')] || []
     });
     if (isClosedTodoStatus_(status)) return;
     if (!dueParts || delta === null || delta >= 0) return;
@@ -4320,7 +4410,8 @@ function pastDue_(admin) {
       dueLabel: formatDueLabel_(dueParts),
       daysOverdue: Math.abs(delta),
       details: String(t.details || ''),
-      mediaUrls: String(t.mediaUrls || '')
+      mediaUrls: String(t.mediaUrls || ''),
+      updates: updatesByTodo[String(t.todoId || '')] || []
     });
   });
   Object.keys(usersByEmail).forEach(function (userKey) {
@@ -4560,6 +4651,9 @@ function ensureSchema_(admin) {
     added.push('Questions.fullPointsAnswer');
   }
   added = added.concat(ensureNamedColumns_('Todos', TODO_MARKER_COLUMNS.concat(TODO_CREATED_COLUMNS)));
+  var hadTodoUpdates = !!SpreadsheetApp.getActiveSpreadsheet().getSheetByName('TodoUpdates');
+  ensureTodoUpdatesSheet_();
+  if (!hadTodoUpdates) added.push('TodoUpdates tab');
   var logSheets = ensureLogSheets_();
   if (logSheets.created.length) added = added.concat(logSheets.created);
   return {
