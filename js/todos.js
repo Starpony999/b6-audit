@@ -9,7 +9,8 @@ import {
   normalizeTodoStatus,
   statusLabel,
 } from "./past-due-filters.js";
-import { formatChicagoCreatedWhen } from "./dates.js";
+import { dateInputValue, formatChicagoCreatedWhen, formatFriendlyDate } from "./dates.js";
+import { chicagoDateKey } from "./home-layout.js";
 
 export const TODO_TABS = [
   { id: "mine", label: "My To-Dos" },
@@ -182,6 +183,113 @@ export function todoDueDateLockedHtml(todo, formattedDue, escapeHtml) {
   const safe = typeof escapeHtml === "function" ? escapeHtml(due) : String(due);
   return '<p class="muted todo-due-locked"><span class="todo-due-lock-icon" aria-hidden="true"></span>' +
     "Due: " + safe + " · Due date locked</p>";
+}
+
+export function todoDueDateKey(value) {
+  return dateInputValue(value) || String(value || "").trim();
+}
+
+export function todoDueDatesMatch(previous, next) {
+  return todoDueDateKey(previous) === todoDueDateKey(next);
+}
+
+export function todoDueDateNeedsConfirm(previous, next) {
+  const nextKey = todoDueDateKey(next);
+  if (!nextKey) return false;
+  return !todoDueDatesMatch(previous, nextKey);
+}
+
+export function canSaveTodoDueDate(todo, viewingAs) {
+  return todoDueDateCanEdit(todo) && !viewingAs;
+}
+
+export function todoDueDateConfirmCopy(previous, next) {
+  const oldLabel = formatFriendlyDate(previous) || "no due date";
+  const newLabel = formatFriendlyDate(next) || "no due date";
+  return {
+    title: "Change due date?",
+    body: "Are you sure you want to change the due date from " + oldLabel + " to " + newLabel + "?",
+    yes: "Yes",
+    cancel: "Cancel",
+  };
+}
+
+export function todoDueStateForDate(dueDate, todayKey) {
+  const key = todoDueDateKey(dueDate);
+  const today = String(todayKey || chicagoDateKey()).trim();
+  if (!key) return "none";
+  if (key < today) return "past";
+  if (key === today) return "today";
+  return "upcoming";
+}
+
+export function applyTodoDueDate(todo, dueDate, todayKey) {
+  if (!todo) return "";
+  const key = todoDueDateKey(dueDate);
+  todo.dueDate = key;
+  todo.dueState = todoDueStateForDate(key, todayKey);
+  return key;
+}
+
+export function paintTodoDueDateConfirm(modal, previous, next) {
+  if (!modal) return todoDueDateConfirmCopy(previous, next);
+  const copy = todoDueDateConfirmCopy(previous, next);
+  const title = modal.querySelector("#todoDueConfirmTitle");
+  const body = modal.querySelector("#todoDueConfirmText");
+  const yes = modal.querySelector("#todoDueConfirmYes");
+  const cancel = modal.querySelector("#todoDueConfirmCancel");
+  if (title) title.textContent = copy.title;
+  if (body) body.textContent = copy.body;
+  if (yes) yes.textContent = copy.yes;
+  if (cancel) cancel.textContent = copy.cancel;
+  modal.hidden = false;
+  if (yes && yes.focus) yes.focus();
+  return copy;
+}
+
+export function hideTodoDueDateConfirm(modal) {
+  if (modal) modal.hidden = true;
+}
+
+export function todoDueDateChangeDecision(todo, nextValue, viewingAs) {
+  const previous = todoDueDateKey(todo && todo.dueDate);
+  const next = String(nextValue || "").trim();
+  if (!next) return { action: "reset", reason: "empty", previous, next: "" };
+  if (todoDueDatesMatch(previous, next)) return { action: "ignore", previous, next };
+  if (!canSaveTodoDueDate(todo, viewingAs)) {
+    return {
+      action: "reset",
+      reason: viewingAs ? "view-as" : "locked",
+      previous,
+      next,
+    };
+  }
+  return { action: "confirm", previous, next };
+}
+
+export function createTodoDueDateConfirmController(modal) {
+  let wait = null;
+
+  function finish(accepted) {
+    const resolve = wait;
+    wait = null;
+    hideTodoDueDateConfirm(modal);
+    if (resolve) resolve(!!accepted);
+  }
+
+  return {
+    ask(previous, next) {
+      if (!modal) return Promise.resolve(false);
+      if (wait) finish(false);
+      paintTodoDueDateConfirm(modal, previous, next);
+      return new Promise((resolve) => {
+        wait = resolve;
+      });
+    },
+    accept() { finish(true); },
+    cancel() { finish(false); },
+    isOpen() { return !!(modal && !modal.hidden); },
+  };
 }
 
 function tabButton(tab, selected, count) {

@@ -93,6 +93,8 @@ test("locked due dates hide the edit controls on To-Do cards and Reports", () =>
   assert.match(app, /todoDueDateLockedHtml/);
   assert.match(app, /todoDueDateText\(item, dueText\)/);
   assert.match(app, /This To-Do's due date is locked and cannot be edited\./);
+  assert.equal(app.includes("Update due date"), false);
+  assert.match(app, /todoDueDateEditor\(todo\)/);
   assert.match(css, /\.todo-due-locked/);
   assert.match(css, /\.todo-due-lock-icon/);
   assert.match(css, /\.todo-create-lock/);
