@@ -91,7 +91,7 @@ test("long names, emails, and badges can shrink and wrap inside cards", () => {
   assert.match(rule(appCss, "#view-pastdue .past-due-copy"), /overflow-wrap:\s*anywhere/);
   assert.match(rule(appCss, ".person-id"), /min-width:\s*0/);
   assert.match(rule(appCss, ".person-id > p"), /overflow-wrap:\s*anywhere/);
-  assert.match(rule(appCss, ".home-app-label"), /overflow-wrap:\s*anywhere/);
+  assert.match(rule(appCss, ".apps-tile-label"), /overflow-wrap:\s*break-word/);
   assert.match(rule(appCss, ".custom-permission-copy"), /min-width:\s*0/);
   assert.match(appCss, /\.home-row > div[\s\S]*min-width:\s*0/);
   assert.match(faqCss, /overflow-wrap:\s*(break-word|anywhere)/);
@@ -158,8 +158,9 @@ test("To-Do and Reports action buttons share one height and an even gap", () => 
   assert.match(buttons[1], /margin:\s*0/);
 });
 
-test("the default square home apps and 40px people avatars stay in place", () => {
-  assert.match(rule(appCss, "a.home-app"), /aspect-ratio:\s*1\s*\/\s*1/);
+test("the default header app icons and 40px people avatars stay in place", () => {
+  assert.match(rule(appCss, "a.header-app"), /min-width:\s*44px/);
+  assert.match(rule(appCss, "a.header-app"), /min-height:\s*44px/);
   const avatar = appCss.slice(appCss.indexOf(".person-avatar {"), appCss.indexOf(".person-avatar .person-initials"));
   assert.match(avatar, /width:\s*40px/);
   assert.match(avatar, /height:\s*40px/);

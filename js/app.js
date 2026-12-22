@@ -70,6 +70,13 @@ import {
 import { markAdminNavCurrent } from "./admin-nav.js";
 import { bindAccountMenu, closeAccountMenu, paintAccountMenu } from "./account-menu.js";
 import {
+  bindHeaderChrome,
+  closeHeaderChrome,
+  markPrimaryNavCurrent,
+  paintHeaderApps,
+  syncPrimaryNavVisibility,
+} from "./header-chrome.js";
+import {
   companyLabel,
   filterToStores,
   needsProfilePhoto,
@@ -316,10 +323,7 @@ const autosave = createAutosaveController({
 });
 
 function closeSiteNav() {
-  const nav = document.getElementById("siteNav");
-  const toggle = document.getElementById("navToggle");
-  if (nav) nav.classList.remove("open");
-  if (toggle) toggle.setAttribute("aria-expanded", "false");
+  closeHeaderChrome();
 }
 
 function rememberDestination(route) {
@@ -391,12 +395,7 @@ function activate(name) {
     const el = document.getElementById("view-" + view);
     if (el) el.classList.toggle("active", view === viewName);
   });
-  document.querySelectorAll("#siteNav a[data-nav]").forEach((link) => {
-    const on = link.dataset.nav === viewName || (link.dataset.nav === "builder" && builderFamily(viewName));
-    link.classList.toggle("is-current", on);
-    if (on) link.setAttribute("aria-current", "page");
-    else link.removeAttribute("aria-current");
-  });
+  markPrimaryNavCurrent(viewName);
   paintHome();
   markAdminNavCurrent(viewName);
   document.documentElement.classList.toggle("is-guest", viewName === "login");
@@ -958,13 +957,16 @@ function paintHome() {
   paintViewAsBanner();
   paintLinks();
   paintAccount();
+  paintHeaderApps(state.user, state.user ? viewingStores() : []);
   const loggedOutHidden = { certs: true, schedules: true, people: true, builder: true, pastdue: true, "certs.edit": true, logs: true, "logs.edit": true, todos: true };
   document.querySelectorAll("[data-cap]").forEach((el) => {
     const cap = el.dataset.cap;
     el.hidden = state.user ? !hasCapability(state.user, cap) : !!loggedOutHidden[cap];
   });
-  const todosLink = document.querySelector('#siteNav a[data-nav="mytodos"]');
-  if (todosLink) todosLink.hidden = !state.user;
+  document.querySelectorAll('a[data-nav="mytodos"]').forEach((todosLink) => {
+    todosLink.hidden = !state.user;
+  });
+  syncPrimaryNavVisibility();
   paintMyTodosHeader(state.user);
   paintReportsHeader(state.user);
 }
@@ -2809,6 +2811,10 @@ async function init() {
   if (leaveForFaqPage()) return;
   rewriteLegacyReportsHash();
   startInstallOffer(window);
+  bindHeaderChrome({
+    onOpenDrawer: () => closeAccountMenu(),
+    onOpenApps: () => closeAccountMenu(),
+  });
   if (!getToken()) paintLinks();
   document.body.addEventListener("click", (event) => {
     const nav = event.target.closest("[data-nav]");
@@ -2825,6 +2831,9 @@ async function init() {
     }
     if (!event.target.closest(".profile-menu") && !event.target.closest("#photoModal")) {
       closeAccountMenu();
+    }
+    if (event.target.closest("#navDrawerNav a[data-nav], #siteNav a[data-nav]")) {
+      closeSiteNav();
     }
   });
   window.addEventListener("hashchange", () => {
@@ -2914,11 +2923,6 @@ async function init() {
       return;
     }
     logout();
-  });
-  document.getElementById("navToggle").addEventListener("click", () => {
-    const nav = document.getElementById("siteNav");
-    const open = nav.classList.toggle("open");
-    document.getElementById("navToggle").setAttribute("aria-expanded", open ? "true" : "false");
   });
   document.getElementById("showBootstrap").addEventListener("click", () => {
     document.getElementById("bootstrapForm").hidden = false;

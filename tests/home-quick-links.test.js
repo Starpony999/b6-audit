@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import { paintHome } from "../js/home.js";
 import { HOME_LAYOUTS, buildHomeModel } from "../js/home-layout.js";
+import { paintHeaderApps } from "../js/header-chrome.js";
 import { faviconSrc, HR_BADGE, isAppNavClick, PAYROLL_HREF } from "../js/links.js";
 import { installDom } from "./dom-harness.js";
 
@@ -46,6 +47,24 @@ function modelFor(user, stores) {
   });
 }
 
+function mountHeaderApps() {
+  const document = installDom();
+  const wrap = document.createElement("div");
+  wrap.id = "headerApps";
+  wrap.hidden = true;
+  const desktop = document.createElement("nav");
+  desktop.id = "headerAppsDesktop";
+  const pop = document.createElement("div");
+  pop.id = "appsPopover";
+  pop.hidden = true;
+  const toggle = document.createElement("button");
+  toggle.id = "appsToggle";
+  toggle.hidden = true;
+  wrap.append(desktop, toggle);
+  document.body.append(wrap, pop);
+  return document;
+}
+
 function paint(user, stores, layout) {
   const root = document.createElement("div");
   paintHome(root, modelFor(user, stores), {
@@ -57,8 +76,14 @@ function paint(user, stores, layout) {
   return root;
 }
 
+function paintApps(user, stores) {
+  mountHeaderApps();
+  paintHeaderApps(user, stores);
+  return document.getElementById("headerAppsDesktop");
+}
+
 function labels(root) {
-  return root.querySelectorAll(".home-app-label").map((node) => node.textContent);
+  return root.querySelectorAll("a.header-app").map((node) => node.getAttribute("data-app"));
 }
 
 const RANCH = [{ code: "WPR", label: "Pizza Ranch Wentzville" }];
@@ -75,50 +100,54 @@ const OPUS = "https://auth.opus.so/login";
 function assertAppButtons(root, expected, where) {
   assert.deepEqual(labels(root), expected, where);
   assert.equal(root.textContent.includes("IPS"), false, where);
-  const links = root.querySelectorAll("a.home-app");
+  const links = root.querySelectorAll("a.header-app");
   assert.equal(links.length, expected.length, where);
   links.forEach((link) => {
-    assert.equal(link.className, "home-app");
+    assert.equal(link.className, "header-app");
     assert.equal(link.getAttribute("target"), "_blank");
     assert.equal(link.getAttribute("rel"), "noopener");
     assert.equal(link.getAttribute("data-nav"), null);
     assert.equal(isAppNavClick(link), false);
     assert.ok(link.querySelector(".link-mark"));
+    assert.match(link.getAttribute("aria-label"), /↗$/);
+    assert.match(link.getAttribute("data-tooltip"), /↗$/);
   });
 }
 
 function appButton(root, label) {
-  return root.querySelectorAll("a.home-app").find((link) => link.querySelector(".home-app-label").textContent === label);
+  return root.querySelectorAll("a.header-app").find((link) => link.getAttribute("data-app") === label);
 }
 
-test("signed-in home shows square app buttons for every layout and role", () => {
+test("signed-in header shows app icons for every layout and role", () => {
   installDom();
   const css = fs.readFileSync(new URL("../css/app.css", import.meta.url), "utf8");
-  assert.match(css, /\.home-apps\s*\{[^}]*grid-template-columns:\s*repeat\(2,\s*minmax\(0,\s*1fr\)\)/);
-  assert.match(css, /a\.home-app\s*\{[^}]*aspect-ratio:\s*1\s*\/\s*1/);
-  assert.match(css, /@media \(min-width:\s*700px\)\s*\{[^}]*\.home-apps\s*\{[^}]*grid-template-columns:\s*repeat\(4,/);
+  assert.match(css, /\.apps-popover-grid\s*\{[^}]*grid-template-columns:\s*repeat\(2,\s*minmax\(0,\s*1fr\)\)/);
+  assert.match(css, /a\.header-app\s*\{[^}]*min-width:\s*44px/);
+  assert.match(css, /button\.apps-toggle/);
 
   ["team", "trainer", "manager", "gm"].forEach((role) => {
     HOME_LAYOUTS.forEach((layout) => {
-      assertAppButtons(paint(person(role, "WPR"), RANCH, layout.id), RANCH_APPS, role + " ranch " + layout.id);
-      assertAppButtons(paint(person(role, "SPZ"), ZIGGIS, layout.id), ZIGGIS_APPS, role + " ziggis " + layout.id);
+      const home = paint(person(role, "WPR"), RANCH, layout.id);
+      assert.equal(home.querySelector(".home-apps"), null, role + " ranch home " + layout.id);
+      assert.equal(home.querySelector("a.home-app"), null, role + " ranch home " + layout.id);
+      assertAppButtons(paintApps(person(role, "WPR"), RANCH), RANCH_APPS, role + " ranch " + layout.id);
+      assertAppButtons(paintApps(person(role, "SPZ"), ZIGGIS), ZIGGIS_APPS, role + " ziggis " + layout.id);
     });
   });
   HOME_LAYOUTS.forEach((layout) => {
-    assertAppButtons(paint(person("admin", "WPR"), RANCH, layout.id), B6_APPS, "admin " + layout.id);
+    assertAppButtons(paintApps(person("admin", "WPR"), RANCH), B6_APPS, "admin " + layout.id);
   });
 });
 
 test("Payroll/HR, 7shifts, and WhatsApp show for Ziggi's, and PRU stays on Pizza Ranch and admin", () => {
-  installDom();
-  const ziggis = paint(person("manager", "SPZ"), ZIGGIS, "launcher");
+  const ziggis = paintApps(person("manager", "SPZ"), ZIGGIS);
   assert.deepEqual(labels(ziggis), ZIGGIS_APPS);
   assert.equal(ziggis.textContent.includes("IPS"), false);
   assert.equal(ziggis.textContent.includes("PRU"), false);
   const ziggisOpus = appButton(ziggis, "Opus");
   assert.equal(ziggisOpus.getAttribute("href"), OPUS);
   assert.equal(ziggisOpus.getAttribute("target"), "_blank");
-  assert.match(ziggisOpus.querySelector(".link-mark").innerHTML, /#004540/);
+  assert.match(ziggisOpus.querySelector(".link-mark").innerHTML, /stroke="currentColor"/);
   assert.equal(ziggisOpus.querySelector("img"), null);
 
   const preview = {
@@ -129,10 +158,10 @@ test("Payroll/HR, 7shifts, and WhatsApp show for Ziggi's, and PRU stays on Pizza
     store: "WZ",
     storeRoles: { WZ: "team" },
   };
-  const viewed = paint(preview, [{ code: "WZ", label: "Ziggi's Coffee Wentzville" }], "feed");
+  const viewed = paintApps(preview, [{ code: "WZ", label: "Ziggi's Coffee Wentzville" }]);
   assert.deepEqual(labels(viewed), ZIGGIS_APPS);
-  assert.equal(viewed.querySelector("a.home-app").getAttribute("data-nav"), null);
-  assert.equal(isAppNavClick(viewed.querySelector("a.home-app")), false);
+  assert.equal(viewed.querySelector("a.header-app").getAttribute("data-nav"), null);
+  assert.equal(isAppNavClick(viewed.querySelector("a.header-app")), false);
   const viewedOpus = appButton(viewed, "Opus");
   assert.equal(viewedOpus.getAttribute("href"), OPUS);
   assert.equal(viewedOpus.getAttribute("target"), "_blank");
@@ -146,7 +175,7 @@ test("Payroll/HR, 7shifts, and WhatsApp show for Ziggi's, and PRU stays on Pizza
     store: "CPR",
     storeRoles: { CPR: "manager" },
   };
-  const viewedRanch = paint(previewRanch, [{ code: "CPR", label: "Pizza Ranch Cottleville" }], "today");
+  const viewedRanch = paintApps(previewRanch, [{ code: "CPR", label: "Pizza Ranch Cottleville" }]);
   assert.deepEqual(labels(viewedRanch), RANCH_APPS);
   assert.equal(viewedRanch.textContent.includes("Opus"), false);
 
@@ -157,9 +186,9 @@ test("Payroll/HR, 7shifts, and WhatsApp show for Ziggi's, and PRU stays on Pizza
     store: "ALL",
     storeRoles: { WPR: "gm", WZ: "gm" },
   };
-  assert.deepEqual(labels(paint(both, BOTH, "launcher")), B6_APPS);
+  assert.deepEqual(labels(paintApps(both, BOTH)), B6_APPS);
 
-  const admin = paint(person("admin", "SPZ"), ZIGGIS, "scorecard");
+  const admin = paintApps(person("admin", "SPZ"), ZIGGIS);
   assert.deepEqual(labels(admin), B6_APPS);
   const payroll = appButton(admin, "Payroll/HR");
   assert.equal(payroll.getAttribute("href"), PAYROLL_HREF.default);
@@ -173,34 +202,39 @@ test("Payroll/HR, 7shifts, and WhatsApp show for Ziggi's, and PRU stays on Pizza
   const opus = appButton(admin, "Opus");
   assert.equal(opus.getAttribute("href"), OPUS);
   assert.equal(opus.getAttribute("target"), "_blank");
-  assert.match(opus.querySelector(".link-mark").innerHTML, /#004540/);
+  assert.match(opus.querySelector(".link-mark").innerHTML, /stroke="currentColor"/);
+  const opusTile = document.getElementById("appsPopover").querySelectorAll("a.apps-tile");
+  const opusPopover = Array.from(opusTile).find((tile) => tile.querySelector(".apps-tile-label").textContent === "Opus");
+  assert.match(opusPopover.querySelector(".link-mark").innerHTML, /#004540/);
 });
 
-test("Home Payroll/HR uses the viewed person's brand login and HR badge", () => {
-  installDom();
+test("Header Payroll/HR uses the viewed person's brand login and HR badge", () => {
   function payrollButton(root) {
-    return root.querySelectorAll("a.home-app").find((link) => link.querySelector(".home-app-label").textContent === "Payroll/HR");
+    return root.querySelectorAll("a.header-app").find((link) => link.getAttribute("data-app") === "Payroll/HR");
   }
   function assertHr(link, brand) {
     const mark = link.querySelector(".link-mark");
     const badge = HR_BADGE[brand];
     assert.match(mark.innerHTML, />HR</);
-    assert.equal(mark.innerHTML.includes('fill="' + badge.fill + '"'), true);
-    assert.equal(mark.innerHTML.includes('fill="' + badge.text + '"'), true);
+    assert.match(mark.innerHTML, /stroke="currentColor"/);
     assert.equal(link.querySelector("img"), null);
+    const tile = Array.from(document.getElementById("appsPopover").querySelectorAll("a.apps-tile"))
+      .find((node) => node.querySelector(".apps-tile-label").textContent === "Payroll/HR");
+    assert.equal(tile.querySelector(".link-mark").innerHTML.includes('fill="' + badge.fill + '"'), true);
+    assert.equal(tile.querySelector(".link-mark").innerHTML.includes('fill="' + badge.text + '"'), true);
   }
 
-  const ziggis = paint(person("manager", "SPZ"), ZIGGIS, "today");
+  const ziggis = paintApps(person("manager", "SPZ"), ZIGGIS);
   const ziggisPayroll = payrollButton(ziggis);
   assert.equal(ziggisPayroll.getAttribute("href"), PAYROLL_HREF.ziggis);
   assertHr(ziggisPayroll, "ziggis");
 
-  const ranch = paint(person("manager", "WPR"), RANCH, "launcher");
+  const ranch = paintApps(person("manager", "WPR"), RANCH);
   const ranchPayroll = payrollButton(ranch);
   assert.equal(ranchPayroll.getAttribute("href"), PAYROLL_HREF.default);
   assertHr(ranchPayroll, "pizza-ranch");
 
-  const admin = paint(person("admin", "WPR"), RANCH, "feed");
+  const admin = paintApps(person("admin", "WPR"), RANCH);
   const adminPayroll = payrollButton(admin);
   assert.equal(adminPayroll.getAttribute("href"), PAYROLL_HREF.default);
   assertHr(adminPayroll, "b6");
@@ -213,7 +247,7 @@ test("Home Payroll/HR uses the viewed person's brand login and HR badge", () => 
     store: "WZ",
     storeRoles: { WZ: "team" },
   };
-  const viewedZiggis = paint(previewZiggis, [{ code: "WZ", label: "Ziggi's Coffee Wentzville" }], "scorecard");
+  const viewedZiggis = paintApps(previewZiggis, [{ code: "WZ", label: "Ziggi's Coffee Wentzville" }]);
   const viewedZiggisPayroll = payrollButton(viewedZiggis);
   assert.equal(viewedZiggisPayroll.getAttribute("href"), PAYROLL_HREF.ziggis);
   assertHr(viewedZiggisPayroll, "ziggis");
@@ -226,7 +260,7 @@ test("Home Payroll/HR uses the viewed person's brand login and HR badge", () => 
     store: "CPR",
     storeRoles: { CPR: "manager" },
   };
-  const viewedRanch = paint(previewRanch, [{ code: "CPR", label: "Pizza Ranch Cottleville" }], "today");
+  const viewedRanch = paintApps(previewRanch, [{ code: "CPR", label: "Pizza Ranch Cottleville" }]);
   const viewedRanchPayroll = payrollButton(viewedRanch);
   assert.equal(viewedRanchPayroll.getAttribute("href"), PAYROLL_HREF.default);
   assertHr(viewedRanchPayroll, "pizza-ranch");
@@ -258,4 +292,21 @@ test("the logged-out home page does not show the app buttons", () => {
   assert.equal(root.textContent.includes("Payroll/HR"), false);
   assert.equal(root.textContent.includes("Opus"), false);
   assert.equal(root.textContent.includes("IPS"), false);
+
+  mountHeaderApps();
+  paintHeaderApps(null, RANCH);
+  assert.equal(document.getElementById("headerApps").hidden, true);
+  assert.equal(document.getElementById("headerAppsDesktop").querySelectorAll("a.header-app").length, 0);
+});
+
+test("the phone Apps popover lists the same brand apps as tiles", () => {
+  mountHeaderApps();
+  paintHeaderApps(person("admin", "WPR"), RANCH);
+  const tiles = document.getElementById("appsPopover").querySelectorAll("a.apps-tile");
+  assert.deepEqual(tiles.map((tile) => tile.querySelector(".apps-tile-label").textContent), B6_APPS);
+  tiles.forEach((tile) => {
+    assert.equal(tile.querySelector(".apps-tile-ext").textContent, "↗");
+    assert.equal(tile.getAttribute("target"), "_blank");
+    assert.ok(tile.querySelector(".link-mark"));
+  });
 });

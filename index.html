@@ -86,6 +86,7 @@
 <body>
   <header class="site-header">
     <div class="site-header-bar">
+      <button type="button" class="nav-toggle" id="navToggle" aria-expanded="false" aria-controls="navDrawer"><span aria-hidden="true">☰</span><span class="visually-hidden">Menu</span></button>
       <a class="brand" href="#/home" data-nav="home"><img src="assets/b6-logo.png" alt="B6 Management Group"></a>
       <script>
         (function () {
@@ -101,8 +102,8 @@
           }
         })();
       </script>
-      <button type="button" class="nav-toggle" id="navToggle" aria-expanded="false" aria-controls="siteNav"><span aria-hidden="true">☰</span><span class="visually-hidden">Menu</span></button>
       <nav id="siteNav" class="site-nav" aria-label="Main">
+        <a href="#/home" data-nav="home">Home</a>
         <a href="#/links" data-nav="links">Links</a>
         <a href="#/audits" data-nav="templates" data-cap="audits">Audit</a>
         <a href="#/logs" data-nav="logs" data-cap="logs" hidden>Checklists</a>
@@ -112,7 +113,15 @@
         <a href="#/my-todos" data-nav="mytodos">To-Dos</a>
       </nav>
       <span id="whoami" class="visually-hidden"></span>
+      <div class="header-apps" id="headerApps" hidden>
+        <span class="header-rule" aria-hidden="true"></span>
+        <nav class="header-apps-desktop" id="headerAppsDesktop" aria-label="Apps"></nav>
+        <button type="button" class="apps-toggle" id="appsToggle" hidden aria-expanded="false" aria-controls="appsPopover" aria-label="Apps">
+          <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><rect x="3.5" y="3.5" width="7" height="7" rx="1.4"/><rect x="13.5" y="3.5" width="7" height="7" rx="1.4"/><rect x="3.5" y="13.5" width="7" height="7" rx="1.4"/><rect x="13.5" y="13.5" width="7" height="7" rx="1.4"/></svg>
+        </button>
+      </div>
       <div class="header-account">
+        <span class="header-rule" aria-hidden="true"></span>
         <div class="profile-menu" id="profileMenu" hidden>
           <button type="button" class="profile-avatar account-btn" id="profileBtn" aria-haspopup="true" aria-expanded="false" aria-controls="profileDrop" aria-label="Account menu">
             <span id="profileInitials" aria-hidden="true">?</span>
@@ -145,8 +154,21 @@
         <button type="button" id="logoutBtn" class="login-pill">Login</button>
       </div>
     </div>
-    <div class="header-edge" aria-hidden="true"></div>
+    <div class="header-edge" aria-hidden="true">
+      <span class="header-edge-pr-under"></span>
+      <span class="header-edge-pr-tear"></span>
+    </div>
+    <div class="apps-popover" id="appsPopover" hidden role="dialog" aria-label="Apps"></div>
   </header>
+  <div id="navDrawerBackdrop" class="nav-drawer-backdrop" hidden></div>
+  <aside id="navDrawer" class="nav-drawer" hidden>
+    <div class="nav-drawer-head">
+      <strong>Menu</strong>
+      <button type="button" class="nav-drawer-close" id="navDrawerClose" aria-label="Close menu">×</button>
+    </div>
+    <nav id="navDrawerNav" class="nav-drawer-nav" aria-label="Main menu"></nav>
+  </aside>
+  <div id="appsPopoverBackdrop" class="apps-popover-backdrop" hidden></div>
   <div id="viewAsBanner" class="view-as-banner no-print" hidden role="region" aria-label="Viewing as someone else">
     <div>
       <p id="viewAsBannerText"></p>
