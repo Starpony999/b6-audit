@@ -174,9 +174,9 @@ export function renderReportsPdfHtml(payload) {
     "<p>" + escapeHtml(countLine) + "</p></div></header>" +
     groupHtml +
     (rows.length
-      ? '<table class="reports-export-table"><thead><tr>' +
+      ? '<div class="reports-export-table-wrap"><table class="reports-export-table"><thead><tr>' +
         REPORT_EXPORT_COLUMNS.map((column) => "<th>" + escapeHtml(column.label) + "</th>").join("") +
-        "</tr></thead><tbody>" + tableRows + "</tbody></table>"
+        "</tr></thead><tbody>" + tableRows + "</tbody></table></div>"
       : "") +
     "</article>";
 }

@@ -5,6 +5,7 @@ import {
   draftForUser,
   hashForRoute,
   canUseCerts,
+  canonicalReportsHash,
   isAdminScreen,
   loadDraft,
   routeFromHash,
@@ -89,6 +90,10 @@ test("every screen has a stable hash and parses back", () => {
   assert.equal(routeFromHash("#/my-todos").name, "mytodos");
   assert.equal(routeFromHash("#/report").name, "report");
   assert.equal(hashForRoute({ name: "pastdue" }), "#/reports");
+  assert.equal(canonicalReportsHash("#/past-due"), "#/reports");
+  assert.equal(canonicalReportsHash("#/pastdue"), "#/reports");
+  assert.equal(canonicalReportsHash("#/reports"), "#/reports");
+  assert.equal(canonicalReportsHash("#/report"), "#/report");
   assert.equal(
     hashForRoute({ name: "logs-fill", templateId: "tpl-1", store: "WPR", dayKey: "2026-12-21T00:00:00.000Z", slotKey: "daily" }),
     "#/logs/fill?store=WPR&template=tpl-1&day=2026-12-21&slot=daily",

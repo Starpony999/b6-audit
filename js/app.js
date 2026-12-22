@@ -117,6 +117,7 @@ import { detectPhotoEnvironment, mountRequiredPhoto } from "./profile-photo.js";
 import { bindPhotoModal, renderSettings } from "./settings.js";
 import {
   NEXT_KEY,
+  canonicalReportsHash,
   clearDraft,
   draftForUser,
   forcedSessionRoute,
@@ -401,7 +402,16 @@ function activate(name) {
   window.scrollTo(0, 0);
 }
 
+function rewriteLegacyReportsHash() {
+  const current = String(location.hash || "");
+  if (!current) return;
+  const canonical = canonicalReportsHash(current);
+  if (!canonical || current === canonical) return;
+  history.replaceState(null, "", canonical);
+}
+
 function applyRoute(route) {
+  rewriteLegacyReportsHash();
   state.focusedStore = "";
   state.storeFocusSet = false;
   const forced = forcedSessionRoute(state.user, route, state.viewingAs);
@@ -1629,7 +1639,7 @@ async function renderTodoCards(candidates, users, storeCode) {
       '<p><input type="text" id="todo-title-' + i + '" value="' + escapeHtml(c.title || "") + '"></p>' +
       '<p><input type="text" id="todo-details-' + i + '" value="' + escapeHtml(c.details || "") + '" placeholder="Details"></p>' +
       '<p><select id="todo-assign-' + i + '">' + options + "</select></p>" +
-      '<p><input type="date" id="todo-due-' + i + '" value="' + defaultDueDate() + '"></p>';
+      '<div class="todo-due-edit"><input type="date" id="todo-due-' + i + '" value="' + defaultDueDate() + '"></div>';
     wrap.appendChild(card);
   });
 }
@@ -1779,7 +1789,7 @@ function renderMyTodos(all) {
       '<p class="muted todo-details">' + escapeHtml(todo.details || "") + "</p>" +
       '<p class="muted">Assigned to: ' + escapeHtml(formatTodoAssignees(todo.assignedTo)) + assignedByYou + "</p>" +
       '<p class="muted">Due: ' + escapeHtml(formatCalendarDay(todo.dueDate) || "No due date") + "</p>" +
-      '<p><input type="date" id="due-' + todo.todoId + '" value="' + escapeHtml(dateInputValue(todo.dueDate)) + '"></p>' +
+      '<div class="todo-due-edit"><input type="date" id="due-' + todo.todoId + '" value="' + escapeHtml(dateInputValue(todo.dueDate)) + '"></div>' +
       '<p id="status-' + todo.todoId + '" class="muted"></p>';
     const marks = todoMarksRow(todo);
     if (marks) card.insertBefore(marks, card.firstChild);
@@ -1789,27 +1799,29 @@ function renderMyTodos(all) {
       manual.textContent = "Added on To-Dos";
       card.insertBefore(manual, card.firstChild);
     }
+    const actions = document.createElement("div");
+    actions.className = "todo-card-actions";
     const dueBtn = document.createElement("button");
     dueBtn.type = "button";
     dueBtn.textContent = "Update due date";
     dueBtn.addEventListener("click", () => saveDueDate(todo.todoId));
-    card.append(dueBtn, document.createTextNode(" "));
+    actions.appendChild(dueBtn);
     if (todo.kind === "audit" && todo.templateId) {
       const start = document.createElement("button");
       start.type = "button";
       start.textContent = "Start audit";
       start.addEventListener("click", () => startScheduledAudit(todo.templateId, todo.store));
-      card.append(start, document.createTextNode(" "));
+      actions.appendChild(start);
     }
     if (todo.kind === "cert_report" && todo.builderLink) {
       const openQuestion = document.createElement("a");
       openQuestion.className = "button secondary";
       openQuestion.href = todo.builderLink;
       openQuestion.textContent = "Open question";
-      card.append(openQuestion, document.createTextNode(" "));
+      actions.appendChild(openQuestion);
     }
-    card.appendChild(statusMenu(todo, () => loadMyTodos()));
-    appendRecordDelete(card, state.user, {
+    actions.appendChild(statusMenu(todo, () => loadMyTodos()));
+    appendRecordDelete(actions, state.user, {
       kind: "todo",
       label: todo.title || "this task",
       alsoReport: todo.kind === "cert_report",
@@ -1832,8 +1844,9 @@ function renderMyTodos(all) {
           setStatus("status-" + todo.todoId, err.message, true);
         }
       });
-      card.append(document.createTextNode(" "), open);
+      actions.appendChild(open);
     });
+    card.appendChild(actions);
     box.appendChild(card);
   });
 }
@@ -2742,6 +2755,7 @@ async function logout() {
 }
 
 function openCurrentRoute() {
+  rewriteLegacyReportsHash();
   const route = routeFromHash(location.hash || "#/home");
   if (!location.hash) {
     history.replaceState(null, "", hashForRoute(route));
@@ -2757,6 +2771,7 @@ function leaveForFaqPage() {
 
 async function init() {
   if (leaveForFaqPage()) return;
+  rewriteLegacyReportsHash();
   startInstallOffer(window);
   if (!getToken()) paintLinks();
   document.body.addEventListener("click", (event) => {
@@ -2777,8 +2792,9 @@ async function init() {
     }
   });
   window.addEventListener("hashchange", () => {
-    if (!state.ready) return;
     if (leaveForFaqPage()) return;
+    rewriteLegacyReportsHash();
+    if (!state.ready) return;
     applyRoute(routeFromHash(location.hash));
   });
   window.addEventListener("b6-needs-photo", () => {
