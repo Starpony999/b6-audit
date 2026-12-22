@@ -116,6 +116,7 @@ import { detectPhotoEnvironment, mountRequiredPhoto } from "./profile-photo.js";
 import { bindPhotoModal, renderSettings } from "./settings.js";
 import {
   NEXT_KEY,
+  canonicalReportsHash,
   clearDraft,
   draftForUser,
   forcedSessionRoute,
@@ -400,7 +401,16 @@ function activate(name) {
   window.scrollTo(0, 0);
 }
 
+function rewriteLegacyReportsHash() {
+  const current = String(location.hash || "");
+  if (!current) return;
+  const canonical = canonicalReportsHash(current);
+  if (!canonical || current === canonical) return;
+  history.replaceState(null, "", canonical);
+}
+
 function applyRoute(route) {
+  rewriteLegacyReportsHash();
   state.focusedStore = "";
   state.storeFocusSet = false;
   const forced = forcedSessionRoute(state.user, route, state.viewingAs);
@@ -2739,6 +2749,7 @@ async function logout() {
 }
 
 function openCurrentRoute() {
+  rewriteLegacyReportsHash();
   const route = routeFromHash(location.hash || "#/home");
   if (!location.hash) {
     history.replaceState(null, "", hashForRoute(route));
@@ -2754,6 +2765,7 @@ function leaveForFaqPage() {
 
 async function init() {
   if (leaveForFaqPage()) return;
+  rewriteLegacyReportsHash();
   startInstallOffer(window);
   if (!getToken()) paintLinks();
   document.body.addEventListener("click", (event) => {
@@ -2774,8 +2786,9 @@ async function init() {
     }
   });
   window.addEventListener("hashchange", () => {
-    if (!state.ready) return;
     if (leaveForFaqPage()) return;
+    rewriteLegacyReportsHash();
+    if (!state.ready) return;
     applyRoute(routeFromHash(location.hash));
   });
   window.addEventListener("b6-needs-photo", () => {

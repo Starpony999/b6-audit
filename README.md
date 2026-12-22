@@ -272,7 +272,7 @@ Use a bucket name with only lowercase letters, numbers, and dashes. Dots in the 
 
 ## Screen addresses
 
-Each screen has its own address after the `#`. The host cannot route paths like `/reports` (that would 404), so the address lives in the hash and the same `index.html` stays loaded. On the custom domain that is `https://app.b6management.com/#/reports`. Refresh stays on that screen. The browser Back and Forward buttons move between screens. You can bookmark one.
+Each screen has its own address after the `#`. The host cannot route paths like `/reports` (that would 404), so the address lives in the hash and the same `index.html` stays loaded. On the custom domain that is `https://app.b6management.com/#/reports`. Refresh stays on that screen. The browser Back and Forward buttons move between screens. You can bookmark one. An old `#/past-due` bookmark still opens Reports and is rewritten to `#/reports`.
 
 | Screen | Address |
 | --- | --- |
@@ -286,7 +286,7 @@ Each screen has its own address after the `#`. The host cannot route paths like 
 | Template builder | `#/builder` |
 | Checklist editor | `#/builder/<checklist id>` |
 | Users | `#/users` |
-| Reports | `#/reports` (old `#/past-due` bookmarks still open it) |
+| Reports | `#/reports` (old `#/past-due` bookmarks still open it and rewrite to `#/reports`) |
 | Checklists | `#/logs` |
 | Fill a checklist | `#/logs/fill?template=…&store=WPR&day=2026-12-15&slot=daily` |
 | Checklist history | `#/logs/history` |

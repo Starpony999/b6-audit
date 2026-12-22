@@ -22,6 +22,7 @@ test("the Reports page name is used in nav, heading, To-Dos, and custom permissi
   const html = fs.readFileSync(new URL("../index.html", import.meta.url), "utf8");
   const roles = fs.readFileSync(new URL("../js/roles.js", import.meta.url), "utf8");
   assert.match(html, /<a class="menu-item" href="#\/reports" data-nav="pastdue" data-admin-item="reports" hidden>Reports<\/a>/);
+  assert.doesNotMatch(html, /href="#\/past-due"/);
   assert.match(html, /<section id="view-pastdue"[\s\S]*<h1>Reports<\/h1>/);
   assert.match(html, /id="myTodosPastDue"[^>]*>Reports</);
   assert.doesNotMatch(html, /data-nav="pastdue">Past due</);
@@ -75,6 +76,7 @@ test("home cards that open the Reports page use the Reports name", () => {
   const reportsCard = Array.from(launcher.querySelectorAll("a.home-action")).find((card) => card.href === "#/reports");
   assert.ok(reportsCard);
   assert.equal(reportsCard.querySelector("strong").textContent, "Reports");
+  assert.equal(Array.from(launcher.querySelectorAll("a.home-action")).some((card) => card.href === "#/past-due"), false);
 
   const scorecard = document.createElement("div");
   paintHome(scorecard, model, { layout: "scorecard", storage: memory(), user: admin, stores });

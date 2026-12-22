@@ -66,6 +66,7 @@ test("the To-Dos page has a Reports link beside Add To-Do that points at #/repor
   assert.match(html, /id="myTodosPastDue"[^>]*data-cap="pastdue"/);
   assert.match(html, /id="myTodosPastDue"[^>]*>Reports</);
   assert.doesNotMatch(html, /id="myTodosPastDue"[^>]*>Past Due</);
+  assert.doesNotMatch(html, /id="myTodosPastDue"[^>]*href="#\/past-due"/);
   assert.match(html, /class="button secondary"[^>]*id="myTodosPastDue"|id="myTodosPastDue"[^>]*class="button secondary"/);
   assert.equal(hashForRoute({ name: "pastdue" }), "#/reports");
   assert.match(app, /paintMyTodosHeader\(state\.user\)/);
@@ -73,7 +74,7 @@ test("the To-Dos page has a Reports link beside Add To-Do that points at #/repor
   assert.match(css, /\.nav-row \{[^}]*flex-wrap:\s*wrap/);
 });
 
-test("an admin sees the Reports link on To-Dos and it uses the past-due route", () => {
+test("an admin sees the Reports link on To-Dos and it uses the reports route", () => {
   const admin = person("admin");
   assert.equal(hasCapability(admin, "pastdue"), true);
   assert.equal(canSeePastDuePage(admin), true);
