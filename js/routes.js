@@ -1,4 +1,4 @@
-// Screen addresses are hashes (#/past-due). The site is static and is served
+// Screen addresses are hashes (#/reports). The site is static and is served
 // from the root of https://app.b6management.com/ (not under /b6-audit/).
 // A path like /past-due would 404. The hash stays in the browser, so refresh,
 // Back, Forward, and bookmarks work with the one index.html file.
@@ -210,7 +210,7 @@ export function hashForRoute(route) {
     return "#/certifications";
   }
   if (name === "users") return "#/users";
-  if (name === "pastdue") return "#/past-due";
+  if (name === "pastdue") return "#/reports";
   if (name === "schedules") return "#/schedules";
   if (name === "report") {
     const params = [];

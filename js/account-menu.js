@@ -1,3 +1,4 @@
+import { paintProfileAdmin } from "./admin-nav.js";
 import { companyChoices, initialsFor, isAvatarDataUrl, readCompany } from "./profile.js";
 import { storeRoleSummary } from "./roles.js";
 
@@ -24,6 +25,7 @@ export function paintAccountMenu(user, stores, storage, extras) {
   if (!user) {
     menu.hidden = true;
     closeAccountMenu();
+    paintProfileAdmin(null);
     if (who) who.textContent = "";
     return;
   }
@@ -57,6 +59,7 @@ export function paintAccountMenu(user, stores, storage, extras) {
   if (email) email.textContent = user.email || "";
   const viewAs = byId("viewAsMenu");
   if (viewAs) viewAs.hidden = !(extras && extras.canViewAs);
+  paintProfileAdmin(user);
   const companies = byId("profileCompanies");
   const choices = byId("profileCompanyChoices");
   const options = companyChoices(stores);
