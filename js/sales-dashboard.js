@@ -1031,11 +1031,33 @@ export function renderSalesDashboard(host, options) {
   if (!host) return { reload: () => {}, paint: () => {}, destroy: () => {} };
 
   let autoTimer = null;
+  let retryTimer = null;
+  let retryWake = null;
+  let destroyed = false;
+  let loadSeq = 0;
+  const RETRY_DELAYS_MS = [900, 2200];
+  const TRANSIENT_ERROR_CODES = ["offline", "busy", "bad-response"];
+  const CONNECTION_HICCUP_MESSAGE =
+    "Connection hiccup while loading Sales & Labor. Wait a moment and tap Try again.";
   function clearAutoTimer() {
     if (autoTimer !== null) {
       clearInterval(autoTimer);
       autoTimer = null;
     }
+    if (retryTimer !== null) {
+      clearTimeout(retryTimer);
+      retryTimer = null;
+    }
+    if (retryWake) {
+      const wake = retryWake;
+      retryWake = null;
+      wake();
+    }
+  }
+  function destroy() {
+    destroyed = true;
+    loadSeq += 1;
+    clearAutoTimer();
   }
   function scheduleAutoTimer(fn) {
     clearAutoTimer();
@@ -1369,7 +1391,25 @@ export function renderSalesDashboard(host, options) {
     }
   }
 
+  function isTransientError(err) {
+    return Boolean(err && TRANSIENT_ERROR_CODES.indexOf(err.code) !== -1);
+  }
+
+  function waitForRetry(ms) {
+    return new Promise((resolve) => {
+      retryWake = resolve;
+      retryTimer = setTimeout(() => {
+        retryTimer = null;
+        retryWake = null;
+        resolve();
+      }, ms);
+    });
+  }
+
   async function load() {
+    const seq = ++loadSeq;
+    clearAutoTimer();
+    const stale = () => destroyed || seq !== loadSeq;
     if (opts.data) {
       state.loading = false;
       state.data = opts.data;
@@ -1385,23 +1425,39 @@ export function renderSalesDashboard(host, options) {
     state.loading = true;
     state.error = "";
     paint();
-    try {
-      const res = await opts.api("getSalesDashboard", {});
-      state.loading = false;
-      state.data = res;
-      paint();
-    } catch (err) {
-      state.loading = false;
-      if (err && (err.code === "forbidden" || err.code === "unauthorized")) {
-        state.forbidden = true;
+    for (let attempt = 0; ; attempt += 1) {
+      try {
+        const res = await opts.api("getSalesDashboard", {});
+        if (stale()) return;
+        state.loading = false;
+        state.data = res;
+        paint();
+        return;
+      } catch (err) {
+        if (stale()) return;
+        // Phones and slow deploys sometimes drop one request. Retry a couple of
+        // times quietly, keeping the loading state instead of flashing an error.
+        if (isTransientError(err) && attempt < RETRY_DELAYS_MS.length) {
+          state.loading = true;
+          await waitForRetry(RETRY_DELAYS_MS[attempt]);
+          if (stale()) return;
+          continue;
+        }
+        state.loading = false;
+        if (err && (err.code === "forbidden" || err.code === "unauthorized")) {
+          state.forbidden = true;
+          paint();
+          return;
+        }
+        state.error = isTransientError(err)
+          ? CONNECTION_HICCUP_MESSAGE
+          : (err && err.message) || "Unable to load sales dashboard.";
         paint();
         return;
       }
-      state.error = (err && err.message) || "Unable to load sales dashboard.";
-      paint();
     }
   }
 
   load();
-  return { reload: load, paint, destroy: clearAutoTimer };
+  return { reload: load, paint, destroy };
 }
