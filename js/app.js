@@ -95,6 +95,7 @@ import {
   formatTodoAssignees,
   isTodoCreatePeoplePickerOpen,
   isTodoCreateStorePickerOpen,
+  paintMyTodosHeader,
   paintTodoCreateForm,
   readTodoCreateForm,
   storesForTodoCreate,
@@ -948,6 +949,7 @@ function paintHome() {
       builderLink.setAttribute("href", "#/builder/checklists");
     }
   }
+  paintMyTodosHeader(state.user);
 }
 
 function acceptSession(data) {
@@ -1680,9 +1682,8 @@ async function loadMyTodos() {
   const bar = document.getElementById("myTodosStore");
   const tabs = document.getElementById("myTodosTabs");
   const statusBar = document.getElementById("myTodosStatus");
-  const actions = document.getElementById("myTodosActions");
   const request = ++myTodosRequest;
-  if (actions) actions.hidden = !canCreateStandaloneTodo(state.user);
+  paintMyTodosHeader(state.user);
   if (bar) bar.textContent = "";
   if (tabs) tabs.textContent = "";
   if (statusBar) statusBar.textContent = "";

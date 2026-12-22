@@ -482,6 +482,9 @@ select, input[type="text"], input[type="email"], input[type="password"], input[t
 .view { display: none; }
 .view.active { display: block; }
 .nav-row { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 12px; }
+#myTodosActions { align-items: center; }
+#myTodosActions .button,
+#myTodosActions button { margin: 0; }
 .media-row { margin: 8px 0; }
 .media-row img { max-width: 100%; max-height: 160px; display: block; margin-bottom: 4px; }
 .filter-controls { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
