@@ -74,11 +74,11 @@ test('the export summary and rows follow the active Reports filters', () => {
 test('the PDF print view is branded and leaves out page buttons', () => {
   const payload = buildReportsExport(report, DEFAULT_PAST_DUE_FILTERS, {});
   const html = renderReportsPdfHtml(payload);
-  assert.match(html, /B6 Management/);
-  assert.match(html, /B6 Reports/);
-  assert.match(html, /As of 2026-04-01/);
-  assert.match(html, /Filters:/);
-  assert.match(html, /Due date: Past due/);
+  assert.match(html, /B6 MANAGEMENT · REPORTS/);
+  assert.match(html, /To-Do Report/);
+  assert.match(html, /As of Apr 1, 2026/);
+  assert.match(html, /FILTERS|Filters/);
+  assert.match(html, /Due: Past due/);
   assert.match(html, /Old open/);
   assert.match(html, /Pat task/);
   assert.match(html, /Wipe &quot;glass&quot;, lobby/);
@@ -86,7 +86,7 @@ test('the PDF print view is branded and leaves out page buttons', () => {
   assert.doesNotMatch(html, /Delete/);
   assert.doesNotMatch(html, /Refresh/);
   const emptyHtml = renderReportsPdfHtml(buildReportsExport(report, Object.assign({}, DEFAULT_PAST_DUE_FILTERS, { people: ['nobody@example.com'] }), {}));
-  assert.match(emptyHtml, /0 results matching filters/);
+  assert.match(emptyHtml, /No tasks match the selected filters/);
 });
 
 test('the Excel file is a real xlsx with every column and escaped text', () => {
