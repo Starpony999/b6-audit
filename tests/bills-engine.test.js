@@ -250,5 +250,151 @@ test("Evan Lorne webhook payload has every requested field", () => {
   assert.ok(p.approval_audit_trail.length >= 3);
   assert.equal(E.inBookkeeperQueue(b), true);
   const csv = E.toCsv([p]);
-  assert.match(csv.split("\n")[0], /^bill_id,entity,store_class,vendor_name/);
+  assert.match(csv.split("\n")[0], /^bill_id,entity,store_class,splits,vendor_name/);
+});
+
+// ---------- one-tap split presets ----------
+const cents = n => Math.round(n * 100);
+const sumCents = rows => rows.reduce((a, s) => a + cents(s.amount), 0);
+
+test("applySplitPreset is cent-exact for 50/50, 70/30, 80/20 and custom % on even and odd-penny totals", () => {
+  assert.deepEqual(E.applySplitPreset(100.01, "Restaurant", "Fun Zone", 50).map(s => s.amount), [50.01, 50]);
+  assert.deepEqual(E.applySplitPreset(33.33, "Restaurant", "Fun Zone", 70).map(s => s.amount), [23.33, 10]);
+  assert.deepEqual(E.applySplitPreset("100.01", "Restaurant", "Fun Zone", 70).map(s => s.amount), [70.01, 30]);
+  const totals = [0.01, 0.03, 1, 10.05, 33.33, 99.99, 100, 100.01, 123.45, 1990.12, 7.77, 0.99, 2500.5];
+  const pcts = [50, 70, 80, 30, 20, 60, 33.33, 12.5, 1, 99, 66.67];
+  for (const t of totals) for (const p of pcts) {
+    const rows = E.applySplitPreset(t, "Restaurant", "Fun Zone", p);
+    assert.equal(rows.length, 2);
+    assert.equal(sumCents(rows), cents(t), `${t} @ ${p}`);
+    assert.ok(rows.every(r => cents(r.amount) >= 0), `${t} @ ${p} negative`);
+    assert.equal(E.round2(rows[0].pct + rows[1].pct), 100);
+    // line A is the rounded share, never more than half a cent off
+    assert.ok(Math.abs(cents(rows[0].amount) - cents(t) * p / 100) <= 0.5 + 1e-9);
+  }
+});
+
+test("Swap flips which class gets the larger share (30/70, 20/80)", () => {
+  const pair = E.splitPair("WPR");
+  assert.deepEqual(pair, ["Restaurant", "Fun Zone"]);
+  const swapped = E.recalcPresetSplit({ entity: "WPR", amount: 100, splitPreset: { pctA: 70, swapped: true } });
+  assert.deepEqual(swapped.map(s => [s.storeClass, s.pct, s.amount]), [["Fun Zone", 70, 70], ["Restaurant", 30, 30]]);
+  const s80 = E.recalcPresetSplit({ entity: "CPR", amount: 50.01, splitPreset: { pctA: 80, swapped: true } });
+  assert.deepEqual(s80.map(s => [s.storeClass, s.pct, s.amount]), [["Fun Zone", 80, 40.01], ["Restaurant", 20, 10]]);
+  assert.deepEqual(E.splitPair("ZIG"), ["100 Wilmer Meadows (WZ)", "661 Salt Lick (SPZ)"]);
+  assert.equal(E.splitPair("B6"), null);
+});
+
+test("preset bar availability: Pizza Ranch shortcuts, CIFN only when toggled, Ziggi's, never B6", () => {
+  for (const ent of ["WPR", "CPR"]) {
+    for (const sc of ["standard", "repairs", "receipt", "split", "reimbursement"]) assert.equal(E.presetSplitAvailable(ent, sc, false), true, ent + " " + sc);
+    assert.equal(E.presetSplitAvailable(ent, "cifn", false), false);
+    assert.equal(E.presetSplitAvailable(ent, "cifn", true), true);
+  }
+  assert.equal(E.presetSplitAvailable("ZIG", "split", false), true);
+  assert.equal(E.presetSplitAvailable("ZIG", "standard", false), true);
+  assert.equal(E.presetSplitAvailable("B6", "standard", false), false);
+});
+
+const presetBill = (entity, shortcut, amount, pctA, swapped = false) => {
+  const b = base({ entity, shortcut, amount, storeClass: "", splitPreset: { pctA, swapped, custom: false }, splitMode: "percent" });
+  b.splits = E.recalcPresetSplit(b);
+  if (shortcut === "receipt") Object.assign(b, { invoiceNumber: "", dueDate: "", alreadyPaid: true, payment: { method: "Card", account: "Demo Store Card ••0009", date: "2026-12-10", ref: "1234" } });
+  if (shortcut === "repairs") b.serviceDate = "2026-12-09";
+  return b;
+};
+
+test("validation passes on preset splits for WPR, CPR and Ziggi's (and catches stale lines)", () => {
+  for (const ent of ["WPR", "CPR"]) for (const sc of ["standard", "repairs", "receipt", "split"]) for (const p of [50, 70, 80]) {
+    const r = E.validateBill(presetBill(ent, sc, 100.01, p), { vendor: { w9OnFile: true } });
+    assert.equal(r.ok, true, ent + " " + sc + " " + p + ": " + r.errors.join("; "));
+  }
+  for (const p of [50, 70, 80]) {
+    const z = presetBill("ZIG", "split", 33.33, p);
+    const r = E.validateBill(z, {});
+    assert.equal(r.ok, true, "ZIG " + p + ": " + r.errors.join("; "));
+    assert.deepEqual(E.billClasses(z).sort(), ["100 Wilmer Meadows (WZ)", "661 Salt Lick (SPZ)"]);
+  }
+  // Ziggi's standard bill split by preset: class no longer required as a single choice
+  assert.equal(E.validateBill(presetBill("ZIG", "standard", 200, 50), {}).ok, true);
+  // swapped preset
+  assert.equal(E.validateBill(presetBill("WPR", "standard", 80.03, 70, true), {}).ok, true);
+  // stale dollar lines (amount changed without recalculation) are rejected
+  const stale = presetBill("WPR", "standard", 100, 70);
+  stale.amount = 150;
+  assert.ok(E.validateBill(stale, {}).errors.some(e => /split lines add up/.test(e)));
+  // custom % of 0 is rejected
+  const zero = presetBill("WPR", "standard", 100, 0);
+  zero.splitPreset.custom = true;
+  assert.equal(E.validateBill(zero, {}).ok, false);
+  // wrong class for the company
+  const wrong = presetBill("ZIG", "split", 100, 50);
+  wrong.splits[0].storeClass = "Restaurant";
+  assert.ok(E.validateBill(wrong, {}).errors.some(e => /isn't a class/.test(e)));
+  // a Ziggi's split across both stores routes to both GMs
+  assert.deepEqual(E.buildRoute(presetBill("ZIG", "standard", 100, 50))[0].approvers, ["trey", "carter"]);
+});
+
+test("changing the bill amount recalculates preset split lines", () => {
+  const b = presetBill("WPR", "standard", 100, 70);
+  assert.deepEqual(b.splits.map(s => s.amount), [70, 30]);
+  b.amount = "250.55";
+  b.splits = E.recalcPresetSplit(b);
+  assert.deepEqual(b.splits.map(s => [s.storeClass, s.amount]), [["Restaurant", 175.39], ["Fun Zone", 75.16]]);
+  assert.equal(sumCents(b.splits), cents(250.55));
+  assert.equal(E.validateBill(b, {}).ok, true);
+  b.amount = "";
+  assert.deepEqual(E.recalcPresetSplit(b).map(s => s.amount), [0, 0]);
+});
+
+test("Evan's payload includes splits array and readable store_class breakdown", () => {
+  let b = E.submitBill(presetBill("WPR", "standard", 100.01, 70), "josh");
+  b = E.approveBill(b, "chad");
+  const p = E.evanPayload(b);
+  assert.equal(p.store_class, "Restaurant 70% ($70.01) / Fun Zone 30% ($30.00)");
+  assert.deepEqual(p.splits, [
+    { store_class: "Restaurant", percent: 70, amount: 70.01 },
+    { store_class: "Fun Zone", percent: 30, amount: 30 }
+  ]);
+  assert.equal(E.round2(p.splits.reduce((a, s) => a + s.amount, 0)), 100.01);
+  const csv = E.toCsv([p]);
+  assert.match(csv.split("\n")[0], /,store_class,splits,/);
+  assert.ok(csv.includes("Restaurant 70% ($70.01) / Fun Zone 30% ($30.00)"));
+
+  const z = E.evanPayload(presetBill("ZIG", "split", 300, 50));
+  assert.equal(z.store_class, "100 Wilmer Meadows (WZ) 50% ($150.00) / 661 Salt Lick (SPZ) 50% ($150.00)");
+  assert.deepEqual(z.splits.map(s => s.amount), [150, 150]);
+
+  // manual $ split still gets percents and a readable summary
+  const manual = E.evanPayload(base({ entity: "ZIG", shortcut: "split", splitMode: "amount", amount: 200, splits: [{ storeClass: "661 Salt Lick (SPZ)", value: 120, amount: 120 }, { storeClass: "100 Wilmer Meadows (WZ)", value: 80, amount: 80 }] }));
+  assert.equal(manual.store_class, "661 Salt Lick (SPZ) 60% ($120.00) / 100 Wilmer Meadows (WZ) 40% ($80.00)");
+
+  // single-class bill: unchanged
+  const single = E.evanPayload(base());
+  assert.equal(single.store_class, "Restaurant");
+  assert.deepEqual(single.splits, []);
+});
+
+// ---------- company access ----------
+test("allowedEntities: GMs only see their own company; Chad, Joel and Evan see all four", () => {
+  assert.deepEqual(E.allowedEntities("josh"), ["WPR"]);
+  assert.deepEqual(E.allowedEntities("sam"), ["CPR"]);
+  assert.deepEqual(E.allowedEntities("trey"), ["ZIG"]);
+  assert.deepEqual(E.allowedEntities("carter"), ["ZIG"]);
+  for (const u of ["chad", "joel", "evan"]) assert.deepEqual(E.allowedEntities(u), ["WPR", "CPR", "ZIG", "B6"]);
+  assert.equal(E.canSwitchEntities("josh"), false);
+  assert.equal(E.canSwitchEntities("chad"), true);
+  assert.equal(E.canAccessEntity("josh", "CPR"), false);
+  assert.equal(E.canAccessEntity("sam", "CPR"), true);
+  // Sheet-style comma list and fallbacks
+  assert.deepEqual(E.allowedEntities({ role: "cfo", entities: "WPR, CPR" }), ["WPR", "CPR"]);
+  assert.deepEqual(E.allowedEntities({ role: "gm", entity: "CPR" }), ["CPR"]);
+  assert.deepEqual(E.allowedEntities({ role: "bookkeeper" }), ["WPR", "CPR", "ZIG", "B6"]);
+  // clamping drafts / filters after a role switch
+  assert.equal(E.clampEntity("sam", "WPR", false), "CPR");
+  assert.equal(E.clampEntity("josh", "CPR", true), "WPR");
+  assert.equal(E.clampEntity("chad", "CPR", true), "CPR");
+  assert.equal(E.clampEntity("chad", "all", true), "all");
+  assert.equal(E.defaultClassFor("trey", "ZIG"), "100 Wilmer Meadows (WZ)");
+  assert.equal(E.defaultClassFor("carter", "ZIG"), "661 Salt Lick (SPZ)");
 });
