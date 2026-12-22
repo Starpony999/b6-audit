@@ -534,6 +534,57 @@ button.filter-chip {
   font-weight: 700;
 }
 button.filter-reset { min-height: 36px; }
+.saved-views { margin: 0 0 12px; }
+.saved-views-label {
+  margin: 0 0 8px;
+  font-weight: 700;
+  color: var(--brand-text);
+}
+.saved-views-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+.saved-view-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  background: var(--cream);
+  color: var(--brand-text);
+  border: 1px solid var(--maroon);
+  border-radius: 999px;
+  min-height: 36px;
+  padding: 0 4px 0 2px;
+}
+.saved-view-pill.active {
+  background: var(--maroon);
+  color: var(--on-brand);
+}
+button.saved-view-apply,
+button.saved-view-delete {
+  background: transparent;
+  color: inherit;
+  border: 0;
+  min-height: 32px;
+  padding: 4px 10px;
+  font-weight: 700;
+}
+button.saved-view-delete { padding: 4px 8px; }
+.saved-view-form {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  margin-top: 10px;
+}
+.saved-view-form input[type="text"] {
+  width: auto;
+  min-width: 180px;
+  margin: 0;
+}
+.saved-view-form button { margin: 0; min-height: 36px; }
+button.is-view-as-blocked { opacity: 0.6; }
 .past-due-item { margin: 10px 0; padding-top: 8px; border-top: 1px solid var(--line); }
 .past-due-empty strong { display: block; font-size: 1.2rem; margin-bottom: 6px; }
 .past-due-toolbar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
@@ -578,6 +629,42 @@ button.filter-reset { min-height: 36px; }
 .reports-export-table { width: 100%; border-collapse: collapse; margin-top: 16px; font-size: 0.9rem; }
 .reports-export-table th, .reports-export-table td { border: 1px solid #E4D5BC; padding: 6px 8px; text-align: left; vertical-align: top; }
 .reports-export-table th { background: #4B2E1E; color: #fff; }
+#view-pastdue .past-due-item {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 12px;
+  margin: 0;
+  padding: 6px 0;
+}
+#view-pastdue .past-due-copy {
+  flex: 1 1 12rem;
+  min-width: 0;
+}
+#view-pastdue .past-due-copy p { margin: 2px 0 0; }
+#view-pastdue .past-due-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+  flex: 0 1 auto;
+  margin-left: auto;
+}
+#view-pastdue .past-due-actions .status-control { margin-top: 0; }
+#view-pastdue .past-due-actions button,
+#view-pastdue .past-due-actions .button {
+  min-height: 36px;
+  padding: 6px 10px;
+}
+@media (max-width: 420px) {
+  #view-pastdue .past-due-actions {
+    width: 100%;
+    justify-content: flex-start;
+    margin-left: 0;
+  }
+}
 .status-control { position: relative; display: inline-block; margin-top: 8px; }
 button.status-pill, button.status-option {
   border: 0;
@@ -586,6 +673,10 @@ button.status-pill, button.status-option {
   min-height: 40px;
   padding: 8px 12px;
   text-align: left;
+}
+#view-pastdue .past-due-actions button.status-pill {
+  min-height: 36px;
+  padding: 6px 10px;
 }
 button.status-option { display: block; width: 100%; margin: 4px 0; }
 .status-menu {
@@ -943,6 +1034,39 @@ button.todo-store-option.is-current .store-badge {
   align-items: center;
   margin-bottom: 8px;
 }
+.todo-view-tabs { margin: 8px 0 4px; }
+.todo-status-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 4px 0 10px;
+}
+button.todo-status-pill {
+  margin: 0;
+  padding: 6px 12px;
+  border: 1px solid var(--maroon);
+  border-radius: 999px;
+  background: var(--card);
+  color: var(--brand-text);
+  font-weight: 700;
+  line-height: 1.25;
+}
+button.todo-status-pill.is-current {
+  background: var(--maroon);
+  color: var(--on-brand);
+}
+.todo-assigned-by {
+  display: inline-flex;
+  align-items: center;
+  margin-left: 6px;
+  padding: 1px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: var(--card);
+  color: var(--brand-text);
+  font-size: 0.8rem;
+  font-weight: 700;
+}
 @media (min-width: 700px) {
   .todo-store-filter { flex: 0 1 420px; }
 }
@@ -1162,9 +1286,9 @@ button.cert-picked { outline: 3px solid var(--accent); }
   text-decoration-color: var(--accent);
   outline-color: var(--accent);
 }
-[data-theme="pizza-ranch"] button:not(.secondary):not(.login-pill):not(.install-text):not(.link-card):not(.todo-store-option):hover,
+[data-theme="pizza-ranch"] button:not(.secondary):not(.login-pill):not(.install-text):not(.link-card):not(.todo-store-option):not(.todo-status-pill):hover,
 [data-theme="pizza-ranch"] .button:not(.secondary):not(.link-card):hover,
-[data-theme="pizza-ranch"] button:not(.secondary):not(.login-pill):not(.install-text):not(.link-card):not(.todo-store-option):focus-visible,
+[data-theme="pizza-ranch"] button:not(.secondary):not(.login-pill):not(.install-text):not(.link-card):not(.todo-store-option):not(.todo-status-pill):focus-visible,
 [data-theme="pizza-ranch"] .button:not(.secondary):not(.link-card):focus-visible {
   box-shadow: inset 0 -4px 0 var(--accent);
 }
@@ -2100,10 +2224,12 @@ dialog.install-dialog.install-dialog-fallback .install-dialog-card {
 .log-edit-tools button { margin: 0; }
 .builder-area-nav { align-items: stretch; }
 @media (max-width: 699px) {
-  .builder-area-nav .button {
+  .builder-area-nav .button,
+  .todo-view-tabs .button {
     flex: 1 1 140px;
     text-align: center;
   }
+  button.todo-status-pill { flex: 1 1 calc(50% - 8px); }
   .log-edit-tools button { flex: 1 1 calc(50% - 8px); }
   .log-editor .log-toolbar button,
   .log-editor .log-toolbar .button {

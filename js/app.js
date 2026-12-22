@@ -18,6 +18,7 @@ import {
   DEFAULT_PAST_DUE_FILTERS,
   DUE_MODES,
   TODO_STATUSES,
+  applySavedViewFilters,
   cloneFilters,
   filterChips,
   filterPastDueItems,
@@ -26,6 +27,8 @@ import {
   normalizeTodoStatus,
   removeFilterChip,
   savePastDueFilters,
+  savedViewMatches,
+  serializeSavedViewFilters,
   statusLabel,
 } from "./past-due-filters.js";
 import {
@@ -39,6 +42,7 @@ import { isAppNavClick, renderUsefulLinks } from "./links.js";
 import {
   bannerText,
   clearViewAs,
+  noteViewAsBlocked,
   readViewAs,
   setViewAsBlockedHandler,
   shouldForceLoginSteps,
@@ -80,6 +84,19 @@ import {
   todoMarksRow,
   writeTodoStoreFilter,
 } from "./todo-store-filter.js";
+import {
+  canSeeOtherTodos,
+  emptyTodoTabMessage,
+  filterTodosByStatus,
+  isMineTodo,
+  paintTodoStatusFilter,
+  paintTodoTabs,
+  resolveTodoStatusFilter,
+  resolveTodoTab,
+  showAssignedByYou,
+  todoTabCounts,
+  todosForTab,
+} from "./todos.js";
 import {
   bindTodoCreatePeoplePicker,
   bindTodoCreateStorePicker,
@@ -873,7 +890,11 @@ function invalidateSignedInViews() {
   myTodosRequest += 1;
   const todosBox = document.getElementById("myTodosList");
   const todosBar = document.getElementById("myTodosStore");
+  const todosTabs = document.getElementById("myTodosTabs");
+  const todosStatus = document.getElementById("myTodosStatus");
   if (todosBar) todosBar.textContent = "";
+  if (todosTabs) todosTabs.textContent = "";
+  if (todosStatus) todosStatus.textContent = "";
   if (todosBox) todosBox.textContent = "Loading…";
   const homeRoot = document.getElementById("homeRoot");
   if (homeRoot) homeRoot.innerHTML = "<p class=\"muted\">Loading home…</p>";
@@ -1664,13 +1685,19 @@ async function loadUsers() {
 }
 
 let myTodosRequest = 0;
+let myTodosTab = "mine";
+let myTodosStatus = "all";
 
 async function loadMyTodos() {
   const box = document.getElementById("myTodosList");
   const bar = document.getElementById("myTodosStore");
+  const tabs = document.getElementById("myTodosTabs");
+  const statusBar = document.getElementById("myTodosStatus");
   const request = ++myTodosRequest;
   paintMyTodosHeader(state.user);
   if (bar) bar.textContent = "";
+  if (tabs) tabs.textContent = "";
+  if (statusBar) statusBar.textContent = "";
   box.textContent = "Loading…";
   try {
     const data = await api("listMyTodos");
@@ -1679,6 +1706,8 @@ async function loadMyTodos() {
   } catch (err) {
     if (request !== myTodosRequest) return;
     if (bar) bar.textContent = "";
+    if (tabs) tabs.textContent = "";
+    if (statusBar) statusBar.textContent = "";
     box.textContent = err.message;
   }
 }
@@ -1686,13 +1715,43 @@ async function loadMyTodos() {
 function renderMyTodos(all) {
   const box = document.getElementById("myTodosList");
   const bar = document.getElementById("myTodosStore");
+  const tabs = document.getElementById("myTodosTabs");
+  const statusBar = document.getElementById("myTodosStatus");
   if (!box) return;
   const company = currentCompany();
   const stores = viewingStores();
   const scoped = company === "all" ? all : filterToStores(all, stores);
   const email = state.user && state.user.email;
+  myTodosTab = resolveTodoTab(myTodosTab, state.user);
+  myTodosStatus = resolveTodoStatusFilter(myTodosStatus);
+  const tabList = todosForTab(scoped, myTodosTab, email);
   const choice = readTodoStoreFilter(localStorage, email, stores);
-  const view = applyTodoStoreFilter(scoped, stores, choice);
+  const view = applyTodoStoreFilter(tabList, stores, choice);
+  const todos = filterTodosByStatus(view.todos, myTodosStatus);
+  const counts = todoTabCounts(
+    applyTodoStoreFilter(scoped, stores, choice).todos,
+    email,
+  );
+  if (tabs) {
+    paintTodoTabs(tabs, {
+      user: state.user,
+      tab: myTodosTab,
+      counts,
+      onChange(next) {
+        myTodosTab = next;
+        renderMyTodos(all);
+      },
+    });
+  }
+  if (statusBar) {
+    paintTodoStatusFilter(statusBar, {
+      choice: myTodosStatus,
+      onChange(next) {
+        myTodosStatus = next;
+        renderMyTodos(all);
+      },
+    });
+  }
   if (bar) {
     paintTodoStoreFilter(bar, {
       stores,
@@ -1706,25 +1765,28 @@ function renderMyTodos(all) {
       },
     });
   }
-  const todos = view.todos;
   if (!todos.length) {
-    box.innerHTML = '<p class="muted">' + escapeHtml(emptyTodoMessage({
-      allCount: all.length,
-      scopedCount: scoped.length,
+    const fallback = emptyTodoMessage({
+      allCount: tabList.length,
+      scopedCount: tabList.length,
       companyNarrowed: company !== "all",
       choice: view.choice,
       label: view.label,
-    })) + "</p>";
+    });
+    box.innerHTML = '<p class="muted">' + escapeHtml(emptyTodoTabMessage(myTodosTab, fallback, tabList.length)) + "</p>";
     return;
   }
   box.innerHTML = "";
   todos.forEach((todo) => {
     const card = document.createElement("div");
     card.className = "card";
+    const assignedByYou = myTodosTab === "other" && showAssignedByYou(todo, email)
+      ? ' <span class="todo-assigned-by">Assigned by you</span>'
+      : "";
     card.innerHTML =
       "<strong>" + escapeHtml(todo.title) + "</strong>" +
       '<p class="muted todo-details">' + escapeHtml(todo.details || "") + "</p>" +
-      '<p class="muted">Assigned to: ' + escapeHtml(formatTodoAssignees(todo.assignedTo)) + "</p>" +
+      '<p class="muted">Assigned to: ' + escapeHtml(formatTodoAssignees(todo.assignedTo)) + assignedByYou + "</p>" +
       '<p class="muted">Due: ' + escapeHtml(formatCalendarDay(todo.dueDate) || "No due date") + "</p>" +
       '<p><input type="date" id="due-' + todo.todoId + '" value="' + escapeHtml(dateInputValue(todo.dueDate)) + '"></p>' +
       '<p id="status-' + todo.todoId + '" class="muted"></p>';
@@ -1878,8 +1940,13 @@ async function submitTodoCreate(event) {
       notice.textContent = message;
       notice.className = payload.emailStatus === "failed" || payload.emailStatus === "partial" ? "error" : "muted";
     }
-    if (payload.todos) renderMyTodos(payload.todos);
-    else await loadMyTodos();
+    if (payload.todos) {
+      const email = state.user && state.user.email;
+      if (payload.todo && canSeeOtherTodos(state.user) && !isMineTodo(payload.todo, email)) {
+        myTodosTab = "other";
+      }
+      renderMyTodos(payload.todos);
+    } else await loadMyTodos();
   } catch (err) {
     if (status) {
       status.textContent = err.message;
@@ -1947,6 +2014,9 @@ let pastDueFilters = null;
 let pastDueOpenPanel = "";
 let pastDueExportPayload = null;
 let pastDueSheetBusy = false;
+let pastDueViews = [];
+let pastDueSaveOpen = false;
+let pastDueSaveDraft = "";
 
 function forgetPastDueTodo(todoId) {
   if (!pastDueReport) return;
@@ -2042,17 +2112,79 @@ function changePastDueFilters(next) {
   renderPastDuePage();
 }
 
+function viewingPastDueAsOther() {
+  return !!state.viewingAs;
+}
+
+function blockPastDueViewAsWrite() {
+  if (!viewingPastDueAsOther()) return false;
+  noteViewAsBlocked();
+  return true;
+}
+
+async function loadPastDueViews() {
+  try {
+    const listed = await api("listReportViews");
+    pastDueViews = Array.isArray(listed.views) ? listed.views : [];
+  } catch (err) {
+    pastDueViews = [];
+  }
+}
+
 async function loadPastDue() {
-  setStatus("pastDueAuth", "Loading Past due…");
+  setStatus("pastDueAuth", "Loading Reports…");
   document.getElementById("pastDueBox").textContent = "";
   const filters = document.getElementById("pastDueFilters");
   if (filters) filters.innerHTML = "";
   try {
     pastDueReport = await api("getPastDueReport");
     pastDueFilters = loadPastDueFilters(localStorage, state.user && state.user.email);
+    await loadPastDueViews();
     renderPastDuePage();
   } catch (err) {
     setStatus("pastDueAuth", err.message, true);
+  }
+}
+
+function applySavedReportView(view) {
+  const report = pastDueReport || {};
+  const next = applySavedViewFilters(view && view.filters, (report && report.people) || []);
+  if (next.store && state.user) {
+    writeCompany(localStorage, state.user.email, next.store, accountStores());
+    refreshTheme();
+    paintAccount();
+  }
+  changePastDueFilters(next);
+}
+
+async function saveCurrentReportView() {
+  if (blockPastDueViewAsWrite()) return;
+  const name = String(pastDueSaveDraft || "").trim();
+  if (!name) return;
+  try {
+    const saved = await api("saveReportView", {
+      name,
+      filters: serializeSavedViewFilters(pastDueFilters, currentCompany()),
+    });
+    pastDueViews = Array.isArray(saved.views) ? saved.views : pastDueViews;
+    pastDueSaveOpen = false;
+    pastDueSaveDraft = "";
+    renderPastDuePage();
+  } catch (err) {
+    window.alert(err.message || "Could not save that view.");
+  }
+}
+
+async function deleteSavedReportView(view) {
+  if (blockPastDueViewAsWrite()) return;
+  const name = (view && view.name) || "this view";
+  if (!window.confirm('Delete saved view "' + name + '"?')) return;
+  try {
+    const deleted = await api("deleteReportView", { id: view.id });
+    pastDueViews = Array.isArray(deleted.views) ? deleted.views : pastDueViews.filter((item) => item.id !== view.id);
+    renderPastDuePage();
+  } catch (err) {
+    window.alert(err.message || "Could not delete that view.");
   }
 }
 
@@ -2117,6 +2249,8 @@ function renderPastDuePage() {
     (group.items || []).forEach((item) => {
       const row = document.createElement("div");
       row.className = "past-due-item";
+      const copy = document.createElement("div");
+      copy.className = "past-due-copy";
       const title = document.createElement("div");
       const name = document.createElement("strong");
       name.textContent = item.title || "To-do";
@@ -2127,30 +2261,32 @@ function renderPastDuePage() {
         ? (item.daysOverdue + " day" + (item.daysOverdue === 1 ? "" : "s") + " overdue")
         : (formatCalendarDay(item.dueDate) || item.dueLabel || "No due date");
       meta.textContent = "Store: " + (item.store || "—") + " · Due: " + (formatCalendarDay(item.dueDate) || item.dueLabel || "No due date") + " · " + when;
-      row.append(title, meta);
+      copy.append(title, meta);
       if (item.details) {
         const details = document.createElement("p");
         details.className = "muted todo-details";
         details.textContent = item.details;
-        row.appendChild(details);
+        copy.appendChild(details);
       }
+      const actions = document.createElement("div");
+      actions.className = "past-due-actions";
       if (item.kind === "audit" && item.templateId) {
         const start = document.createElement("button");
         start.type = "button";
         start.textContent = "Start audit";
         start.addEventListener("click", () => startScheduledAudit(item.templateId, item.store));
-        row.appendChild(start);
+        actions.appendChild(start);
       }
       if (item.builderLink) {
         const openQuestion = document.createElement("a");
         openQuestion.className = "button secondary";
         openQuestion.href = item.builderLink;
         openQuestion.textContent = "Open question";
-        row.appendChild(openQuestion);
+        actions.appendChild(openQuestion);
       }
-      row.appendChild(statusMenu(item, loadPastDue));
+      actions.appendChild(statusMenu(item, loadPastDue));
       if (item.todoId) {
-        appendRecordDelete(row, state.user, {
+        appendRecordDelete(actions, state.user, {
           kind: "todo",
           label: item.title || "this task",
           alsoReport: item.kind === "cert_report",
@@ -2161,6 +2297,7 @@ function renderPastDuePage() {
           renderPastDuePage();
         });
       }
+      row.append(copy, actions);
       card.appendChild(row);
     });
     box.appendChild(card);
@@ -2259,6 +2396,83 @@ function bindPastDueExport() {
   });
 }
 
+function renderSavedViewsBar() {
+  const wrap = document.createElement("div");
+  wrap.className = "saved-views";
+  const heading = document.createElement("p");
+  heading.className = "saved-views-label";
+  heading.textContent = "Saved Views";
+  wrap.appendChild(heading);
+  const row = document.createElement("div");
+  row.className = "saved-views-row";
+  const filters = pastDueFilters || cloneFilters(DEFAULT_PAST_DUE_FILTERS);
+  (pastDueViews || []).forEach((view) => {
+    const pill = document.createElement("span");
+    pill.className = "saved-view-pill" + (savedViewMatches(view, filters, currentCompany()) ? " active" : "");
+    const apply = document.createElement("button");
+    apply.type = "button";
+    apply.className = "saved-view-apply";
+    apply.textContent = view.name || "Saved view";
+    apply.addEventListener("click", () => applySavedReportView(view));
+    const del = document.createElement("button");
+    del.type = "button";
+    del.className = "saved-view-delete";
+    del.textContent = "×";
+    del.setAttribute("aria-label", "Delete view " + (view.name || "Saved view"));
+    if (viewingPastDueAsOther()) {
+      del.setAttribute("aria-disabled", "true");
+      del.classList.add("is-view-as-blocked");
+      del.title = "You're looking at the app as someone else, so this can't be saved. Tap Exit to go back to your own account.";
+    }
+    del.addEventListener("click", (event) => {
+      if (event && event.stopPropagation) event.stopPropagation();
+      deleteSavedReportView(view);
+    });
+    pill.append(apply, del);
+    row.appendChild(pill);
+  });
+  wrap.appendChild(row);
+  if (pastDueSaveOpen) {
+    const form = document.createElement("div");
+    form.className = "saved-view-form";
+    const input = document.createElement("input");
+    input.type = "text";
+    input.id = "pastDueSaveViewName";
+    input.placeholder = "View name…";
+    input.maxLength = 80;
+    input.value = pastDueSaveDraft;
+    input.setAttribute("aria-label", "View name");
+    input.addEventListener("input", () => { pastDueSaveDraft = input.value; });
+    input.addEventListener("keydown", (event) => {
+      if (event.key === "Enter") {
+        event.preventDefault();
+        saveCurrentReportView();
+      } else if (event.key === "Escape") {
+        event.preventDefault();
+        pastDueSaveOpen = false;
+        pastDueSaveDraft = "";
+        renderPastDuePage();
+      }
+    });
+    const save = document.createElement("button");
+    save.type = "button";
+    save.textContent = "Save";
+    save.addEventListener("click", () => saveCurrentReportView());
+    const cancel = document.createElement("button");
+    cancel.type = "button";
+    cancel.className = "secondary";
+    cancel.textContent = "Cancel";
+    cancel.addEventListener("click", () => {
+      pastDueSaveOpen = false;
+      pastDueSaveDraft = "";
+      renderPastDuePage();
+    });
+    form.append(input, save, cancel);
+    wrap.appendChild(form);
+  }
+  return wrap;
+}
+
 function renderPastDueFilters(report, resultCount) {
   const host = document.getElementById("pastDueFilters");
   if (!host) return;
@@ -2266,6 +2480,7 @@ function renderPastDueFilters(report, resultCount) {
   host.innerHTML = "";
   const bar = document.createElement("div");
   bar.className = "card filter-bar";
+  bar.appendChild(renderSavedViewsBar());
 
   const row = document.createElement("div");
   row.className = "filter-controls";
@@ -2305,6 +2520,23 @@ function renderPastDueFilters(report, resultCount) {
   reset.textContent = "Remove all filters";
   reset.addEventListener("click", () => changePastDueFilters(DEFAULT_PAST_DUE_FILTERS));
   chips.appendChild(reset);
+  const saveView = document.createElement("button");
+  saveView.type = "button";
+  saveView.className = "secondary filter-reset";
+  saveView.textContent = "Save view";
+  if (viewingPastDueAsOther()) {
+    saveView.setAttribute("aria-disabled", "true");
+    saveView.classList.add("is-view-as-blocked");
+    saveView.title = "You're looking at the app as someone else, so this can't be saved. Tap Exit to go back to your own account.";
+  }
+  saveView.addEventListener("click", () => {
+    if (blockPastDueViewAsWrite()) return;
+    pastDueSaveOpen = true;
+    renderPastDuePage();
+    const input = document.getElementById("pastDueSaveViewName");
+    if (input) input.focus();
+  });
+  chips.appendChild(saveView);
   bar.appendChild(chips);
   host.appendChild(bar);
   if (pastDueOpenPanel) {

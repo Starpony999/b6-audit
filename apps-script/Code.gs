@@ -12,6 +12,9 @@
  * Incomplete-checklist emails stay off until an admin turns them on from
  * Builder → Checklists. That switch is an AppSettings row. A missing row
  * means off, so a deploy stops those emails without a sheet edit.
+ * Saved report views live on ReportViews. That tab is created the first
+ * time someone with Past due access lists, saves, or deletes a view.
+ * Each row belongs to one person (owner_email). Views are not shared.
  *
  * Deploy as a web app: Execute as me, Who has access: Anyone.
  * The phone page is the GitHub Pages site. This script only answers JSON.
@@ -63,6 +66,7 @@ var VIEW_AS_READ_ACTIONS_ = [
   'getBuilderHome',
   'listBuilderQuestions',
   'getPastDueReport',
+  'listReportViews',
   'listUsers',
   'listCertHome',
   'getCertSession',
@@ -206,6 +210,7 @@ var READ_ACTIONS_ = {
   getBuilderHome: true,
   listBuilderQuestions: true,
   getPastDueReport: true,
+  listReportViews: true,
   listUsers: true,
   listCertHome: true,
   getCertSession: true,
@@ -358,6 +363,9 @@ function dispatch_(body) {
     if (action === 'saveAllBuilderTemplate') return saveAll_(body, requireCapability_(user, 'builder'));
     if (action === 'getPastDueReport') return pastDue_(requireCapability_(user, 'pastdue'));
     if (action === 'exportReportsSheet') return exportReportsSheet_(body, requireCapability_(user, 'pastdue'));
+    if (action === 'listReportViews') return listReportViews_(requireCapability_(user, 'pastdue'));
+    if (action === 'saveReportView') return saveReportView_(body, requireCapability_(user, 'pastdue'));
+    if (action === 'deleteReportView') return deleteReportView_(body, requireCapability_(user, 'pastdue'));
     if (action === 'listUsers') {
       var editor = requireUserEditor_(user);
       return { ok: true, users: listUsersWithAvatars_().map(toListedUser_), editor: editorPayload_(editor) };
@@ -3304,6 +3312,79 @@ function userHasTodosAtAnyStore_(user, stores) {
   return false;
 }
 
+function todoRoleRank_(role) {
+  var r = String(role || '').toLowerCase().trim();
+  if (r === 'admin') return 5;
+  return STORE_LEVEL_RANK_[r] || 0;
+}
+
+function todoIsAdminOnly_(todo) {
+  return String(todo && todo.assignedRole || '').toLowerCase() === 'admin' ||
+    String(todo && todo.kind || '') === 'cert_report';
+}
+
+function todoAssignedByUser_(todo, user) {
+  var by = normalizeEmailKey_(todo && todo.assignedBy);
+  var me = normalizeEmailKey_(user && user.email);
+  return !!(by && me && by === me);
+}
+
+function usersByEmailMap_() {
+  var map = {};
+  listUsers().forEach(function (person) {
+    var key = normalizeEmailKey_(person && person.email);
+    if (key) map[key] = person;
+  });
+  return map;
+}
+
+function todoHasLowerAssigneeAtViewerStores_(todo, user, people) {
+  var stores = todoStoreCodes_(todo && todo.store);
+  var assignees = todoAssigneeKeys_(todo && todo.assignedTo);
+  if (!stores.length || !assignees.length) return false;
+  var lookup = people || usersByEmailMap_();
+  for (var s = 0; s < stores.length; s++) {
+    var store = stores[s];
+    if (!userCanAccessStore_(user, store)) continue;
+    if (!isAdmin_(user) && !userHasCapabilityAtStore_(user, store, 'todos')) continue;
+    var myRank = todoRoleRank_(roleAtStore_(user, store));
+    if (!myRank) continue;
+    for (var a = 0; a < assignees.length; a++) {
+      var person = lookup[assignees[a]];
+      if (!person || !isTruthyActive_(person.active)) continue;
+      var theirRole = roleAtStore_(person, store);
+      if (!theirRole) continue;
+      var theirRank = todoRoleRank_(theirRole);
+      if (theirRank > 0 && theirRank < myRank) return true;
+    }
+  }
+  return false;
+}
+
+function todoUnassignedVisible_(todo, user) {
+  if (todoAssigneeKeys_(todo && todo.assignedTo).length) return false;
+  if (todoIsAdminOnly_(todo) && !isAdmin_(user)) return false;
+  if (!isAdmin_(user) && !userHasCapability_(user, 'todos')) return false;
+  var stores = todoStoreCodes_(todo && todo.store);
+  if (!stores.length) return isAdmin_(user) || userHasCapability_(user, 'todos');
+  if (isAdmin_(user)) return userCanAccessAnyTodoStore_(user, todo);
+  return userHasTodosAtAnyStore_(user, stores);
+}
+
+function userCanSeeTodo_(todo, user, people) {
+  if (!todo || !user) return false;
+  if (isAdmin_(user)) return true;
+  if (todoHasAssignee_(todo, user.email)) {
+    if (!userCanAccessAnyTodoStore_(user, todo)) return false;
+    return true;
+  }
+  if (todoIsAdminOnly_(todo)) return false;
+  if (todoAssignedByUser_(todo, user)) return true;
+  if (todoUnassignedVisible_(todo, user)) return true;
+  if (todoHasLowerAssigneeAtViewerStores_(todo, user, people)) return true;
+  return false;
+}
+
 function listStandaloneAssigneesForStore_(caller, physicalStore) {
   var storeCode = assertPhysicalStore_(physicalStore);
   return listUsers().filter(function (person) {
@@ -3552,7 +3633,7 @@ function createStandaloneTodo_(body, user) {
 
 function userCanTouchTodo_(todo, user) {
   if (isAdmin_(user)) return true;
-  if (String(todo.assignedRole || '').toLowerCase() === 'admin' || String(todo.kind || '') === 'cert_report') return false;
+  if (todoIsAdminOnly_(todo)) return false;
   var stores = todoStoreCodes_(todo.store);
   var assignees = todoAssigneeKeys_(todo.assignedTo);
   var me = normalizeEmailKey_(user.email);
@@ -3562,10 +3643,10 @@ function userCanTouchTodo_(todo, user) {
     if (stores.length && !userCanAccessAnyTodoStore_(user, todo)) return false;
     return true;
   }
-  if (stores.length && !userHasTodosAtAnyStore_(user, stores)) return false;
-  if (!stores.length && !userHasCapability_(user, 'todos')) return false;
-  if (!assignees.length && stores.length && userCanAccessAnyTodoStore_(user, todo)) return true;
-  return false;
+  // People who can see a task because they assigned it, because it is
+  // unassigned at their store, or because an assignee is lower in the
+  // hierarchy can also update its status and due date.
+  return userCanSeeTodo_(todo, user);
 }
 
 function findTodo_(todoId) {
@@ -3643,15 +3724,11 @@ function homeIssues_(user) {
 }
 
 function listMyTodos_(user) {
-  var email = normalizeEmailKey_(user.email);
   var today = calendarTodayParts_();
+  var people = usersByEmailMap_();
   return rowsToObjects_(getSheet_('Todos')).filter(function (t) {
     if (isClosedTodoStatus_(t.status)) return false;
-    if (todoHasAssignee_(t, email)) {
-      if (!userCanAccessAnyTodoStore_(user, t)) return false;
-      return true;
-    }
-    return isAdmin_(user) && String(t.assignedRole || '').toLowerCase() === 'admin';
+    return userCanSeeTodo_(t, user, people);
   }).map(function (t) {
     var due = parseDueCalendarDay_(t.dueDate);
     var delta = due ? daysFromToCalendar_(today, due) : null;
@@ -3661,11 +3738,14 @@ function listMyTodos_(user) {
       else if (delta === 0) dueState = 'today';
       else dueState = 'upcoming';
     }
+    var assignedBy = String(t.assignedBy || '');
     return {
       todoId: String(t.todoId || ''),
       title: String(t.title || ''),
       details: String(t.details || ''),
       assignedTo: String(t.assignedTo || ''),
+      assignedBy: assignedBy,
+      assignedByName: displayPersonName_(assignedBy, ''),
       store: String(t.store || ''),
       dueDate: due ? due.key : '',
       dueState: dueState,
@@ -4215,6 +4295,123 @@ function exportReportsSheet_(body, user) {
     DriveApp.getFileById(ss.getId()).setSharing(DriveApp.Access.ANYONE_WITH_LINK, DriveApp.Permission.VIEW);
   } catch (e) {}
   return { ok: true, url: ss.getUrl(), title: title, rowCount: rows.length };
+}
+
+var REPORT_VIEW_HEADERS_ = ['id', 'name', 'filters_json', 'created_by', 'created_at', 'owner_email'];
+var REPORT_VIEW_NAME_MAX_ = 80;
+
+function ensureReportViewsSheet_() {
+  return ensureCertSheet_('ReportViews', REPORT_VIEW_HEADERS_);
+}
+
+function reportViewOwnerEmail_(user) {
+  return normalizeEmailKey_(user && user.email);
+}
+
+function reportViewOwnedBy_(row, user) {
+  var owner = normalizeEmailKey_(row && row.owner_email);
+  var email = reportViewOwnerEmail_(user);
+  return !!(owner && email && owner === email);
+}
+
+function parseReportViewFilters_(raw) {
+  var value = raw;
+  if (typeof value === 'string') {
+    try { value = JSON.parse(value); } catch (err) { value = null; }
+  }
+  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+    throw fail_('Saved view filters are required.', 'bad-request');
+  }
+  return value;
+}
+
+function publicReportView_(row) {
+  var filters = {};
+  try {
+    filters = parseReportViewFilters_(row && row.filters_json);
+  } catch (err) {
+    filters = {};
+  }
+  return {
+    id: String(row && row.id || ''),
+    name: String(row && row.name || ''),
+    filters: filters,
+    createdBy: String(row && row.created_by || ''),
+    createdAt: String(row && row.created_at || '')
+  };
+}
+
+function listReportViewRows_(user) {
+  ensureReportViewsSheet_();
+  return rowsToObjects_(getSheet_('ReportViews')).filter(function (row) {
+    return String(row.id || '').trim() && reportViewOwnedBy_(row, user);
+  }).map(publicReportView_).sort(function (a, b) {
+    var byName = String(a.name).toLowerCase().localeCompare(String(b.name).toLowerCase());
+    if (byName) return byName;
+    return String(a.createdAt).localeCompare(String(b.createdAt));
+  });
+}
+
+function listReportViews_(user) {
+  return { ok: true, views: listReportViewRows_(user) };
+}
+
+function reportViewName_(raw) {
+  var name = String(raw == null ? '' : raw).trim();
+  if (!name) throw fail_('Give this view a name.', 'bad-request');
+  if (name.length > REPORT_VIEW_NAME_MAX_) {
+    throw fail_('View names can be up to ' + REPORT_VIEW_NAME_MAX_ + ' characters.', 'bad-request');
+  }
+  return name;
+}
+
+function saveReportView_(body, user) {
+  var name = reportViewName_(body && body.name);
+  var filters = parseReportViewFilters_(body && body.filters);
+  var id = String(body && body.id || '').trim();
+  ensureReportViewsSheet_();
+  var stamp = now_().toISOString();
+  var ownerEmail = reportViewOwnerEmail_(user);
+  var createdBy = user && user.email ? String(user.email) : '';
+  if (!ownerEmail) throw fail_('Your account cannot do that.', 'forbidden');
+  if (id) {
+    var existing = findSheetRow_('ReportViews', 'id', id);
+    if (!existing || !reportViewOwnedBy_(existing, user)) {
+      throw fail_('That saved view was not found.', 'not-found');
+    }
+    writeSheetFields_('ReportViews', 'id', id, {
+      name: name,
+      filters_json: JSON.stringify(filters)
+    });
+  } else {
+    id = Utilities.getUuid();
+    appendRowByHeaders_(getSheet_('ReportViews'), {
+      id: id,
+      name: name,
+      filters_json: JSON.stringify(filters),
+      created_by: createdBy,
+      created_at: stamp,
+      owner_email: ownerEmail
+    });
+  }
+  var views = listReportViewRows_(user);
+  var view = null;
+  for (var i = 0; i < views.length; i++) {
+    if (views[i].id === id) view = views[i];
+  }
+  return { ok: true, view: view, views: views };
+}
+
+function deleteReportView_(body, user) {
+  var id = String(body && body.id || '').trim();
+  if (!id) throw fail_('That saved view was not found.', 'bad-request');
+  ensureReportViewsSheet_();
+  var existing = findSheetRow_('ReportViews', 'id', id);
+  if (!existing || !reportViewOwnedBy_(existing, user)) {
+    throw fail_('That saved view was not found.', 'not-found');
+  }
+  deleteRowsWhere_('ReportViews', 'id', id);
+  return { ok: true, views: listReportViewRows_(user) };
 }
 
 // --- template builder (admin) ---

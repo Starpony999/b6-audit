@@ -14,6 +14,7 @@ import {
 } from "./home-layout.js";
 import { createLinkMark, homeQuickLinks, payrollBrand } from "./links.js";
 import { filterToStores } from "./profile.js";
+import { mineTodos } from "./todos.js";
 
 let viewState = { filter: "ALL" };
 let homeEpoch = 0;
@@ -302,7 +303,7 @@ function launcherView(model, ctx) {
   }
   if (access.audits) grid.appendChild(actionCard("#/audits", "templates", "Start Audit", model.counts.dueToday + " due today", "accent"));
   if (access.certs) grid.appendChild(actionCard("#/certifications", "certs", "Certify Employee", model.recentCerts.length + " on file", ""));
-  if (access.todos) grid.appendChild(actionCard(access.pastdue ? "#/past-due" : "#/my-todos", access.pastdue ? "pastdue" : "mytodos", "Past Due", model.counts.pastDue ? "Oldest needs attention" : "None right now", model.counts.pastDue ? "warn" : ""));
+  if (access.todos) grid.appendChild(actionCard(access.pastdue ? "#/past-due" : "#/my-todos", access.pastdue ? "pastdue" : "mytodos", access.pastdue ? "Reports" : "Past Due", model.counts.pastDue ? "Oldest needs attention" : "None right now", model.counts.pastDue ? "warn" : ""));
   grid.appendChild(actionCard("#/links", "links", "Links", "Forms and pages", ""));
   if (access.schedules) grid.appendChild(actionCard("#/schedules", "schedules", "Schedules", "Repeating work", ""));
   if (access.people && !model.isAdmin) grid.appendChild(actionCard("#/users", "users", "People", "Store access", ""));
@@ -450,7 +451,7 @@ function scoreView(model) {
     const row = el("div", "home-shortcuts");
     if (access.builder) row.appendChild(actionCard("#/builder", "builder", "Templates", "Edit checklists", "admin"));
     if (access.people) row.appendChild(actionCard("#/users", "users", "Users", "People and passwords", "admin"));
-    if (access.pastdue) row.appendChild(actionCard("#/past-due", "pastdue", "Past due", "Open tasks", "admin"));
+    if (access.pastdue) row.appendChild(actionCard("#/past-due", "pastdue", "Reports", "Open tasks", "admin"));
     if (access.schedules) row.appendChild(actionCard("#/schedules", "schedules", "Schedules", "Repeating work", "admin"));
     if (row.childElementCount) {
       shortcuts.appendChild(row);
@@ -595,7 +596,7 @@ export async function renderHome(root, ctx) {
     const bundle = await loadHomeBundle(ctx);
     if (epoch !== homeEpoch) return;
     paused = bundle.paused || [];
-    todos = bundle.todos || [];
+    todos = mineTodos(bundle.todos || [], ctx.user && ctx.user.email);
     certs = bundle.sessions || [];
     pastDueReport = bundle.pastDue || null;
     logs = bundle.logs || [];
