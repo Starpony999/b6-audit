@@ -915,3 +915,247 @@ test("renderSalesDashboard renders target pills, YoY headline, Qualtrics peer ti
 
   ctrl.destroy();
 });
+
+// ---------------------------------------------------------------------------
+// Reliability: lock-free reads, script cache, and client-side retry.
+// All fixtures below are synthetic.
+// ---------------------------------------------------------------------------
+
+function codedError(code, message) {
+  const err = new Error(message || code);
+  err.code = code;
+  return err;
+}
+
+function syntheticDashboardResponse() {
+  const payload = makeSyntheticPayload();
+  return {
+    ok: true,
+    configured: true,
+    updatedAt: payload.updatedAt,
+    authorizedStores: ["WPR"],
+    stores: { WPR: payload.stores.WPR },
+    comments: [],
+  };
+}
+
+test("getSalesDashboard is a lock-free read action", () => {
+  const h = createHarness();
+  assert.equal(h.context.isReadAction_("getSalesDashboard"), true);
+
+  const users = bootstrapAndCreateUsers(h);
+  h.props.SALES_DASH_INGEST_KEY = "lock-test-key";
+  assert.equal(h.raw({ action: "ingestSalesDashboard", ingestKey: "lock-test-key", payload: makeSyntheticPayload() }).ok, true);
+
+  // Hold the script lock the way a slow write would.
+  const lock = h.context.LockService.getScriptLock();
+  lock.waitLock();
+  try {
+    const res = h.raw({ action: "getSalesDashboard", token: users.adminToken });
+    assert.equal(res.ok, true, "dashboard read must not wait on the write lock: " + JSON.stringify(res));
+    assert.equal(res.configured, true);
+  } finally {
+    lock.releaseLock();
+  }
+});
+
+test("Sales & Labor snapshot is served from cached chunks and refreshed by ingest", () => {
+  const h = createHarness();
+  const users = bootstrapAndCreateUsers(h);
+  h.props.SALES_DASH_INGEST_KEY = "cache-test-key";
+  const payload = makeSyntheticPayload();
+
+  let driveReads = 0;
+  const realGetFile = h.context.DriveApp.getFileById;
+  h.context.DriveApp.getFileById = function (id) {
+    driveReads += 1;
+    return realGetFile.call(h.context.DriveApp, id);
+  };
+
+  assert.equal(h.raw({ action: "ingestSalesDashboard", ingestKey: "cache-test-key", payload }).ok, true);
+  // Ingest writes the cache, so the first read should not touch Drive.
+  const readsAfterIngest = driveReads;
+  const first = h.call({ action: "getSalesDashboard", token: users.adminToken });
+  assert.equal(first.ok, true);
+  assert.equal(first.configured, true);
+  assert.equal(driveReads, readsAfterIngest, "warm cache should skip DriveApp.getFileById");
+  assert.ok(h.cache.has("salesDash:v1:meta"), "cache meta key should exist");
+
+  // Cold cache: drop it, read once from Drive, then it is warm again.
+  h.context.clearCachedSalesDashboardJson_();
+  assert.equal(h.cache.has("salesDash:v1:meta"), false);
+  const cold = h.call({ action: "getSalesDashboard", token: users.adminToken });
+  assert.equal(cold.configured, true);
+  assert.equal(driveReads, readsAfterIngest + 1);
+  h.call({ action: "getSalesDashboard", token: users.adminToken });
+  assert.equal(driveReads, readsAfterIngest + 1, "second read should be served from cache");
+
+  // A fresh push replaces the cached snapshot immediately.
+  const next = makeSyntheticPayload();
+  next.updatedAt = "2026-12-22T17:30:00Z";
+  next.stores.WPR.throughDate = "2026-12-21";
+  assert.equal(h.raw({ action: "ingestSalesDashboard", ingestKey: "cache-test-key", payload: next }).ok, true);
+  const fresh = h.call({ action: "getSalesDashboard", token: users.wprGmToken });
+  assert.equal(fresh.updatedAt, "2026-12-22T17:30:00Z");
+  assert.equal(fresh.stores.WPR.throughDate, "2026-12-21");
+
+  // Multi-chunk payloads round-trip through the cache.
+  const big = JSON.stringify({ schemaVersion: 1, stores: {}, pad: "x".repeat(170000) });
+  h.context.putCachedSalesDashboardJson_(big);
+  assert.equal(h.cache.get("salesDash:v1:meta").v, "3");
+  assert.equal(h.context.getCachedSalesDashboardJson_(), big);
+  // Missing chunk => cache miss, not a partial string.
+  h.cache.delete("salesDash:v1:1");
+  assert.equal(h.context.getCachedSalesDashboardJson_(), null);
+
+  // Missing SALES_DASH_FILE_ID falls back to SalesDashMeta row 2, column 5.
+  const fileId = h.props.SALES_DASH_FILE_ID;
+  delete h.props.SALES_DASH_FILE_ID;
+  h.context.clearCachedSalesDashboardJson_();
+  const fallback = h.call({ action: "getSalesDashboard", token: users.adminToken });
+  assert.equal(fallback.configured, true);
+  assert.equal(fallback.updatedAt, "2026-12-22T17:30:00Z");
+  h.props.SALES_DASH_FILE_ID = fileId;
+
+  // Cache errors are swallowed and the dashboard still loads from Drive.
+  const realCache = h.context.CacheService.getScriptCache;
+  h.context.CacheService.getScriptCache = () => { throw new Error("cache unavailable"); };
+  try {
+    const noCache = h.call({ action: "getSalesDashboard", token: users.adminToken });
+    assert.equal(noCache.ok, true);
+    assert.equal(noCache.configured, true);
+    assert.equal(h.raw({ action: "ingestSalesDashboard", ingestKey: "cache-test-key", payload }).ok, true);
+  } finally {
+    h.context.CacheService.getScriptCache = realCache;
+  }
+});
+
+test("getSalesDashboard still answers when GuestComments cannot be read", () => {
+  const h = createHarness();
+  const users = bootstrapAndCreateUsers(h);
+  h.props.SALES_DASH_INGEST_KEY = "comments-test-key";
+  assert.equal(h.raw({ action: "ingestSalesDashboard", ingestKey: "comments-test-key", payload: makeSyntheticPayload() }).ok, true);
+  assert.equal(h.raw({
+    action: "ingestGuestComments",
+    ingestKey: "comments-test-key",
+    comments: [
+      { store: "WPR", date: "2026-12-20", source: "Google", rating: 5, comment: "Synthetic WPR comment" },
+      { store: "CPR", date: "2026-12-20", source: "Google", rating: 4, comment: "Synthetic CPR comment" },
+    ],
+  }).added, 2);
+
+  const admin = h.call({ action: "getSalesDashboard", token: users.adminToken });
+  assert.equal(admin.comments.length, 2);
+  assert.ok(h.cache.has("guestComments:v1"), "guest comment rows should be cached");
+  // Cached rows are still scoped per viewer.
+  const wpr = h.call({ action: "getSalesDashboard", token: users.wprGmToken });
+  assert.deepEqual(wpr.comments.map((c) => c.store), ["WPR"]);
+
+  // New comments clear the cache.
+  h.raw({
+    action: "ingestGuestComments",
+    ingestKey: "comments-test-key",
+    comments: [{ store: "WZ", date: "2026-12-20", source: "Google", rating: 5, comment: "Synthetic WZ comment" }],
+  });
+  assert.equal(h.cache.has("guestComments:v1"), false);
+  assert.equal(h.call({ action: "getSalesDashboard", token: users.adminToken }).comments.length, 3);
+
+  // A transient GuestComments failure degrades to an empty list.
+  h.cache.delete("guestComments:v1");
+  h.context.readGuestCommentsForStores_ = () => { throw new Error("sheet temporarily unavailable"); };
+  const degraded = h.raw({ action: "getSalesDashboard", token: users.adminToken });
+  assert.equal(degraded.ok, true);
+  assert.equal(degraded.configured, true);
+  assert.deepEqual(degraded.comments, []);
+  assert.ok(degraded.stores.WPR);
+});
+
+test("renderSalesDashboard retries transient errors quietly and shows a friendly message if they persist", async (t) => {
+  installDom();
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const settle = async () => { for (let i = 0; i < 5; i += 1) await Promise.resolve(); };
+  const offlineMessage = "Couldn't reach the audit service. Check the link in js/config.js, and that the script is deployed as Anyone.";
+
+  // 1. offline then busy, then success: no error box is shown in between.
+  {
+    const host = document.createElement("section");
+    const outcomes = [
+      () => Promise.reject(codedError("offline", offlineMessage)),
+      () => Promise.reject(codedError("busy", "The app is busy. Wait a moment and try again.")),
+      () => Promise.resolve(syntheticDashboardResponse()),
+    ];
+    let calls = 0;
+    const ctrl = renderSalesDashboard(host, { api: () => { calls += 1; return outcomes.shift()(); } });
+    await settle();
+    assert.equal(calls, 1);
+    assert.equal(host.querySelector(".sales-dash-error"), null);
+
+    t.mock.timers.tick(900);
+    await settle();
+    assert.equal(calls, 2);
+    assert.equal(host.querySelector(".sales-dash-error"), null, "should stay in loading state while retrying");
+    assert.ok(host.textContent.includes("Loading latest store numbers"));
+
+    t.mock.timers.tick(2200);
+    await settle();
+    assert.equal(calls, 3);
+    assert.equal(host.querySelector(".sales-dash-error"), null);
+    assert.ok(host.querySelector(".sales-store-single") || host.textContent.includes("Last updated"));
+    ctrl.destroy();
+  }
+
+  // 2. forbidden is not retried and hides the panel.
+  {
+    const host = document.createElement("section");
+    let calls = 0;
+    const ctrl = renderSalesDashboard(host, {
+      api: () => { calls += 1; return Promise.reject(codedError("forbidden", "No access")); },
+    });
+    await settle();
+    t.mock.timers.tick(5000);
+    await settle();
+    assert.equal(calls, 1);
+    assert.equal(host.hidden, true);
+    ctrl.destroy();
+  }
+
+  // 3. persistent bad-response: 3 attempts total, then the friendly message.
+  {
+    const host = document.createElement("section");
+    let calls = 0;
+    const ctrl = renderSalesDashboard(host, {
+      api: () => {
+        calls += 1;
+        return Promise.reject(codedError("bad-response", "That link didn't answer with audit data. Check the web app URL (it should end in /exec)."));
+      },
+    });
+    await settle();
+    t.mock.timers.tick(900);
+    await settle();
+    t.mock.timers.tick(2200);
+    await settle();
+    t.mock.timers.tick(10000);
+    await settle();
+    assert.equal(calls, 3);
+    const box = host.querySelector(".sales-dash-error");
+    assert.ok(box, "error box should appear after retries are exhausted");
+    assert.equal(box.textContent, "Connection hiccup while loading Sales & Labor. Wait a moment and tap Try again.");
+    assert.equal(host.textContent.includes("config.js"), false);
+    ctrl.destroy();
+  }
+
+  // 4. destroy() during a retry wait stops further attempts.
+  {
+    const host = document.createElement("section");
+    let calls = 0;
+    const ctrl = renderSalesDashboard(host, {
+      api: () => { calls += 1; return Promise.reject(codedError("offline", offlineMessage)); },
+    });
+    await settle();
+    assert.equal(calls, 1);
+    ctrl.destroy();
+    t.mock.timers.tick(5000);
+    await settle();
+    assert.equal(calls, 1);
+  }
+});
