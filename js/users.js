@@ -697,6 +697,18 @@ export function renderPeople(box, data, reload, options) {
   const passwordMode = passwordModeField();
   form.append(labeledField("newUserName", "Name", name), labeledField("newUserEmail", "Email", email), passwordMode.root);
 
+  let botBox = null;
+  if (editor.admin) {
+    const botLabel = document.createElement("label");
+    botLabel.className = "choice";
+    botBox = document.createElement("input");
+    botBox.type = "checkbox";
+    botBox.id = "newUserBot";
+    botBox.name = "newUserBot";
+    botLabel.append(botBox, document.createTextNode(" This is a bot — it never signs in, and an Admin can pick it as a Bills approver"));
+    form.appendChild(botLabel);
+  }
+
   let photoField = null;
   if (canSetProfilePhoto(editor)) {
     photoField = createProfilePhotoField(document, {
@@ -723,6 +735,19 @@ export function renderPeople(box, data, reload, options) {
 
   const addStoreSection = storeRoleSection(editor, {}, "new-user", true);
   form.appendChild(addStoreSection);
+  if (botBox) {
+    botBox.addEventListener("change", () => {
+      const on = botBox.checked;
+      email.required = !on;
+      email.disabled = on;
+      if (on) email.value = "";
+      passwordMode.root.hidden = on;
+      if (photoField) photoField.root.hidden = on;
+      mustChange.hidden = on;
+      if (adminBox) { adminBox.disabled = on; if (on) adminBox.checked = false; syncAdminStoreSection(addStoreSection, adminBox); }
+      save.textContent = on ? "Add bot" : "Add person";
+    });
+  }
   if (adminBox) {
     adminBox.addEventListener("change", () => syncAdminStoreSection(addStoreSection, adminBox));
     syncAdminStoreSection(addStoreSection, adminBox);
@@ -749,6 +774,7 @@ export function renderPeople(box, data, reload, options) {
     passwordMode.reset();
     if (photoField && typeof photoField.reset === "function") photoField.reset();
     if (adminBox) adminBox.checked = false;
+    if (botBox && botBox.checked) { botBox.checked = false; botBox.dispatchEvent(new Event("change")); }
     syncAdminStoreSection(addStoreSection, adminBox);
     clearStoreRoleSelects(form);
     if (addPermissions && typeof addPermissions.resetPermissions === "function") {
@@ -778,9 +804,19 @@ export function renderPeople(box, data, reload, options) {
       if (passwordMode.isCustom()) payload.password = passwordMode.password.value;
       if (adminBox) payload.admin = adminBox.checked;
       Object.assign(payload, permissionPayload(addPermissions));
-      Object.assign(payload, profilePhotoPayload(editor, photoField && photoField.read()));
+      const isBot = !!(botBox && botBox.checked);
+      if (isBot) {
+        payload.bot = true;
+        delete payload.email;
+        delete payload.password;
+        payload.generate_temp_password = false;
+      } else {
+        Object.assign(payload, profilePhotoPayload(editor, photoField && photoField.read()));
+      }
       const result = await request("addUser", payload);
-      const flash = addUserInviteNote(result, payload.name, payload.email);
+      const flash = isBot
+        ? { text: "Added " + payload.name + " as a bot. It can be picked as a Bills approver.", warning: false }
+        : addUserInviteNote(result, payload.name, payload.email);
       resetAddSomeoneForm();
       await reload();
       clearLiveAddFormIdentity();
@@ -856,7 +892,7 @@ function paintPerson(box, person, editor, reload, request, readFile, viewingAs) 
     person.mustChangePassword ? "Must change password" : "",
     person.locked ? "Sign-in locked" : "",
   ].filter(Boolean).join(" · ");
-  email.textContent = person.email + (flags ? " · " + flags : "");
+  email.textContent = person.bot ? "Bot · never signs in" + (flags ? " · " + flags : "") : person.email + (flags ? " · " + flags : "");
   const lastLogin = document.createElement("p");
   lastLogin.className = "muted last-login";
   lastLogin.textContent = lastSignedInLabel(person);
