@@ -213,7 +213,7 @@ test("main app: directory needs the shared secret, bots can be added by an Admin
   const row = dir.users.find(u => u.userId === bot.user.userId);
   assert.equal(row.bot, true);
   assert.ok(row.extraPermissions.includes("bills"));
-  assert.doesNotMatch(JSON.stringify(dir), /@|password/i);
+  assert.doesNotMatch(JSON.stringify(dir), /password/i); // emails and profile mobiles go to the Bills backend only, behind the shared secret
   const listed = h.call({ action: "listUsers", token: admin.token }).users.find(u => u.userId === bot.user.userId);
   assert.equal(listed.bot, true);
 });
