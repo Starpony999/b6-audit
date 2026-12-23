@@ -53,6 +53,12 @@ export const USER_FULL_NAMES = {
 };
 export function userFullName(id) { if (id && typeof id === "object") return USER_FULL_NAMES[id.id] || id.name || ""; return USER_FULL_NAMES[id] || (USERS[id] ? USERS[id].name : ""); }
 
+// A person's displayed name without a built-in role tag such as "(CFO)", "(GM)", "(WPR GM)" or "(Bookkeeper)".
+// "(bot)" is kept.
+export function plainPersonName(text) {
+  return String(text == null ? "" : text).replace(/\s*\((?:[A-Z0-9]{2,4}\s+)?(?:CFO|GM|Bookkeeper|DM|Admin)\)\s*$/i, "").trim();
+}
+
 // Short role note shown next to a person, e.g. "WPR GM" from "Josh (WPR GM)".
 export function userRoleNote(id) {
   const u = id && typeof id === "object" ? id : USERS[id];
@@ -369,14 +375,14 @@ export function approverChoices(entity) {
 export function approverName(a) {
   if (a === STORE_GM) return "GM of this store";
   const p = livePerson(a);
-  if (p) return p.name + (p.bot ? " (bot)" : "");
-  return USERS[a] ? USERS[a].name : String(a);
+  if (p) return plainPersonName(p.name) + (p.bot ? " (bot)" : "");
+  return USERS[a] ? USERS[a].name : plainPersonName(a);
 }
 export function approverLabel(a) {
   if (a === STORE_GM) return "GM of this store (older setting)";
   const p = livePerson(a);
-  if (p) return p.name + (p.bot ? " (bot)" : "");
-  return USERS[a] ? USERS[a].label : String(a);
+  if (p) return plainPersonName(p.name) + (p.bot ? " (bot)" : "");
+  return USERS[a] ? plainPersonName(USERS[a].label) || USERS[a].name : String(a);
 }
 
 // "GM" for "GM Approval", "District Manager" for "District Manager".
@@ -951,7 +957,7 @@ export function evanPayload(bill) {
     payment_status,
     payment_details: pay ? { payment_method: pay.method || "", payment_account: pay.account || "", payment_date: pay.date || "", check_number_or_ref: pay.ref || "", check_photo: (pay.photo && pay.photo.name) || "" } : null,
     intercompany: bill.intercompany && bill.intercompany.otherEntity ? { paid_on_other_entity_card: true, paid_by_entity: bill.intercompany.otherEntity, flag: "Store Transfer To/From" } : { paid_on_other_entity_card: false },
-    approval_audit_trail: (bill.audit || []).map(a => ({ who: a.actor === "system" ? "System" : (USERS[a.actor] ? USERS[a.actor].label : a.actor), action: a.action, at: a.at, comment: a.comment || "" })),
+    approval_audit_trail: (bill.audit || []).map(a => ({ who: a.actor === "system" ? "System" : (USERS[a.actor] ? plainPersonName(USERS[a.actor].name || USERS[a.actor].label) : plainPersonName(a.actor)), action: a.action, at: a.at, comment: a.comment || "" })),
     w9_verification: w9,
     invoice_file: (bill.attachment && bill.attachment.name) || "",
     w9_file: (bill.w9 && bill.w9.file && bill.w9.file.name) || "",

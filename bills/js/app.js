@@ -15,8 +15,10 @@ const canEditWf = () => E.canEditWorkflows(me(), isLive());
 const me = () => isLive() ? (db.liveUser || { id: db.role, name: "", label: "", role: "staff", entities: [] }) : (E.USERS[db.role] || E.USERS.chad);
 const fmtDate = d => { if (!d) return "—"; const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(d); if (!m) return d; return new Date(+m[1], +m[2] - 1, +m[3]).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" }); };
 const fmtWhen = t => { if (!t) return ""; const d = new Date(t); return d.toLocaleString("en-US", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }); };
-const who = a => a === "system" ? "System" : (E.livePerson(a) ? E.livePerson(a).name : ((db.liveUsers && db.liveUsers[a] && db.liveUsers[a].name) || (E.USERS[a] ? E.USERS[a].name : a)));
-const personLabel = a => E.livePerson(a) ? E.approverLabel(a) : (E.USERS[a] ? E.USERS[a].label : String(a));
+const who = a => a === "system" ? "System" : E.plainPersonName(E.livePerson(a) ? E.livePerson(a).name : ((db.liveUsers && db.liveUsers[a] && (db.liveUsers[a].name || db.liveUsers[a].label)) || (E.USERS[a] ? E.USERS[a].name : a)));
+const personLabel = a => E.livePerson(a) ? E.approverLabel(a) : (E.USERS[a] ? E.plainPersonName(E.USERS[a].label) || E.USERS[a].name : String(a));
+// The signed-in person's name, without a built-in role tag such as "(CFO)".
+const meName = () => { const u = me(); return E.plainPersonName(u.name) || E.plainPersonName(u.label) || u.id || ""; };
 
 const ICONS = {
   home: '<path d="M3 11.5 12 4l9 7.5"/><path d="M5.5 10v10h13V10"/>',
@@ -103,7 +105,7 @@ function billCard(b, opts) {
 function demoBar() {
   if (isLive()) return "";
   return '<div class="demo-strip"><span>Demo data saved only in this browser</span><label>Viewing as <select id="roleSel" class="inp">' +
-    E.USER_IDS.map(id => '<option value="' + id + '"' + (id === db.role ? " selected" : "") + '>' + esc(E.USERS[id].label) + '</option>').join("") +
+    E.USER_IDS.map(id => '<option value="' + id + '"' + (id === db.role ? " selected" : "") + '>' + esc(E.plainPersonName(E.USERS[id].label) || E.USERS[id].name) + '</option>').join("") +
     '</select></label></div>';
 }
 
@@ -389,7 +391,7 @@ function reimbursingCard() {
   let body;
   if (!other) {
     body = '<div class="rw-row"><div class="rw-main"><span class="rw-k">Reimbursing:</span> <b class="rw-n">' + esc(E.userFullName(me())) + '</b> <span class="rw-you">(you)</span></div>' +
-      '<span class="pill soft rw-role">' + esc(E.userRoleNote(me())) + '</span></div>' +
+      '</div>' +
       '<button type="button" class="linklike small rw-toggle" data-act="reimbOther">Submitting for someone else?</button>';
   } else {
     const isOtherPerson = form.reimbursingPick === E.REIMBURSE_OTHER;
@@ -554,7 +556,7 @@ function actionPanel(b, focused) {
         (E.stepProgressText(b) ? '<div class="progress-note">' + esc(E.stepProgressText(b)) + ' <span class="muted">(all must approve)</span></div>' : "") +
         '<textarea class="inp" id="decisionComment" rows="2" placeholder="Comment (required to reject)"></textarea>' +
         '<div class="btnrow"><button class="btn danger big" data-act="reject" data-id="' + esc(b.id) + '">' + icon("x") + 'Reject</button><button class="btn success big" data-act="approve" data-id="' + esc(b.id) + '">' + icon("check") + 'Approve</button></div>' +
-        '<div class="small muted">Deciding as ' + esc(u.label) + '</div></section>';
+        '<div class="small muted">Deciding as ' + esc(E.plainPersonName(u.name) || E.plainPersonName(u.label)) + '</div></section>';
     } else {
       const waiting = E.waitingOn(b).map(a => personLabel(a));
       const already = step.mode === "all" && E.stepApprovals(b).includes(db.role);
@@ -609,7 +611,7 @@ function viewApprovals() {
   const others = db.bills.filter(b => E.currentStep(b) && !E.canApprove(b, db.role));
   const ready = db.bills.filter(b => b.status === "ready_to_pay");
   return '<div class="bills-page"><h2 class="pt">Approvals</h2>' + linkReadyCard() +
-    '<section class="section"><h2>Waiting on you (' + esc(me().label) + ') <span class="count">' + mine.length + '</span></h2><div class="stack">' + (mine.length ? mine.map(b => billCard(b, { approveLinks: true })).join("") : '<div class="empty">Nothing waiting on you.</div>') + '</div></section>' +
+    '<section class="section"><h2>Waiting on you (' + esc(meName()) + ') <span class="count">' + mine.length + '</span></h2><div class="stack">' + (mine.length ? mine.map(b => billCard(b, { approveLinks: true })).join("") : '<div class="empty">Nothing waiting on you.</div>') + '</div></section>' +
     (E.canSeeReadyToPay(me(), db.workflows) ? '<section class="section"><h2>Ready to pay <span class="count">' + ready.length + '</span></h2><div class="stack">' + (ready.length ? ready.map(b => billCard(b)).join("") : '<div class="empty">Nothing ready to pay.</div>') + '</div></section>' : "") +
     '<section class="section"><h2>Waiting on others <span class="count">' + others.length + '</span></h2><div class="stack">' + (others.length ? others.map(b => billCard(b)).join("") : '<div class="empty">None.</div>') + '</div></section></div>';
 }
@@ -630,7 +632,7 @@ function viewAlerts(tab) {
   if (alertsTab === "workflows") return viewWorkflows();
   const p = db.prefs[db.role] || { emailOn: false, email: "", smsOn: false, phone: "", digest: false };
   const ch = E.resolveChannels(p);
-  return '<div class="bills-page"><h2 class="pt">Notification settings</h2>' + alertsTabs() + '<p class="sub">Choose how <b>' + esc(me().label) + '</b> gets approval links. Each person sets their own.</p>' +
+  return '<div class="bills-page"><h2 class="pt">Notification settings</h2>' + alertsTabs() + '<p class="sub">Choose how <b>' + esc(meName()) + '</b> gets approval links. Each person sets their own.</p>' +
     '<section class="card form">' +
     '<label class="switchrow"><span>' + icon("mail") + '<span><b>Email</b><em>Approval links and decisions</em></span></span><input type="checkbox" class="switch" data-pref="emailOn"' + (p.emailOn ? " checked" : "") + '></label>' +
     field("Email address", '<input class="inp" type="email" data-pref="email" value="' + esc(p.email) + '" placeholder="name@example.com">', isLive() ? "" : "Demo uses placeholder addresses only.") +
