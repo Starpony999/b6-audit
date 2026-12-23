@@ -56,7 +56,7 @@ test("the status button looks and reads like a clickable control", () => {
 });
 
 test("To-Do and Reports status buttons share clickable styling and keep the action-row size", () => {
-  const shared = appCss.match(/#view-pastdue \.past-due-actions button\.status-pill,\s*\.todo-card-actions button\.status-pill\s*\{([^}]+)\}/g) || [];
+  const shared = appCss.match(/#view-pastdue \.past-due-actions button\.status-pill,\s*\.todo-card-status button\.status-pill,\s*\.todo-card-actions button\.status-pill\s*\{([^}]+)\}/g) || [];
   assert.ok(shared.length >= 1);
   const styled = shared[shared.length - 1];
   assert.match(styled, /display:\s*inline-flex/);
@@ -77,6 +77,21 @@ test("To-Do and Reports status buttons share clickable styling and keep the acti
   const row = appCss.match(/\.todo-card-actions,\s*#view-pastdue \.past-due-actions\s*\{([^}]+)\}/);
   assert.ok(row);
   assert.match(row[1], /gap:\s*8px/);
+});
+
+test("To-Do cards park the status dropdown in the upper-right corner", () => {
+  assert.match(appJs, /card\.className = "card todo-card"/);
+  assert.match(appJs, /statusWrap\.className = "todo-card-status"/);
+  assert.match(appJs, /statusWrap\.appendChild\(statusMenu\(todo, "todos"\)\)/);
+  assert.match(appJs, /top\.append\(topMain, statusWrap\)/);
+  assert.doesNotMatch(appJs, /actions\.appendChild\(statusMenu\(todo, "todos"\)\)/);
+  assert.match(appCss, /\.todo-card-top \{[^}]*justify-content:\s*space-between/);
+  assert.match(appCss, /\.todo-card-status \{[^}]*margin-left:\s*auto/);
+  assert.match(rule(appCss, ".todo-card-status .status-menu"), /right:\s*0/);
+  assert.match(rule(appCss, ".todo-card-status .status-menu"), /left:\s*auto/);
+  assert.match(rule(appCss, ".todo-card-top"), /flex-wrap:\s*wrap/);
+  assert.match(rule(appCss, ".todo-card-top-main"), /flex-wrap:\s*wrap/);
+  assert.match(rule(appCss, ".todo-card-meta"), /flex-wrap:\s*wrap/);
 });
 
 test("clicking a status option updates that button in place and keeps the same node", async () => {
@@ -175,7 +190,9 @@ test("To-Dos and Reports save status in place instead of reloading the page or l
   assert.match(appJs, /createTodoStatusControl/);
   assert.match(appJs, /applyMyTodoStatusInPlace/);
   assert.match(appJs, /applyPastDueStatusInPlace/);
-  assert.match(appJs, /actions\.appendChild\(statusMenu\(todo, "todos"\)\)/);
+  assert.match(appJs, /normalizeTodoStatus/);
+  assert.match(appJs, /from "\.\/past-due-filters\.js"/);
+  assert.match(appJs, /statusWrap\.appendChild\(statusMenu\(todo, "todos"\)\)/);
   assert.match(appJs, /actions\.appendChild\(statusMenu\(item, "pastdue"\)\)/);
   assert.doesNotMatch(appJs, /statusMenu\(todo, \(\) => loadMyTodos\(\)\)/);
   assert.doesNotMatch(appJs, /statusMenu\(item, loadPastDue\)/);

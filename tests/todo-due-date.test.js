@@ -162,5 +162,5 @@ test("dismissing the due date prompt counts as Cancel", async () => {
   assert.equal(modal.hidden, true);
   assert.match(app, /if \(!accepted\) \{\s*input\.value = decision\.previous;/);
   assert.match(app, /confirm\.cancel\(\)/);
-  assert.match(css, /\.todo-card-actions \.todo-due-edit/);
+  assert.match(css, /\.todo-card-due \.todo-due-edit/);
 });

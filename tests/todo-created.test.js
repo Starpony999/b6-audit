@@ -112,8 +112,11 @@ test("To-Do cards place the Created line right above the due date", () => {
   const due = app.indexOf("Due:", start);
   const created = app.indexOf("todo-created", start);
   assert.ok(start > 0, "card render should format the Created line");
-  assert.ok(created > start && created < due, "Created line should sit right above Due");
-  assert.match(app, /createdLine \? '<p class="muted todo-created">' \+ escapeHtml\(createdLine\)/);
+  assert.ok(created > start && created < due, "Created line should sit with the due date metadata");
+  assert.match(app, /created\.className = "muted todo-created"/);
+  assert.match(app, /created\.textContent = createdLine/);
+  assert.match(app, /meta\.className = "todo-card-meta"/);
+  assert.match(app, /due\.className = "todo-card-due"/);
   const rule = css.match(/\.todo-created\s*\{([^}]+)\}/);
   assert.ok(rule, "missing .todo-created rule");
   assert.match(rule[1], /overflow-wrap:\s*anywhere/);

@@ -24,6 +24,7 @@ import {
   filterPastDueItems,
   groupPastDueItems,
   loadPastDueFilters,
+  normalizeTodoStatus,
   removeFilterChip,
   savePastDueFilters,
   savedViewMatches,
@@ -2002,10 +2003,20 @@ function finishTodoDeepLink(box) {
   pendingTodoFocus = "";
 }
 
+function placeTodoMarks(card, todo) {
+  if (!card) return;
+  const host = card.querySelector(".todo-card-top-main") || card;
+  const oldMarks = card.querySelector(".todo-card-badges");
+  const marks = todoMarksRow(todo);
+  if (oldMarks && marks) oldMarks.replaceWith(marks);
+  else if (oldMarks && !marks) oldMarks.remove();
+  else if (!oldMarks && marks) host.appendChild(marks);
+}
+
 function buildMyTodoCard(todo, all) {
   const email = state.user && state.user.email;
   const card = document.createElement("div");
-  card.className = "card";
+  card.className = "card todo-card";
   card.setAttribute("data-todo-id", todo.todoId);
   const assignedByYou = myTodosTab === "other" && showAssignedByYou(todo, email)
     ? ' <span class="todo-assigned-by">Assigned by you</span>'
@@ -2013,28 +2024,61 @@ function buildMyTodoCard(todo, all) {
   const createdLine = formatTodoCreatedLine(todo);
   const dueLocked = isTodoDueDateLocked(todo);
   const dueText = formatCalendarDay(todo.dueDate) || "No due date";
-  card.innerHTML =
-    "<strong>" + escapeHtml(todo.title) + "</strong>" +
-    '<p class="muted todo-details">' + escapeHtml(todo.details || "") + "</p>" +
-    '<p class="muted">Assigned to: ' + escapeHtml(formatTodoAssignees(todo.assignedTo)) + assignedByYou + "</p>" +
-    (createdLine ? '<p class="muted todo-created">' + escapeHtml(createdLine) + "</p>" : "") +
-    (dueLocked
-      ? todoDueDateLockedHtml(todo, dueText, escapeHtml)
-      : '<p class="muted todo-due-label">Due: ' + escapeHtml(dueText) + "</p>") +
-    '<p id="status-' + todo.todoId + '" class="muted"></p>';
-  const marks = todoMarksRow(todo);
-  if (marks) card.insertBefore(marks, card.firstChild);
+
+  const top = document.createElement("div");
+  top.className = "todo-card-top";
+  const topMain = document.createElement("div");
+  topMain.className = "todo-card-top-main";
   if (todo.kind === "manual") {
     const manual = document.createElement("p");
-    manual.className = "muted";
+    manual.className = "muted todo-card-source";
     manual.textContent = "Added on To-Dos";
-    card.insertBefore(manual, card.firstChild);
+    topMain.appendChild(manual);
   }
+  const marks = todoMarksRow(todo);
+  if (marks) topMain.appendChild(marks);
+  const statusWrap = document.createElement("div");
+  statusWrap.className = "todo-card-status";
+  statusWrap.appendChild(statusMenu(todo, "todos"));
+  top.append(topMain, statusWrap);
+  card.appendChild(top);
+
+  const title = document.createElement("strong");
+  title.className = "todo-card-title";
+  title.textContent = todo.title || "";
+  card.appendChild(title);
+  if (todo.details) {
+    const details = document.createElement("p");
+    details.className = "muted todo-details";
+    details.textContent = todo.details;
+    card.appendChild(details);
+  }
+
+  const meta = document.createElement("div");
+  meta.className = "todo-card-meta";
+  const assigned = document.createElement("p");
+  assigned.className = "muted todo-card-assigned";
+  assigned.innerHTML = "Assigned to: " + escapeHtml(formatTodoAssignees(todo.assignedTo)) + assignedByYou;
+  meta.appendChild(assigned);
+  if (createdLine) {
+    const created = document.createElement("p");
+    created.className = "muted todo-created";
+    created.textContent = createdLine;
+    meta.appendChild(created);
+  }
+  const due = document.createElement("div");
+  due.className = "todo-card-due";
+  if (dueLocked) due.innerHTML = todoDueDateLockedHtml(todo, dueText, escapeHtml);
+  else due.innerHTML = '<p class="muted todo-due-label">Due: ' + escapeHtml(dueText) + "</p>";
+  if (todoDueDateCanEdit(todo)) due.appendChild(todoDueDateEditor(todo));
+  meta.appendChild(due);
+
+  const statusNote = document.createElement("p");
+  statusNote.id = "status-" + todo.todoId;
+  statusNote.className = "muted todo-card-status-note";
+
   const actions = document.createElement("div");
   actions.className = "todo-card-actions";
-  if (todoDueDateCanEdit(todo)) {
-    actions.appendChild(todoDueDateEditor(todo));
-  }
   if (todo.kind === "audit" && todo.templateId) {
     const start = document.createElement("button");
     start.type = "button";
@@ -2049,7 +2093,6 @@ function buildMyTodoCard(todo, all) {
     openQuestion.textContent = "Open question";
     actions.appendChild(openQuestion);
   }
-  actions.appendChild(statusMenu(todo, "todos"));
   appendRecordDelete(actions, state.user, {
     kind: "todo",
     label: todo.title || "this task",
@@ -2076,7 +2119,9 @@ function buildMyTodoCard(todo, all) {
     });
     actions.appendChild(open);
   });
-  card.appendChild(actions);
+  if (actions.childNodes.length) meta.appendChild(actions);
+  card.appendChild(meta);
+  card.appendChild(statusNote);
   if (shouldShowTodoUpdates(todo, state.user, state.viewingAs)) {
     const updates = renderTodoUpdates(todo, {
       canPost: canPostTodoUpdate(todo, state.user, state.viewingAs),
@@ -2286,11 +2331,7 @@ function refreshTodoDueOnCard(todo) {
   if (label) label.textContent = "Due: " + dueText;
   const input = card.querySelector("#due-" + todo.todoId);
   if (input) input.value = dateInputValue(todo.dueDate);
-  const oldMarks = card.querySelector(".todo-card-badges");
-  const marks = todoMarksRow(todo);
-  if (oldMarks && marks) card.replaceChild(marks, oldMarks);
-  else if (oldMarks && !marks) oldMarks.remove();
-  else if (!oldMarks && marks) card.insertBefore(marks, card.firstChild);
+  placeTodoMarks(card, todo);
 }
 
 function applyTodoDueDateInPlace(todo, dueDate) {
