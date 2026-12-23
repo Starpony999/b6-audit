@@ -21,7 +21,9 @@
  *
  * Auth: every API call (except ping) validates the main B6 Hub session token ("b6audit.token")
  * against HUB_SCRIPT_URL ({ action: "me", token }). Unauthenticated or expired tokens are rejected
- * with { ok: false, error: "unauthorized" }.
+ * with { ok: false, error: "unauthorized" }. A signed-in person who does not have Bills gets
+ * { ok: false, error: "no-bills-access" }. Bills is on for Admin and Senior Management, and for
+ * anyone whose "Bills" permission is turned on in the main app's Users screen.
  *
  * QuickBooks: bills are NOT pushed to QuickBooks by this app. On final approval the packet goes
  * to Evan's queue/webhook; Evan enters it in QBO. Vendor names + mailing addresses + W-9 flags
@@ -240,25 +242,61 @@ function mapHubRole_(hubUser) {
   return "staff";
 }
 
-function mapHubStoresToEntities_(hubUser, hubStores) {
+// ---------- who has Bills ----------
+var HUB_STORES_ = ["WPR", "CPR", "WZ", "SPZ"];
+// Same meaning as the "bills" capability in the main app (js/roles.js and apps-script/Code.gs).
+var BILLS_CAPABILITY_ = "bills";
+var BILLS_DEFAULT_LEVEL_ = "gm"; // Senior Management
+// Hub roles that have Bills by default, besides Admin and Senior Management.
+var BILLS_DEFAULT_ROLES_ = ["cfo", "bookkeeper", "owner"];
+// Roles in the Bills Users tab that keep Bills even when the Hub role is lower.
+var BILLS_TAB_ROLES_ = ["cfo", "bookkeeper"];
+
+function isHubAdmin_(hubUser) {
+  return !!hubUser && (hubUser.admin === true || String(hubUser.role || "").trim().toLowerCase() === "admin");
+}
+function hasBillsFlag_(list) {
+  var arr = Array.isArray(list) ? list : String(list || "").split(/[,|;]+/);
+  return arr.some(function (c) { return String(c || "").trim() === BILLS_CAPABILITY_; });
+}
+// { WPR: "gm", SPZ: "team" }: each store the person covers and their level there.
+function hubStoreLevels_(hubUser, hubStores) {
+  var levels = {};
+  var base = String(hubUser.role || "").trim().toLowerCase();
+  var explicit = hubUser.storeRoles && typeof hubUser.storeRoles === "object" ? hubUser.storeRoles : null;
+  var codes = (Array.isArray(hubStores) ? hubStores : []).map(function (s) { return s && typeof s === "object" ? s.code : s; });
+  if (!codes.length && explicit) codes = Object.keys(explicit);
+  if (!codes.length) codes = String(hubUser.store || "").split(/[,|;]+/);
+  codes.map(function (c) { return String(c || "").trim().toUpperCase(); }).forEach(function (code) {
+    (code === "ALL" ? HUB_STORES_ : [code]).forEach(function (c) {
+      if (HUB_STORES_.indexOf(c) < 0) return;
+      levels[c] = explicit ? String(explicit[c] || "").trim().toLowerCase() : base;
+    });
+  });
+  return levels;
+}
+// The stores where this person may use Bills. Empty means no access.
+function billsStores_(hubUser, hubStores) {
+  if (!hubUser || hubUser.active === false || hasBillsFlag_(hubUser.removedPermissions)) return [];
+  if (isHubAdmin_(hubUser)) return HUB_STORES_.slice();
+  var levels = hubStoreLevels_(hubUser, hubStores);
+  var turnedOn = hasBillsFlag_(hubUser.extraPermissions) ||
+    BILLS_DEFAULT_ROLES_.indexOf(String(hubUser.role || "").trim().toLowerCase()) >= 0;
+  return HUB_STORES_.filter(function (c) {
+    return levels[c] !== undefined && (turnedOn || levels[c] === BILLS_DEFAULT_LEVEL_);
+  });
+}
+
+function mapHubStoresToEntities_(hubUser, billsStores) {
   var rawRole = String((hubUser && hubUser.role) || "").trim().toLowerCase();
-  var storeStr = String((hubUser && hubUser.store) || "").trim().toUpperCase();
-  var storeList = Array.isArray(hubStores) ? hubStores.slice() : [];
-  if (!storeList.length && hubUser && hubUser.storeRoles && typeof hubUser.storeRoles === "object") {
-    storeList = Object.keys(hubUser.storeRoles);
-  }
-  if (!storeList.length && storeStr && storeStr !== "ALL") {
-    storeList = storeStr.split(/[,|;]+/);
-  }
-  var hasAll = (hubUser && hubUser.admin === true) ||
-    rawRole === "admin" || rawRole === "owner" || rawRole === "cfo" || rawRole === "dm" || rawRole === "district_manager" || rawRole === "bookkeeper" ||
-    storeStr === "ALL" ||
-    storeList.some(function (s) { return String(s || "").trim().toUpperCase() === "ALL"; });
-  if (hasAll) return ENTITY_ORDER.slice();
+  // B6 Management Group is not a store. Only Admin, Senior Management at every store, and
+  // company-wide roles see it.
+  var levels = hubStoreLevels_(hubUser, null);
+  var seniorEverywhere = HUB_STORES_.every(function (c) { return billsStores.indexOf(c) >= 0 && levels[c] === BILLS_DEFAULT_LEVEL_; });
+  if (isHubAdmin_(hubUser) || seniorEverywhere || BILLS_DEFAULT_ROLES_.indexOf(rawRole) >= 0 || rawRole === "dm" || rawRole === "district_manager" || rawRole === "bookkeeper") return ENTITY_ORDER.slice();
 
   var mapped = [];
-  storeList.forEach(function (s) {
-    var code = String(s || "").trim().toUpperCase();
+  billsStores.forEach(function (code) {
     var ent = STORE_TO_ENTITY[code];
     if (ent && mapped.indexOf(ent) < 0) mapped.push(ent);
   });
@@ -297,14 +335,19 @@ function mapHubUser_(hubUser, hubStores) {
   var allUsers = users_();
   var override = findBillsUserOverride_(hubUser, allUsers);
   if (override && override.active === false) return null;
+  var stores = billsStores_(hubUser, hubStores);
+  var tabRole = override && override.active !== false ? String(override.role || "").trim().toLowerCase() : "";
+  var fromTab = BILLS_TAB_ROLES_.indexOf(tabRole) >= 0 && !hasBillsFlag_(hubUser.removedPermissions);
+  if (!stores.length && !fromTab) return null;
+  if (!stores.length) stores = HUB_STORES_.slice();
 
   var role = (override && override.role) ? override.role : mapHubRole_(hubUser);
   var entities = (override && override.entities && override.entities.length)
     ? parseEntityList_(override.entities)
-    : mapHubStoresToEntities_(hubUser, hubStores);
+    : mapHubStoresToEntities_(hubUser, stores);
   var classes = (override && override.classes && override.classes.length)
     ? override.classes.slice()
-    : defaultClassesFromHubStores_(hubStores, entities);
+    : defaultClassesFromHubStores_(stores, entities);
   var id = override ? override.id : String(hubUser.userId || hubUser.email || "").trim();
   var name = (override && override.name) || String(hubUser.name || "").trim() || id;
   var roleTag = role === "cfo" ? "CFO" : role === "gm" ? (entities.length === 1 ? entities[0] + " GM" : "GM") : role === "bookkeeper" ? "Bookkeeper" : role === "dm" ? "DM" : role.toUpperCase();
@@ -325,7 +368,8 @@ function mapHubUser_(hubUser, hubStores) {
   };
 }
 
-function verifyHubToken_(token) {
+// Asks the main app who this token belongs to. Returns { user, stores } or null.
+function hubSession_(token) {
   var raw = String(token || "").trim();
   if (!raw) return null;
 
@@ -338,7 +382,7 @@ function verifyHubToken_(token) {
       var hit = cache.get(cacheKey);
       if (hit) {
         var parsedHit = json_(hit, null);
-        if (parsedHit && parsedHit.user) return mapHubUser_(parsedHit.user, parsedHit.stores || []);
+        if (parsedHit && parsedHit.user) return parsedHit;
       }
     }
   } catch (e) {}
@@ -359,15 +403,20 @@ function verifyHubToken_(token) {
   var data = json_(text, null);
   if (!data || !data.ok || !data.user || data.user.active === false) return null;
 
+  // The profile photo can be bigger than a cache entry allows, and Bills never uses it.
+  delete data.user.avatarDataUrl;
+  var session = { user: data.user, stores: data.stores || [] };
   if (cache && cacheKey) {
-    try { cache.put(cacheKey, JSON.stringify({ user: data.user, stores: data.stores || [] }), 60); } catch (e) {}
+    try { cache.put(cacheKey, JSON.stringify(session), 60); } catch (e) {}
   }
-  return mapHubUser_(data.user, data.stores || []);
+  return session;
 }
 
 function requireAuth_(token) {
-  var user = verifyHubToken_(token);
-  if (!user) return { ok: false, error: "unauthorized", message: "Sign in through B6 Hub to continue." };
+  var session = hubSession_(token);
+  if (!session) return { ok: false, error: "unauthorized", message: "Your sign-in ended. Sign in again to continue." };
+  var user = mapHubUser_(session.user, session.stores);
+  if (!user) return { ok: false, error: "no-bills-access", message: "Ask an admin to turn on Bills for your account." };
   return { ok: true, user: user };
 }
 
@@ -830,8 +879,17 @@ function bootstrapPayload_(authUser) {
     bills: bills,
     vendors: vendors,
     prefs: prefs,
-    workflows: getWorkflows()
+    workflows: getWorkflows(),
+    nextBillNumber: nextBillNumber_()
   };
+}
+
+// Bill numbers are shared by every company, and most people only see some of the bills.
+function nextBillNumber_() {
+  return allBills_().reduce(function (next, b) {
+    var m = /^B-(\d+)$/.exec(String(b.id || ""));
+    return m && Number(m[1]) >= next ? Number(m[1]) + 1 : next;
+  }, 1);
 }
 
 function saveNotifyPrefs_(userId, p) {
@@ -910,6 +968,10 @@ function doPost(e) {
       var bill = body.bill || {};
       if (!bill.entity || authUser.entities.indexOf(bill.entity) < 0) {
         return out_({ ok: false, error: "forbidden", message: "You do not have access to this company." });
+      }
+      var existing = findBill_(bill.id);
+      if (existing && authUser.entities.indexOf(existing.entity) < 0) {
+        return out_({ ok: false, error: "forbidden", message: "That bill number belongs to another company. Reload Bills and try again." });
       }
       return out_(saveBill_(bill, actor));
     }
