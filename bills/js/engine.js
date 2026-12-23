@@ -96,7 +96,7 @@ export const PAYMENT_METHODS = ["Check", "Store Hand-Written Check", "Card"];
 // Reimbursement pay-back methods ("How should they be paid back?").
 export const REIMBURSEMENT_METHODS = ["Check", "Added to paycheck", "Already reimbursed from store cash"];
 
-export const APP_URL = "https://app.b6management.com/bills/";
+export const APP_URL = "https://app.b6management.com/";
 
 // ---------- helpers ----------
 const norm = s => String(s == null ? "" : s).trim().toLowerCase().replace(/\s+/g, " ");
@@ -748,11 +748,7 @@ export function channelLabel(channels) {
   return "No notifications turned on \u2013 share the link directly";
 }
 export function approvalLink(id, base) {
-  return (base || APP_URL).replace(/#.*$/, "") + "#approve/" + encodeURIComponent(id);
-}
-export function parseApprovalHash(hash) {
-  const m = /^#\/?approve\/([^/?#]+)/.exec(String(hash || ""));
-  return m ? decodeURIComponent(m[1]) : null;
+  return (base || APP_URL).replace(/#.*$/, "") + "#/bills/approve/" + encodeURIComponent(id);
 }
 export function notificationPlan(bill, prefsByUser) {
   return nextApprovers(bill).map(uid => {

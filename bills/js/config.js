@@ -6,7 +6,5 @@
 export const SCRIPT_URL = "https://script.google.com/macros/s/AKfycbw0TOBM-N8DQTNOcb5qy9kVzSmlU0g8FiCZt-HCY_KTPxeWeXpgDSdSzxXIMA1v1ejQ/exec";
 export const API_URL = SCRIPT_URL;
 
-// Main B6 Hub sign-in settings (same origin as app.b6management.com).
-export const HUB_LOGIN_URL = "https://app.b6management.com/#/login";
-export const HUB_HOME_URL = "https://app.b6management.com/";
+// The main app's sign-in token (same origin).
 export const HUB_TOKEN_KEY = "b6audit.token";

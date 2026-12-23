@@ -6,7 +6,16 @@ import { DEMO_VENDORS, DEMO_PREFS, seedBills, SEED_NEXT_NUMBER } from "./demo-da
 import { normalizeWorkflows, defaultWorkflows } from "./engine.js";
 
 const K = { bills: "bills.data", vendors: "bills.vendors", prefs: "bills.prefs", role: "bills.role", seq: "bills.seq", workflows: "bills.workflows" };
-export const activeApiUrl = () => String(SCRIPT_URL || API_URL || "").trim();
+export function activeApiUrl() {
+  // A copy running on this computer can point at a local stand-in, like js/api.js does.
+  try {
+    if (location.hostname === "127.0.0.1" || location.hostname === "localhost") {
+      const preview = localStorage.getItem("bills.previewScript") || "";
+      if (/^http:\/\/(127\.0\.0\.1|localhost):\d+(\/.*)?$/.test(preview)) return preview;
+    }
+  } catch { /* no window or storage */ }
+  return String(SCRIPT_URL || API_URL || "").trim();
+}
 export const isLive = () => !!activeApiUrl();
 
 export function getHubToken() {
@@ -22,23 +31,21 @@ export const todayISO = () => { const d = new Date(); return new Date(d.getTime(
 
 export const db = {
   bills: [], vendors: [], prefs: {}, role: "chad", seq: SEED_NEXT_NUMBER, workflows: defaultWorkflows(),
-  authStatus: "demo", // "demo" | "loading" | "authenticated" | "unauthenticated" | "error"
+  authStatus: "demo", // "demo" | "loading" | "authenticated" | "unauthenticated" | "denied" | "error"
   authMessage: "",
   liveUser: null,
   liveUsers: {},
   onAuthChange: null,
+  writes: 0, // changes sent this visit; a background refresh that started earlier is stale
+  writing: 0,
+  epoch: 0, // goes up whenever loaded data is dropped, so a late reply cannot bring it back
+  onSaveError: null,
   init() {
     if (isLive()) {
-      this.bills = [];
-      this.vendors = [];
-      this.prefs = {};
-      this.liveUser = null;
-      this.liveUsers = {};
-      this.workflows = defaultWorkflows();
-      this.seq = SEED_NEXT_NUMBER;
+      this.clear();
       const tok = getHubToken();
       this.authStatus = tok ? "loading" : "unauthenticated";
-      this.authMessage = tok ? "" : "Sign in through B6 Hub to access live bills and reimbursements.";
+      this.authMessage = tok ? "" : "Your sign-in ended. Sign in again to open Bills.";
       return;
     }
     this.authStatus = "demo";
@@ -53,6 +60,21 @@ export const db = {
     // Older demo states have no saved workflows → defaults (today's GM → CFO flow).
     this.workflows = normalizeWorkflows(load(K.workflows, null));
     this.persist();
+  },
+  clear() {
+    this.epoch += 1;
+    this.bills = []; this.vendors = []; this.prefs = {}; this.liveUser = null; this.liveUsers = {};
+    this.workflows = defaultWorkflows(); this.seq = SEED_NEXT_NUMBER;
+  },
+  // True when the reply means this person can't use Bills right now.
+  refused(j) {
+    const signedOut = j && (j.error === "unauthorized" || j.error === "session-expired");
+    const denied = j && j.error === "no-bills-access";
+    if (!signedOut && !denied) return false;
+    this.clear();
+    this.authStatus = denied ? "denied" : "unauthenticated";
+    this.authMessage = j.message || (denied ? "Ask an admin to turn on Bills for your account." : "Your sign-in ended. Sign in again to continue.");
+    return true;
   },
   persist() {
     if (isLive()) return; // Never write live private bills/vendors to browser localStorage.
@@ -73,6 +95,9 @@ export const db = {
       if (res && res.ok && res.w9MarkedOnFile && bill.vendorName) {
         const v = this.vendors.find(x => x.entity === bill.entity && x.name.toLowerCase() === bill.vendorName.toLowerCase());
         if (v) v.w9OnFile = true;
+      }
+      if (isLive() && !(res && res.ok) && this.authStatus === "authenticated" && typeof this.onSaveError === "function") {
+        this.onSaveError((res && (res.message || (res.errors || [])[0] || res.error)) || "Check your connection.");
       }
       return res;
     });
@@ -98,11 +123,13 @@ export const db = {
     const token = getHubToken();
     if (!token) {
       this.authStatus = "unauthenticated";
-      this.authMessage = "Your B6 Hub session ended. Sign in again to continue.";
+      this.authMessage = "Your sign-in ended. Sign in again to continue.";
       this.liveUser = null;
       if (typeof this.onAuthChange === "function") this.onAuthChange();
       return { ok: false, error: "unauthorized" };
     }
+    this.writes += 1;
+    this.writing += 1;
     try {
       const r = await fetch(url, {
         method: "POST",
@@ -111,27 +138,25 @@ export const db = {
         body: JSON.stringify({ action, token, ...(payload || {}) })
       });
       const j = await r.json();
-      if (j && !j.ok && (j.error === "unauthorized" || j.error === "session-expired")) {
-        this.authStatus = "unauthenticated";
-        this.authMessage = j.message || "Your B6 Hub session expired. Sign in again to continue.";
-        this.liveUser = null;
-        if (typeof this.onAuthChange === "function") this.onAuthChange();
-      }
+      if (this.refused(j) && typeof this.onAuthChange === "function") this.onAuthChange();
       return j;
     } catch (e) { console.warn("Sync failed", e); return null; }
+    finally { this.writing -= 1; }
   },
-  async pull() {
+  // quiet: refresh in the background and keep showing what is already loaded.
+  async pull(quiet) {
     const url = activeApiUrl();
     if (!url) return;
     const token = getHubToken();
     if (!token) {
       this.authStatus = "unauthenticated";
-      this.authMessage = "Sign in through B6 Hub to access live bills and reimbursements.";
+      this.authMessage = "Your sign-in ended. Sign in again to open Bills.";
       this.liveUser = null;
       return;
     }
-    this.authStatus = "loading";
-    this.authMessage = "";
+    if (!quiet) { this.authStatus = "loading"; this.authMessage = ""; }
+    const writes = this.writes, epoch = this.epoch;
+    const stale = () => getHubToken() !== token || this.epoch !== epoch || (quiet && (this.writes !== writes || this.writing > 0));
     try {
       const r = await fetch(url, {
         method: "POST",
@@ -140,6 +165,7 @@ export const db = {
         body: JSON.stringify({ action: "bootstrap", token })
       });
       const j = await r.json();
+      if (stale()) return;
       if (j && j.ok && j.me) {
         this.authStatus = "authenticated";
         this.authMessage = "";
@@ -150,23 +176,20 @@ export const db = {
         this.vendors = Array.isArray(j.vendors) ? j.vendors : [];
         this.prefs = j.prefs || {};
         if (j.workflows) this.workflows = normalizeWorkflows(j.workflows);
-        // Advance sequence past highest existing B-#### id
-        let maxSeq = SEED_NEXT_NUMBER;
+        // Bill numbers are shared by every company, so the script sends the next free one.
+        let maxSeq = Math.max(SEED_NEXT_NUMBER, Number(j.nextBillNumber) || 0);
         for (const b of this.bills) {
-          const m = /^B-(d+)$/.exec(String(b.id || ""));
+          const m = /^B-(\d+)$/.exec(String(b.id || ""));
           if (m && +m[1] >= maxSeq) maxSeq = +m[1] + 1;
         }
         this.seq = maxSeq;
-      } else if (j && (j.error === "unauthorized" || j.error === "session-expired")) {
-        this.authStatus = "unauthenticated";
-        this.authMessage = j.message || "Your B6 Hub session expired. Sign in again to continue.";
-        this.liveUser = null;
-      } else {
+      } else if (!this.refused(j) && !quiet) {
         this.authStatus = "error";
         this.authMessage = (j && j.error) || "Could not load bills right now. Please try again.";
       }
     } catch (e) {
       console.warn("Load failed", e);
+      if (quiet || stale()) return;
       this.authStatus = "error";
       this.authMessage = "Could not reach the Bills service. Check your connection and try again.";
     }
