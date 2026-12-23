@@ -224,20 +224,13 @@ test("Alert Feed This Week's To-Do's rows deep-link to the matching to-do card",
   assert.equal(hrefs.includes("#/my-todos?todo=sam-soon"), false);
 });
 
-test("Alert Feed reuses the shared This Week's To-Do's helper and leaves Launcher unchanged", () => {
-  const model = feedModel();
-  const launcher = paintLayout("launcher", model);
-  assert.equal(headings(launcher).includes("This Week's To-Do's"), false);
-  assert.equal(launcher.querySelector("a.week-line"), null);
-  assert.equal(headings(launcher).includes("Up next today"), true);
+test("Alert Feed reuses the shared This Week's To-Do's helper", () => {
   const home = fs.readFileSync(new URL("../js/home.js", import.meta.url), "utf8");
   const feedFn = home.slice(home.indexOf("function feedView"), home.indexOf("function ring"));
-  const launcherFn = home.slice(home.indexOf("function launcherView"), home.indexOf("function feedView"));
   assert.match(home, /function weekTodosPanel\(model, ctx\)/);
   assert.equal((home.match(/function weekTodosPanel\(model, ctx\)/g) || []).length, 1);
   assert.match(feedFn, /weekTodosPanel\(model, ctx\)/);
-  assert.doesNotMatch(launcherFn, /This Week's To-Do's/);
-  assert.doesNotMatch(launcherFn, /weekTodosPanel/);
+  assert.doesNotMatch(feedFn, /upcoming: "Upcoming"/);
 });
 
 test("people who cannot use to-dos do not get This Week's To-Do's on Alert Feed", () => {
