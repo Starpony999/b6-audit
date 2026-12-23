@@ -469,13 +469,8 @@ function launcherView(model, ctx) {
   page.appendChild(grid);
   if (access.todos || access.certs || access.audits) {
     const split = el("div", "home-split");
-    if (access.todos || access.audits) {
-      const next = el("section", "home-panel");
-      next.appendChild(section("Up next today"));
-      const upcoming = filterByStore(model.upNext, viewState.filter);
-      if (!upcoming.length) next.appendChild(empty("Nothing else is scheduled."));
-      upcoming.forEach((item) => next.appendChild(todoRow(item, model, ctx)));
-      split.appendChild(next);
+    if (access.todos) {
+      split.appendChild(weekTodosPanel(model, ctx));
     }
     if (access.certs || access.audits) {
       const activity = el("section", "home-panel");
@@ -571,6 +566,16 @@ function weekLineRow(line, ctx) {
   return link;
 }
 
+function weekTodosPanel(model, ctx) {
+  const week = el("section", "home-panel");
+  week.appendChild(section("This Week's To-Do's"));
+  if (!model.weekLines.length) week.appendChild(empty("Nothing due this week."));
+  model.weekLines.forEach((line) => {
+    week.appendChild(weekLineRow(line, ctx));
+  });
+  return week;
+}
+
 function scoreView(model, ctx) {
   const access = accessOf(model);
   const page = el("div", "home-score");
@@ -593,13 +598,7 @@ function scoreView(model, ctx) {
   page.appendChild(cards);
   const split = el("div", "home-split home-split-3");
   if (access.todos) {
-    const week = el("section", "home-panel");
-    week.appendChild(section("This Week's To-Do's"));
-    if (!model.weekLines.length) week.appendChild(empty("Nothing due this week."));
-    model.weekLines.forEach((line) => {
-      week.appendChild(weekLineRow(line, ctx));
-    });
-    split.appendChild(week);
+    split.appendChild(weekTodosPanel(model, ctx));
   }
   if (access.certs) {
     const certs = el("section", "home-panel");
