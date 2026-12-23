@@ -1,15 +1,33 @@
 import { escapeHtml } from "./audit-ui.js";
 import { formatCalendarDay } from "./dates.js";
 import {
-  HOME_LAYOUTS,
+  CUSTOM_LAYOUT_CAP_MESSAGE,
+  DEFAULT_HOME_LAYOUT_ID,
+  HOME_STARTERS,
+  HOME_WIDGETS,
+  MAX_CUSTOM_LAYOUTS,
+  MAX_LAYOUT_NAME,
+  allowedWidgets,
   buildHomeModel,
   chicagoDateKey,
   chicagoHour,
+  emptyHomeLayoutConfig,
   filterByStore,
+  findCustomLayout,
+  moveWidget,
+  newCustomLayoutId,
+  parseHomeLayoutConfig,
+  placeWidget,
   readHomeLayout,
+  readHomeLayoutConfig,
+  resolveActiveLayoutId,
   settleHomeStore,
+  starterWidgets,
   storeBrand,
-  writeHomeLayout,
+  validateHomeLayoutConfig,
+  validateLayoutName,
+  widgetAllowed,
+  writeHomeLayoutConfig,
   writeHomeStore,
 } from "./home-layout.js";
 import { filterToStores } from "./profile.js";
@@ -18,10 +36,16 @@ import { renderGuestCommentsOnly, renderSalesDashboard } from "./sales-dashboard
 
 let viewState = { filter: "ALL" };
 let homeEpoch = 0;
+let layoutEditor = null;
+let layoutNotice = null;
+let renameLayoutId = "";
 
 export function invalidateHome() {
   homeEpoch += 1;
   viewState = { filter: "ALL" };
+  layoutEditor = null;
+  layoutNotice = null;
+  renameLayoutId = "";
   clearHomeBundleCache();
   panelMemo.clear();
 }
@@ -230,27 +254,183 @@ function empty(text) {
   return el("p", "muted home-empty", text);
 }
 
+function currentConfig(ctx) {
+  return parseHomeLayoutConfig((ctx && ctx.layoutConfig) || readHomeLayoutConfig(ctx && ctx.storage, ctx && ctx.user));
+}
+
+function layoutTitle(config, layoutId) {
+  if (layoutId === DEFAULT_HOME_LAYOUT_ID) return "Store Scorecard";
+  const custom = findCustomLayout(config, layoutId);
+  return custom ? custom.name : "Store Scorecard";
+}
+
+async function persistLayoutConfig(ctx, config, redraw, successText) {
+  const parsed = parseHomeLayoutConfig(config);
+  const email = ctx.user && ctx.user.email;
+  ctx.layoutConfig = parsed;
+  ctx.layout = resolveActiveLayoutId(parsed);
+  if (ctx.user) ctx.user.homeLayoutConfig = parsed;
+  const cached = writeHomeLayoutConfig(ctx.storage, email, parsed);
+  if (ctx.onLayout) ctx.onLayout(ctx.layout);
+  if (!ctx.api) {
+    layoutNotice = cached
+      ? { error: false, text: successText || "Saved on this device." }
+      : { error: true, text: "That layout could not be saved." };
+    redraw();
+    return cached;
+  }
+  try {
+    const saved = await ctx.api("saveHomeLayoutConfig", { homeLayoutConfig: parsed });
+    const next = parseHomeLayoutConfig(saved && saved.homeLayoutConfig);
+    ctx.layoutConfig = next;
+    ctx.layout = resolveActiveLayoutId(next);
+    if (ctx.user) ctx.user.homeLayoutConfig = next;
+    writeHomeLayoutConfig(ctx.storage, email, next);
+    layoutNotice = { error: false, text: successText || "Saved. This layout will follow you on your phone, iPad, and computer." };
+    redraw();
+    return true;
+  } catch (err) {
+    const missing = err && (err.code === "unknown-action" || err.code === "offline" || err.code === "not-configured");
+    layoutNotice = {
+      error: true,
+      text: missing
+        ? "This layout is saved on this device. It could not sync to your account yet, so other devices may not see it."
+        : ((err && err.message) || "This layout is saved on this device, but it could not sync to your account yet."),
+    };
+    redraw();
+    return false;
+  }
+}
+
+function closeEditor() {
+  layoutEditor = null;
+  renameLayoutId = "";
+}
+
+function startNewLayout() {
+  layoutEditor = {
+    mode: "new",
+    id: newCustomLayoutId(),
+    name: "",
+    starter: "scratch",
+    widgets: starterWidgets("scratch"),
+    error: "",
+  };
+}
+
+function startEditLayout(layout) {
+  layoutEditor = {
+    mode: "edit",
+    id: layout.id,
+    name: layout.name,
+    starter: layout.starter || "scratch",
+    widgets: (layout.widgets || []).map((item) => Object.assign({}, item)),
+    error: "",
+  };
+}
+
 function layoutPicker(ctx, redraw) {
   const wrap = el("div", "home-layout");
   const button = el("button", "secondary", "Home layout");
   button.type = "button";
+  button.setAttribute("aria-haspopup", "true");
   const panel = el("div", "home-layout-panel");
   panel.hidden = true;
-  HOME_LAYOUTS.forEach((item) => {
-    const choice = el("button", "home-layout-choice" + (item.id === ctx.layout ? " is-current" : ""));
+  const config = currentConfig(ctx);
+  const scorecard = el("button", "home-layout-choice" + (ctx.layout === DEFAULT_HOME_LAYOUT_ID ? " is-current" : ""));
+  scorecard.type = "button";
+  scorecard.append(el("strong", "", "Store Scorecard"), el("span", "muted", "A card for each store, This Week's To-Do's, and certification progress."));
+  scorecard.addEventListener("click", () => {
+    persistLayoutConfig(ctx, Object.assign({}, config, { activeId: DEFAULT_HOME_LAYOUT_ID }), redraw, "Home is using Store Scorecard.");
+  });
+  panel.appendChild(scorecard);
+  config.layouts.forEach((layout) => {
+    const row = el("div", "home-layout-custom" + (ctx.layout === layout.id ? " is-current" : ""));
+    const choice = el("button", "home-layout-choice" + (ctx.layout === layout.id ? " is-current" : ""));
     choice.type = "button";
-    const title = el("strong", "", item.title);
-    const blurb = el("span", "muted", item.blurb);
-    choice.append(title, blurb);
+    choice.append(el("strong", "", layout.name), el("span", "muted", "Your custom layout"));
     choice.addEventListener("click", () => {
-      writeHomeLayout(ctx.storage, ctx.user.email, item.id);
-      ctx.layout = item.id;
+      persistLayoutConfig(ctx, Object.assign({}, config, { activeId: layout.id }), redraw, "Home is using " + layout.name + ".");
+    });
+    const actions = el("div", "home-layout-actions");
+    const edit = el("button", "secondary", "Edit");
+    edit.type = "button";
+    edit.addEventListener("click", () => {
+      startEditLayout(layout);
       redraw();
     });
-    panel.appendChild(choice);
+    const rename = el("button", "secondary", "Rename");
+    rename.type = "button";
+    rename.addEventListener("click", () => {
+      renameLayoutId = layout.id;
+      redraw();
+    });
+    const remove = el("button", "secondary", "Delete");
+    remove.type = "button";
+    remove.addEventListener("click", () => {
+      const nextLayouts = config.layouts.filter((item) => item.id !== layout.id);
+      const nextActive = config.activeId === layout.id ? DEFAULT_HOME_LAYOUT_ID : config.activeId;
+      persistLayoutConfig(ctx, { activeId: nextActive, layouts: nextLayouts }, redraw, "Deleted " + layout.name + ". Home is using " + layoutTitle({ layouts: nextLayouts }, nextActive) + ".");
+    });
+    actions.append(edit, rename, remove);
+    row.append(choice, actions);
+    if (renameLayoutId === layout.id) {
+      const form = el("form", "home-layout-rename");
+      const input = document.createElement("input");
+      input.type = "text";
+      input.maxLength = MAX_LAYOUT_NAME;
+      input.value = layout.name;
+      input.setAttribute("aria-label", "Layout name");
+      const save = el("button", "", "Save name");
+      save.type = "submit";
+      const cancel = el("button", "secondary", "Cancel");
+      cancel.type = "button";
+      cancel.addEventListener("click", () => {
+        renameLayoutId = "";
+        redraw();
+      });
+      const error = el("p", "error home-layout-error", "");
+      error.hidden = true;
+      form.append(input, save, cancel, error);
+      form.addEventListener("submit", (event) => {
+        event.preventDefault();
+        const nameError = validateLayoutName(input.value);
+        if (nameError) {
+          error.hidden = false;
+          error.textContent = nameError;
+          return;
+        }
+        const nextLayouts = config.layouts.map((item) => item.id === layout.id ? Object.assign({}, item, { name: String(input.value || "").trim() }) : item);
+        renameLayoutId = "";
+        persistLayoutConfig(ctx, { activeId: config.activeId, layouts: nextLayouts }, redraw, "Renamed to " + String(input.value || "").trim() + ".");
+      });
+      row.appendChild(form);
+    }
+    panel.appendChild(row);
   });
+  if (config.layouts.length < MAX_CUSTOM_LAYOUTS) {
+    const add = el("button", "home-layout-choice home-layout-new", "");
+    add.type = "button";
+    add.append(el("strong", "", "New custom layout"), el("span", "muted", "Pick widgets and put them in the order you like."));
+    add.addEventListener("click", () => {
+      startNewLayout();
+      redraw();
+    });
+    panel.appendChild(add);
+  } else {
+    const blocked = el("p", "muted home-layout-cap", CUSTOM_LAYOUT_CAP_MESSAGE);
+    panel.appendChild(blocked);
+    const add = el("button", "home-layout-choice home-layout-new", "");
+    add.type = "button";
+    add.disabled = true;
+    add.append(el("strong", "", "New custom layout"), el("span", "muted", CUSTOM_LAYOUT_CAP_MESSAGE));
+    panel.appendChild(add);
+  }
   button.addEventListener("click", () => { panel.hidden = !panel.hidden; });
   wrap.append(button, panel);
+  if (layoutNotice && layoutNotice.text) {
+    wrap.appendChild(el("p", layoutNotice.error ? "error home-layout-status" : "muted home-layout-status", layoutNotice.text));
+  }
   return wrap;
 }
 
@@ -408,9 +588,8 @@ function todayColumn() {
   return el("div", "home-today-col");
 }
 
-function todayView(model, ctx) {
+function summaryTiles(model) {
   const access = accessOf(model);
-  const page = el("div", "home-today");
   const tiles = el("div", "home-tiles");
   if (access.todos || access.audits) {
     tiles.append(
@@ -427,7 +606,14 @@ function todayView(model, ctx) {
   if (access.logs) {
     tiles.append(tile((model.counts.logsOverdue || 0) + (model.counts.logsDue || 0), "Checklists", (model.counts.logsOverdue || 0) > 0));
   }
-  if (tiles.childElementCount) page.appendChild(tiles);
+  return tiles.childElementCount ? tiles : null;
+}
+
+function todayView(model, ctx) {
+  const access = accessOf(model);
+  const page = el("div", "home-today");
+  const tiles = summaryTiles(model);
+  if (tiles) page.appendChild(tiles);
   const split = el("div", "home-split home-today-split");
   const left = todayColumn();
   const right = todayColumn();
@@ -451,9 +637,8 @@ function actionCard(href, nav, title, detail, className) {
   return card;
 }
 
-function launcherView(model, ctx) {
+function quickActionsPanel(model) {
   const access = accessOf(model);
-  const page = el("div", "home-launcher");
   const grid = el("div", "home-actions");
   if (access.logs) {
     const waiting = (model.counts.logsOverdue || 0) + (model.counts.logsDue || 0);
@@ -465,31 +650,42 @@ function launcherView(model, ctx) {
   grid.appendChild(actionCard("#/links", "links", "Links", "Forms and pages", ""));
   if (access.people && !model.isAdmin) grid.appendChild(actionCard("#/users", "users", "People", "Store access", ""));
   if (access.builder) grid.appendChild(actionCard("#/builder", "builder", "Templates", "Admin", "admin"));
-  page.appendChild(grid);
+  return grid;
+}
+
+function recentActivityPanel(model) {
+  const activity = el("section", "home-panel");
+  activity.appendChild(section("Recent activity"));
+  const acts = filterByStore(model.activity, viewState.filter);
+  if (!acts.length) activity.appendChild(empty("No recent activity yet."));
+  acts.forEach((item) => {
+    const row = el("div", "home-activity");
+    row.append(el("strong", "", item.title), el("p", "muted", item.detail));
+    activity.appendChild(row);
+  });
+  return activity;
+}
+
+function launcherView(model, ctx) {
+  const access = accessOf(model);
+  const page = el("div", "home-launcher");
+  page.appendChild(quickActionsPanel(model));
   if (access.todos || access.certs || access.audits) {
     const split = el("div", "home-split");
     if (access.todos) {
       split.appendChild(weekTodosPanel(model, ctx));
     }
     if (access.certs || access.audits) {
-      const activity = el("section", "home-panel");
-      activity.appendChild(section("Recent activity"));
-      const acts = filterByStore(model.activity, viewState.filter);
-      if (!acts.length) activity.appendChild(empty("No recent activity yet."));
-      acts.forEach((item) => {
-        const row = el("div", "home-activity");
-        row.append(el("strong", "", item.title), el("p", "muted", item.detail));
-        activity.appendChild(row);
-      });
-      split.appendChild(activity);
+      split.appendChild(recentActivityPanel(model));
     }
     page.appendChild(split);
   }
   return page;
 }
 
-function feedView(model, ctx) {
+function feedView(model, ctx, options) {
   const access = accessOf(model);
+  const includeWeekTodos = !options || options.includeWeekTodos !== false;
   const page = el("div", "home-feed");
   const chips = el("div", "home-chips");
   [["ALL", "All"]].concat(model.stores.map((store) => [String(store.code).toUpperCase(), store.code])).forEach(([code, label]) => {
@@ -510,7 +706,7 @@ function feedView(model, ctx) {
   let lastKind = "";
   let weekInserted = false;
   const insertWeekTodos = () => {
-    if (weekInserted || !access.todos) return;
+    if (!includeWeekTodos || weekInserted || !access.todos) return;
     weekInserted = true;
     list.appendChild(weekTodosPanel(model, ctx));
   };
@@ -573,9 +769,8 @@ function weekLineRow(line, ctx) {
   return link;
 }
 
-function scoreView(model, ctx) {
+function scorecardsPanel(model) {
   const access = accessOf(model);
-  const page = el("div", "home-score");
   const cards = el("div", "score-cards");
   if (!model.scorecards.length) cards.appendChild(empty("No stores are assigned to this account."));
   model.scorecards.forEach((store) => {
@@ -592,25 +787,28 @@ function scoreView(model, ctx) {
     if (access.logs) card.appendChild(el("span", "score-pill", (store.logOpen || 0) + " checklists open"));
     cards.appendChild(card);
   });
-  page.appendChild(cards);
-  const split = el("div", "home-split home-split-3");
-  if (access.todos) split.appendChild(weekTodosPanel(model, ctx));
-  if (access.certs) {
-    const certs = el("section", "home-panel");
-    certs.appendChild(section("Certifications"));
-    if (!model.certBars.length) certs.appendChild(empty("No certifications yet."));
-    model.certBars.forEach((bar) => {
-      const row = el("div", "cert-bar");
-      row.append(el("span", "", bar.name), el("span", "muted", bar.passed + "/" + bar.total + " passed"));
-      const track = el("div", "cert-track");
-      const fill = el("span", "cert-fill " + (bar.passed === bar.total && bar.total ? "done" : ""));
-      fill.style.width = (bar.total ? Math.round((bar.passed * 100) / bar.total) : 0) + "%";
-      track.appendChild(fill);
-      row.appendChild(track);
-      certs.appendChild(row);
-    });
-    split.appendChild(certs);
-  }
+  return cards;
+}
+
+function certificationsPanel(model) {
+  const certs = el("section", "home-panel");
+  certs.appendChild(section("Certifications"));
+  if (!model.certBars.length) certs.appendChild(empty("No certifications yet."));
+  model.certBars.forEach((bar) => {
+    const row = el("div", "cert-bar");
+    row.append(el("span", "", bar.name), el("span", "muted", bar.passed + "/" + bar.total + " passed"));
+    const track = el("div", "cert-track");
+    const fill = el("span", "cert-fill " + (bar.passed === bar.total && bar.total ? "done" : ""));
+    fill.style.width = (bar.total ? Math.round((bar.passed * 100) / bar.total) : 0) + "%";
+    track.appendChild(fill);
+    row.appendChild(track);
+    certs.appendChild(row);
+  });
+  return certs;
+}
+
+function shortcutsPanel(model) {
+  const access = accessOf(model);
   if (model.isAdmin) {
     const shortcuts = el("section", "home-panel");
     shortcuts.appendChild(section("Admin shortcuts"));
@@ -618,19 +816,269 @@ function scoreView(model, ctx) {
     if (access.builder) row.appendChild(actionCard("#/builder", "builder", "Templates", "Edit checklists", "admin"));
     if (access.people) row.appendChild(actionCard("#/users", "users", "Users", "People and passwords", "admin"));
     if (access.pastdue) row.appendChild(actionCard("#/reports", "pastdue", "Reports", "Open tasks", "admin"));
-    if (row.childElementCount) {
-      shortcuts.appendChild(row);
-      split.appendChild(shortcuts);
-    }
-  } else if (access.people) {
-    const shortcuts = el("section", "home-panel");
-    shortcuts.appendChild(section("Shortcuts"));
-    shortcuts.appendChild(actionCard("#/users", "users", "People", "Store access", ""));
-    split.appendChild(shortcuts);
+    if (!row.childElementCount) return null;
+    shortcuts.appendChild(row);
+    return shortcuts;
   }
+  if (!access.people) return null;
+  const shortcuts = el("section", "home-panel");
+  shortcuts.appendChild(section("Shortcuts"));
+  shortcuts.appendChild(actionCard("#/users", "users", "People", "Store access", ""));
+  return shortcuts;
+}
+
+function scoreView(model, ctx) {
+  const access = accessOf(model);
+  const page = el("div", "home-score");
+  page.appendChild(scorecardsPanel(model));
+  const split = el("div", "home-split home-split-3");
+  if (access.todos) split.appendChild(weekTodosPanel(model, ctx));
+  if (access.certs) split.appendChild(certificationsPanel(model));
+  const shortcuts = shortcutsPanel(model);
+  if (shortcuts) split.appendChild(shortcuts);
   if (!access.audits && !access.todos && !access.certs) split.appendChild(linksCallout());
   if (split.childElementCount) page.appendChild(split);
   return page;
+}
+
+function widgetNode(id, model, ctx) {
+  if (!widgetAllowed(id, model)) return null;
+  if (id === "scorecards") return scorecardsPanel(model);
+  if (id === "summaryTiles") return summaryTiles(model);
+  if (id === "checklists") return checklistPanel(model);
+  if (id === "weekTodos") return weekTodosPanel(model, ctx);
+  if (id === "audits") return auditsPanel(model, ctx);
+  if (id === "pastDue") return pastDuePanel(model, ctx);
+  if (id === "quickActions") return quickActionsPanel(model);
+  if (id === "recentActivity") return recentActivityPanel(model);
+  if (id === "certifications") return certificationsPanel(model);
+  if (id === "alertFeed") return feedView(model, ctx, { includeWeekTodos: false });
+  if (id === "shortcuts") return shortcutsPanel(model);
+  if (id === "links") return linksCallout();
+  return null;
+}
+
+function customLayoutView(model, ctx, layout) {
+  const page = el("div", "home-custom");
+  const widgets = ((layout && layout.widgets) || []).filter((item) => item && item.enabled && widgetAllowed(item.id, model));
+  if (!widgets.length) {
+    page.appendChild(empty("This layout has no widgets turned on yet. Use Edit to add some."));
+    return page;
+  }
+  let split = null;
+  let left = null;
+  let right = null;
+  const flushSplit = () => {
+    if (!split) return;
+    if (left.childElementCount) split.appendChild(left);
+    if (right.childElementCount) split.appendChild(right);
+    if (split.childElementCount === 1) split.classList.add("is-single");
+    if (split.childElementCount) page.appendChild(split);
+    split = null;
+    left = null;
+    right = null;
+  };
+  widgets.forEach((item) => {
+    const node = widgetNode(item.id, model, ctx);
+    if (!node) return;
+    if (item.id === "alertFeed") {
+      node.addEventListener("homefilter", () => {
+        if (ctx._root) paintHome(ctx._root, model, ctx);
+      });
+    }
+    const column = item.column === "left" || item.column === "right" ? item.column : "full";
+    if (column === "full") {
+      flushSplit();
+      const wrap = el("div", "home-custom-full");
+      wrap.dataset.widget = item.id;
+      wrap.appendChild(node);
+      page.appendChild(wrap);
+      return;
+    }
+    if (!split) {
+      split = el("div", "home-split home-custom-split");
+      left = todayColumn();
+      right = todayColumn();
+    }
+    const holder = el("div", "home-custom-widget");
+    holder.dataset.widget = item.id;
+    holder.appendChild(node);
+    (column === "right" ? right : left).appendChild(holder);
+  });
+  flushSplit();
+  return page;
+}
+
+function editorWidgetList(model) {
+  const allowed = {};
+  allowedWidgets(model).forEach((item) => { allowed[item.id] = item; });
+  const widgets = (layoutEditor.widgets || []).filter((item) => allowed[item.id]);
+  HOME_WIDGETS.forEach((item) => {
+    if (!allowed[item.id]) return;
+    if (!widgets.some((row) => row.id === item.id)) widgets.push({ id: item.id, enabled: false, column: "full" });
+  });
+  layoutEditor.widgets = widgets;
+  return widgets;
+}
+
+function layoutEditorView(model, ctx, redraw) {
+  const box = el("section", "home-layout-editor card");
+  box.appendChild(el("h2", "", layoutEditor.mode === "edit" ? "Edit custom layout" : "New custom layout"));
+  box.appendChild(el("p", "muted", "Name this layout, choose a starter, then turn widgets on or off and put them in order."));
+  const nameLabel = el("label", "", "Layout name");
+  nameLabel.htmlFor = "homeLayoutName";
+  const name = document.createElement("input");
+  name.id = "homeLayoutName";
+  name.type = "text";
+  name.maxLength = MAX_LAYOUT_NAME;
+  name.value = layoutEditor.name || "";
+  name.setAttribute("aria-required", "true");
+  name.addEventListener("input", () => { layoutEditor.name = name.value; });
+  const nameError = el("p", "error home-layout-error", layoutEditor.error || "");
+  nameError.hidden = !layoutEditor.error;
+  box.append(nameLabel, name, nameError);
+
+  if (layoutEditor.mode === "new") {
+    box.appendChild(el("h3", "", "Starter templates"));
+    const starters = el("div", "home-starter-list");
+    HOME_STARTERS.forEach((item) => {
+      const choice = el("button", "home-layout-choice" + (layoutEditor.starter === item.id ? " is-current" : ""));
+      choice.type = "button";
+      choice.append(el("strong", "", item.title), el("span", "muted", item.blurb));
+      choice.addEventListener("click", () => {
+        layoutEditor.name = name.value;
+        layoutEditor.starter = item.id;
+        layoutEditor.widgets = starterWidgets(item.id);
+        redraw();
+      });
+      starters.appendChild(choice);
+    });
+    box.appendChild(starters);
+  }
+
+  box.appendChild(el("h3", "", "Widgets"));
+  box.appendChild(el("p", "muted", "Only widgets you can use are listed. Drag a handle, or use Up and Down."));
+  const list = el("div", "home-widget-editor");
+  editorWidgetList(model).forEach((item, index, widgets) => {
+    const meta = HOME_WIDGETS.find((row) => row.id === item.id) || { title: item.id };
+    const row = el("div", "home-widget-row");
+    row.dataset.widget = item.id;
+    row.draggable = true;
+    const handle = el("button", "secondary home-widget-handle", "Drag");
+    handle.type = "button";
+    handle.setAttribute("aria-label", "Drag " + meta.title);
+    const toggleLabel = document.createElement("label");
+    toggleLabel.className = "home-widget-toggle";
+    const toggle = document.createElement("input");
+    toggle.type = "checkbox";
+    toggle.checked = !!item.enabled;
+    toggle.addEventListener("change", () => {
+      item.enabled = !!toggle.checked;
+    });
+    toggleLabel.append(toggle, el("span", "", meta.title));
+    const up = el("button", "secondary", "Up");
+    up.type = "button";
+    up.disabled = index === 0;
+    up.addEventListener("click", () => {
+      layoutEditor.name = name.value;
+      layoutEditor.widgets = moveWidget(layoutEditor.widgets, item.id, -1);
+      redraw();
+    });
+    const down = el("button", "secondary", "Down");
+    down.type = "button";
+    down.disabled = index === widgets.length - 1;
+    down.addEventListener("click", () => {
+      layoutEditor.name = name.value;
+      layoutEditor.widgets = moveWidget(layoutEditor.widgets, item.id, 1);
+      redraw();
+    });
+    const column = document.createElement("select");
+    column.setAttribute("aria-label", meta.title + " column");
+    [["full", "Full"], ["left", "Left"], ["right", "Right"]].forEach(([value, label]) => {
+      const option = document.createElement("option");
+      option.value = value;
+      option.textContent = label;
+      column.appendChild(option);
+    });
+    column.value = item.column || "full";
+    column.addEventListener("change", () => {
+      item.column = column.value;
+    });
+    row.addEventListener("dragstart", (event) => {
+      row.classList.add("is-dragging");
+      if (event.dataTransfer) event.dataTransfer.setData("text/plain", item.id);
+    });
+    row.addEventListener("dragover", (event) => {
+      event.preventDefault();
+    });
+    row.addEventListener("drop", (event) => {
+      event.preventDefault();
+      const fromId = event.dataTransfer ? event.dataTransfer.getData("text/plain") : "";
+      layoutEditor.widgets = placeWidget(layoutEditor.widgets, fromId, item.id);
+      redraw();
+    });
+    row.append(handle, toggleLabel, up, down, column);
+    list.appendChild(row);
+  });
+  box.appendChild(list);
+
+  const buttons = el("div", "home-layout-editor-actions");
+  if (layoutEditor.starter && layoutEditor.starter !== "scratch") {
+    const reset = el("button", "secondary", "Reset to starter template");
+    reset.type = "button";
+    reset.addEventListener("click", () => {
+      layoutEditor.name = name.value;
+      layoutEditor.widgets = starterWidgets(layoutEditor.starter);
+      redraw();
+    });
+    buttons.appendChild(reset);
+  }
+  const save = el("button", "", "Save");
+  save.type = "button";
+  save.addEventListener("click", () => {
+    layoutEditor.name = name.value;
+    const nameErrorText = validateLayoutName(layoutEditor.name);
+    if (nameErrorText) {
+      layoutEditor.error = nameErrorText;
+      redraw();
+      return;
+    }
+    const config = currentConfig(ctx);
+    const nextLayout = {
+      id: layoutEditor.id,
+      name: String(layoutEditor.name || "").trim(),
+      starter: layoutEditor.starter || "scratch",
+      widgets: editorWidgetList(model),
+    };
+    let layouts = config.layouts.slice();
+    if (layoutEditor.mode === "new") {
+      if (layouts.length >= MAX_CUSTOM_LAYOUTS) {
+        layoutEditor.error = CUSTOM_LAYOUT_CAP_MESSAGE;
+        redraw();
+        return;
+      }
+      layouts.push(nextLayout);
+    } else {
+      layouts = layouts.map((item) => item.id === nextLayout.id ? nextLayout : item);
+    }
+    const checked = validateHomeLayoutConfig({ activeId: nextLayout.id, layouts });
+    if (!checked.ok) {
+      layoutEditor.error = checked.message;
+      redraw();
+      return;
+    }
+    closeEditor();
+    persistLayoutConfig(ctx, checked.config, redraw, "Saved " + nextLayout.name + ".");
+  });
+  const cancel = el("button", "secondary", "Cancel");
+  cancel.type = "button";
+  cancel.addEventListener("click", () => {
+    closeEditor();
+    redraw();
+  });
+  buttons.append(save, cancel);
+  box.appendChild(buttons);
+  return box;
 }
 
 function commitHomeStore(code, ctx) {
@@ -723,6 +1171,9 @@ function mountTopPanel(page, pageCtx) {
 
 export function paintHome(root, model, ctx) {
   const pageCtx = ctx || {};
+  pageCtx._root = root;
+  if (!pageCtx.layoutConfig) pageCtx.layoutConfig = readHomeLayoutConfig(pageCtx.storage, pageCtx.user);
+  if (!pageCtx.layout) pageCtx.layout = resolveActiveLayoutId(pageCtx.layoutConfig);
   viewState.filter = settleHomeStore(pageCtx.storage, pageCtx.user && pageCtx.user.email, model.stores);
   const redraw = () => paintHome(root, model, pageCtx);
   root.innerHTML = "";
@@ -732,6 +1183,11 @@ export function paintHome(root, model, ctx) {
   const picker = storeSelect(model, pageCtx, redraw);
   if (picker && pageCtx.layout !== "scorecard") top.appendChild(picker);
   page.appendChild(top);
+  if (layoutEditor) {
+    page.appendChild(layoutEditorView(model, pageCtx, redraw));
+    root.appendChild(page);
+    return;
+  }
   mountTopPanel(page, pageCtx);
   if (pageCtx.lowerState === "loading") {
     page.appendChild(lowerHomeSkeleton());
@@ -743,7 +1199,11 @@ export function paintHome(root, model, ctx) {
     feed.addEventListener("homefilter", redraw);
     page.appendChild(feed);
   } else if (pageCtx.layout === "scorecard") page.appendChild(scoreView(model, pageCtx));
-  else page.appendChild(todayView(model, pageCtx));
+  else if (pageCtx.layout === "today") page.appendChild(todayView(model, pageCtx));
+  else {
+    const custom = findCustomLayout(pageCtx.layoutConfig, pageCtx.layout);
+    page.appendChild(custom ? customLayoutView(model, pageCtx, custom) : scoreView(model, pageCtx));
+  }
   root.appendChild(page);
 }
 
@@ -834,17 +1294,25 @@ export async function renderHome(root, ctx) {
   // A new Home visit fetches the top panel fresh; redraws within this visit reuse it.
   panelMemo.clear();
   writePanelScope(ctx);
-  const layout = readHomeLayout(ctx.storage, ctx.user, ctx.stores);
+  if (ctx.homeLayoutConfig) {
+    writeHomeLayoutConfig(ctx.storage, ctx.user && ctx.user.email, ctx.homeLayoutConfig);
+    if (ctx.user) ctx.user.homeLayoutConfig = parseHomeLayoutConfig(ctx.homeLayoutConfig);
+  }
+  const layoutConfig = readHomeLayoutConfig(ctx.storage, ctx.user);
+  const layout = resolveActiveLayoutId(layoutConfig);
   const pageCtx = {
     user: ctx.user,
     stores: ctx.stores,
     storage: ctx.storage,
     layout,
+    layoutConfig,
+    api: ctx.api,
+    viewingAs: ctx.viewingAs,
+    onLayout: ctx.onLayout,
     resume: ctx.resume,
     startAudit: ctx.startAudit,
     canCerts: ctx.canCerts,
     canSales: ctx.canSales,
-    api: ctx.api,
     salesData: ctx.salesData || null,
     guestCommentsData: ctx.guestCommentsData || null,
     onStore: ctx.onStore,
@@ -868,6 +1336,22 @@ export async function renderHome(root, ctx) {
     }
   }
   paintHome(root, model || homeModelFromBundle(ctx, {}), pageCtx);
+
+  if (ctx.api) {
+    try {
+      const remote = await ctx.api("getHomeLayoutConfig");
+      if (epoch !== homeEpoch) return;
+      if (remote && remote.homeLayoutConfig) {
+        pageCtx.layoutConfig = parseHomeLayoutConfig(remote.homeLayoutConfig);
+        pageCtx.layout = resolveActiveLayoutId(pageCtx.layoutConfig);
+        if (ctx.user) ctx.user.homeLayoutConfig = pageCtx.layoutConfig;
+        writeHomeLayoutConfig(ctx.storage, ctx.user && ctx.user.email, pageCtx.layoutConfig);
+        paintHome(root, model || homeModelFromBundle(ctx, {}), pageCtx);
+      }
+    } catch (err) {
+      if (epoch !== homeEpoch) return;
+    }
+  }
 
   let bundle;
   try {

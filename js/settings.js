@@ -1,4 +1,14 @@
-import { HOME_LAYOUTS, readHomeLayout, writeHomeLayout } from "./home-layout.js";
+import {
+  CUSTOM_LAYOUT_CAP_MESSAGE,
+  DEFAULT_HOME_LAYOUT_ID,
+  HOME_LAYOUTS,
+  MAX_CUSTOM_LAYOUTS,
+  findCustomLayout,
+  parseHomeLayoutConfig,
+  readHomeLayout,
+  readHomeLayoutConfig,
+  writeHomeLayoutConfig,
+} from "./home-layout.js";
 import { layoutPreviewSrc, layoutPreviewTheme } from "./layout-previews.js";
 import {
   companyChoices,
@@ -9,7 +19,7 @@ import {
   readCompany,
 } from "./profile.js";
 import { renderAdminSettingsCard } from "./admin-nav.js";
-import { renderViewAsCard } from "./view-as.js";
+import { VIEW_AS_BLOCKED_MESSAGE, renderViewAsCard } from "./view-as.js";
 
 function clear(node) {
   while (node.firstChild) node.removeChild(node.firstChild);
@@ -293,6 +303,59 @@ function layoutChoice(item, theme, checked, onPick) {
   return choice;
 }
 
+function markLayoutChoice(list, layoutId) {
+  list.querySelectorAll(".layout-choice").forEach((choice) => {
+    const input = choice.querySelector("input");
+    const on = !!(input && input.value === layoutId);
+    if (input) input.checked = on;
+    choice.classList.toggle("is-current", on);
+  });
+}
+
+function setLayoutStatus(status, message, isError) {
+  status.textContent = message || "";
+  status.className = isError ? "error" : "muted";
+}
+
+async function saveSettingsLayout(user, ctx, layoutId, title, list, status) {
+  const previous = readHomeLayout(ctx.storage, user, ctx.stores);
+  if (ctx.viewingAs) {
+    markLayoutChoice(list, previous);
+    setLayoutStatus(status, VIEW_AS_BLOCKED_MESSAGE, true);
+    return false;
+  }
+  const config = readHomeLayoutConfig(ctx.storage, user);
+  if (layoutId !== DEFAULT_HOME_LAYOUT_ID && !findCustomLayout(config, layoutId)) {
+    markLayoutChoice(list, previous);
+    setLayoutStatus(status, "That layout could not be saved.", true);
+    return false;
+  }
+  const next = { activeId: layoutId, layouts: config.layouts };
+  setLayoutStatus(status, "Saving…", false);
+  try {
+    if (!ctx.api) throw new Error("That layout could not be saved.");
+    const saved = await ctx.api("saveHomeLayoutConfig", { homeLayoutConfig: next });
+    const parsed = parseHomeLayoutConfig((saved && saved.homeLayoutConfig) || next);
+    user.homeLayoutConfig = parsed;
+    writeHomeLayoutConfig(ctx.storage, user.email, parsed);
+    if (ctx.onUser) ctx.onUser(user);
+    markLayoutChoice(list, parsed.activeId);
+    setLayoutStatus(status, "Saved. Home is using " + title + ".", false);
+    if (ctx.onLayout) ctx.onLayout(parsed.activeId);
+    return true;
+  } catch (err) {
+    markLayoutChoice(list, previous);
+    if (ctx.onAuthError) ctx.onAuthError(err);
+    const blocked = err && err.code === "view-as-readonly";
+    setLayoutStatus(
+      status,
+      blocked ? VIEW_AS_BLOCKED_MESSAGE : ((err && err.message) || "That layout could not be saved."),
+      true,
+    );
+    return false;
+  }
+}
+
 function layoutCard(user, ctx) {
   const card = document.createElement("section");
   card.className = "card";
@@ -301,8 +364,9 @@ function layoutCard(user, ctx) {
   title.textContent = "Page layout";
   const note = document.createElement("p");
   note.className = "muted";
-  note.textContent = "Choose how your home page is arranged. The pictures match the colors you're using now. This stays on this phone and updates Home right away.";
+  note.textContent = "Store Scorecard is the starting Home for everyone. You can also save up to 3 custom layouts. Open Home and tap Home layout to create, edit, rename, or delete them. Saved layouts follow your account on your phone, iPad, and computer.";
   const theme = previewThemeFor(ctx);
+  const config = readHomeLayoutConfig(ctx.storage, user);
   const current = readHomeLayout(ctx.storage, user, ctx.stores);
   const list = document.createElement("div");
   list.className = "layout-choices";
@@ -312,18 +376,45 @@ function layoutCard(user, ctx) {
   status.className = "muted";
   status.setAttribute("role", "status");
   bindLayoutLightbox();
-  HOME_LAYOUTS.forEach((item) => {
-    list.appendChild(layoutChoice(item, theme, item.id === current, (picked) => {
-      const saved = writeHomeLayout(ctx.storage, user.email, picked.id);
-      list.querySelectorAll(".layout-choice").forEach((choice) => {
-        const input = choice.querySelector("input");
-        choice.classList.toggle("is-current", !!(input && input.checked));
-      });
-      status.textContent = saved ? "Saved. Home is using " + picked.title + "." : "That layout could not be saved.";
-      status.className = saved ? "muted" : "error";
-      if (ctx.onLayout) ctx.onLayout(picked.id);
-    }));
+  const scorecard = HOME_LAYOUTS.find((item) => item.id === DEFAULT_HOME_LAYOUT_ID);
+  list.appendChild(layoutChoice(scorecard, theme, current === DEFAULT_HOME_LAYOUT_ID, (picked) => {
+    saveSettingsLayout(user, ctx, picked.id, picked.title, list, status);
+  }));
+  config.layouts.forEach((layout) => {
+    const choice = document.createElement("article");
+    choice.className = "layout-choice" + (current === layout.id ? " is-current" : "");
+    const label = document.createElement("label");
+    const input = document.createElement("input");
+    input.type = "radio";
+    input.name = "settingsLayout";
+    input.value = layout.id;
+    input.checked = current === layout.id;
+    const heading = document.createElement("span");
+    heading.className = "layout-title";
+    const strong = document.createElement("strong");
+    strong.textContent = layout.name;
+    const mark = document.createElement("span");
+    mark.className = "layout-mark";
+    mark.textContent = "Current";
+    heading.append(strong, mark);
+    const blurb = document.createElement("span");
+    blurb.className = "muted";
+    blurb.textContent = "Your custom layout";
+    label.append(input, heading, blurb);
+    input.addEventListener("change", () => {
+      if (!input.checked) return;
+      saveSettingsLayout(user, ctx, layout.id, layout.name, list, status);
+    });
+    choice.append(label);
+    list.appendChild(choice);
   });
+  if (config.layouts.length >= MAX_CUSTOM_LAYOUTS) {
+    const cap = document.createElement("p");
+    cap.className = "muted";
+    cap.textContent = CUSTOM_LAYOUT_CAP_MESSAGE;
+    card.append(title, note, list, cap, status);
+    return card;
+  }
   card.append(title, note, list, status);
   return card;
 }

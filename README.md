@@ -104,6 +104,7 @@ On **Users**, add:
 - `avatarDataUrl` — a small profile photo, saved as a short data URL. The page asks for one before someone can continue, if this cell is blank. This is not a Backblaze file. Looking at the app as someone else does not ask that person for a photo.
 - `store_roles` — optional. A blank cell keeps the older `role` and `store` columns. A filled cell is the level at each store, such as `{"WPR":"gm","CPR":"manager"}`. Levels stored in the sheet are `team` (Team Member), `trainer`, `manager`, and `gm` (shown in the app as Senior Management). The script adds this column. You do not have to fill it in, or change existing cells, for people who are already on the sheet.
 - `extraPermissions` and `removedPermissions` — optional. JSON lists of permissions added or taken away for that one person, on top of their role. Blank means they use the role defaults. Home, Links, and profile stay on. The script adds these columns.
+- `homeLayoutConfig` — optional. Each person's saved Home layouts, stored as JSON on their own Users row. The script looks this column up by header name and adds the header on the first save if it is missing. You do not have to add it by hand. Blank means Store Scorecard with no custom layouts.
 
 On **Templates**, add `appliesTo` if it is not there (ALL, RANCH, ZIGGIS, or a list like `WPR,SPZ`). Blank means all stores.
 

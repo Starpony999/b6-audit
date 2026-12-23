@@ -111,7 +111,8 @@ var VIEW_AS_READ_ACTIONS_ = [
   'listLogReport',
   'listLogTemplates',
   'getSalesDashboard',
-  'getGuestComments'
+  'getGuestComments',
+  'getHomeLayoutConfig'
 ];
 
 var PROP_APP_URL = 'APP_URL';
@@ -135,6 +136,26 @@ var USER_AUTH_COLUMNS = [
   'removedPermissions'
 ];
 var USER_PROFILE_COLUMNS = ['avatarDataUrl'];
+var USER_HOME_LAYOUT_COLUMNS = ['homeLayoutConfig'];
+var HOME_LAYOUT_MAX_CUSTOM_ = 3;
+var HOME_LAYOUT_NAME_MAX_ = 40;
+var HOME_LAYOUT_WIDGET_IDS_ = {
+  scorecards: true,
+  summaryTiles: true,
+  checklists: true,
+  weekTodos: true,
+  audits: true,
+  pastDue: true,
+  quickActions: true,
+  recentActivity: true,
+  certifications: true,
+  alertFeed: true,
+  shortcuts: true,
+  links: true
+};
+var HOME_LAYOUT_COLUMNS_ = { left: true, right: true, full: true };
+var HOME_LAYOUT_STARTERS_ = { scratch: true, today: true, launcher: true, feed: true, scorecard: true };
+var HOME_LAYOUT_RESERVED_IDS_ = { scorecard: true, today: true, launcher: true, feed: true, scratch: true };
 var AVATAR_MAX_CHARS = 48000;
 var TODO_MARKER_COLUMNS = [
   'assignmentNotifiedAt',
@@ -209,7 +230,7 @@ function doPost(e) {
     // then came back as "The app is busy." Writes still take the lock.
     if (isReadAction_(action)) {
       // Only Home and "who am I" skip setup writes; other reads still seed as before.
-      SCHEMA_READONLY_ = action === 'getHome' || action === 'me';
+      SCHEMA_READONLY_ = action === 'getHome' || action === 'me' || action === 'getHomeLayoutConfig';
       return respond_(dispatch_(body || {}));
     }
     var written = withLock_(function () { return dispatch_(body || {}); });
@@ -274,7 +295,8 @@ var READ_ACTIONS_ = {
   listLogReport: true,
   listLogTemplates: true,
   getSalesDashboard: true,
-  getGuestComments: true
+  getGuestComments: true,
+  getHomeLayoutConfig: true
 };
 
 function isReadAction_(action) {
@@ -376,6 +398,7 @@ function dispatch_(body) {
     VIEW_AS_ACTIVE_ = !!viewAs;
     if (action === 'me') return meFor_(realUser, user, viewAs);
     if (action === 'getHome') return getHome_(user);
+    if (action === 'getHomeLayoutConfig') return getHomeLayoutConfig_(realUser);
     if (action === 'changeOwnPassword') return changeOwnPassword_(body, realUser);
 
     if (isTruthyActive_(realUser.mustChangePassword)) {
@@ -392,6 +415,7 @@ function dispatch_(body) {
       throw fail_('Add your profile photo before continuing.', 'needs-profile-photo');
     }
 
+    if (action === 'saveHomeLayoutConfig') return saveHomeLayoutConfig_(body, realUser);
     if (action === 'submitFeedback') return submitFeedback_(body, user);
     if (action === 'getSalesDashboard') return getSalesDashboard_(user);
     if (action === 'getGuestComments') return getGuestComments_(user);
@@ -1736,6 +1760,129 @@ function hasProfilePhoto_(user) {
   return !!safePublicAvatar_(user && user.avatarDataUrl);
 }
 
+function emptyHomeLayoutConfig_() {
+  return { activeId: 'scorecard', layouts: [] };
+}
+
+function homeLayoutNameError_(name) {
+  var trimmed = String(name == null ? '' : name).trim();
+  if (!trimmed) return 'Give this layout a name.';
+  if (trimmed.length > HOME_LAYOUT_NAME_MAX_) return 'Use 40 characters or fewer for the name.';
+  return '';
+}
+
+function cleanHomeLayoutId_(value) {
+  var id = String(value || '').trim();
+  if (!/^[A-Za-z0-9_-]{1,40}$/.test(id)) return '';
+  if (HOME_LAYOUT_RESERVED_IDS_[id]) return '';
+  return id;
+}
+
+function cleanHomeLayoutWidget_(raw) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  var id = String(raw.id || '').trim();
+  if (!HOME_LAYOUT_WIDGET_IDS_[id]) return null;
+  var column = String(raw.column || 'full').trim().toLowerCase();
+  if (!HOME_LAYOUT_COLUMNS_[column]) column = 'full';
+  return {
+    id: id,
+    enabled: raw.enabled === true || raw.enabled === 'true' || raw.enabled === 1,
+    column: column
+  };
+}
+
+function parseHomeLayoutConfig_(raw) {
+  var fallback = emptyHomeLayoutConfig_();
+  var value = raw;
+  if (raw == null || raw === '') return fallback;
+  if (typeof raw === 'string') {
+    try { value = JSON.parse(raw); } catch (err) { return fallback; }
+  }
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return fallback;
+  var layouts = [];
+  var seen = {};
+  var incoming = Array.isArray(value.layouts) ? value.layouts : [];
+  for (var i = 0; i < incoming.length; i++) {
+    if (layouts.length >= HOME_LAYOUT_MAX_CUSTOM_) break;
+    var item = incoming[i];
+    if (!item || typeof item !== 'object') continue;
+    var id = cleanHomeLayoutId_(item.id);
+    var name = String(item.name == null ? '' : item.name).trim();
+    if (!id || !name || name.length > HOME_LAYOUT_NAME_MAX_ || seen[id]) continue;
+    var starter = String(item.starter || 'scratch').trim();
+    if (!HOME_LAYOUT_STARTERS_[starter]) starter = 'scratch';
+    var widgets = [];
+    var widgetSeen = {};
+    var rawWidgets = Array.isArray(item.widgets) ? item.widgets : [];
+    for (var w = 0; w < rawWidgets.length; w++) {
+      var widget = cleanHomeLayoutWidget_(rawWidgets[w]);
+      if (!widget || widgetSeen[widget.id]) continue;
+      widgetSeen[widget.id] = true;
+      widgets.push(widget);
+    }
+    seen[id] = true;
+    layouts.push({ id: id, name: name, starter: starter, widgets: widgets });
+  }
+  var activeId = String(value.activeId || '').trim();
+  if (activeId !== 'scorecard' && !seen[activeId]) activeId = 'scorecard';
+  return { activeId: activeId, layouts: layouts };
+}
+
+function validateHomeLayoutConfig_(raw) {
+  var value = raw;
+  if (typeof raw === 'string') {
+    try { value = JSON.parse(raw); } catch (err) {
+      throw fail_('Those layout settings could not be read.', 'bad-request');
+    }
+  }
+  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+    throw fail_('Those layout settings could not be read.', 'bad-request');
+  }
+  var layouts = Array.isArray(value.layouts) ? value.layouts : [];
+  if (layouts.length > HOME_LAYOUT_MAX_CUSTOM_) {
+    throw fail_('You can save up to 3 custom layouts. Delete one to add another.', 'bad-request');
+  }
+  var seen = {};
+  for (var i = 0; i < layouts.length; i++) {
+    var item = layouts[i];
+    if (!item || typeof item !== 'object') throw fail_('That layout could not be saved.', 'bad-request');
+    var nameError = homeLayoutNameError_(item.name);
+    if (nameError) throw fail_(nameError, 'bad-request');
+    var id = cleanHomeLayoutId_(item.id);
+    if (!id || seen[id]) throw fail_('That layout could not be saved.', 'bad-request');
+    seen[id] = true;
+    var widgets = Array.isArray(item.widgets) ? item.widgets : [];
+    for (var w = 0; w < widgets.length; w++) {
+      if (!cleanHomeLayoutWidget_(widgets[w])) throw fail_('That layout could not be saved.', 'bad-request');
+    }
+  }
+  var parsed = parseHomeLayoutConfig_(value);
+  var activeId = String(value.activeId || '').trim() || 'scorecard';
+  if (activeId !== 'scorecard' && !seen[activeId]) {
+    throw fail_('That layout could not be saved.', 'bad-request');
+  }
+  parsed.activeId = activeId === 'scorecard' || seen[activeId] ? activeId : 'scorecard';
+  return parsed;
+}
+
+function readHomeLayoutConfig_(user) {
+  return parseHomeLayoutConfig_(user && user.homeLayoutConfig);
+}
+
+function getHomeLayoutConfig_(user) {
+  var fresh = findUserById_(user && user.userId) || user;
+  return { ok: true, homeLayoutConfig: readHomeLayoutConfig_(fresh) };
+}
+
+function saveHomeLayoutConfig_(body, user) {
+  if (!user || !user.userId) throw fail_('Sign in required.', 'unauthorized');
+  var incoming = body && (body.homeLayoutConfig != null ? body.homeLayoutConfig : body.config);
+  var config = validateHomeLayoutConfig_(incoming);
+  ensureNamedColumns_('Users', USER_HOME_LAYOUT_COLUMNS);
+  setUserFields_(user.userId, { homeLayoutConfig: JSON.stringify(config) });
+  return { ok: true, homeLayoutConfig: config };
+}
+
 function toPublicUser_(u) {
   return {
     userId: String(u.userId || ''),
@@ -2033,6 +2180,7 @@ function meFor_(realUser, user, viewAs) {
     actorAdmin: isAdmin_(realUser)
   };
   if (viewAs) payload.viewingAs = viewAs.public;
+  payload.homeLayoutConfig = readHomeLayoutConfig_(realUser);
   return payload;
 }
 
@@ -2116,7 +2264,8 @@ function login_(body) {
     expiresAt: session.expiresAt,
     mustChangePassword: isTruthyActive_(fresh.mustChangePassword),
     user: toPublicUser_(fresh),
-    stores: listMyStores_(fresh)
+    stores: listMyStores_(fresh),
+    homeLayoutConfig: readHomeLayoutConfig_(fresh)
   };
 }
 
@@ -2192,6 +2341,7 @@ function bootstrapAdmin_(body) {
     mustChangePassword: false,
     user: toPublicUser_(user),
     stores: listMyStores_(user),
+    homeLayoutConfig: readHomeLayoutConfig_(user),
     message: 'Admin account ready. Delete the BOOTSTRAP_SECRET script property when you are done.'
   };
 }
@@ -5029,7 +5179,7 @@ function deleteReportView_(body, user) {
 
 function ensureSchema_(admin) {
   var added = [];
-  added = added.concat(ensureNamedColumns_('Users', USER_AUTH_COLUMNS.concat(USER_PROFILE_COLUMNS)));
+  added = added.concat(ensureNamedColumns_('Users', USER_AUTH_COLUMNS.concat(USER_PROFILE_COLUMNS).concat(USER_HOME_LAYOUT_COLUMNS)));
   var sessions = ensureSessionsSheet_();
   if (sessions.created) added = added.concat(sessions.added);
   var templates = getSheet_('Templates');
