@@ -55,7 +55,7 @@ import {
 import { mediaPickerSpecs, uploadAuditFile } from "./media.js";
 import { invalidateHome, renderHome } from "./home.js";
 import { invalidateLogsView, renderBuilderChecklists, renderLogs } from "./logs.js";
-import { readHomeLayout, settleHomeStore } from "./home-layout.js";
+import { parseHomeLayoutConfig, readHomeLayout, settleHomeStore, writeHomeLayoutConfig } from "./home-layout.js";
 import { renderRecurringTodos } from "./schedules.js";
 import { openChecklistPoster } from "./checklist-qr.js";
 import { buildAuditReport, renderAuditReportHtml } from "./audit-report.js";
@@ -786,6 +786,9 @@ function showHome() {
     resume: resumePaused,
     startAudit: startScheduledAudit,
     onStore: () => refreshTheme(),
+    onLayout: () => refreshTheme(),
+    homeLayoutConfig: state.user && state.user.homeLayoutConfig,
+    viewingAs: state.viewingAs,
   });
 }
 
@@ -947,11 +950,21 @@ function paintLinks() {
   });
 }
 
+function rememberHomeLayoutConfig(data) {
+  if (!data || !state.user || !state.user.email) return;
+  if (data.homeLayoutConfig) {
+    const config = parseHomeLayoutConfig(data.homeLayoutConfig);
+    state.user.homeLayoutConfig = config;
+    writeHomeLayoutConfig(localStorage, state.user.email, config);
+  }
+}
+
 function applyMe(data) {
   state.user = data.user;
   state.stores = data.stores || [];
   state.viewingAs = data.viewingAs || null;
   state.actorAdmin = !!(data.actorAdmin || (isAdmin(data.user) && !data.viewingAs));
+  rememberHomeLayoutConfig(data);
   if (!data.viewingAs) clearViewAs(sessionStorage);
   paintViewAsBanner();
   paintLinks();
@@ -1048,6 +1061,7 @@ function acceptSession(data) {
   state.user = data.user;
   state.stores = data.stores || [];
   state.actorAdmin = !!(data.actorAdmin || isAdmin(data.user));
+  rememberHomeLayoutConfig(data);
   paintViewAsBanner();
   paintLinks();
   if (!draftForUser(localStorage, data.user.email)) clearDraft(localStorage);

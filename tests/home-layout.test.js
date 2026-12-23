@@ -54,21 +54,21 @@ test("today's checklists show on the home model for people who can complete them
   assert.equal(model.scorecards[0].logOpen, 2);
 });
 
-test("admins and multi-store people start on the scorecard, one store starts on today", () => {
+test("everyone starts on Store Scorecard", () => {
   assert.equal(defaultHomeLayout({ role: "admin" }, [{ code: "WPR" }]), "scorecard");
   assert.equal(defaultHomeLayout({ role: "manager" }, stores), "scorecard");
-  assert.equal(defaultHomeLayout({ role: "manager" }, [{ code: "CPR" }]), "today");
-  assert.equal(defaultHomeLayout({ role: "gm" }, []), "today");
+  assert.equal(defaultHomeLayout({ role: "manager" }, [{ code: "CPR" }]), "scorecard");
+  assert.equal(defaultHomeLayout({ role: "gm" }, []), "scorecard");
 });
 
 test("a saved layout stays with that person", () => {
   const storage = memory();
   const user = { role: "manager", email: "Abbey@example.com" };
-  assert.equal(readHomeLayout(storage, user, [{ code: "WPR" }]), "today");
-  assert.equal(writeHomeLayout(storage, user.email, "feed"), true);
-  assert.equal(readHomeLayout(storage, user, [{ code: "WPR" }]), "feed");
+  assert.equal(readHomeLayout(storage, user, [{ code: "WPR" }]), "scorecard");
+  storage.setItem(homeLayoutKey(user.email), "feed");
+  assert.equal(readHomeLayout(storage, user, [{ code: "WPR" }]), "scorecard");
   storage.setItem(homeLayoutKey(user.email), "nope");
-  assert.equal(readHomeLayout(storage, user, [{ code: "WPR" }]), "today");
+  assert.equal(readHomeLayout(storage, user, [{ code: "WPR" }]), "scorecard");
   assert.equal(storage.getItem(homeLayoutKey("other@example.com")), null);
 });
 

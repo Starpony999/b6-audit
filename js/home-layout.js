@@ -1,5 +1,10 @@
 export const HOME_LAYOUTS = [
   {
+    id: "scorecard",
+    title: "Store Scorecard",
+    blurb: "A card for each store, This Week's To-Do's, and certification progress.",
+  },
+  {
     id: "today",
     title: "Today Dashboard",
     blurb: "See today's checklists, This Week's To-Do's, audits, and past due work.",
@@ -14,40 +19,345 @@ export const HOME_LAYOUTS = [
     title: "Alert Feed",
     blurb: "One list sorted by what is most urgent, with a store filter.",
   },
-  {
-    id: "scorecard",
-    title: "Store Scorecard",
-    blurb: "A card for each store, This Week's To-Do's, and certification progress.",
-  },
+];
+
+export const DEFAULT_HOME_LAYOUT_ID = "scorecard";
+export const MAX_CUSTOM_LAYOUTS = 3;
+export const MAX_LAYOUT_NAME = 40;
+export const CUSTOM_LAYOUT_CAP_MESSAGE = "You can save up to 3 custom layouts. Delete one to add another.";
+export const HOME_WIDGET_COLUMNS = ["left", "right", "full"];
+export const HOME_STARTERS = [
+  { id: "scratch", title: "Start from scratch", blurb: "Turn on only the widgets you want." },
+  { id: "today", title: "Today Dashboard", blurb: "See today's checklists, This Week's To-Do's, audits, and past due work." },
+  { id: "launcher", title: "Action-First Launcher", blurb: "Large buttons for audits, certifications, past due, and links." },
+  { id: "feed", title: "Alert Feed", blurb: "One list sorted by what is most urgent, with a store filter." },
+  { id: "scorecard", title: "Store Scorecard", blurb: "A card for each store, This Week's To-Do's, and certification progress." },
+];
+export const HOME_WIDGETS = [
+  { id: "scorecards", title: "Store Scorecards" },
+  { id: "summaryTiles", title: "Summary tiles" },
+  { id: "checklists", title: "Checklists" },
+  { id: "weekTodos", title: "This Week's To-Do's" },
+  { id: "audits", title: "Today's audits" },
+  { id: "pastDue", title: "Past due" },
+  { id: "quickActions", title: "Quick actions" },
+  { id: "recentActivity", title: "Recent activity" },
+  { id: "certifications", title: "Certifications" },
+  { id: "alertFeed", title: "Alert feed" },
+  { id: "shortcuts", title: "Shortcuts" },
+  { id: "links", title: "Links" },
 ];
 
 const LAYOUT_IDS = HOME_LAYOUTS.map((item) => item.id);
+const LEGACY_LAYOUT_IDS = { today: true, launcher: true, feed: true };
+const STARTER_IDS = HOME_STARTERS.map((item) => item.id);
+const WIDGET_IDS = HOME_WIDGETS.map((item) => item.id);
 const RANCH = { WPR: true, CPR: true };
 const ZIGGIS = { WZ: true, SPZ: true };
 
-export function defaultHomeLayout(user, stores) {
-  const admin = String(user && user.role || "").toLowerCase() === "admin";
-  const count = (stores || []).length;
-  if (admin || count > 1) return "scorecard";
-  return "today";
+export function defaultHomeLayout() {
+  return DEFAULT_HOME_LAYOUT_ID;
+}
+
+export function emptyHomeLayoutConfig() {
+  return { activeId: DEFAULT_HOME_LAYOUT_ID, layouts: [] };
 }
 
 export function homeLayoutKey(email) {
   return "b6audit.homeLayout." + String(email || "").trim().toLowerCase();
 }
 
-export function readHomeLayout(storage, user, stores) {
-  const fallback = defaultHomeLayout(user, stores);
+export function homeLayoutConfigKey(email) {
+  return "b6audit.homeLayoutConfig." + String(email || "").trim().toLowerCase();
+}
+
+function starterWidget(id, enabled, column) {
+  return { id, enabled: !!enabled, column: HOME_WIDGET_COLUMNS.indexOf(column) === -1 ? "full" : column };
+}
+
+export function starterWidgets(starter) {
+  const kind = STARTER_IDS.indexOf(starter) === -1 ? "scratch" : starter;
+  if (kind === "today") {
+    return [
+      starterWidget("summaryTiles", true, "full"),
+      starterWidget("checklists", true, "left"),
+      starterWidget("weekTodos", true, "left"),
+      starterWidget("audits", true, "right"),
+      starterWidget("pastDue", true, "right"),
+      starterWidget("links", true, "full"),
+      starterWidget("scorecards", false, "full"),
+      starterWidget("quickActions", false, "full"),
+      starterWidget("recentActivity", false, "right"),
+      starterWidget("certifications", false, "right"),
+      starterWidget("alertFeed", false, "full"),
+      starterWidget("shortcuts", false, "right"),
+    ];
+  }
+  if (kind === "launcher") {
+    return [
+      starterWidget("quickActions", true, "full"),
+      starterWidget("weekTodos", true, "left"),
+      starterWidget("recentActivity", true, "right"),
+      starterWidget("summaryTiles", false, "full"),
+      starterWidget("checklists", false, "left"),
+      starterWidget("audits", false, "right"),
+      starterWidget("pastDue", false, "right"),
+      starterWidget("scorecards", false, "full"),
+      starterWidget("certifications", false, "right"),
+      starterWidget("alertFeed", false, "full"),
+      starterWidget("shortcuts", false, "right"),
+      starterWidget("links", false, "full"),
+    ];
+  }
+  if (kind === "feed") {
+    return [
+      starterWidget("alertFeed", true, "full"),
+      starterWidget("weekTodos", true, "full"),
+      starterWidget("links", true, "full"),
+      starterWidget("summaryTiles", false, "full"),
+      starterWidget("checklists", false, "left"),
+      starterWidget("audits", false, "right"),
+      starterWidget("pastDue", false, "right"),
+      starterWidget("quickActions", false, "full"),
+      starterWidget("recentActivity", false, "right"),
+      starterWidget("scorecards", false, "full"),
+      starterWidget("certifications", false, "right"),
+      starterWidget("shortcuts", false, "right"),
+    ];
+  }
+  if (kind === "scorecard") {
+    return [
+      starterWidget("scorecards", true, "full"),
+      starterWidget("weekTodos", true, "left"),
+      starterWidget("certifications", true, "right"),
+      starterWidget("shortcuts", true, "right"),
+      starterWidget("links", true, "full"),
+      starterWidget("summaryTiles", false, "full"),
+      starterWidget("checklists", false, "left"),
+      starterWidget("audits", false, "right"),
+      starterWidget("pastDue", false, "right"),
+      starterWidget("quickActions", false, "full"),
+      starterWidget("recentActivity", false, "right"),
+      starterWidget("alertFeed", false, "full"),
+    ];
+  }
+  return WIDGET_IDS.map((id) => starterWidget(id, false, "full"));
+}
+
+export function widgetAllowed(widgetId, model) {
+  const access = (model && model.access) || {};
+  if (widgetId === "scorecards" || widgetId === "quickActions" || widgetId === "alertFeed" || widgetId === "links") return true;
+  if (widgetId === "summaryTiles") return !!(access.todos || access.audits || access.certs || access.logs);
+  if (widgetId === "checklists") return !!access.logs;
+  if (widgetId === "weekTodos" || widgetId === "pastDue") return !!access.todos;
+  if (widgetId === "audits") return !!access.audits;
+  if (widgetId === "recentActivity") return !!(access.certs || access.audits);
+  if (widgetId === "certifications") return !!access.certs;
+  if (widgetId === "shortcuts") return !!(access.people || (model && model.isAdmin));
+  return false;
+}
+
+export function allowedWidgets(model) {
+  return HOME_WIDGETS.filter((item) => widgetAllowed(item.id, model));
+}
+
+function cleanName(value) {
+  return String(value == null ? "" : value).trim();
+}
+
+export function validateLayoutName(name) {
+  const trimmed = cleanName(name);
+  if (!trimmed) return "Give this layout a name.";
+  if (trimmed.length > MAX_LAYOUT_NAME) return "Use 40 characters or fewer for the name.";
+  return "";
+}
+
+function cleanColumn(value) {
+  const column = String(value || "").trim().toLowerCase();
+  return HOME_WIDGET_COLUMNS.indexOf(column) === -1 ? "full" : column;
+}
+
+function cleanWidget(raw) {
+  if (!raw || typeof raw !== "object") return null;
+  const id = String(raw.id || "").trim();
+  if (WIDGET_IDS.indexOf(id) === -1) return null;
+  return {
+    id,
+    enabled: raw.enabled === true || raw.enabled === "true" || raw.enabled === 1,
+    column: cleanColumn(raw.column),
+  };
+}
+
+function cleanLayoutId(value) {
+  const id = String(value || "").trim();
+  if (!/^[A-Za-z0-9_-]{1,40}$/.test(id)) return "";
+  if (id === DEFAULT_HOME_LAYOUT_ID || LEGACY_LAYOUT_IDS[id] || id === "scratch") return "";
+  return id;
+}
+
+function cleanStarter(value) {
+  const starter = String(value || "").trim();
+  return STARTER_IDS.indexOf(starter) === -1 ? "scratch" : starter;
+}
+
+function mergeWidgets(saved, starter) {
+  const byId = {};
+  (saved || []).forEach((item) => {
+    const widget = cleanWidget(item);
+    if (widget && !byId[widget.id]) byId[widget.id] = widget;
+  });
+  const ordered = [];
+  (saved || []).forEach((item) => {
+    const widget = cleanWidget(item);
+    if (!widget || ordered.some((row) => row.id === widget.id)) return;
+    ordered.push(widget);
+  });
+  starterWidgets(starter).forEach((item) => {
+    if (!ordered.some((row) => row.id === item.id)) ordered.push(Object.assign({}, item, { enabled: false }));
+  });
+  return ordered;
+}
+
+function cleanLayout(raw) {
+  if (!raw || typeof raw !== "object") return null;
+  const id = cleanLayoutId(raw.id);
+  const name = cleanName(raw.name);
+  if (!id || !name || name.length > MAX_LAYOUT_NAME) return null;
+  const starter = cleanStarter(raw.starter);
+  return {
+    id,
+    name,
+    starter,
+    widgets: mergeWidgets(raw.widgets, starter),
+  };
+}
+
+export function parseHomeLayoutConfig(raw) {
+  const fallback = emptyHomeLayoutConfig();
+  let value = raw;
+  if (typeof raw === "string") {
+    const text = raw.trim();
+    if (!text) return fallback;
+    try { value = JSON.parse(text); } catch (err) { return fallback; }
+  }
+  if (!value || typeof value !== "object" || Array.isArray(value)) return fallback;
+  const layouts = [];
+  const seen = {};
+  (Array.isArray(value.layouts) ? value.layouts : []).forEach((item) => {
+    if (layouts.length >= MAX_CUSTOM_LAYOUTS) return;
+    const layout = cleanLayout(item);
+    if (!layout || seen[layout.id]) return;
+    seen[layout.id] = true;
+    layouts.push(layout);
+  });
+  let activeId = String(value.activeId || "").trim();
+  if (activeId !== DEFAULT_HOME_LAYOUT_ID && !seen[activeId]) activeId = DEFAULT_HOME_LAYOUT_ID;
+  if (LEGACY_LAYOUT_IDS[activeId] || LAYOUT_IDS.indexOf(activeId) === -1 && !seen[activeId]) {
+    activeId = DEFAULT_HOME_LAYOUT_ID;
+  }
+  return { activeId, layouts };
+}
+
+export function validateHomeLayoutConfig(raw) {
+  const parsed = parseHomeLayoutConfig(raw);
+  if (raw && typeof raw === "object" && Array.isArray(raw.layouts) && raw.layouts.length > MAX_CUSTOM_LAYOUTS) {
+    return { ok: false, message: CUSTOM_LAYOUT_CAP_MESSAGE, config: parsed };
+  }
+  const layouts = Array.isArray(raw && raw.layouts) ? raw.layouts : [];
+  for (let i = 0; i < layouts.length; i += 1) {
+    const nameError = validateLayoutName(layouts[i] && layouts[i].name);
+    if (nameError) return { ok: false, message: nameError, config: parsed };
+    if (!cleanLayoutId(layouts[i] && layouts[i].id)) {
+      return { ok: false, message: "That layout could not be saved.", config: parsed };
+    }
+    const widgets = Array.isArray(layouts[i] && layouts[i].widgets) ? layouts[i].widgets : [];
+    for (let w = 0; w < widgets.length; w += 1) {
+      if (!cleanWidget(widgets[w])) {
+        return { ok: false, message: "That layout could not be saved.", config: parsed };
+      }
+    }
+  }
+  return { ok: true, message: "", config: parsed };
+}
+
+export function findCustomLayout(config, layoutId) {
+  const id = String(layoutId || "").trim();
+  return ((config && config.layouts) || []).find((item) => item.id === id) || null;
+}
+
+export function resolveActiveLayoutId(config) {
+  const parsed = parseHomeLayoutConfig(config);
+  if (parsed.activeId === DEFAULT_HOME_LAYOUT_ID) return DEFAULT_HOME_LAYOUT_ID;
+  return findCustomLayout(parsed, parsed.activeId) ? parsed.activeId : DEFAULT_HOME_LAYOUT_ID;
+}
+
+function readLegacyLayoutId(storage, email) {
+  if (!storage || !email) return "";
+  try { return storage.getItem(homeLayoutKey(email)) || ""; } catch (err) { return ""; }
+}
+
+export function readHomeLayoutConfig(storage, user) {
+  const fallback = emptyHomeLayoutConfig();
+  if (user && user.homeLayoutConfig) return parseHomeLayoutConfig(user.homeLayoutConfig);
   if (!storage || !user || !user.email) return fallback;
   let saved = "";
-  try { saved = storage.getItem(homeLayoutKey(user.email)) || ""; } catch (err) { saved = ""; }
-  return LAYOUT_IDS.includes(saved) ? saved : fallback;
+  try { saved = storage.getItem(homeLayoutConfigKey(user.email)) || ""; } catch (err) { saved = ""; }
+  if (saved) return parseHomeLayoutConfig(saved);
+  const legacy = readLegacyLayoutId(storage, user.email);
+  if (legacy === DEFAULT_HOME_LAYOUT_ID) return { activeId: DEFAULT_HOME_LAYOUT_ID, layouts: [] };
+  return fallback;
+}
+
+export function writeHomeLayoutConfig(storage, email, config) {
+  if (!storage || !email) return false;
+  const parsed = parseHomeLayoutConfig(config);
+  try {
+    storage.setItem(homeLayoutConfigKey(email), JSON.stringify(parsed));
+    storage.setItem(homeLayoutKey(email), parsed.activeId);
+    return true;
+  } catch (err) {
+    return false;
+  }
+}
+
+export function readHomeLayout(storage, user, stores) {
+  void stores;
+  return resolveActiveLayoutId(readHomeLayoutConfig(storage, user));
 }
 
 export function writeHomeLayout(storage, email, layoutId) {
-  if (!storage || !email || !LAYOUT_IDS.includes(layoutId)) return false;
-  storage.setItem(homeLayoutKey(email), layoutId);
-  return true;
+  if (!storage || !email) return false;
+  const current = readHomeLayoutConfig(storage, { email });
+  const nextId = String(layoutId || "").trim();
+  if (nextId !== DEFAULT_HOME_LAYOUT_ID && !findCustomLayout(current, nextId)) return false;
+  current.activeId = nextId;
+  return writeHomeLayoutConfig(storage, email, current);
+}
+
+export function newCustomLayoutId() {
+  return "custom-" + Date.now().toString(36) + "-" + Math.random().toString(36).slice(2, 8);
+}
+
+export function moveWidget(widgets, widgetId, direction) {
+  const list = (widgets || []).map((item) => Object.assign({}, item));
+  const index = list.findIndex((item) => item.id === widgetId);
+  if (index < 0) return list;
+  const next = direction < 0 ? index - 1 : index + 1;
+  if (next < 0 || next >= list.length) return list;
+  const swap = list[index];
+  list[index] = list[next];
+  list[next] = swap;
+  return list;
+}
+
+export function placeWidget(widgets, widgetId, targetId) {
+  const list = (widgets || []).map((item) => Object.assign({}, item));
+  const from = list.findIndex((item) => item.id === widgetId);
+  const to = list.findIndex((item) => item.id === targetId);
+  if (from < 0 || to < 0 || from === to) return list;
+  const [moved] = list.splice(from, 1);
+  list.splice(to, 0, moved);
+  return list;
 }
 
 export function chicagoDateKey(now) {

@@ -105,7 +105,7 @@ test("dropdowns, modals, and wide tables stay inside the screen", () => {
   assert.match(rule(appCss, ".modal-card"), /max-width:\s*100%/);
   assert.match(rule(appCss, ".modal-card"), /width:\s*min\(420px,\s*100%\)/);
   assert.match(rule(appCss, ".profile-drop"), /max-width:\s*calc\(100vw - 24px\)/);
-  assert.match(rule(appCss, ".home-layout-panel"), /max-width:\s*100%/);
+  assert.match(rule(appCss, ".home-layout-panel"), /max-width:\s*calc\(100vw - 32px\)/);
   assert.match(rule(appCss, ".reports-export-table-wrap"), /overflow-x:\s*auto/);
   assert.match(rule(appCss, ".reports-export-table-wrap"), /max-width:\s*100%/);
   assert.match(exportJs, /reports-export-table-wrap/);
