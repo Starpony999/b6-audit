@@ -207,8 +207,16 @@ function doPost(e) {
     // Reads do not take the script lock. One slow page used to hold that lock
     // for the whole spreadsheet, so every other open tab waited 20 seconds and
     // then came back as "The app is busy." Writes still take the lock.
-    if (isReadAction_(action)) return respond_(dispatch_(body || {}));
-    return respond_(withLock_(function () { return dispatch_(body || {}); }));
+    if (isReadAction_(action)) {
+      // Only Home and "who am I" skip setup writes; other reads still seed as before.
+      SCHEMA_READONLY_ = action === 'getHome' || action === 'me';
+      return respond_(dispatch_(body || {}));
+    }
+    var written = withLock_(function () { return dispatch_(body || {}); });
+    // Any successful save changes what Home shows, so older cached Home
+    // answers stop matching. Signing in or out does not change Home data.
+    if (action !== 'login' && action !== 'logout' && (!written || written.ok !== false)) bumpHomeCacheRev_();
+    return respond_(written);
   } catch (err) {
     if (err && err.code) return respond_(publicError_(err));
     var message = 'The app sent something this script could not read.';
@@ -301,12 +309,16 @@ var SS_CACHE_ = null;
 var ROW_CACHE_ = null;
 var CERT_READY_ = false;
 var VIEW_AS_ACTIVE_ = false;
+// Read actions never create tabs, add columns, or seed rows. A missing tab
+// reads as empty instead, and the next write or setup action creates it.
+var SCHEMA_READONLY_ = false;
 
 function beginRequest_() {
   SS_CACHE_ = null;
   ROW_CACHE_ = {};
   CERT_READY_ = false;
   VIEW_AS_ACTIVE_ = false;
+  SCHEMA_READONLY_ = false;
 }
 
 function endRequest_() {
@@ -314,6 +326,7 @@ function endRequest_() {
   ROW_CACHE_ = null;
   CERT_READY_ = false;
   VIEW_AS_ACTIVE_ = false;
+  SCHEMA_READONLY_ = false;
 }
 
 function activeSpreadsheet_() {
@@ -525,6 +538,7 @@ function ensureSessionsSheet_() {
   var ss = SpreadsheetApp.getActiveSpreadsheet();
   var sheet = ss.getSheetByName('Sessions');
   if (sheet) return { created: false, added: [] };
+  if (SCHEMA_READONLY_) return { created: false, added: [] };
   sheet = ss.insertSheet('Sessions');
   sheet.appendRow(['tokenHash', 'userId', 'expiresAt', 'createdAt', 'revoked']);
   return { created: true, added: ['Sessions tab'] };
@@ -1886,6 +1900,7 @@ function issueSession_(userId) {
 
 function findSessionRow_(tokenHash) {
   ensureSessionsSheet_();
+  if (SCHEMA_READONLY_ && !SpreadsheetApp.getActiveSpreadsheet().getSheetByName('Sessions')) return null;
   var info = sheetIndex_(getSheet_('Sessions'));
   var col = info.map.tokenHash;
   if (col == null) return null;
@@ -2828,6 +2843,7 @@ function ensurePausedAuditsSheet_() {
   var ss = SpreadsheetApp.getActiveSpreadsheet();
   var sheet = ss.getSheetByName('PausedAudits');
   if (sheet) return sheet;
+  if (SCHEMA_READONLY_) return null;
   sheet = ss.insertSheet('PausedAudits');
   sheet.appendRow([
     'auditId', 'templateId', 'templateName', 'store', 'auditorEmail', 'auditorName',
@@ -3168,7 +3184,7 @@ function listPausedAudits_(body, user) {
     storeFilter = assertPhysicalStore_(storeFilter);
     if (!isAdmin_(user)) requireCapabilityAtStore_(user, storeFilter, 'audits');
   }
-  ensurePausedAuditsSheet_();
+  if (!ensurePausedAuditsSheet_()) return { ok: true, paused: [] };
   var me = normalizeEmailKey_(user.email);
   var rows = rowsToObjects_(getSheet_('PausedAudits')).filter(function (row) {
     if (storeFilter && String(row.store || '').toUpperCase() !== storeFilter) return false;
@@ -4011,7 +4027,68 @@ function todoStatusLabel_(raw) {
   return 'To do';
 }
 
+var HOME_CACHE_REV_KEY = 'home:rev:v1';
+var HOME_CACHE_TTL_SEC = 120;
+var HOME_CACHE_MAX_CHARS = 90000;
+
+function bumpHomeCacheRev_() {
+  try {
+    CacheService.getScriptCache().put(HOME_CACHE_REV_KEY, String(Date.now()) + '-' + String(Math.floor(Math.random() * 1000000)), 21600);
+  } catch (err) {}
+}
+
+// One cached Home per person and permission set, tied to the current revision.
+// Returns '' when the cache cannot be used (preview, or CacheService trouble).
+function homeCacheKey_(user) {
+  if (VIEW_AS_ACTIVE_ || !user) return '';
+  try {
+    var rev = CacheService.getScriptCache().get(HOME_CACHE_REV_KEY) || '0';
+    var caps = ['audits', 'todos', 'certs', 'logs', 'pastdue', 'issues'].map(function (cap) {
+      return userHasCapability_(user, cap) ? '1' : '0';
+    }).join('');
+    var stores = listMyStores_(user).map(function (store) { return String(store.code || ''); }).sort().join(',');
+    var material = [
+      String(rev),
+      String(user.userId || ''),
+      normalizeEmailKey_(user.email),
+      String(user.role || ''),
+      String(user.admin || ''),
+      String(user.store || ''),
+      String(user.store_roles != null ? user.store_roles : (user.storeRoles || '')),
+      String(user.extraPermissions != null ? user.extraPermissions : (user.extra_permissions || '')),
+      String(user.removedPermissions != null ? user.removedPermissions : (user.removed_permissions || '')),
+      stores,
+      caps,
+      String(calendarTodayParts_().key || '')
+    ].join('|');
+    return 'home:v1:' + sha256Hex_(material);
+  } catch (err) {
+    return '';
+  }
+}
+
 function getHome_(user) {
+  var cacheKey = homeCacheKey_(user);
+  if (cacheKey) {
+    try {
+      var hit = CacheService.getScriptCache().get(cacheKey);
+      if (hit) {
+        var parsed = JSON.parse(hit);
+        if (parsed && parsed.ok && parsed.home) return parsed;
+      }
+    } catch (err) {}
+  }
+  var result = buildHome_(user);
+  if (cacheKey) {
+    try {
+      var json = JSON.stringify(result);
+      if (json.length <= HOME_CACHE_MAX_CHARS) CacheService.getScriptCache().put(cacheKey, json, HOME_CACHE_TTL_SEC);
+    } catch (err2) {}
+  }
+  return result;
+}
+
+function buildHome_(user) {
   var home = { paused: [], todos: [], sessions: [], logs: [], pastDue: null, issues: [] };
   function take(cap, fn, fallback) {
     if (!userHasCapability_(user, cap)) return fallback;
@@ -4021,7 +4098,7 @@ function getHome_(user) {
   home.todos = take('todos', function () { return listMyTodos_(user) || []; }, []);
   home.sessions = take('certs', function () { return listCertHome_(user).sessions || []; }, []);
   home.logs = take('logs', function () {
-    ensureLogSheets_();
+    if (!SCHEMA_READONLY_) ensureLogSheets_();
     return (logTodayPayload_({}, user).items) || [];
   }, []);
   home.pastDue = take('pastdue', function () { return pastDue_(user); }, null);
@@ -4032,6 +4109,7 @@ function getHome_(user) {
 function homeIssues_(user) {
   if (!userHasCapability_(user, 'issues')) return [];
   var sheet = ensureIssuesSheet_();
+  if (!sheet) return [];
   var allowed = {};
   issueStoreCodes_(user).forEach(function (code) { allowed[code] = true; });
   var list = [];
@@ -4054,7 +4132,7 @@ function homeIssues_(user) {
 }
 
 function listMyTodos_(user) {
-  ensureNamedColumns_('Todos', TODO_MARKER_COLUMNS);
+  if (!SCHEMA_READONLY_) ensureNamedColumns_('Todos', TODO_MARKER_COLUMNS);
   var today = calendarTodayParts_();
   var people = usersByEmailMap_();
   var updatesByTodo = todoUpdatesByTodoId_();
@@ -4161,7 +4239,8 @@ function publicTodoUpdate_(row) {
 }
 
 function todoUpdatesByTodoId_() {
-  ensureTodoUpdatesSheet_();
+  if (!SCHEMA_READONLY_ || SpreadsheetApp.getActiveSpreadsheet().getSheetByName('TodoUpdates')) ensureTodoUpdatesSheet_();
+  if (!SpreadsheetApp.getActiveSpreadsheet().getSheetByName('TodoUpdates')) return {};
   var map = {};
   rowsToObjects_(getSheet_('TodoUpdates')).forEach(function (row) {
     var todoId = String(row.todo_id || '').trim();
@@ -4624,7 +4703,7 @@ function removeTodoReminderTrigger() {
 }
 
 function pastDue_(admin) {
-  ensureNamedColumns_('Todos', TODO_MARKER_COLUMNS);
+  if (!SCHEMA_READONLY_) ensureNamedColumns_('Todos', TODO_MARKER_COLUMNS);
   var today = calendarTodayParts_();
   var usersByEmail = {};
   listUsers().forEach(function (u) {
@@ -5425,10 +5504,12 @@ var DEFAULT_CERT_EXPORT_FOLDER_ID = '1EuV1XUXXlrhv2o7MzumQXARJOXrVGz37';
 function ensureCertSheet_(name, headers) {
   var ss = SpreadsheetApp.getActiveSpreadsheet();
   var sheet = ss.getSheetByName(name);
+  if (!sheet && SCHEMA_READONLY_) return null;
   if (!sheet) {
     sheet = ss.insertSheet(name);
     sheet.appendRow(headers);
   }
+  if (SCHEMA_READONLY_) return sheet;
   headers.forEach(function (header) { ensureColumn_(sheet, header); });
   return sheet;
 }
@@ -5528,6 +5609,10 @@ function listHomeTips_() {
 
 function ensureCertSheets_() {
   if (CERT_READY_) return;
+  if (SCHEMA_READONLY_) {
+    CERT_READY_ = true;
+    return;
+  }
   ensureCertSheet_('CertTemplates', CERT_TEMPLATE_HEADERS);
   ensureCertSheet_('CertQuestions', CERT_QUESTION_HEADERS);
   ensureCertSheet_('CertSessions', CERT_SESSION_HEADERS);
@@ -5841,6 +5926,7 @@ function importLegacyCertNames_(names) {
 
 function seedCertTemplatesIfEmpty_() {
   ensureCertSheets_();
+  if (SCHEMA_READONLY_ && !SpreadsheetApp.getActiveSpreadsheet().getSheetByName('CertTemplates')) return [];
   if (VIEW_AS_ACTIVE_) return [];
   if (certTemplates_().length) return [];
   var names = readLegacyCertNames_();
@@ -5865,7 +5951,8 @@ function listCertHome_(user) {
   });
   var allowedStore = {};
   myStores.forEach(function (store) { allowedStore[store.code] = true; });
-  var sessions = rowsToObjects_(getSheet_('CertSessions')).map(function (row) {
+  var certSessionsSheet = SpreadsheetApp.getActiveSpreadsheet().getSheetByName('CertSessions');
+  var sessions = (certSessionsSheet ? rowsToObjects_(certSessionsSheet) : []).map(function (row) {
     return publicCertSession_(row, null);
   }).filter(function (session) {
     return !!allowedStore[String(session.store || '').toUpperCase()];
@@ -7124,10 +7211,12 @@ var ISSUE_STATUSES = ['open', 'in_progress', 'resolved'];
 function ensureIssuesSheet_() {
   var ss = SpreadsheetApp.getActiveSpreadsheet();
   var sheet = ss.getSheetByName('Issues');
+  if (!sheet && SCHEMA_READONLY_) return null;
   if (!sheet) {
     sheet = ss.insertSheet('Issues');
     sheet.appendRow(ISSUE_HEADERS);
   }
+  if (SCHEMA_READONLY_) return sheet;
   ISSUE_HEADERS.forEach(function (header) { ensureColumn_(sheet, header); });
   return sheet;
 }
