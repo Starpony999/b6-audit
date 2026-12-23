@@ -1,7 +1,17 @@
 # B6 Bills & Reimbursements
 
-Lives at **https://app.b6management.com/bills/**. Self-contained: everything is inside \`bills/\` (tests in \`tests/bills-*.test.js\`).
-Nothing here touches the B6 audit app's root files, the Ziggi's quiz, or their Apps Script projects.
+Bills is a page of the main B6 app: **https://app.b6management.com/#/bills**. It uses the main app's header, menu, sign-in and theme.
+The code stays in \`bills/\`; \`js/bills-page.js\` loads it the first time someone opens the page. Every style in \`bills/css/bills.css\` starts with \`#billsRoot\`.
+Bills data stays in its own private Sheet and its own Apps Script project. \`bills/index.html\` only forwards old \`/bills/\` links, approval links included.
+
+## Who can open Bills
+- Admin, Senior Management, and anyone whose main app role is CFO, bookkeeper or owner have it by default. Anyone else needs **Bills** turned on under **Users → Custom permissions**.
+- An active row in the Bills **Users** tab with role CFO or bookkeeper also keeps Bills, unless Bills is turned off for that person in the main app. The main app can't see that tab, so for that person the Bills menu item stays hidden and a link such as `#/bills` goes to Home.
+- It follows each store: Senior Management at one store does not open the companies of other stores. B6 Management Group shows only for Admin, Senior Management at every store, and the bookkeeper or district manager.
+- \`apps-script/Code.gs\` makes the same check on every request and answers \`no-bills-access\` to anyone else. The Bills **Users** tab can change a person's companies, not whether they have Bills. A permission change can take up to a minute to reach Bills.
+
+## Publishing
+Merging to main publishes the page. It does **not** publish \`bills/apps-script/Code.gs\`: paste it into the Bills Apps Script project, then Deploy → Manage deployments → edit the existing web app → New version, so the \`/exec\` address stays the same.
 
 A streamlined replacement for ApprovalMax across all four B6 companies, with reimbursements as a first-class flow.
 
@@ -44,7 +54,7 @@ Bills marked **Already paid** at submission (store check / card, CIFN paid by st
 - Invoice/receipt attachment required (image or PDF), dates required, Ziggi's class and WPR Restaurant/Fun Zone required.
 
 ## Approval links & notifications
-- \`#approve/<bill-id>\` opens the direct approval screen (details, address, attachment, W-9 status, history, comment, Approve / Reject).
+- \`#/bills/approve/<bill-id>\` opens the direct approval screen (details, address, attachment, W-9 status, history, comment, Approve / Reject).
 - After submit or a step approval, an **Approval link ready** card shows the link (Copy / Open) and which channels the next approver chose.
 - **Alerts** tab: each person picks Email, Text (SMS) or both, their address/number, and the weekday 9 AM CT pending summary.
 
@@ -66,7 +76,7 @@ Bills marked **Already paid** at submission (store check / card, CIFN paid by st
 
 Backend hooks: approval-link emails (MailApp) and SMS (provider URL), Evan webhook on final approval (HMAC signature), weekday digest, \`importQboVendors\`, and \`verifyW9Document\` for future automatic W-9 reading (currently returns "manual").
 
-Note: the web app endpoint has no per-user sign-in yet; before real bills go in, add sign-in (e.g. reuse the audit app's login or Google accounts) so approval links can't be used by someone else.
+Every request except \`ping\` needs a main app sign-in from someone who has Bills.
 
 ## Tests
 From the repo root: \`node --test\` runs every test, including \`tests/bills-engine.test.js\` and \`tests/bills-gas.test.js\`.
