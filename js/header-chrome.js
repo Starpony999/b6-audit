@@ -1,5 +1,5 @@
-// Signed-in header chrome: the slide-out menu, desktop app icons,
-// and the phone Apps popover. Admin tools stay in the profile menu.
+// Signed-in header chrome: the slide-out menu. Page icons and brand app
+// links live in that drawer. Admin tools stay in the profile menu.
 
 import { createLinkMark, homeQuickLinks, payrollBrand } from "./links.js";
 
@@ -41,16 +41,6 @@ function navWord(label) {
 }
 
 export function syncPrimaryNav() {
-  primaryNavLinks().forEach((link) => {
-    const name = link.getAttribute("data-nav") || "";
-    const label = navLabel(link);
-    if (!label) return;
-    link.setAttribute("aria-label", label);
-    link.setAttribute("data-tooltip", label);
-    if (link.querySelector(".nav-icon") || link.querySelector("svg")) return;
-    link.textContent = "";
-    link.append(navIcon(name), navWord(label));
-  });
   const drawer = byId("navDrawerNav");
   if (!drawer) return;
   drawer.textContent = "";
@@ -91,11 +81,6 @@ export function isNavDrawerOpen() {
   return !!(drawer && !drawer.hidden);
 }
 
-export function isAppsPopoverOpen() {
-  const pop = byId("appsPopover");
-  return !!(pop && !pop.hidden);
-}
-
 export function closeNavDrawer() {
   const drawer = byId("navDrawer");
   const backdrop = byId("navDrawerBackdrop");
@@ -110,7 +95,6 @@ export function openNavDrawer() {
   const drawer = byId("navDrawer");
   const backdrop = byId("navDrawerBackdrop");
   const toggle = byId("navToggle");
-  closeAppsPopover();
   if (drawer) drawer.hidden = false;
   if (backdrop) backdrop.hidden = false;
   setExpanded(toggle, true);
@@ -119,48 +103,8 @@ export function openNavDrawer() {
   if (close && close.focus) close.focus();
 }
 
-export function closeAppsPopover() {
-  const pop = byId("appsPopover");
-  const toggle = byId("appsToggle");
-  const dim = byId("appsPopoverBackdrop");
-  if (pop) pop.hidden = true;
-  if (dim) dim.hidden = true;
-  setExpanded(toggle, false);
-  if (toggle) toggle.classList.remove("is-open");
-  document.documentElement.classList.remove("apps-popover-open");
-}
-
-export function openAppsPopover() {
-  const pop = byId("appsPopover");
-  const toggle = byId("appsToggle");
-  const dim = byId("appsPopoverBackdrop");
-  if (!pop || !toggle || toggle.hidden) return;
-  closeNavDrawer();
-  pop.hidden = false;
-  if (dim) dim.hidden = false;
-  setExpanded(toggle, true);
-  toggle.classList.add("is-open");
-  document.documentElement.classList.add("apps-popover-open");
-}
-
 export function closeHeaderChrome() {
   closeNavDrawer();
-  closeAppsPopover();
-}
-
-const HEADER_MONO_MARKS = {
-  "Payroll/HR": '<svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><rect x="2.2" y="2.2" width="19.6" height="19.6" rx="3.2" fill="none" stroke="currentColor" stroke-width="1.8"/><text x="12" y="12.6" text-anchor="middle" dominant-baseline="central" font-family="Arial, Helvetica, sans-serif" font-size="8.5" font-weight="700" fill="currentColor">HR</text></svg>',
-  Opus: '<svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><circle cx="12" cy="8" r="2.3" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M7.2 12.2h9.6c0 3.2-2 5.4-4.8 5.4s-4.8-2.2-4.8-5.4z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/></svg>',
-};
-
-function headerAppMark(item, brand) {
-  const svg = HEADER_MONO_MARKS[item.label];
-  if (!svg) return createLinkMark(document, item.label, item.href, brand);
-  const mark = document.createElement("span");
-  mark.className = "link-mark";
-  mark.setAttribute("aria-hidden", "true");
-  mark.innerHTML = svg;
-  return mark;
 }
 
 function drawerAppLink(item, brand) {
@@ -185,73 +129,10 @@ function paintDrawerApps(items, brand) {
   wrap.hidden = items.length === 0;
 }
 
-function appLink(item, brand, kind) {
-  const link = document.createElement("a");
-  link.className = kind === "tile" ? "apps-tile" : "header-app";
-  link.setAttribute("href", item.href);
-  link.setAttribute("target", "_blank");
-  link.setAttribute("rel", "noopener");
-  link.setAttribute("aria-label", item.label + " ↗");
-  link.setAttribute("data-tooltip", item.label + " ↗");
-  link.setAttribute("data-app", item.label);
-  const mark = kind === "tile"
-    ? createLinkMark(document, item.label, item.href, brand)
-    : headerAppMark(item, brand);
-  if (kind === "tile") {
-    const copy = document.createElement("span");
-    copy.className = "apps-tile-copy";
-    const name = document.createElement("span");
-    name.className = "apps-tile-label";
-    name.textContent = item.label;
-    const ext = document.createElement("span");
-    ext.className = "apps-tile-ext";
-    ext.setAttribute("aria-hidden", "true");
-    ext.textContent = "↗";
-    copy.append(name, ext);
-    link.append(mark, copy);
-  } else {
-    link.appendChild(mark);
-    if (HEADER_MONO_MARKS[item.label]) {
-      const showBrand = () => {
-        const current = link.querySelector(".link-mark");
-        if (current) current.replaceWith(createLinkMark(document, item.label, item.href, brand));
-      };
-      const showMono = () => {
-        const current = link.querySelector(".link-mark");
-        if (current) current.replaceWith(headerAppMark(item, brand));
-      };
-      link.addEventListener("mouseenter", showBrand);
-      link.addEventListener("focus", showBrand);
-      link.addEventListener("mouseleave", showMono);
-      link.addEventListener("blur", showMono);
-    }
-  }
-  return link;
-}
-
 export function paintHeaderApps(user, stores) {
-  const wrap = byId("headerApps");
-  const desktop = byId("headerAppsDesktop");
-  const pop = byId("appsPopover");
-  const toggle = byId("appsToggle");
   const items = user ? homeQuickLinks(user, stores) : [];
   const brand = user ? payrollBrand(user, stores) : "b6";
-  if (desktop) {
-    desktop.textContent = "";
-    items.forEach((item) => desktop.appendChild(appLink(item, brand, "icon")));
-  }
-  if (pop) {
-    pop.textContent = "";
-    const grid = document.createElement("div");
-    grid.className = "apps-popover-grid";
-    items.forEach((item) => grid.appendChild(appLink(item, brand, "tile")));
-    pop.appendChild(grid);
-  }
   paintDrawerApps(items, brand);
-  const show = items.length > 0;
-  if (wrap) wrap.hidden = !show;
-  if (toggle) toggle.hidden = !show;
-  if (!show) closeAppsPopover();
 }
 
 export function markPrimaryNavCurrent(viewName) {
@@ -272,8 +153,6 @@ export function bindHeaderChrome(handlers) {
   const toggle = byId("navToggle");
   const close = byId("navDrawerClose");
   const backdrop = byId("navDrawerBackdrop");
-  const appsToggle = byId("appsToggle");
-  const appsDim = byId("appsPopoverBackdrop");
   if (toggle) {
     toggle.addEventListener("click", (event) => {
       event.stopPropagation();
@@ -300,34 +179,8 @@ export function bindHeaderChrome(handlers) {
       if (link) closeNavDrawer();
     });
   }
-  if (appsToggle) {
-    appsToggle.addEventListener("click", (event) => {
-      event.stopPropagation();
-      if (isAppsPopoverOpen()) closeAppsPopover();
-      else {
-        if (extra.onOpenApps) extra.onOpenApps();
-        openAppsPopover();
-      }
-    });
-  }
-  if (appsDim) {
-    appsDim.addEventListener("click", () => closeAppsPopover());
-  }
-  document.addEventListener("click", (event) => {
-    if (isAppsPopoverOpen()) {
-      const pop = byId("appsPopover");
-      if (pop && !pop.contains(event.target) && event.target !== appsToggle && !(appsToggle && appsToggle.contains(event.target))) {
-        closeAppsPopover();
-      }
-    }
-  });
   document.addEventListener("keydown", (event) => {
     if (event.key !== "Escape") return;
-    if (isAppsPopoverOpen()) {
-      closeAppsPopover();
-      if (appsToggle) appsToggle.focus();
-      return;
-    }
     if (isNavDrawerOpen()) {
       closeNavDrawer();
       if (toggle) toggle.focus();

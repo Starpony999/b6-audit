@@ -7,8 +7,8 @@ import { THEME_COLORS } from "./theme.js";
 // stores: "RANCH" is Pizza Ranch only (WPR and CPR).
 // stores: "ZIGGIS" is Ziggi's only (WZ and SPZ).
 // A store code such as "WPR", or a list such as "WPR,SPZ", works too.
-// homeQuickLink: true also shows that app in the signed-in header and the phone Apps popover.
-// The header uses homeQuickLinks(), which keeps the same store rules as this page.
+// homeQuickLink: true also shows that app in the signed-in slide-out menu.
+// The drawer uses homeQuickLinks(), which keeps the same store rules as this page.
 const FORM = "https://docs.google.com/forms/d/e/1FAIpQLSfTtLq1g46gHuJmjVOQACQf6borQ-U-Gmp5nxNovkAsyvf_iA/viewform?usp=sharing&ouid=105390389904437266502";
 const FUNZONE = "https://starpony999.github.io/funzone-inventory/";
 const OPUS = "https://auth.opus.so/login";
