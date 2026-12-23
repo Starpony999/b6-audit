@@ -56,7 +56,7 @@ export function routeFromHash(hash) {
   if (head === "password") return { name: "password" };
   if (head === "photo") return { name: "photo" };
   if (head === "settings") {
-    const section = query.section === "password" || query.section === "view-as" ? query.section : "";
+    const section = ["password", "view-as", "mobile"].includes(query.section) ? query.section : "";
     return { name: "settings", section: section };
   }
   if (head === "feedback") return { name: "feedback" };
@@ -190,6 +190,7 @@ export function hashForRoute(route) {
   if (name === "settings") {
     if (route.section === "password") return "#/settings?section=password";
     if (route.section === "view-as") return "#/settings?section=view-as";
+    if (route.section === "mobile") return "#/settings?section=mobile";
     return "#/settings";
   }
   if (name === "feedback") return "#/feedback";

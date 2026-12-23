@@ -90,6 +90,7 @@ export function renderSettings(root, ctx) {
   const adminCard = renderAdminSettingsCard(user);
   if (adminCard) root.appendChild(adminCard);
   root.appendChild(photoCard(user, ctx));
+  root.appendChild(mobileCard(user, ctx));
   const companies = companyChoices(stores);
   if (companies.length > 1) root.appendChild(companyCard(user, stores, companies, ctx));
   root.appendChild(layoutCard(user, ctx));
@@ -105,6 +106,11 @@ export function renderSettings(root, ctx) {
   if (ctx.section === "password") {
     const card = root.querySelector("#settings-password");
     const field = root.querySelector("#settingsCurrentPassword");
+    if (card && card.scrollIntoView) card.scrollIntoView({ block: "start" });
+    if (field) field.focus();
+  } else if (ctx.section === "mobile") {
+    const card = root.querySelector("#settings-mobile");
+    const field = root.querySelector("#settingsMobile");
     if (card && card.scrollIntoView) card.scrollIntoView({ block: "start" });
     if (field) field.focus();
   } else if (ctx.section === "view-as") {
@@ -161,6 +167,56 @@ function photoCard(user, ctx) {
     actions.appendChild(remove);
   }
   card.append(title, note, avatarPreview(user), actions);
+  return card;
+}
+
+
+// Profile mobile number. Bills text notifications use this number.
+function mobileCard(user, ctx) {
+  const doc = document;
+  const card = doc.createElement("section");
+  card.className = "card";
+  card.id = "settings-mobile";
+  const title = doc.createElement("h2");
+  title.textContent = "Mobile number";
+  const note = doc.createElement("p");
+  note.className = "muted";
+  note.textContent = "Bills text (SMS) notifications are sent to this number.";
+  const label = doc.createElement("label");
+  label.className = "field";
+  label.htmlFor = "settingsMobile";
+  label.textContent = "Mobile number";
+  const input = doc.createElement("input");
+  input.type = "tel";
+  input.id = "settingsMobile";
+  input.name = "settingsMobile";
+  input.autocomplete = "tel";
+  input.placeholder = "(555) 010-0100";
+  input.value = String(user.mobile || "");
+  const save = doc.createElement("button");
+  save.type = "button";
+  save.id = "settingsMobileSave";
+  save.textContent = "Save mobile number";
+  const status = doc.createElement("p");
+  status.className = "muted";
+  status.id = "settingsMobileStatus";
+  status.setAttribute("role", "status");
+  save.addEventListener("click", async () => {
+    save.disabled = true;
+    status.textContent = "Saving…";
+    try {
+      const result = await ctx.api("setOwnMobile", { mobile: input.value.trim() });
+      if (result && result.user && ctx.onUser) ctx.onUser(result.user);
+      status.textContent = input.value.trim() ? "Mobile number saved." : "Mobile number removed.";
+    } catch (err) {
+      status.textContent = (err && err.message) || "Could not save the mobile number.";
+    }
+    save.disabled = false;
+  });
+  const row = doc.createElement("p");
+  row.className = "nav-row";
+  row.appendChild(save);
+  card.append(title, note, label, input, row, status);
   return card;
 }
 
