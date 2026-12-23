@@ -3,9 +3,11 @@ import {
   DEFAULT_HOME_LAYOUT_ID,
   HOME_LAYOUTS,
   MAX_CUSTOM_LAYOUTS,
+  findCustomLayout,
+  parseHomeLayoutConfig,
   readHomeLayout,
   readHomeLayoutConfig,
-  writeHomeLayout,
+  writeHomeLayoutConfig,
 } from "./home-layout.js";
 import { layoutPreviewSrc, layoutPreviewTheme } from "./layout-previews.js";
 import {
@@ -17,7 +19,7 @@ import {
   readCompany,
 } from "./profile.js";
 import { renderAdminSettingsCard } from "./admin-nav.js";
-import { renderViewAsCard } from "./view-as.js";
+import { VIEW_AS_BLOCKED_MESSAGE, renderViewAsCard } from "./view-as.js";
 
 function clear(node) {
   while (node.firstChild) node.removeChild(node.firstChild);
@@ -301,6 +303,59 @@ function layoutChoice(item, theme, checked, onPick) {
   return choice;
 }
 
+function markLayoutChoice(list, layoutId) {
+  list.querySelectorAll(".layout-choice").forEach((choice) => {
+    const input = choice.querySelector("input");
+    const on = !!(input && input.value === layoutId);
+    if (input) input.checked = on;
+    choice.classList.toggle("is-current", on);
+  });
+}
+
+function setLayoutStatus(status, message, isError) {
+  status.textContent = message || "";
+  status.className = isError ? "error" : "muted";
+}
+
+async function saveSettingsLayout(user, ctx, layoutId, title, list, status) {
+  const previous = readHomeLayout(ctx.storage, user, ctx.stores);
+  if (ctx.viewingAs) {
+    markLayoutChoice(list, previous);
+    setLayoutStatus(status, VIEW_AS_BLOCKED_MESSAGE, true);
+    return false;
+  }
+  const config = readHomeLayoutConfig(ctx.storage, user);
+  if (layoutId !== DEFAULT_HOME_LAYOUT_ID && !findCustomLayout(config, layoutId)) {
+    markLayoutChoice(list, previous);
+    setLayoutStatus(status, "That layout could not be saved.", true);
+    return false;
+  }
+  const next = { activeId: layoutId, layouts: config.layouts };
+  setLayoutStatus(status, "Saving…", false);
+  try {
+    if (!ctx.api) throw new Error("That layout could not be saved.");
+    const saved = await ctx.api("saveHomeLayoutConfig", { homeLayoutConfig: next });
+    const parsed = parseHomeLayoutConfig((saved && saved.homeLayoutConfig) || next);
+    user.homeLayoutConfig = parsed;
+    writeHomeLayoutConfig(ctx.storage, user.email, parsed);
+    if (ctx.onUser) ctx.onUser(user);
+    markLayoutChoice(list, parsed.activeId);
+    setLayoutStatus(status, "Saved. Home is using " + title + ".", false);
+    if (ctx.onLayout) ctx.onLayout(parsed.activeId);
+    return true;
+  } catch (err) {
+    markLayoutChoice(list, previous);
+    if (ctx.onAuthError) ctx.onAuthError(err);
+    const blocked = err && err.code === "view-as-readonly";
+    setLayoutStatus(
+      status,
+      blocked ? VIEW_AS_BLOCKED_MESSAGE : ((err && err.message) || "That layout could not be saved."),
+      true,
+    );
+    return false;
+  }
+}
+
 function layoutCard(user, ctx) {
   const card = document.createElement("section");
   card.className = "card";
@@ -323,14 +378,7 @@ function layoutCard(user, ctx) {
   bindLayoutLightbox();
   const scorecard = HOME_LAYOUTS.find((item) => item.id === DEFAULT_HOME_LAYOUT_ID);
   list.appendChild(layoutChoice(scorecard, theme, current === DEFAULT_HOME_LAYOUT_ID, (picked) => {
-    const saved = writeHomeLayout(ctx.storage, user.email, picked.id);
-    list.querySelectorAll(".layout-choice").forEach((choice) => {
-      const input = choice.querySelector("input");
-      choice.classList.toggle("is-current", !!(input && input.checked));
-    });
-    status.textContent = saved ? "Saved. Home is using " + picked.title + "." : "That layout could not be saved.";
-    status.className = saved ? "muted" : "error";
-    if (ctx.onLayout) ctx.onLayout(picked.id);
+    saveSettingsLayout(user, ctx, picked.id, picked.title, list, status);
   }));
   config.layouts.forEach((layout) => {
     const choice = document.createElement("article");
@@ -355,10 +403,7 @@ function layoutCard(user, ctx) {
     label.append(input, heading, blurb);
     input.addEventListener("change", () => {
       if (!input.checked) return;
-      const saved = writeHomeLayout(ctx.storage, user.email, layout.id);
-      status.textContent = saved ? "Saved. Home is using " + layout.name + "." : "That layout could not be saved.";
-      status.className = saved ? "muted" : "error";
-      if (ctx.onLayout) ctx.onLayout(layout.id);
+      saveSettingsLayout(user, ctx, layout.id, layout.name, list, status);
     });
     choice.append(label);
     list.appendChild(choice);

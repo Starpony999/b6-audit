@@ -35,7 +35,12 @@ function mount(ctx) {
     user: user(),
     stores: [{ code: "WPR", label: "Pizza Ranch Wentzville" }],
     storage: memory(),
-    api() { return Promise.resolve({}); },
+    api(action, payload) {
+      if (action === "saveHomeLayoutConfig") {
+        return Promise.resolve({ ok: true, homeLayoutConfig: payload && payload.homeLayoutConfig });
+      }
+      return Promise.resolve({});
+    },
     theme: "b6",
   }, ctx || {}));
   return root;
@@ -128,16 +133,27 @@ test("the page theme is used when settings is not given one", () => {
   document.documentElement.removeAttribute("data-theme");
 });
 
-test("tapping Store Scorecard saves that layout", () => {
+test("tapping Store Scorecard saves that layout", async () => {
   const storage = memory();
   const picked = [];
+  const calls = [];
   const root = mount({
     storage,
+    api(action, payload) {
+      calls.push({ action, payload });
+      if (action === "saveHomeLayoutConfig") {
+        return Promise.resolve({ ok: true, homeLayoutConfig: payload && payload.homeLayoutConfig });
+      }
+      return Promise.resolve({});
+    },
     onLayout(id) { picked.push(id); },
   });
   const scorecard = choice(root, "scorecard");
   scorecard.querySelector("strong").click();
+  await Promise.resolve();
+  await Promise.resolve();
   assert.deepEqual(picked, ["scorecard"]);
+  assert.equal(calls.some((call) => call.action === "saveHomeLayoutConfig"), true);
   assert.equal(readHomeLayout(storage, user(), [{ code: "WPR" }]), "scorecard");
   const current = root.querySelectorAll(".layout-choice.is-current");
   assert.equal(current.length, 1);
@@ -171,9 +187,14 @@ test("view larger opens that preview and does not change the layout", () => {
   assert.equal(document.querySelectorAll("#layoutLightbox").length, 1);
 });
 
-test("a layout that cannot be saved tells the person", () => {
-  const root = mount({ storage: null });
+test("a layout that cannot be saved tells the person", async () => {
+  const root = mount({
+    storage: memory(),
+    api() { return Promise.reject(Object.assign(new Error("That layout could not be saved."), { code: "offline" })); },
+  });
   choice(root, "scorecard").querySelector("strong").click();
+  await Promise.resolve();
+  await Promise.resolve();
   const status = root.querySelector('#settings-layout [role="status"]');
   assert.equal(status.className, "error");
   assert.match(status.textContent, /could not be saved/);

@@ -806,12 +806,20 @@ async function renderSettingsPage(route) {
       peopleError = err.message || "People could not be loaded.";
     }
   }
+  if (state.user && !state.viewingAs) {
+    try {
+      rememberHomeLayoutConfig(await api("getHomeLayoutConfig"));
+    } catch (err) {
+      // Keep the layouts already on this account or device if the refresh fails.
+    }
+  }
   if (!root || routeFromHash(location.hash || "").name !== "settings") return;
   renderSettings(root, {
     user: state.user,
     stores: accountStores(),
     storage: localStorage,
     api,
+    viewingAs: state.viewingAs,
     section: route && route.section,
     theme: document.documentElement.getAttribute("data-theme") || "",
     canViewAs,
