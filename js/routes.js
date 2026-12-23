@@ -68,7 +68,15 @@ export function routeFromHash(hash) {
   }
   if (head === "my-todos" || head === "todos") {
     const tab = String(query.tab || "").toLowerCase();
-    return { name: "mytodos", tab: tab === "recurring" || tab === "other" ? tab : "" };
+    const scheduleId = String(query.schedule || "").trim();
+    let resolvedTab = tab === "recurring" || tab === "other" ? tab : "";
+    if (scheduleId && !resolvedTab) resolvedTab = "recurring";
+    return {
+      name: "mytodos",
+      tab: resolvedTab,
+      todoId: String(query.todo || "").trim(),
+      scheduleId,
+    };
   }
   if (head === "builder" && String(parts[1] || "").toLowerCase() === "certifications") {
     return {
@@ -187,9 +195,17 @@ export function hashForRoute(route) {
     return "#/audit/" + encodeURIComponent(route.auditId || "missing") + "/review";
   }
   if (name === "mytodos") {
-    if (route.tab === "recurring") return "#/todos?tab=recurring";
-    if (route.tab === "other") return "#/todos?tab=other";
-    return "#/my-todos";
+    const params = [];
+    const scheduleId = String(route.scheduleId || "").trim();
+    const todoId = String(route.todoId || "").trim();
+    const tab = route.tab === "recurring" || route.tab === "other"
+      ? route.tab
+      : (scheduleId ? "recurring" : "");
+    if (tab) params.push("tab=" + tab);
+    if (todoId) params.push("todo=" + encodeURIComponent(todoId));
+    if (scheduleId && tab === "recurring") params.push("schedule=" + encodeURIComponent(scheduleId));
+    const path = tab ? "#/todos" : "#/my-todos";
+    return path + (params.length ? "?" + params.join("&") : "");
   }
   if (name === "builder-detail") return "#/builder/" + encodeURIComponent(route.templateId || "missing");
   if (name === "builder") return "#/builder";

@@ -3,6 +3,12 @@
 // applies the status pills inside the active tab.
 
 import { hasCapability, isAdmin } from "./roles.js";
+import { hashForRoute } from "./routes.js";
+import {
+  filterTodosByStore,
+  resolveTodoStoreFilter,
+  todoItemStoreCodes,
+} from "./todo-store-filter.js";
 import {
   TODO_STATUSES,
   isClosedStatus,
@@ -508,4 +514,96 @@ export function createTodoStatusControl(todo, options) {
 
 export function todoStillOpenOnList(todo) {
   return !isClosedStatus(todo && todo.status);
+}
+
+export const MISSING_TODO_MESSAGE = "That To-Do is not available.";
+export const MISSING_SCHEDULE_MESSAGE = "That repeating item is not available.";
+
+export function todoTabForItem(todo, email) {
+  return isMineTodo(todo, email) ? "mine" : "other";
+}
+
+export function hashForTodoItem(item, email) {
+  const todoId = String((item && (item.todoId || item.id)) || "").trim();
+  if (!todoId) return hashForRoute({ name: "mytodos" });
+  const tab = todoTabForItem(item, email);
+  return hashForRoute({
+    name: "mytodos",
+    tab: tab === "other" ? "other" : "",
+    todoId,
+  });
+}
+
+export function hashForScheduleItem(scheduleId) {
+  const id = String(scheduleId || "").trim();
+  if (!id) return hashForRoute({ name: "mytodos", tab: "recurring" });
+  return hashForRoute({ name: "mytodos", tab: "recurring", scheduleId: id });
+}
+
+function findTodoById(todos, todoId) {
+  const id = String(todoId || "");
+  if (!id) return null;
+  return (todos || []).find((todo) => String(todo && todo.todoId || "") === id) || null;
+}
+
+// Decide the tab, store chip, and status pill that will actually show this
+// To-Do. The caller already passed only the rows this person can see.
+export function planTodoDeepLink(input) {
+  const info = input || {};
+  const todo = findTodoById(info.todos, info.todoId);
+  if (!todo) return { found: false, message: MISSING_TODO_MESSAGE };
+  const email = info.email;
+  const tab = resolveTodoTab(todoTabForItem(todo, email) === "other" ? "other" : "mine", info.user);
+  if (tab === "mine" && !isMineTodo(todo, email)) {
+    return { found: false, message: MISSING_TODO_MESSAGE };
+  }
+  let storeChoice = resolveTodoStoreFilter(info.storeChoice, info.stores);
+  if (!filterTodosByStore([todo], storeChoice, info.stores).length) {
+    const codes = todoItemStoreCodes(todo);
+    storeChoice = resolveTodoStoreFilter(codes.length === 1 ? codes[0] : "all", info.stores);
+  }
+  let statusFilter = resolveTodoStatusFilter(info.statusFilter);
+  if (!filterTodosByStatus([todo], statusFilter).length) statusFilter = "all";
+  return {
+    found: true,
+    todo,
+    tab,
+    storeChoice,
+    statusFilter,
+  };
+}
+
+function cardByAttr(root, attr, value) {
+  if (!root || !value) return null;
+  const cards = root.querySelectorAll("[" + attr + "]");
+  for (let i = 0; i < cards.length; i += 1) {
+    if (String(cards[i].getAttribute(attr) || "") === String(value)) return cards[i];
+  }
+  return null;
+}
+
+export function revealFocusedCard(card) {
+  if (!card) return false;
+  card.classList.add("is-focused");
+  card.setAttribute("tabindex", "-1");
+  if (typeof card.focus === "function") card.focus();
+  if (typeof card.scrollIntoView === "function") card.scrollIntoView({ block: "center" });
+  return true;
+}
+
+export function revealTodoCard(root, todoId) {
+  return revealFocusedCard(cardByAttr(root, "data-todo-id", todoId));
+}
+
+export function revealScheduleCard(root, scheduleId) {
+  return revealFocusedCard(cardByAttr(root, "data-schedule", scheduleId));
+}
+
+export function missingFocusNotice(message) {
+  const note = document.createElement("p");
+  note.className = "muted";
+  note.setAttribute("role", "status");
+  note.setAttribute("data-todo-missing", "true");
+  note.textContent = message || MISSING_TODO_MESSAGE;
+  return note;
 }

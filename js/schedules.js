@@ -7,6 +7,7 @@ import { escapeHtml } from "./audit-ui.js";
 import { hasCapability } from "./roles.js";
 import { storesForScheduleEdit } from "./profile.js";
 import { storeChoiceLabel } from "./roles.js";
+import { MISSING_SCHEDULE_MESSAGE, missingFocusNotice, revealScheduleCard } from "./todos.js";
 
 let scheduleUser = null;
 let scheduleRoot = null;
@@ -49,11 +50,19 @@ export async function renderRecurringTodos(root, user, spec) {
     if (info.notice) data.notice = info.notice;
     paint(scheduleRoot, data, info.editing || null);
     if (scheduleOnChange) scheduleOnChange(data);
+    focusSchedule(info.scheduleId);
     return data;
   } catch (err) {
     scheduleRoot.innerHTML = "<p class=\"error\">" + escapeHtml(err.message) + "</p>";
     return null;
   }
+}
+
+function focusSchedule(scheduleId) {
+  const id = String(scheduleId || "").trim();
+  if (!id || !scheduleRoot) return;
+  if (revealScheduleCard(scheduleRoot, id)) return;
+  scheduleRoot.insertBefore(missingFocusNotice(MISSING_SCHEDULE_MESSAGE), scheduleRoot.firstChild);
 }
 
 function paint(root, data, editing) {

@@ -118,6 +118,12 @@ import {
   todoTabCounts,
   todosForTab,
   createTodoStatusControl,
+  MISSING_SCHEDULE_MESSAGE,
+  MISSING_TODO_MESSAGE,
+  missingFocusNotice,
+  planTodoDeepLink,
+  revealScheduleCard,
+  revealTodoCard,
 } from "./todos.js";
 import {
   canPostTodoUpdate,
@@ -1761,6 +1767,9 @@ let myRecurringCount = 0;
 let myTodosCache = [];
 let myTodoUndos = [];
 let pastDueUndos = [];
+let pendingTodoFocus = "";
+let pendingScheduleFocus = "";
+let applyingTodoFocus = false;
 
 async function loadMyTodos(route) {
   const box = document.getElementById("myTodosList");
@@ -1768,7 +1777,10 @@ async function loadMyTodos(route) {
   const tabs = document.getElementById("myTodosTabs");
   const statusBar = document.getElementById("myTodosStatus");
   const request = ++myTodosRequest;
+  pendingTodoFocus = String(route && route.todoId || "").trim();
+  pendingScheduleFocus = String(route && route.scheduleId || "").trim();
   if (route && route.tab) myTodosTab = route.tab;
+  else if (pendingScheduleFocus) myTodosTab = "recurring";
   paintMyTodosHeader(state.user);
   if (bar) bar.textContent = "";
   if (tabs) tabs.textContent = "";
@@ -1864,6 +1876,30 @@ function renderMyTodos(all) {
   const email = state.user && state.user.email;
   myTodosTab = resolveTodoTab(myTodosTab, state.user);
   myTodosStatus = resolveTodoStatusFilter(myTodosStatus);
+  if (pendingTodoFocus && myTodosTab === "recurring") myTodosTab = resolveTodoTab("mine", state.user);
+  if (pendingTodoFocus && !applyingTodoFocus) {
+    const plan = planTodoDeepLink({
+      todos: scoped,
+      todoId: pendingTodoFocus,
+      email,
+      user: state.user,
+      stores,
+      storeChoice: readTodoStoreFilter(localStorage, email, stores),
+      statusFilter: myTodosStatus,
+    });
+    if (plan.found) {
+      const choiceNow = readTodoStoreFilter(localStorage, email, stores);
+      if (plan.tab !== myTodosTab || plan.storeChoice !== choiceNow || plan.statusFilter !== myTodosStatus) {
+        applyingTodoFocus = true;
+        myTodosTab = plan.tab;
+        myTodosStatus = plan.statusFilter;
+        if (email) writeTodoStoreFilter(localStorage, email, plan.storeChoice, stores);
+        applyingTodoFocus = false;
+        renderMyTodos(all);
+        return;
+      }
+    }
+  }
   const tabList = todosForTab(scoped, myTodosTab, email);
   const choice = readTodoStoreFilter(localStorage, email, stores);
   const view = applyTodoStoreFilter(tabList, stores, choice);
@@ -1889,7 +1925,10 @@ function renderMyTodos(all) {
   if (myTodosTab === "recurring") {
     if (statusBar) statusBar.textContent = "";
     if (bar) bar.textContent = "";
+    const scheduleFocus = pendingScheduleFocus;
+    pendingScheduleFocus = "";
     renderRecurringTodos(box, state.user, {
+      scheduleId: scheduleFocus,
       onChange(listed) {
         myRecurringCount = ((listed && listed.schedules) || []).length;
         if (tabs) {
@@ -1944,6 +1983,7 @@ function renderMyTodos(all) {
       box.innerHTML = '<p class="muted">' + escapeHtml(emptyTodoTabMessage(myTodosTab, fallback, tabList.length)) + "</p>";
     }
     appendMyTodoUndos(box);
+    finishTodoDeepLink(box);
     return;
   }
   box.innerHTML = "";
@@ -1951,6 +1991,14 @@ function renderMyTodos(all) {
     box.appendChild(buildMyTodoCard(todo, myTodosCache));
   });
   appendMyTodoUndos(box);
+  finishTodoDeepLink(box);
+}
+
+function finishTodoDeepLink(box) {
+  if (!pendingTodoFocus) return;
+  const found = revealTodoCard(box, pendingTodoFocus);
+  if (!found && box) box.insertBefore(missingFocusNotice(MISSING_TODO_MESSAGE), box.firstChild);
+  pendingTodoFocus = "";
 }
 
 function buildMyTodoCard(todo, all) {

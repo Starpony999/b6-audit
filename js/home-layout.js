@@ -168,6 +168,8 @@ function todoFromMine(todo) {
     who: "",
     kind: String(todo.kind || ""),
     templateId: String(todo.templateId || ""),
+    scheduleId: String(todo.scheduleId || ""),
+    assignedTo: String(todo.assignedTo || ""),
   };
 }
 
@@ -186,6 +188,8 @@ function todoFromReport(item) {
     who: String(item.displayName || ""),
     kind: String(item.kind || ""),
     templateId: String(item.templateId || ""),
+    scheduleId: String(item.scheduleId || ""),
+    assignedTo: String(item.assignedTo || ""),
   };
 }
 
@@ -312,11 +316,22 @@ export function buildHomeModel(input) {
     if (item.status === "passed") byCert[item.cert].passed += 1;
   });
   Object.keys(byCert).sort().forEach((key) => certBars.push(byCert[key]));
-  const weekLines = pastDue.slice(0, 2).map((item) => ({ title: item.title + " · " + item.store, state: "overdue" }))
-    .concat(dueToday.concat(upcoming).filter((item) => inWeek(item.due, week)).slice(0, 4).map((item) => ({
-      title: item.title + " · " + item.store,
-      state: item.dueState,
-    })));
+  const weekLineFrom = (item, state) => ({
+    title: item.title + " · " + item.store,
+    state,
+    id: item.id,
+    store: item.store,
+    kind: item.kind,
+    templateId: item.templateId,
+    scheduleId: item.scheduleId || "",
+    assignedTo: item.assignedTo || "",
+    due: item.due,
+    dueState: item.dueState,
+  });
+  const weekLines = pastDue.slice(0, 2).map((item) => weekLineFrom(item, "overdue"))
+    .concat(dueToday.concat(upcoming).filter((item) => inWeek(item.due, week)).slice(0, 4).map((item) => (
+      weekLineFrom(item, item.dueState)
+    )));
   return {
     firstName: firstName(user),
     greeting: greetingForHour(input.hour == null ? chicagoHour() : input.hour),

@@ -13,7 +13,7 @@ import {
   writeHomeStore,
 } from "./home-layout.js";
 import { filterToStores } from "./profile.js";
-import { mineTodos } from "./todos.js";
+import { hashForTodoItem, mineTodos } from "./todos.js";
 import { renderGuestCommentsOnly, renderSalesDashboard } from "./sales-dashboard.js";
 
 let viewState = { filter: "ALL" };
@@ -552,7 +552,26 @@ function ring(score, brand) {
   return node;
 }
 
-function scoreView(model) {
+function weekLineRow(line, ctx) {
+  const title = String(line && line.title || "");
+  const state = String(line && line.state || "");
+  const todoId = String(line && line.id || "").trim();
+  if (!todoId) return el("p", "week-line " + state, title);
+  const link = el("a", "week-line " + state);
+  const href = hashForTodoItem(line, ctx && ctx.user && ctx.user.email);
+  link.href = href;
+  link.setAttribute("href", href);
+  link.dataset.nav = "mytodos";
+  link.dataset.weekTodo = todoId;
+  link.setAttribute("aria-label", "Open " + title);
+  const copy = el("span", "week-line-title", title);
+  const chevron = el("span", "week-line-chevron", "");
+  chevron.setAttribute("aria-hidden", "true");
+  link.append(copy, chevron);
+  return link;
+}
+
+function scoreView(model, ctx) {
   const access = accessOf(model);
   const page = el("div", "home-score");
   const cards = el("div", "score-cards");
@@ -578,8 +597,7 @@ function scoreView(model) {
     week.appendChild(section("This week"));
     if (!model.weekLines.length) week.appendChild(empty("Nothing due this week."));
     model.weekLines.forEach((line) => {
-      const row = el("p", "week-line " + line.state, line.title);
-      week.appendChild(row);
+      week.appendChild(weekLineRow(line, ctx));
     });
     split.appendChild(week);
   }
@@ -730,7 +748,7 @@ export function paintHome(root, model, ctx) {
     const feed = feedView(model, pageCtx);
     feed.addEventListener("homefilter", redraw);
     page.appendChild(feed);
-  } else if (pageCtx.layout === "scorecard") page.appendChild(scoreView(model));
+  } else if (pageCtx.layout === "scorecard") page.appendChild(scoreView(model, pageCtx));
   else page.appendChild(todayView(model, pageCtx));
   root.appendChild(page);
 }
