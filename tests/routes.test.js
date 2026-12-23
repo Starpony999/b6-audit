@@ -29,6 +29,9 @@ const screens = [
   [{ name: "todos", auditId: "audit-1" }, "#/audit/audit-1/review"],
   [{ name: "mytodos" }, "#/my-todos"],
   [{ name: "mytodos", tab: "recurring" }, "#/todos?tab=recurring"],
+  [{ name: "mytodos", todoId: "todo-1" }, "#/my-todos?todo=todo-1"],
+  [{ name: "mytodos", tab: "other", todoId: "todo-2" }, "#/todos?tab=other&todo=todo-2"],
+  [{ name: "mytodos", tab: "recurring", scheduleId: "sch-1" }, "#/todos?tab=recurring&schedule=sch-1"],
   [{ name: "builder" }, "#/builder"],
   [{ name: "builder-detail", templateId: "tpl-9" }, "#/builder/tpl-9"],
   [{ name: "builder-checklists" }, "#/builder/checklists"],
@@ -72,6 +75,9 @@ test("every screen has a stable hash and parses back", () => {
     if (route.certScreen) assert.equal(parsed.certScreen, route.certScreen === "run" ? "run" : route.certScreen);
     if (route.certId) assert.equal(parsed.certId, route.certId);
     if (route.questionId) assert.equal(parsed.questionId, route.questionId);
+    if (route.todoId) assert.equal(parsed.todoId, route.todoId);
+    if (route.scheduleId) assert.equal(parsed.scheduleId, route.scheduleId);
+    if (route.name === "mytodos" && route.tab) assert.equal(parsed.tab, route.tab);
   });
   assert.equal(hashForRoute({ name: "settings", section: "view-as" }), "#/settings?section=view-as");
   assert.equal(routeFromHash("#/settings?section=view-as").section, "view-as");
@@ -87,6 +93,12 @@ test("every screen has a stable hash and parses back", () => {
   assert.equal(routeFromHash("#/todos").name, "mytodos");
   assert.equal(routeFromHash("#/my-todos").name, "mytodos");
   assert.equal(routeFromHash("#/todos?tab=recurring").tab, "recurring");
+  assert.equal(routeFromHash("#/my-todos?todo=todo-1").todoId, "todo-1");
+  assert.equal(routeFromHash("#/todos?tab=other&todo=todo-2").tab, "other");
+  assert.equal(routeFromHash("#/todos?tab=other&todo=todo-2").todoId, "todo-2");
+  assert.equal(routeFromHash("#/todos?schedule=sch-1").tab, "recurring");
+  assert.equal(routeFromHash("#/todos?schedule=sch-1").scheduleId, "sch-1");
+  assert.equal(hashForRoute({ name: "mytodos", tab: "other" }), "#/todos?tab=other");
   assert.equal(routeFromHash("#/schedules").name, "mytodos");
   assert.equal(routeFromHash("#/schedules").tab, "recurring");
   assert.equal(canonicalSchedulesHash("#/schedules"), "#/todos?tab=recurring");
