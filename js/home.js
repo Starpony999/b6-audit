@@ -506,17 +506,24 @@ function feedView(model, ctx) {
     });
     chips.appendChild(chip);
   });
-  const items = filterByStore(model.feed, viewState.filter);
+  const items = filterByStore(model.feed, viewState.filter).filter((item) => item.kind !== "upcoming");
   const summary = el("div", "home-banner" + (model.counts.pastDue ? " hot" : ""));
   const pastCount = filterByStore(model.pastDue, viewState.filter).length;
   if (access.todos) summary.append(el("strong", "", pastCount ? pastCount + " past due" : "Nothing past due"));
   const list = el("div", "home-feed-list");
   if (!items.length) list.appendChild(empty("Nothing in this feed yet."));
   let lastKind = "";
+  let weekInserted = false;
+  const insertWeekTodos = () => {
+    if (weekInserted || !access.todos) return;
+    weekInserted = true;
+    list.appendChild(weekTodosPanel(model, ctx));
+  };
   items.slice(0, 40).forEach((item) => {
+    if (item.kind === "done") insertWeekTodos();
     if (item.kind !== lastKind) {
       lastKind = item.kind;
-      const labels = { past: "Past due", today: "Due today", log: "Checklists", retake: "Needs retake", upcoming: "Upcoming", done: "Completed" };
+      const labels = { past: "Past due", today: "Due today", log: "Checklists", retake: "Needs retake", done: "Completed" };
       list.appendChild(el("h2", "", labels[item.kind] || "Updates"));
     }
     const row = el("div", "home-row");
@@ -536,6 +543,7 @@ function feedView(model, ctx) {
     }
     list.appendChild(row);
   });
+  insertWeekTodos();
   page.append(chips);
   if (summary.childElementCount) page.appendChild(summary);
   page.appendChild(list);
@@ -568,6 +576,17 @@ function weekLineRow(line, ctx) {
   chevron.setAttribute("aria-hidden", "true");
   link.append(copy, chevron);
   return link;
+}
+
+function weekTodosPanel(model, ctx) {
+  const week = el("section", "home-panel");
+  week.appendChild(section("This Week's To-Do's"));
+  const lines = model.weekLines || [];
+  if (!lines.length) week.appendChild(empty("Nothing due this week."));
+  lines.forEach((line) => {
+    week.appendChild(weekLineRow(line, ctx));
+  });
+  return week;
 }
 
 function scoreView(model, ctx) {
