@@ -3401,7 +3401,6 @@ async function init() {
   startInstallOffer(window);
   bindHeaderChrome({
     onOpenDrawer: () => closeAccountMenu(),
-    onOpenApps: () => closeAccountMenu(),
   });
   if (!getToken()) paintLinks();
   document.body.addEventListener("click", (event) => {

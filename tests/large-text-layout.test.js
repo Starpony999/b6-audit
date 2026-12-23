@@ -59,7 +59,6 @@ test("buttons, pills, and header controls grow with text instead of clipping", (
 
 test("header, todos, reports, home, and people rows wrap instead of colliding", () => {
   assert.match(rule(appCss, ".site-header-bar"), /flex-wrap:\s*wrap/);
-  assert.match(rule(appCss, ".site-nav"), /flex-wrap:\s*wrap/);
   assert.match(rule(appCss, ".nav-row"), /flex-wrap:\s*wrap/);
   assert.match(rule(appCss, ".todo-status-bar"), /flex-wrap:\s*wrap/);
   assert.match(rule(appCss, ".todo-store-bar"), /flex-wrap:\s*wrap/);
@@ -85,13 +84,11 @@ test("header, todos, reports, home, and people rows wrap instead of colliding", 
 
 test("long names, emails, and badges can shrink and wrap inside cards", () => {
   assert.match(appCss, /overflow-wrap:\s*(break-word|anywhere)/);
-  assert.match(rule(appCss, ".site-nav a"), /white-space:\s*normal/);
-  assert.doesNotMatch(rule(appCss, ".site-nav a"), /white-space:\s*nowrap/);
+  assert.match(appCss, /\.nav-drawer-nav a \.nav-word,\s*\.nav-drawer-apps-list a \.nav-word\s*\{[^}]*overflow-wrap:\s*anywhere/);
   assert.match(rule(appCss, "#view-pastdue .past-due-copy"), /min-width:\s*0/);
   assert.match(rule(appCss, "#view-pastdue .past-due-copy"), /overflow-wrap:\s*anywhere/);
   assert.match(rule(appCss, ".person-id"), /min-width:\s*0/);
   assert.match(rule(appCss, ".person-id > p"), /overflow-wrap:\s*anywhere/);
-  assert.match(rule(appCss, ".apps-tile-label"), /overflow-wrap:\s*break-word/);
   assert.match(rule(appCss, ".custom-permission-copy"), /min-width:\s*0/);
   assert.match(appCss, /\.home-row > div[\s\S]*min-width:\s*0/);
   assert.match(faqCss, /overflow-wrap:\s*(break-word|anywhere)/);
@@ -171,9 +168,9 @@ test("To-Do and Reports action buttons share one height and an even gap", () => 
   assert.match(appCss, /@media \(max-width: 699px\) \{\s*\.todo-card-actions \.todo-due-edit \{\s*flex:\s*1 1 100%;/);
 });
 
-test("the default header app icons and 40px people avatars stay in place", () => {
-  assert.match(rule(appCss, "a.header-app"), /min-width:\s*44px/);
-  assert.match(rule(appCss, "a.header-app"), /min-height:\s*44px/);
+test("the default header menu button and 40px people avatars stay in place", () => {
+  assert.match(rule(appCss, "button.nav-toggle"), /min-width:\s*44px/);
+  assert.match(rule(appCss, "button.nav-toggle"), /min-height:\s*44px/);
   const avatar = appCss.slice(appCss.indexOf(".person-avatar {"), appCss.indexOf(".person-avatar .person-initials"));
   assert.match(avatar, /width:\s*40px/);
   assert.match(avatar, /height:\s*40px/);
