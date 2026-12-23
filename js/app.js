@@ -153,6 +153,7 @@ import {
   paintTodoCreateForm,
   readTodoCreateForm,
   schedulePayloadFromTodoCreate,
+  mountTodoAssigneePicker,
   storesForTodoCreate,
 } from "./todo-create.js";
 import { detectPhotoEnvironment, mountRequiredPhoto } from "./profile-photo.js";
@@ -2084,7 +2085,21 @@ function buildMyTodoCard(todo, all) {
   const assigned = document.createElement("p");
   assigned.className = "muted todo-card-assigned";
   assigned.innerHTML = "Assigned to: " + escapeHtml(formatTodoAssignees(todo.assignedTo)) + assignedByYou;
-  meta.appendChild(assigned);
+  if (todoCanReassign(todo) && !state.viewingAs) {
+    meta.appendChild(todoAssigneeDropdown(todo, "Assigned to:", (saved) => {
+      todoAssigneeChoicesCache.delete(todo.todoId);
+      if (saved && Array.isArray(saved.todos)) myTodosCache = saved.todos;
+      renderMyTodos(myTodosCache || all);
+    }));
+    if (assignedByYou) {
+      const by = document.createElement("p");
+      by.className = "muted todo-card-assigned";
+      by.innerHTML = assignedByYou.trim();
+      meta.appendChild(by);
+    }
+  } else {
+    meta.appendChild(assigned);
+  }
   if (createdLine) {
     const created = document.createElement("p");
     created.className = "muted todo-created";
@@ -2093,9 +2108,18 @@ function buildMyTodoCard(todo, all) {
   }
   const due = document.createElement("div");
   due.className = "todo-card-due";
+  const dueEditable = todoDueDateCanEdit(todo);
   if (dueLocked) due.innerHTML = todoDueDateLockedHtml(todo, dueText, escapeHtml);
-  else due.innerHTML = '<p class="muted todo-due-label">Due: ' + escapeHtml(dueText) + "</p>";
-  if (todoDueDateCanEdit(todo)) due.appendChild(todoDueDateEditor(todo));
+  else if (!dueEditable) due.innerHTML = '<p class="muted todo-due-label">Due: ' + escapeHtml(dueText) + "</p>";
+  if (dueEditable) {
+    // "Due:" sits on the same line as the editable date.
+    due.classList.add("todo-card-due-inline");
+    const dueLabel = document.createElement("span");
+    dueLabel.className = "muted todo-due-label";
+    dueLabel.textContent = "Due:";
+    due.appendChild(dueLabel);
+    due.appendChild(todoDueDateEditor(todo));
+  }
   meta.appendChild(due);
 
   const statusNote = document.createElement("p");
@@ -2327,6 +2351,105 @@ function bindTodoDueDateConfirm() {
     if (event.key !== "Escape" || !confirm.isOpen()) return;
     confirm.cancel();
   });
+}
+
+// On an existing to-do, "Assigned to" is the same people dropdown as the new
+// to-do form, for anyone who can change that to-do. Changes save when the
+// dropdown closes, and each change is recorded in the to-do's Updates.
+const todoAssigneeChoicesCache = new Map();
+
+function todoAssigneeEmailsOf(todo) {
+  return String((todo && todo.assignedTo) || "").split(/[,|]/).map((x) => x.trim()).filter(Boolean);
+}
+
+function todoAssigneeDropdown(todo, label, onSaved) {
+  const wrap = document.createElement("div");
+  wrap.className = "todo-assigned-edit";
+  const caption = document.createElement("span");
+  caption.className = "muted todo-assigned-label";
+  caption.textContent = label;
+  const picker = document.createElement("span");
+  picker.className = "todo-people-picker todo-assignee-picker";
+  picker.setAttribute("role", "group");
+  picker.setAttribute("aria-label", "Assigned to");
+  const note = document.createElement("p");
+  note.className = "muted todo-assigned-note";
+  note.setAttribute("role", "status");
+  note.hidden = true;
+  wrap.append(caption, picker, note);
+
+  const current = todoAssigneeEmailsOf(todo);
+  let savedKey = current.map((e) => e.toLowerCase()).sort().join(",");
+  let loaded = false;
+  let saving = false;
+
+  function say(text, bad) {
+    note.textContent = text || "";
+    note.className = (bad ? "error" : "muted") + " todo-assigned-note";
+    note.hidden = !text;
+  }
+
+  // Until the choices load, show the current assignees by email, as the card did before.
+  const placeholderPeople = current.map((email) => ({ email, name: email }));
+  let control = null;
+
+  async function saveIfChanged() {
+    if (!control || saving) return;
+    const picked = control.selected();
+    const key = picked.map((e) => e.toLowerCase()).sort().join(",");
+    if (key === savedKey) return;
+    saving = true;
+    say("Saving…");
+    try {
+      const saved = await api("reassignTodo", { todoId: todo.todoId, assignees: picked });
+      savedKey = String(saved.assignedTo || "").split(/[,|]/).map((x) => x.trim().toLowerCase()).filter(Boolean).sort().join(",");
+      todo.assignedTo = saved.assignedTo;
+      say("");
+      if (onSaved) onSaved(saved);
+    } catch (err) {
+      say(err.message || "Could not change who this to-do is assigned to.", true);
+      control.setPeople(control._people || placeholderPeople, todoAssigneeEmailsOf(todo));
+    } finally {
+      saving = false;
+    }
+  }
+
+  async function loadChoices() {
+    if (loaded) return;
+    loaded = true;
+    try {
+      let choices = todoAssigneeChoicesCache.get(todo.todoId);
+      if (!choices) {
+        choices = await api("listTodoReassignChoices", { todoId: todo.todoId });
+        todoAssigneeChoicesCache.set(todo.todoId, choices);
+      }
+      const people = (choices.people || []).slice();
+      const known = new Set(people.map((p) => String(p.email || "").toLowerCase()));
+      current.forEach((email) => { if (!known.has(email.toLowerCase())) people.push({ email, name: email }); });
+      control._people = people;
+      control.setPeople(people, todoAssigneeEmailsOf(todo));
+    } catch (err) {
+      loaded = false;
+      say(err.message || "Could not load people.", true);
+    }
+  }
+
+  control = mountTodoAssigneePicker(picker, {
+    people: placeholderPeople,
+    selected: current,
+    onClose() { saveIfChanged(); },
+  });
+  // Load the people right away so the closed dropdown shows names, not emails.
+  loadChoices();
+  if (state.viewingAs) {
+    const trigger = picker.querySelector(".todo-people-trigger");
+    if (trigger) trigger.disabled = true;
+  }
+  return wrap;
+}
+
+function todoCanReassign(todo) {
+  return !!(todo && todo.todoId !== "" && todo.canReassign === true);
 }
 
 function todoDueDateEditor(todo) {
@@ -3036,6 +3159,9 @@ function buildPastDueItemRow(item) {
     actions.appendChild(openQuestion);
   }
   actions.appendChild(statusMenu(item, "pastdue"));
+  if (todoCanReassign(item) && !state.viewingAs) {
+    copy.appendChild(todoAssigneeDropdown(item, "Assigned to:", () => { todoAssigneeChoicesCache.delete(item.todoId); loadPastDue(); }));
+  }
   if (item.todoId) {
     appendRecordDelete(actions, state.user, {
       kind: "todo",

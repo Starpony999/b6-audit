@@ -264,7 +264,7 @@ function personByEmail(root, email) {
 function ensurePeoplePicker(root) {
   if (!root) return null;
   pickerState(root);
-  if (root.querySelector("#todoCreatePeopleTrigger")) return root;
+  if (root.querySelector(".todo-people-trigger")) return root;
   clearNode(root);
   root.classList.remove("todo-create-chips");
   root.classList.add("todo-people-picker");
@@ -301,7 +301,8 @@ function ensurePeoplePicker(root) {
   head.className = "todo-people-panel-head";
   const search = document.createElement("input");
   search.type = "search";
-  search.id = "todoCreatePeopleSearch";
+  search.className = "todo-people-search";
+  if (root.id === "todoCreateAssign") search.id = "todoCreatePeopleSearch";
   search.setAttribute("type", "search");
   search.setAttribute("placeholder", "Search people…");
   search.setAttribute("autocomplete", "off");
@@ -326,7 +327,7 @@ function ensurePeoplePicker(root) {
 }
 
 function paintPeopleList(root) {
-  const list = root && root.querySelector("#todoCreatePeopleList");
+  const list = root && root.querySelector(".todo-people-list");
   if (!list) return;
   const selected = new Set(selectedEmails(root).map((email) => email.toLowerCase()));
   const matches = filterTodoCreatePeople(root._todoPeople, root._todoQuery);
@@ -368,11 +369,13 @@ function paintPeopleList(root) {
 }
 
 function paintPeopleChips(root) {
-  const chips = root && root.querySelector("#todoCreatePeopleChips");
+  const chips = root && root.querySelector(".todo-people-chips");
   if (!chips) return;
   const selected = selectedEmails(root);
   clearNode(chips);
   chips.hidden = !selected.length;
+  // On an existing to-do, one assignee needs no extra chip row.
+  if (root.classList && root.classList.contains("todo-assignee-picker")) chips.hidden = selected.length <= 1;
   selected.forEach((email) => {
     const person = personByEmail(root, email);
     const chip = document.createElement("span");
@@ -392,16 +395,16 @@ function paintPeopleChips(root) {
 }
 
 function paintPeopleTrigger(root) {
-  const text = root && root.querySelector("#todoCreatePeopleTriggerText");
+  const text = root && root.querySelector(".todo-people-trigger-text");
   if (text) text.textContent = todoCreatePeopleSummary(selectedEmails(root), root._todoPeople);
-  const clear = root && root.querySelector("#todoCreatePeopleClear");
+  const clear = root && root.querySelector(".todo-people-clear");
   if (clear) clear.hidden = !selectedEmails(root).length;
 }
 
 function syncPeopleChecks(root) {
   if (!root) return;
   const selected = new Set(selectedEmails(root).map((email) => email.toLowerCase()));
-  Array.from(root.querySelectorAll("#todoCreatePeopleList input")).forEach((box) => {
+  Array.from(root.querySelectorAll(".todo-people-list input")).forEach((box) => {
     const email = String(box.getAttribute("data-email") || "").toLowerCase();
     const on = selected.has(email);
     box.checked = on;
@@ -422,20 +425,21 @@ function paintPeoplePicker(root, people, selected) {
 }
 
 function peopleRoot(form) {
-  return form && form.querySelector("#todoCreateAssign");
+  if (form && form.classList && form.classList.contains("todo-assignee-picker") && !form.querySelector("#todoCreateAssign")) return form;
+  return form && (form.querySelector("#todoCreateAssign") || form.querySelector(".todo-assignee-picker"));
 }
 
 export function isTodoCreatePeoplePickerOpen(form) {
-  const panel = form && form.querySelector("#todoCreatePeoplePanel");
+  const panel = form && form.querySelector(".todo-people-panel");
   return !!(panel && !panel.hidden);
 }
 
 export function setTodoCreatePeoplePickerOpen(form, open) {
   const root = ensurePeoplePicker(peopleRoot(form));
   if (!root) return false;
-  const panel = root.querySelector("#todoCreatePeoplePanel");
-  const trigger = root.querySelector("#todoCreatePeopleTrigger");
-  const search = root.querySelector("#todoCreatePeopleSearch");
+  const panel = root.querySelector(".todo-people-panel");
+  const trigger = root.querySelector(".todo-people-trigger");
+  const search = root.querySelector(".todo-people-search");
   const next = !!open;
   if (next) closeTodoCreateStorePicker(form);
   if (panel) panel.hidden = !next;
@@ -461,7 +465,7 @@ export function searchTodoCreatePeople(form, query) {
   const root = ensurePeoplePicker(peopleRoot(form));
   if (!root) return [];
   root._todoQuery = String(query || "");
-  const search = root.querySelector("#todoCreatePeopleSearch");
+  const search = root.querySelector(".todo-people-search");
   if (search && search.value !== root._todoQuery) search.value = root._todoQuery;
   paintPeopleList(root);
   return filterTodoCreatePeople(root._todoPeople, root._todoQuery);
@@ -541,7 +545,7 @@ export function handleTodoCreatePeopleEvent(form, event) {
     if (event.stopPropagation) event.stopPropagation();
     return true;
   }
-  if (event.type === "input" && target && target.id === "todoCreatePeopleSearch") {
+  if (event.type === "input" && target && target.classList && target.classList.contains("todo-people-search")) {
     searchTodoCreatePeople(form, target.value);
     return true;
   }
@@ -552,7 +556,7 @@ export function handleTodoCreatePeopleEvent(form, event) {
   if (event.type !== "click") return false;
   if (eventInside(root, event) && event.stopPropagation) event.stopPropagation();
   if (target && target.closest) {
-    const trigger = target.closest("#todoCreatePeopleTrigger") || (target.id === "todoCreatePeopleTrigger" ? target : null);
+    const trigger = target.closest(".todo-people-trigger") || (target.id === "todoCreatePeopleTrigger" ? target : null);
     if (trigger && nodeContains(root, trigger)) {
       toggleTodoCreatePeoplePicker(form);
       return true;
@@ -562,7 +566,7 @@ export function handleTodoCreatePeopleEvent(form, event) {
       removeTodoCreatePerson(form, remove.getAttribute("data-email"));
       return true;
     }
-    const clear = target.closest("#todoCreatePeopleClear") || (target.id === "todoCreatePeopleClear" ? target : null);
+    const clear = target.closest(".todo-people-clear") || (target.id === "todoCreatePeopleClear" ? target : null);
     if (clear && nodeContains(root, clear)) {
       clearTodoCreatePeople(form);
       return true;
@@ -594,13 +598,13 @@ export function bindTodoCreatePeoplePicker(form) {
   root.addEventListener("change", (event) => {
     handleTodoCreatePeopleEvent(form, event);
   });
-  const search = root.querySelector("#todoCreatePeopleSearch");
+  const search = root.querySelector(".todo-people-search");
   if (search) {
     search.addEventListener("input", (event) => {
       handleTodoCreatePeopleEvent(form, event);
     });
   }
-  const list = root.querySelector("#todoCreatePeopleList");
+  const list = root.querySelector(".todo-people-list");
   if (list) {
     list.addEventListener("change", (event) => {
       handleTodoCreatePeopleEvent(form, event);
@@ -1125,7 +1129,7 @@ export function paintTodoCreateForm(form, spec) {
   const picker = ensurePeoplePicker(assign);
   if (picker) {
     picker._todoQuery = "";
-    const search = picker.querySelector("#todoCreatePeopleSearch");
+    const search = picker.querySelector(".todo-people-search");
     if (search) search.value = "";
     closeTodoCreatePeoplePicker(form);
   }
@@ -1176,5 +1180,46 @@ export function readTodoCreateForm(form) {
     dueInDays: Number((form.querySelector("#todoCreateDueInDays") || {}).value || 0),
     templateId: String((form.querySelector("#todoCreateTemplate") || {}).value || ""),
     createsSchedule: todoCreateUsesSchedule({ kind, frequency }),
+  };
+}
+
+// The same people dropdown as the new to-do form, for an existing to-do.
+// root is an empty element. No ids are used, so several can be on one page.
+export function mountTodoAssigneePicker(root, options) {
+  const opts = options || {};
+  if (!root) return null;
+  root.classList.add("todo-assignee-picker");
+  const picker = ensurePeoplePicker(root);
+  paintPeoplePicker(picker, opts.people || [], opts.selected || []);
+  if (!picker._todoPeopleBound) {
+    picker._todoPeopleBound = true;
+    const handle = (event) => {
+      const before = selectedEmails(picker).join(",").toLowerCase();
+      handleTodoCreatePeopleEvent(picker, event);
+      if (event.type === "change" || event.type === "click") {
+        const after = selectedEmails(picker).join(",").toLowerCase();
+        if (before !== after && opts.onChange) opts.onChange(selectedEmails(picker));
+      }
+    };
+    picker.addEventListener("click", handle);
+    picker.addEventListener("input", (event) => handleTodoCreatePeopleEvent(picker, event));
+    picker.addEventListener("change", handle);
+    if (typeof document !== "undefined" && document.addEventListener) {
+      document.addEventListener("click", (event) => {
+        if (picker.isConnected === false) return;
+        const panel = picker.querySelector(".todo-people-panel");
+        if (!panel || panel.hidden) return;
+        if (eventInside(picker, event)) return;
+        setTodoCreatePeoplePickerOpen(picker, false);
+        if (opts.onClose) opts.onClose(selectedEmails(picker));
+      });
+    }
+  }
+  return {
+    root: picker,
+    selected() { return selectedEmails(picker); },
+    setPeople(people, selected) { paintPeoplePicker(picker, people || [], selected || []); },
+    open() { return setTodoCreatePeoplePickerOpen(picker, true); },
+    close() { return setTodoCreatePeoplePickerOpen(picker, false); },
   };
 }
