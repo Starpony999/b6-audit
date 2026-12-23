@@ -209,7 +209,7 @@ test("Action-first Launcher This Week's To-Do's only lists work assigned persona
   assert.equal(root.textContent.includes("Up next today"), false);
 });
 
-test("Action-first Launcher keeps Recent activity and leaves Today Dashboard unchanged", () => {
+test("Action-first Launcher keeps Recent activity and does not change Today Dashboard", () => {
   const model = weekModel();
   const launcher = paintLayout(model, "launcher");
   const activity = activityPanel(launcher);
@@ -219,9 +219,11 @@ test("Action-first Launcher keeps Recent activity and leaves Today Dashboard unc
 
   const today = paintLayout(model, "today");
   assert.equal(today.querySelector(".home-today") != null, true);
-  assert.equal(weekPanel(today), undefined);
-  assert.equal(today.querySelector("a.week-line"), null);
+  assert.equal(today.querySelector(".home-today-split") != null, true);
+  assert.equal(Array.from(today.querySelectorAll("h2")).some((node) => node.textContent === "This Week's To-Do's"), true);
   assert.equal(Array.from(today.querySelectorAll("h2")).some((node) => node.textContent === "Past due"), true);
+  assert.equal(today.textContent.includes("Up next today"), false);
+  assert.equal(today.textContent.includes("Recent activity"), false);
 });
 
 test("Action-first Launcher empty This Week's To-Do's stays plain text", () => {

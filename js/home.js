@@ -320,17 +320,6 @@ function todoRow(item, model, ctx) {
   return row;
 }
 
-function certCard(item) {
-  const card = el("a", "home-cert");
-  card.href = "#/certifications/session/" + encodeURIComponent(item.id) + "/results";
-  const mark = el("span", "home-initials " + storeBrand(item.store), (item.name || "?").slice(0, 1).toUpperCase());
-  const copy = el("span", "");
-  copy.append(el("strong", "", item.name || "Employee"));
-  copy.append(el("small", "muted", item.cert));
-  card.append(mark, copy);
-  return card;
-}
-
 function section(title, extra) {
   const headRow = el("div", "home-section-head");
   headRow.append(el("h2", "", title));
@@ -381,6 +370,44 @@ function checklistPanel(model) {
   return panel;
 }
 
+function weekTodosPanel(model, ctx) {
+  const week = el("section", "home-panel");
+  week.appendChild(section("This Week's To-Do's"));
+  if (!model.weekLines.length) week.appendChild(empty("Nothing due this week."));
+  model.weekLines.forEach((line) => {
+    week.appendChild(weekLineRow(line, ctx));
+  });
+  return week;
+}
+
+function auditsPanel(model, ctx) {
+  const main = el("section", "home-panel");
+  main.appendChild(section("Today's audits", seeAll("#/audits", "templates", "See all")));
+  const audits = filterByStore(model.paused, viewState.filter);
+  const scheduled = filterByStore(model.scheduledAudits || [], viewState.filter);
+  if (!audits.length && !scheduled.length) main.appendChild(empty("No audits in progress."));
+  audits.forEach((item) => main.appendChild(auditRow(item, ctx)));
+  scheduled.forEach((item) => main.appendChild(todoRow(item, model, ctx)));
+  const start = el("a", "button secondary", "Start an audit");
+  start.href = "#/audits";
+  start.dataset.nav = "templates";
+  main.appendChild(start);
+  return main;
+}
+
+function pastDuePanel(model, ctx) {
+  const past = el("section", "home-panel");
+  past.appendChild(section("Past due", model.access && model.access.pastdue ? seeAll("#/reports", "pastdue", "View all") : seeAll("#/my-todos", "mytodos", "View all")));
+  const pastItems = filterByStore(model.pastDue, viewState.filter);
+  if (!pastItems.length) past.appendChild(empty("Nothing is past due."));
+  pastItems.slice(0, 6).forEach((item) => past.appendChild(todoRow(item, model, ctx)));
+  return past;
+}
+
+function todayColumn() {
+  return el("div", "home-today-col");
+}
+
 function todayView(model, ctx) {
   const access = accessOf(model);
   const page = el("div", "home-today");
@@ -401,44 +428,16 @@ function todayView(model, ctx) {
     tiles.append(tile((model.counts.logsOverdue || 0) + (model.counts.logsDue || 0), "Checklists", (model.counts.logsOverdue || 0) > 0));
   }
   if (tiles.childElementCount) page.appendChild(tiles);
-  const split = el("div", "home-split");
-  if (access.logs) split.appendChild(checklistPanel(model));
-  if (access.audits) {
-    const main = el("section", "home-panel");
-    main.appendChild(section("Today's audits", seeAll("#/audits", "templates", "See all")));
-    const audits = filterByStore(model.paused, viewState.filter);
-    const scheduled = filterByStore(model.scheduledAudits || [], viewState.filter);
-    if (!audits.length && !scheduled.length) main.appendChild(empty("No audits in progress."));
-    audits.forEach((item) => main.appendChild(auditRow(item, ctx)));
-    scheduled.forEach((item) => main.appendChild(todoRow(item, model, ctx)));
-    const start = el("a", "button secondary", "Start an audit");
-    start.href = "#/audits";
-    start.dataset.nav = "templates";
-    main.appendChild(start);
-    split.appendChild(main);
-  }
-  const side = el("div", "");
-  if (access.todos) {
-    const past = el("section", "home-panel");
-    past.appendChild(section("Past due", model.access && model.access.pastdue ? seeAll("#/reports", "pastdue", "View all") : seeAll("#/my-todos", "mytodos", "View all")));
-    const pastItems = filterByStore(model.pastDue, viewState.filter);
-    if (!pastItems.length) past.appendChild(empty("Nothing is past due."));
-    pastItems.slice(0, 6).forEach((item) => past.appendChild(todoRow(item, model, ctx)));
-    side.appendChild(past);
-  }
-  if (access.certs) {
-    const certs = el("section", "home-panel");
-    certs.appendChild(section("Recent certifications", seeAll("#/certifications", "certs", "All")));
-    if (!model.recentCerts.length) certs.appendChild(empty("No certifications yet."));
-    else {
-      const row = el("div", "home-certs");
-      filterByStore(model.recentCerts, viewState.filter).slice(0, 6).forEach((item) => row.appendChild(certCard(item)));
-      if (!row.childElementCount) row.appendChild(empty("No certifications for this store."));
-      certs.appendChild(row);
-    }
-    side.appendChild(certs);
-  }
-  if (side.childElementCount) split.appendChild(side);
+  const split = el("div", "home-split home-today-split");
+  const left = todayColumn();
+  const right = todayColumn();
+  if (access.logs) left.appendChild(checklistPanel(model));
+  if (access.todos) left.appendChild(weekTodosPanel(model, ctx));
+  if (access.audits) right.appendChild(auditsPanel(model, ctx));
+  if (access.todos) right.appendChild(pastDuePanel(model, ctx));
+  if (left.childElementCount) split.appendChild(left);
+  if (right.childElementCount) split.appendChild(right);
+  if (split.childElementCount === 1) split.classList.add("is-single");
   if (split.childElementCount) page.appendChild(split);
   if (!access.audits) page.appendChild(linksCallout());
   return page;
@@ -566,16 +565,6 @@ function weekLineRow(line, ctx) {
   return link;
 }
 
-function weekTodosPanel(model, ctx) {
-  const week = el("section", "home-panel");
-  week.appendChild(section("This Week's To-Do's"));
-  if (!model.weekLines.length) week.appendChild(empty("Nothing due this week."));
-  model.weekLines.forEach((line) => {
-    week.appendChild(weekLineRow(line, ctx));
-  });
-  return week;
-}
-
 function scoreView(model, ctx) {
   const access = accessOf(model);
   const page = el("div", "home-score");
@@ -597,9 +586,7 @@ function scoreView(model, ctx) {
   });
   page.appendChild(cards);
   const split = el("div", "home-split home-split-3");
-  if (access.todos) {
-    split.appendChild(weekTodosPanel(model, ctx));
-  }
+  if (access.todos) split.appendChild(weekTodosPanel(model, ctx));
   if (access.certs) {
     const certs = el("section", "home-panel");
     certs.appendChild(section("Certifications"));

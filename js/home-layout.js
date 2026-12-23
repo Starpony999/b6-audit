@@ -2,7 +2,7 @@ export const HOME_LAYOUTS = [
   {
     id: "today",
     title: "Today Dashboard",
-    blurb: "See what is due, what is in progress, and recent certifications.",
+    blurb: "See today's checklists, This Week's To-Do's, audits, and past due work.",
   },
   {
     id: "launcher",
