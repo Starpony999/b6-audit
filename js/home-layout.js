@@ -17,7 +17,7 @@ export const HOME_LAYOUTS = [
   {
     id: "scorecard",
     title: "Store Scorecard",
-    blurb: "A card for each store, this week, and certification progress.",
+    blurb: "A card for each store, This Week's To-Do's, and certification progress.",
   },
 ];
 
@@ -198,6 +198,18 @@ function byDue(a, b) {
   return a.due < b.due ? -1 : 1;
 }
 
+// This Week's To-Do's is a personal list. Unassigned store work and other
+// people's tasks stay on To-Dos, including Other To-Dos.
+function assignedPersonally(item, email) {
+  const me = String(email || "").trim().toLowerCase();
+  if (!me) return false;
+  return String(item && item.assignedTo || "")
+    .split(/[,|]/)
+    .map((part) => part.trim().toLowerCase())
+    .filter(Boolean)
+    .indexOf(me) !== -1;
+}
+
 export function buildHomeModel(input) {
   const user = input.user || {};
   const stores = input.stores || [];
@@ -328,8 +340,12 @@ export function buildHomeModel(input) {
     due: item.due,
     dueState: item.dueState,
   });
-  const weekLines = pastDue.slice(0, 2).map((item) => weekLineFrom(item, "overdue"))
-    .concat(dueToday.concat(upcoming).filter((item) => inWeek(item.due, week)).slice(0, 4).map((item) => (
+  const personalOpen = open.filter((item) => assignedPersonally(item, user.email));
+  const personalPastDue = personalOpen.filter((item) => item.dueState === "past").sort((a, b) => (a.due < b.due ? -1 : a.due > b.due ? 1 : a.title.localeCompare(b.title)));
+  const personalDueToday = personalOpen.filter((item) => item.dueState === "today").sort(byDue);
+  const personalUpcoming = personalOpen.filter((item) => item.dueState === "upcoming").sort(byDue);
+  const weekLines = personalPastDue.slice(0, 2).map((item) => weekLineFrom(item, "overdue"))
+    .concat(personalDueToday.concat(personalUpcoming).filter((item) => inWeek(item.due, week)).slice(0, 4).map((item) => (
       weekLineFrom(item, item.dueState)
     )));
   return {

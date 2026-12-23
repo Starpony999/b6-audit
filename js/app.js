@@ -420,7 +420,7 @@ function showShell(name) {
   document.documentElement.classList.remove("is-guest");
 }
 
-function activate(name) {
+function activate(name, route) {
   closeAccountMenu();
   const viewName = viewIdFor(name);
   VIEWS.forEach((view) => {
@@ -436,7 +436,8 @@ function activate(name) {
     restoreLoginSubmitForLoginScreen(document, !!state.user);
     loadGuestTips(document, { api });
   }
-  window.scrollTo(0, 0);
+  const keepTodoPlace = viewName === "mytodos" && route && (route.todoId || route.scheduleId);
+  if (!keepTodoPlace) window.scrollTo(0, 0);
 }
 
 function rewriteLegacyReportsHash() {
@@ -493,7 +494,7 @@ function applyRoute(route) {
     rememberDraft();
     autosave.flush();
   }
-  activate(route.name);
+  activate(route.name, route);
   if (route.name === "home") showHome();
   if (route.name === "photo") renderPhotoGate();
   if (route.name === "settings") renderSettingsPage(route);
@@ -3459,6 +3460,11 @@ async function init() {
       closeAccountMenu();
       if (nav.dataset.nav === "settings") {
         go({ name: "settings", section: nav.dataset.section || "" });
+        return;
+      }
+      const href = typeof nav.getAttribute === "function" ? String(nav.getAttribute("href") || "") : "";
+      if (href.charAt(0) === "#") {
+        go(routeFromHash(href));
         return;
       }
       showView(nav.dataset.nav);

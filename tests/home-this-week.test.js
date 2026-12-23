@@ -13,6 +13,8 @@ import {
   planTodoDeepLink,
   revealScheduleCard,
   revealTodoCard,
+  scheduleCardReveal,
+  scrollCardIntoView,
 } from "../js/todos.js";
 
 function memory() {
@@ -125,7 +127,7 @@ function paintScorecard(model, user) {
 }
 
 function weekPanel(root) {
-  return Array.from(root.querySelectorAll(".home-panel")).find((panel) => panel.textContent.indexOf("This week") === 0);
+  return Array.from(root.querySelectorAll(".home-panel")).find((panel) => panel.textContent.indexOf("This Week's To-Do's") === 0);
 }
 
 test("This week is filled only by open to-dos, including repeating work and scheduled audits", () => {
@@ -207,7 +209,7 @@ test("clicking each This week item type opens that specific to-do", () => {
         store: "WZ",
         dueDate: "2026-12-24",
         dueState: "upcoming",
-        assignedTo: "",
+        assignedTo: "abbey@example.com",
       },
       href: "#/my-todos?todo=soon-1",
     },
@@ -268,7 +270,7 @@ test("clicking each This week item type opens that specific to-do", () => {
   });
 });
 
-test("an admin This week row for someone else's to-do opens Other To-Dos", () => {
+test("This Week's To-Do's only lists work assigned personally to the signed-in user", () => {
   const model = buildHomeModel({
     user: admin,
     stores,
@@ -277,24 +279,91 @@ test("an admin This week row for someone else's to-do opens Other To-Dos", () =>
     canPastDue: true,
     canTodos: true,
     pastDueReport: {
-      items: [{
-        todoId: "other-1",
-        title: "Pat mats",
-        store: "WPR",
-        dueDate: "2026-12-22",
-        daysFromToday: -1,
-        assignedTo: "pat@example.com",
-        displayName: "Pat",
-      }],
+      items: [
+        {
+          todoId: "sam-1",
+          title: "Sam mats",
+          store: "WPR",
+          dueDate: "2026-12-22",
+          daysFromToday: -1,
+          assignedTo: "sam@example.com",
+          assignedBy: "cassidy@example.com",
+          displayName: "Sam",
+        },
+        {
+          todoId: "open-1",
+          title: "Store sweep",
+          store: "WPR",
+          dueDate: "2026-12-23",
+          daysFromToday: 0,
+          assignedTo: "",
+          displayName: "Unassigned",
+        },
+        {
+          todoId: "mine-1",
+          title: "Cassidy order",
+          store: "CPR",
+          dueDate: "2026-12-23",
+          daysFromToday: 0,
+          assignedTo: "cassidy@example.com",
+          displayName: "Cassidy",
+        },
+        {
+          todoId: "shared-1",
+          title: "Shared close",
+          store: "WPR",
+          dueDate: "2026-12-24",
+          daysFromToday: 1,
+          assignedTo: "cassidy@example.com,sam@example.com",
+          displayName: "Cassidy, Sam",
+        },
+        {
+          todoId: "audit-sam",
+          title: "Sam opening audit",
+          store: "WPR",
+          dueDate: "2026-12-23",
+          daysFromToday: 0,
+          assignedTo: "sam@example.com",
+          kind: "audit",
+          templateId: "tpl-open",
+        },
+        {
+          todoId: "cert-sam",
+          title: "Sam cert report",
+          store: "WPR",
+          dueDate: "2026-12-23",
+          daysFromToday: 0,
+          assignedTo: "sam@example.com",
+          kind: "cert_report",
+        },
+      ],
     },
   });
-  assert.equal(model.weekLines[0].id, "other-1");
-  assert.equal(hashForTodoItem(model.weekLines[0], admin.email), "#/todos?tab=other&todo=other-1");
+  assert.deepEqual(model.weekLines.map((line) => line.id).sort(), ["mine-1", "shared-1"]);
+  assert.equal(model.weekLines.some((line) => /Sam|Store sweep/.test(line.title)), false);
   const root = paintScorecard(model, admin);
-  const link = root.querySelector("a.week-line");
-  assert.equal(link.getAttribute("href"), "#/todos?tab=other&todo=other-1");
-  assert.equal(routeFromHash(link.getAttribute("href")).tab, "other");
-  assert.equal(routeFromHash(link.getAttribute("href")).todoId, "other-1");
+  const hrefs = Array.from(root.querySelectorAll("a.week-line")).map((link) => link.getAttribute("href"));
+  assert.deepEqual(hrefs.sort(), ["#/my-todos?todo=mine-1", "#/my-todos?todo=shared-1"]);
+  hrefs.forEach((href) => {
+    assert.equal(routeFromHash(href).tab, "");
+    assert.equal(routeFromHash(href).name, "mytodos");
+  });
+});
+
+test("a viewed user only sees their own assigned This Week's To-Do's", () => {
+  const model = buildHomeModel({
+    user: { name: "Sam", role: "manager", email: "sam@example.com" },
+    stores,
+    today: "2026-12-23",
+    hour: 10,
+    canTodos: true,
+    todos: [
+      { todoId: "sam-1", title: "Sam mats", store: "WPR", dueDate: "2026-12-23", dueState: "today", assignedTo: "sam@example.com" },
+      { todoId: "abbey-1", title: "Abbey order", store: "WPR", dueDate: "2026-12-23", dueState: "today", assignedTo: "abbey@example.com" },
+      { todoId: "open-1", title: "Store sweep", store: "WPR", dueDate: "2026-12-23", dueState: "today", assignedTo: "" },
+    ],
+  });
+  assert.deepEqual(model.weekLines.map((line) => line.id), ["sam-1"]);
 });
 
 test("a deep link switches tab, store, and status so the to-do card can show", () => {
@@ -366,6 +435,43 @@ test("a deep link switches tab, store, and status so the to-do card can show", (
   assert.equal(hidden.found, false);
 });
 
+test("revealing a to-do card scrolls it into view and scrolls again after layout", async () => {
+  const document = installDom();
+  const list = document.createElement("div");
+  const card = document.createElement("div");
+  card.className = "card";
+  card.setAttribute("data-todo-id", "mine-1");
+  let intoView = 0;
+  card.scrollIntoView = () => { intoView += 1; };
+  card.getBoundingClientRect = () => ({ top: 920, height: 140, bottom: 1060 });
+  list.appendChild(card);
+  document.body.appendChild(list);
+  const jumps = [];
+  const previousWindow = globalThis.window;
+  globalThis.window = {
+    scrollY: 0,
+    pageYOffset: 0,
+    scrollTo(x, y) { jumps.push(typeof y === "number" ? y : (x && x.top) || 0); },
+  };
+  try {
+    assert.equal(revealTodoCard(list, "mine-1"), true);
+    assert.equal(card.classList.contains("is-focused"), true);
+    assert.ok(intoView >= 1);
+    assert.ok(jumps.length >= 1);
+    assert.ok(jumps[0] > 0);
+    await new Promise((resolve) => setTimeout(resolve, 220));
+    assert.ok(intoView >= 2);
+    assert.ok(jumps.length >= 2);
+    const beforeReset = jumps.length;
+    globalThis.window.scrollTo(0, 0);
+    scrollCardIntoView(card);
+    assert.ok(jumps.length > beforeReset);
+    assert.ok(jumps[jumps.length - 1] > 0);
+  } finally {
+    globalThis.window = previousWindow;
+  }
+});
+
 test("focus helpers highlight the matching card and report a missing item", () => {
   const document = installDom();
   const list = document.createElement("div");
@@ -407,6 +513,9 @@ test("This week clickable styles keep a tap target, chevron, and focus state", (
   assert.match(app, /planTodoDeepLink/);
   assert.match(app, /revealTodoCard/);
   assert.match(app, /pendingTodoFocus/);
+  assert.match(app, /go\(routeFromHash\(href\)\)/);
+  assert.match(app, /keepTodoPlace/);
+  assert.match(css, /\.card\.is-focused \{[^}]*scroll-margin-top/);
   assert.doesNotMatch(home, /#\/issues/);
   assert.doesNotMatch(home, /#\/schedules/);
 });
@@ -423,6 +532,14 @@ test("people who cannot use to-dos do not get a This week card", () => {
     todos: [{ todoId: "t1", title: "Mats", store: "WPR", dueDate: "2026-12-23", dueState: "today" }],
   });
   const root = paintScorecard(model, { email: "pat@example.com" });
-  assert.equal(root.textContent.includes("This week"), false);
+  assert.equal(Array.from(root.querySelectorAll("h2")).some((node) => node.textContent === "This Week's To-Do's"), false);
   assert.equal(root.querySelector("a.week-line"), null);
+});
+
+test("the Home card heading is This Week's To-Do's", () => {
+  const root = paintScorecard(weekModel());
+  const panel = weekPanel(root);
+  assert.ok(panel);
+  assert.equal(panel.querySelector("h2").textContent, "This Week's To-Do's");
+  assert.equal(root.textContent.includes("This week"), false);
 });
