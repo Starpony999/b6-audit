@@ -78,7 +78,7 @@ test("phones offer the camera and the library, and a computer offers a webcam wh
       mediaDevices: { getUserMedia() {} },
     },
   });
-  assert.deepEqual(iphone, { phone: true, webcam: false });
+  assert.deepEqual(iphone, { phone: true, webcam: false, ipad: false });
 
   const android = detectPhotoEnvironment({
     matchMedia: () => ({ matches: true }),
@@ -99,13 +99,13 @@ test("phones offer the camera and the library, and a computer offers a webcam wh
       mediaDevices: { getUserMedia() {} },
     },
   });
-  assert.deepEqual(computer, { phone: false, webcam: true });
+  assert.deepEqual(computer, { phone: false, webcam: true, ipad: false });
 
   const noCamera = detectPhotoEnvironment({
     matchMedia: () => ({ matches: false }),
     navigator: { maxTouchPoints: 0, userAgent: "Mozilla/5.0", mediaDevices: {} },
   });
-  assert.deepEqual(noCamera, { phone: false, webcam: false });
+  assert.deepEqual(noCamera, { phone: false, webcam: false, ipad: false });
 });
 
 test("the crop stays centered, then drag and zoom stay inside the photo", () => {
@@ -160,7 +160,7 @@ function desktopPointerMedia(query) {
   return { matches: false, media: query };
 }
 
-test("an iPad reporting itself as a Mac uses the native camera, not the webcam", () => {
+test("an iPad reporting itself as a Mac uses the iPad chooser, not the webcam", () => {
   const ipad = detectPhotoEnvironment({
     matchMedia: desktopPointerMedia,
     navigator: {
@@ -169,12 +169,24 @@ test("an iPad reporting itself as a Mac uses the native camera, not the webcam",
       mediaDevices: { getUserMedia() {} },
     },
   });
-  assert.deepEqual(ipad, { phone: true, webcam: false });
+  assert.deepEqual(ipad, { phone: true, webcam: false, ipad: true });
   const buttons = photoSourceButtons(ipad);
-  assert.equal(buttons[0].id, "camera");
-  assert.equal(buttons[0].input, "camera");
-  assert.equal(buttons[0].capture, "user");
+  assert.deepEqual(buttons.map((item) => item.id), ["library"]);
+  assert.equal(buttons[0].input, "library");
+  assert.equal(buttons[0].capture, undefined);
+  assert.equal(buttons[0].label, "Add a photo");
 });
+
+test("an iPad that says iPad in its user agent also gets the chooser without capture", () => {
+  const ipad = detectPhotoEnvironment({
+    matchMedia: desktopPointerMedia,
+    navigator: { maxTouchPoints: 5, userAgent: "Mozilla/5.0 (iPad; CPU OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) CriOS/120.0 Mobile/15E148 Safari/604.1", mediaDevices: { getUserMedia() {} } },
+  });
+  assert.equal(ipad.ipad, true);
+  const buttons = photoSourceButtons(ipad);
+  assert.deepEqual(buttons.map((item) => item.capture), [undefined]);
+});
+
 
 test("a real Mac with no touch points keeps the webcam", () => {
   const mac = detectPhotoEnvironment({
@@ -185,7 +197,7 @@ test("a real Mac with no touch points keeps the webcam", () => {
       mediaDevices: { getUserMedia() {} },
     },
   });
-  assert.deepEqual(mac, { phone: false, webcam: true });
+  assert.deepEqual(mac, { phone: false, webcam: true, ipad: false });
 });
 
 async function withWebcamGate(play, run) {
