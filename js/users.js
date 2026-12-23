@@ -735,16 +735,27 @@ export function renderPeople(box, data, reload, options) {
 
   const addStoreSection = storeRoleSection(editor, {}, "new-user", true);
   form.appendChild(addStoreSection);
+  let botStoreNote = null;
   if (botBox) {
+    // Shown only while "This is a bot" is checked.
+    botStoreNote = note("botStoreNote");
+    botStoreNote.className = "muted bot-store-note";
+    botStoreNote.textContent = "Leave every store unset (None) to give this bot all companies, including B6 Management Group. Pick stores to limit the bot to those stores.";
+    botStoreNote.hidden = true;
+    addStoreSection.appendChild(botStoreNote);
+    const emailField = email.closest(".field") || email;
+    const adminLabel = adminBox ? adminBox.closest("label") : null;
     botBox.addEventListener("change", () => {
       const on = botBox.checked;
       email.required = !on;
       email.disabled = on;
+      emailField.hidden = on;
+      botStoreNote.hidden = !on;
       if (on) email.value = "";
       passwordMode.root.hidden = on;
       if (photoField) photoField.root.hidden = on;
       mustChange.hidden = on;
-      if (adminBox) { adminBox.disabled = on; if (on) adminBox.checked = false; syncAdminStoreSection(addStoreSection, adminBox); }
+      if (adminBox) { adminBox.disabled = on; if (on) adminBox.checked = false; if (adminLabel) adminLabel.hidden = on; syncAdminStoreSection(addStoreSection, adminBox); }
       save.textContent = on ? "Add bot" : "Add person";
     });
   }
@@ -803,6 +814,7 @@ export function renderPeople(box, data, reload, options) {
       };
       if (passwordMode.isCustom()) payload.password = passwordMode.password.value;
       if (adminBox) payload.admin = adminBox.checked;
+      if (botBox && botBox.checked) payload.admin = false;
       Object.assign(payload, permissionPayload(addPermissions));
       const isBot = !!(botBox && botBox.checked);
       if (isBot) {
