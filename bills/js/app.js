@@ -119,7 +119,7 @@ function viewAuthGate() {
 function sectionTabs(view) {
   const on = view === "approve" ? "approvals" : view === "bill" ? "home" : view;
   const pending = db.bills.filter(b => E.canApprove(b, db.role)).length;
-  const items = [["home", "#/bills", "Home"], ["approvals", "#/bills/approvals", "Approvals"], ["new", "#/bills/new", "New"], ["books", "#/bills/books", "Books"], ["alerts", "#/bills/alerts", "Alerts"]];
+  const items = [["home", "#/bills", "Home"], ["approvals", "#/bills/approvals", "Approvals"], ["new", "#/bills/new", "New"], ["books", "#/bills/books", "Books"], ["alerts", "#/bills/alerts", "Setup"]];
   return '<nav class="bills-tabs" aria-label="Bills sections">' + items.map(([v, h, l]) =>
     '<a href="' + h + '" class="bills-tab' + (v === on ? " on" : "") + '"' + (v === on ? ' aria-current="page"' : "") + '>' + l +
     (v === "approvals" && pending ? ' <span class="bills-badge" aria-label="' + pending + ' waiting on you">' + pending + '</span>' : "") + '</a>').join("") + '</nav>';
@@ -641,7 +641,7 @@ function viewAlerts(tab) {
     '</section></div>';
 }
 
-// ---------- approval workflows (Alerts → Approval workflows) ----------
+// ---------- approval workflows (Setup → Approval workflows) ----------
 let alertsTab = "notify";     // "notify" | "workflows"
 let wfEntity = null;          // company being viewed / edited
 let wfDraft = null;           // unsaved copy of that company's workflow
@@ -703,8 +703,8 @@ function stepFlags(s, i, entity) {
 
 function botDeliveryText(status) {
   return status === "webhook" ? "Sent to the bot's webhook" : status === "queue" ? "The bot picks bills up from its queue"
-    : status === "webhook-missing-url" ? "Webhook chosen, but no webhook address is set in the Bills Script Properties"
-    : status === "queue-missing-secret" ? "Queue chosen, but no bot secret is set in the Bills Script Properties"
+    : status === "webhook-missing-url" ? "Webhook chosen, but no webhook address is saved yet. Add it below."
+    : status === "queue-missing-secret" ? "Queue chosen, but the bot's decision secret is not set yet"
     : "No delivery method configured – bills will not reach this bot";
 }
 
@@ -714,11 +714,18 @@ function botHandoffPanel() {
   const bots = dir && Array.isArray(dir.bots) ? dir.bots : [];
   if (!bots.length) return "";
   return '<section class="card wf-bots"><div class="sec-h"><h3>Bot approvers</h3></div>' +
-    '<p class="small muted">A bot receives bills waiting on its step by webhook, or picks them up from its queue, then approves or rejects with its own secret. Webhook addresses and secrets are set in the Bills Apps Script → Script Properties as BOT_WEBHOOK_&lt;bot id&gt; and BOT_SECRET_&lt;bot id&gt;.</p>' +
+    '<p class="small muted">A bot receives bills waiting on its step by webhook, or picks them up from its queue, then approves or rejects with its own secret. To connect a webhook, choose Webhook and save the bot\'s webhook address and sender secret here.</p>' +
     bots.map(b => '<div class="field"><span class="fl">' + esc(b.name) + ' <span class="muted small">id ' + esc(b.id) + '</span></span>' +
       '<select class="inp" data-botdelivery="' + esc(b.id) + '" aria-label="Delivery for ' + esc(b.name) + '">' +
       [["none", "No delivery"], ["webhook", "Webhook"], ["queue", "Queue (bot checks for bills)"]].map(([v, t]) => '<option value="' + v + '"' + (b.delivery === v ? " selected" : "") + '>' + t + '</option>').join("") + '</select>' +
-      '<span class="hint' + (b.status === "webhook" || b.status === "queue" ? "" : " bad") + '">' + esc(botDeliveryText(b.status)) + '</span></div>').join("") +
+      '<span class="hint' + (b.status === "webhook" || b.status === "queue" ? "" : " bad") + '">' + esc(botDeliveryText(b.status)) + (b.usesLegacyEvanWebhook ? " (using the older Evan webhook address)" : "") + '</span>' +
+      '<div class="bot-webhook" data-botwebhook="' + esc(b.id) + '">' +
+      '<label class="fl" for="botUrl-' + esc(b.id) + '">Webhook address</label>' +
+      '<input class="inp" type="url" id="botUrl-' + esc(b.id) + '" data-boturl="' + esc(b.id) + '" placeholder="' + (b.hasWebhook && !b.usesLegacyEvanWebhook ? "Saved – enter a new address to replace it" : "https://…") + '" autocomplete="off">' +
+      '<label class="fl" for="botKey-' + esc(b.id) + '">Sender secret <span class="muted small">(optional)</span></label>' +
+      '<input class="inp" type="password" id="botKey-' + esc(b.id) + '" data-botkey="' + esc(b.id) + '" placeholder="' + (b.hasSenderKey ? "Saved – enter a new secret to replace it" : "Sender secret from the bot's webhook") + '" autocomplete="new-password">' +
+      '<div class="small muted">' + (b.hasSenderKey ? "A sender secret is saved." : "No sender secret saved.") + '</div>' +
+      '<button type="button" class="btn small" data-botsave="' + esc(b.id) + '">Save webhook</button></div></div>').join("") +
     '</section>';
 }
 
@@ -1048,7 +1055,7 @@ function switchFormEntity(id) {
   if (form.shortcut === "split") form.splits = [{ storeClass: "", value: "" }, { storeClass: "", value: "" }];
 }
 
-function onClick(ev) {
+async function onClick(ev) {
   const el = ev.target.closest("button, a, [data-act]");
   if (!el) return;
   const d = el.dataset || {};
@@ -1079,6 +1086,21 @@ function onClick(ev) {
   if (d.clearfile && form) { if (d.clearfile === "attachment") form.attachment = null; else if (d.clearfile === "w9") form.w9.file = null; else form.payment.photo = null; render(); return; }
   const act = d.act;
   if (!act) return;
+  if (el.dataset && el.dataset.botsave !== undefined) {
+    if (!canEditWf()) return;
+    const id = el.dataset.botsave;
+    const urlEl = (root || document).querySelector('[data-boturl="' + CSS.escape(id) + '"]');
+    const keyEl = (root || document).querySelector('[data-botkey="' + CSS.escape(id) + '"]');
+    const payload = { botId: id };
+    if (urlEl && urlEl.value.trim()) payload.webhookUrl = urlEl.value.trim();
+    if (keyEl && keyEl.value) payload.senderKey = keyEl.value;
+    if (keyEl) keyEl.value = "";
+    if (urlEl) urlEl.value = "";
+    const res = await db.saveBotWebhook(payload);
+    if (res && res.ok) { await db.pull(true); toast(res.status === "webhook" ? "Bot webhook saved" : "Saved, but this bot still has no usable webhook"); }
+    else toast("Bot webhook was not saved. " + ((res && (res.message || res.error)) || "Check your connection."), "bad");
+    render(); return;
+  }
   if (act === "wfAdd" && canEditWf()) { wfAddStep(d.tpl); return; }
   if (act === "wfUp" && canEditWf()) { wfMove(+d.i, -1); return; }
   if (act === "wfDown" && canEditWf()) { wfMove(+d.i, 1); return; }

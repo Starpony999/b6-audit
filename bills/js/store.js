@@ -121,6 +121,7 @@ export const db = {
     return bill.newVendor ? { name: bill.vendorName, isNew: true, eligible1099: !!bill.newVendor1099, w9OnFile: false } : null;
   },
   saveBotHandoff(botId, delivery) { return this.sync("saveBotHandoff", { botId, delivery }); },
+  saveBotWebhook(payload) { return this.sync("saveBotWebhook", payload); },
   async sync(action, payload) {
     const url = activeApiUrl();
     if (!url) return null;

@@ -256,7 +256,7 @@ export function personProblem(id) {
 }
 
 // ---------- approval workflows (configurable per company) ----------
-// Main-app Admins edit these in Alerts → Approval workflows; everyone else (including CFOs) sees them read-only. Each company has an ordered
+// Main-app Admins edit these in Setup → Approval workflows; everyone else (including CFOs) sees them read-only. Each company has an ordered
 // list of steps. A bill copies ("snapshots") its company's steps when it is submitted, so editing a
 // workflow later never changes bills that are already moving through approval.
 export const STORE_GM = "store_gm"; // old saved setting; converted to the people it resolved to when live workflows load
