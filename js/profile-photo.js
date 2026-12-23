@@ -17,8 +17,21 @@ const PREVIEW_PX = 320;
 export function photoSourceButtons(env) {
   const phone = !!(env && env.phone);
   const webcam = !!(env && env.webcam);
+  const ipad = !!(env && env.ipad);
   const buttons = [];
-  if (phone) {
+  if (ipad) {
+    // iPad: one button with no capture attribute. iPadOS then shows its own
+    // chooser (Photo Library, Take Photo, Choose File). The earlier fix sent
+    // "Take a photo" straight into the native camera with capture="user", and
+    // on iPad that camera preview can come up fully black.
+    buttons.push({
+      id: "library",
+      label: "Add a photo",
+      retakeLabel: "Choose again",
+      input: "library",
+      accept: "image/*",
+    });
+  } else if (phone) {
     buttons.push({
       id: "camera",
       label: "Take a photo",
@@ -36,7 +49,7 @@ export function photoSourceButtons(env) {
       accept: "image/*",
     });
   }
-  buttons.push({
+  if (!ipad) buttons.push({
     id: "library",
     label: "Choose a photo",
     retakeLabel: "Choose again",
@@ -68,7 +81,8 @@ export function detectPhotoEnvironment(win) {
   const ipadOs = /Macintosh/i.test(ua) && Number(nav.maxTouchPoints || 0) > 1;
   const phone = mobileUa || ipadOs || (coarse && noHover);
   const webcam = !!(nav.mediaDevices && typeof nav.mediaDevices.getUserMedia === "function");
-  return { phone, webcam: webcam && !phone };
+  const ipad = ipadOs || /iPad/i.test(ua);
+  return { phone, webcam: webcam && !phone, ipad };
 }
 
 function clear(node) {
@@ -86,7 +100,8 @@ function button(label, primary) {
 export function mountRequiredPhoto(root, options) {
   const opts = options || {};
   const user = opts.user || {};
-  const sources = photoSourceButtons(opts.environment || detectPhotoEnvironment(window));
+  const environment = opts.environment || detectPhotoEnvironment(window);
+  const sources = photoSourceButtons(environment);
   clear(root);
   root.classList.add("photo-gate");
 
@@ -185,7 +200,12 @@ export function mountRequiredPhoto(root, options) {
     }
   });
 
-  root.append(stage, hint, zoomLabel, actions, snapRow, save, status);
+  const ipadNote = document.createElement("p");
+  ipadNote.className = "muted photo-gate-ipad-note";
+  ipadNote.textContent = "Pick a photo from your library, or take one. If the camera preview is black, close it and pick a photo from your library instead.";
+  ipadNote.hidden = !environment.ipad;
+
+  root.append(stage, hint, zoomLabel, actions, snapRow, ipadNote, save, status);
   Object.keys(inputs).forEach((key) => root.appendChild(inputs[key]));
 
   function setStatus(message, isError) {

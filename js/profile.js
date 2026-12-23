@@ -277,12 +277,12 @@ export function avatarDataUrlFromImage(img, crop) {
 export function loadAvatarImage(file) {
   return new Promise((resolve, reject) => {
     const type = String(file && file.type || "").toLowerCase();
-    if (!type.startsWith("image/") || type === "image/svg+xml") {
+    const name = String(file && file.name || "").toLowerCase();
+    const heic = type === "image/heic" || type === "image/heif" || (!type && /\.(heic|heif)$/.test(name));
+    // Some pickers hand over a photo with no type. Let the browser try to read it.
+    const untyped = !type && !/\.svg$/.test(name);
+    if ((!type.startsWith("image/") && !untyped) || type === "image/svg+xml") {
       reject(new Error("Choose a photo."));
-      return;
-    }
-    if (type === "image/heic" || type === "image/heif") {
-      reject(new Error("That photo format isn't supported. Choose a JPEG or PNG."));
       return;
     }
     const url = URL.createObjectURL(file);
@@ -293,6 +293,15 @@ export function loadAvatarImage(file) {
     };
     img.onerror = () => {
       URL.revokeObjectURL(url);
+      // Safari on iPhone and iPad can read HEIC itself. Other browsers cannot,
+      // so try converting it there before giving up.
+      if (heic) {
+        heicToJpegBlob(file).then((blob) => {
+          if (!blob) throw new Error("no conversion");
+          return loadAvatarImage(new File([blob], "profile.jpg", { type: "image/jpeg" }));
+        }).then(resolve, () => reject(new Error("That photo is in HEIC format and this browser could not read it. Choose a JPEG or PNG, or on the iPad go to Settings > Camera > Formats and pick Most Compatible.")));
+        return;
+      }
       reject(new Error("Could not read that photo. Try a JPEG or PNG."));
     };
     img.src = url;
@@ -301,4 +310,19 @@ export function loadAvatarImage(file) {
 
 export function fileToAvatarDataUrl(file) {
   return loadAvatarImage(file).then((img) => avatarDataUrlFromImage(img, { zoom: 1, frame: AVATAR_EDGE }));
+}
+
+// Converts a HEIC/HEIF photo to JPEG with the browser's own image decoder, when it has one.
+async function heicToJpegBlob(file) {
+  if (typeof createImageBitmap !== "function" || typeof document === "undefined") return null;
+  let bitmap;
+  try { bitmap = await createImageBitmap(file); } catch (err) { return null; }
+  const canvas = document.createElement("canvas");
+  canvas.width = bitmap.width;
+  canvas.height = bitmap.height;
+  const ctx = canvas.getContext("2d");
+  if (!ctx || !bitmap.width || !bitmap.height) return null;
+  ctx.drawImage(bitmap, 0, 0);
+  if (bitmap.close) bitmap.close();
+  return new Promise((resolve) => canvas.toBlob((blob) => resolve(blob), "image/jpeg", 0.92));
 }
