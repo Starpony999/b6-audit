@@ -48,19 +48,24 @@ var TABS = {
   Workflows: ["entity", "steps", "updatedAt", "updatedBy"]
 };
 
-var ENTITY_ORDER = ["WPR", "CPR", "ZIG", "B6"];
+var ENTITY_ORDER = ["WPR", "CPR", "WZ", "SPZ", "ZFT", "B6"];
 var ENTITIES = {
   WPR: { name: "Wentzville Pizza Ranch", legal: "B6 Ranch Prime, LLC" },
   CPR: { name: "Cottleville Pizza Ranch", legal: "B6 Ranch Cottleville, LLC" },
+  // WZ, SPZ and ZFT are separate Bills companies for approval. All three go into the one Ziggi's QuickBooks company.
+  WZ: { name: "Ziggi's Wentzville", legal: "JACK of Diamonds Java, LLC" },
+  SPZ: { name: "Ziggi's St. Peters", legal: "JACK of Diamonds Java, LLC" },
+  ZFT: { name: "Ziggi's Food Truck", legal: "JACK of Diamonds Java, LLC" },
+  // Legacy combined Ziggi's company, only for rows imported or saved before the split.
   ZIG: { name: "Ziggi's Coffee", legal: "JACK of Diamonds Java, LLC" },
   B6: { name: "B6 Management Group", legal: "B6 Management Group, LLC" }
 };
 var STORE_TO_ENTITY = {
   WPR: "WPR",
   CPR: "CPR",
-  WZ: "ZIG",
-  SPZ: "ZIG",
-  ZIG: "ZIG",
+  WZ: "WZ",
+  SPZ: "SPZ",
+  ZIG: "WZ",
   B6: "B6"
 };
 
@@ -104,6 +109,7 @@ function setupBillsSheet() {
       }
     }
   });
+  ensureZigMigration_();
   var users = ss.getSheetByName("Users");
   if (users && users.getLastRow() < 2) {
     // Placeholder contacts only. Replace with real emails/phones in the PRIVATE Sheet.
@@ -194,7 +200,7 @@ function users_() {
       active: u.active === "" || u.active === undefined ? true : truthy_(u.active),
       entity: String(u.entity || ""),
       classes: String(u.classes || "").split(",").map(function (x) { return x.trim(); }).filter(String),
-      entities: String(u.entities || "").split(",").map(function (x) { return x.trim().toUpperCase(); }).filter(function (x) { return ENTITY_ORDER.indexOf(x) >= 0; })
+      entities: String(u.entities || "").split(",").map(function (x) { return x.trim().toUpperCase(); }).reduce(function (acc, x) { return acc.concat(x === "ZIG" ? ["WZ", "SPZ", "ZFT"] : [x]); }, []).filter(function (x) { return ENTITY_ORDER.indexOf(x) >= 0; })
     };
   });
   // Overlay NotifyPrefs tab when present
@@ -227,7 +233,10 @@ function parseEntityList_(raw) {
   var seen = [];
   arr.forEach(function (x) {
     var code = String(x || "").trim().toUpperCase();
-    if (ENTITY_ORDER.indexOf(code) >= 0 && seen.indexOf(code) < 0) seen.push(code);
+    // Old lists say ZIG for all of Ziggi's.
+    (code === "ZIG" ? ["WZ", "SPZ", "ZFT"] : [code]).forEach(function (c) {
+      if (ENTITY_ORDER.indexOf(c) >= 0 && seen.indexOf(c) < 0) seen.push(c);
+    });
   });
   return ENTITY_ORDER.filter(function (c) { return seen.indexOf(c) >= 0; });
 }
@@ -300,18 +309,12 @@ function mapHubStoresToEntities_(hubUser, billsStores) {
     var ent = STORE_TO_ENTITY[code];
     if (ent && mapped.indexOf(ent) < 0) mapped.push(ent);
   });
+  // The food truck is not a store in the main app. Anyone with Bills at either Ziggi's store gets ZFT.
+  if ((mapped.indexOf("WZ") >= 0 || mapped.indexOf("SPZ") >= 0) && mapped.indexOf("ZFT") < 0) mapped.push("ZFT");
   return ENTITY_ORDER.filter(function (c) { return mapped.indexOf(c) >= 0; });
 }
 
 function defaultClassesFromHubStores_(hubStores, entities) {
-  if (entities.indexOf("ZIG") >= 0) {
-    var upper = (Array.isArray(hubStores) ? hubStores : []).map(function (s) { return String(s || "").trim().toUpperCase(); });
-    var hasWZ = upper.indexOf("WZ") >= 0;
-    var hasSPZ = upper.indexOf("SPZ") >= 0;
-    if (hasWZ && !hasSPZ) return ["100 Wilmer Meadows (WZ)", "ZFT (Food Truck)"];
-    if (hasSPZ && !hasWZ) return ["661 Salt Lick (SPZ)", "ZFT (Food Truck)"];
-    if (hasWZ && hasSPZ) return ["100 Wilmer Meadows (WZ)", "661 Salt Lick (SPZ)", "ZFT (Food Truck)"];
-  }
   if (entities.length === 1 && entities[0] === "WPR") return ["Restaurant", "Fun Zone"];
   return [];
 }
@@ -353,6 +356,8 @@ function mapHubUser_(hubUser, hubStores) {
   var roleTag = role === "cfo" ? "CFO" : role === "gm" ? (entities.length === 1 ? entities[0] + " GM" : "GM") : role === "bookkeeper" ? "Bookkeeper" : role === "dm" ? "DM" : role.toUpperCase();
   var label = (override && override.label) || (name + " (" + roleTag + ")");
   var isAdmin = !!(hubUser.admin === true || role === "cfo" || String(hubUser.role || "").toLowerCase() === "admin");
+  // Main-app Admin only. Unlike isAdmin, this ignores the Bills role and any CFO override in the Users tab.
+  var hubAdmin = isHubAdmin_(hubUser);
 
   return {
     id: id,
@@ -362,6 +367,7 @@ function mapHubUser_(hubUser, hubStores) {
     email: String(hubUser.email || (override && override.email) || ""),
     role: role,
     isAdmin: isAdmin,
+    hubAdmin: hubAdmin,
     entity: entities.length === 1 ? entities[0] : "",
     entities: entities,
     classes: classes
@@ -447,27 +453,39 @@ function uniq_(arr) {
   (arr || []).forEach(function (x) { if (x && out.indexOf(x) < 0) out.push(x); });
   return out;
 }
-function gmApprovers_(entity, classes) {
-  if (entity === "WPR") return ["josh"];
-  if (entity === "CPR") return ["sam"];
-  if (entity === "ZIG") {
-    var out = [];
+// Old built-in "store_gm" routing, kept only to convert existing saved steps and bill snapshots
+// into the people that setting resolved to. New workflows never use it.
+function legacyStoreGmPeople_(entity, classes) {
+  var old = [];
+  if (entity === "WPR") old = ["josh"];
+  else if (entity === "CPR") old = ["sam"];
+  else if (entity === "WZ") old = ["trey"];
+  else if (entity === "SPZ") old = ["carter"];
+  else if (entity === "ZFT") old = ["trey", "carter"];
+  else if (entity === "ZIG") {
     (classes || []).forEach(function (c) {
-      if (c.indexOf("WZ") >= 0) out.push("trey");
-      else if (c.indexOf("SPZ") >= 0) out.push("carter");
-      else { out.push("trey"); out.push("carter"); }
+      if (c.indexOf("WZ") >= 0) old.push("trey");
+      else if (c.indexOf("SPZ") >= 0) old.push("carter");
+      else { old.push("trey"); old.push("carter"); }
     });
-    return out.length ? uniq_(out) : ["trey", "carter"];
+    if (!old.length) old = ["trey", "carter"];
   }
-  return [];
+  return uniq_(old.map(function (a) { return canonId_(a); }));
+}
+function legacyStoreGmAll_(entity) {
+  if (entity === "ZIG") return uniq_(["trey", "carter"].map(function (a) { return canonId_(a); }));
+  if (entity === "WZ" || entity === "SPZ" || entity === "ZFT") return legacyStoreGmPeople_(entity, []);
+  return legacyStoreGmPeople_(entity, []);
 }
 function defaultWorkflows_() {
   var cfo = { id: "cfo", name: "CFO Approval", approvers: ["chad", "joel"], mode: "any", skipVendors: [], skipIfSubmitterIsApprover: false };
-  var gm = function (skips) { return { id: "gm", name: "GM Approval", approvers: [STORE_GM_], mode: "any", skipVendors: skips, skipIfSubmitterIsApprover: true }; };
+  var gm = function (skips, entity) { return { id: "gm", name: "GM Approval", approvers: legacyStoreGmAll_(entity), mode: "any", skipVendors: skips, skipIfSubmitterIsApprover: true }; };
   return {
-    WPR: { entity: "WPR", steps: [gm(DEFAULT_OWNER_SKIPS_.slice()), cfo] },
-    CPR: { entity: "CPR", steps: [gm(DEFAULT_OWNER_SKIPS_.slice()), cfo] },
-    ZIG: { entity: "ZIG", steps: [gm([]), cfo] },
+    WPR: { entity: "WPR", steps: [gm(DEFAULT_OWNER_SKIPS_.slice(), "WPR"), cfo] },
+    CPR: { entity: "CPR", steps: [gm(DEFAULT_OWNER_SKIPS_.slice(), "CPR"), cfo] },
+    WZ:  { entity: "WZ",  steps: [gm([], "WZ"), cfo] },
+    SPZ: { entity: "SPZ", steps: [gm([], "SPZ"), cfo] },
+    ZFT: { entity: "ZFT", steps: [gm([], "ZFT"), cfo] },
     B6:  { entity: "B6",  steps: [cfo] }
   };
 }
@@ -486,34 +504,50 @@ function cleanSteps_(steps) {
 }
 function getWorkflows() {
   var out = defaultWorkflows_();
-  readTable_("Workflows").forEach(function (r) {
-    if (!ENTITIES[r.entity]) return;
+  var rows = readTable_("Workflows");
+  var have = {};
+  rows.forEach(function (r) { have[String(r.entity)] = true; });
+  rows.forEach(function (r) {
+    var ent = String(r.entity);
     var steps = cleanSteps_(json_(r.steps, null));
-    if (steps.length) out[r.entity] = { entity: r.entity, steps: steps, updatedAt: r.updatedAt || "", updatedBy: r.updatedBy || "" };
+    if (!steps.length) return;
+    if (ent === "ZIG") {
+      ZIG_COMPANIES_.forEach(function (c) {
+        if (!have[c]) out[c] = { entity: c, steps: migrateWorkflowSteps_(steps, c, billClassesForCompany_(c)), updatedAt: r.updatedAt || "", updatedBy: r.updatedBy || "", copiedFrom: "ZIG" };
+      });
+      return;
+    }
+    if (!ENTITIES[ent]) return;
+    out[ent] = { entity: ent, steps: migrateWorkflowSteps_(steps, ent), updatedAt: r.updatedAt || "", updatedBy: r.updatedBy || "" };
   });
   return out;
 }
+var ZIG_COMPANIES_ = ["WZ", "SPZ", "ZFT"];
+var ZIG_CLASS_ = { WZ: "100 Wilmer Meadows (WZ)", SPZ: "661 Salt Lick (SPZ)", ZFT: "ZFT (Food Truck)" };
+function billClassesForCompany_(c) { return ZIG_CLASS_[c] ? [ZIG_CLASS_[c]] : []; }
+
 function validateWorkflow_(wf) {
   var errs = [];
   var steps = cleanSteps_(wf && wf.steps);
   if (!steps.length) { errs.push("Add at least one approval step."); return errs; }
-  var validUsers = users_();
+  var validUsers = liveDirectory_().people;
   steps.forEach(function (s, i) {
     if (!s.name) errs.push("Step " + (i + 1) + " needs a name.");
     if (!s.approvers.length) errs.push("Step " + (i + 1) + " needs at least one approver.");
     s.approvers.forEach(function (a) {
-      if (a !== STORE_GM_ && !validUsers[a]) errs.push("Step " + (i + 1) + " has an unknown approver: " + a);
+      if (!validUsers[canonId_(a)]) errs.push("Step " + (i + 1) + " has an unknown approver: " + a);
     });
   });
   return errs;
 }
 function saveWorkflow(entity, workflow, actor, authUser) {
-  if (!ENTITIES[entity]) return { ok: false, error: "Unknown company" };
-  var u = authUser || users_()[actor];
-  if (!u || (u.role !== "cfo" && !u.isAdmin)) return { ok: false, error: "Only CFOs can edit approval workflows." };
+  if (!ENTITIES[entity] || entity === "ZIG" || ENTITY_ORDER.indexOf(entity) < 0) return { ok: false, error: "Unknown company" };
+  // Only a main-app Admin may change approval workflows. A CFO who is not an Admin cannot.
+  var u = authUser;
+  if (!u || u.hubAdmin !== true) return { ok: false, error: "Only Admins can edit approval workflows." };
   var errs = validateWorkflow_(workflow);
   if (errs.length) return { ok: false, errors: errs };
-  var steps = cleanSteps_(workflow.steps);
+  var steps = migrateWorkflowSteps_(cleanSteps_(workflow.steps), entity);
   var now = new Date().toISOString();
   var sh = ss_().getSheetByName("Workflows") || ss_().insertSheet("Workflows");
   if (sh.getLastRow() === 0) sh.getRange(1, 1, 1, TABS.Workflows.length).setValues([TABS.Workflows]).setFontWeight("bold");
@@ -536,18 +570,18 @@ function buildRoute_(b) {
   steps.forEach(function (s, i) {
     var approvers = [];
     s.approvers.forEach(function (a) {
-      if (a === STORE_GM_) approvers = approvers.concat(gmApprovers_(b.entity, classes));
-      else approvers.push(a);
+      if (a === STORE_GM_) approvers = approvers.concat(legacyStoreGmPeople_(b.entity, classes));
+      else approvers.push(canonId_(a));
     });
     approvers = uniq_(approvers);
     var step = { id: s.id, key: s.id, name: s.name, label: s.name, approvers: approvers, mode: s.mode === "all" ? "all" : "any" };
     if (i !== last && vendor && (s.skipVendors || []).some(function (v) { return normName_(v) === vendor; })) return;
-    if (i !== last && s.skipIfSubmitterIsApprover && b.submittedBy && approvers.length && approvers.every(function (a) { return a === b.submittedBy; })) return;
+    if (i !== last && s.skipIfSubmitterIsApprover && b.submittedBy && approvers.length && approvers.every(function (a) { return sameId_(a, b.submittedBy); })) return;
     kept.push(step);
   });
   if (!kept.length) {
     var s = steps[last];
-    kept.push({ id: s.id, key: s.id, name: s.name, label: s.name, approvers: uniq_(s.approvers.reduce(function (acc, a) { return acc.concat(a === STORE_GM_ ? gmApprovers_(b.entity, billClasses_(b)) : [a]); }, [])), mode: s.mode });
+    kept.push({ id: s.id, key: s.id, name: s.name, label: s.name, approvers: uniq_(s.approvers.reduce(function (acc, a) { return acc.concat(a === STORE_GM_ ? legacyStoreGmPeople_(b.entity, billClasses_(b)) : [canonId_(a)]); }, [])), mode: s.mode });
   }
   return kept;
 }
@@ -555,7 +589,7 @@ function billRoute_(b) {
   if (b.route && b.route.length) {
     return b.route.map(function (s, i) {
       return { id: s.id || s.key || ("step" + (i + 1)), key: s.key || s.id, name: s.name || s.label || "Approval", label: s.label || s.name || "Approval",
-        approvers: (s.approvers || []).slice(), mode: s.mode === "all" ? "all" : "any" };
+        approvers: uniq_((s.approvers || []).reduce(function (acc, a) { return acc.concat(a === STORE_GM_ ? legacyStoreGmPeople_(b.entity, billClasses_(b)) : [canonId_(a)]); }, [])), mode: s.mode === "all" ? "all" : "any" };
     });
   }
   return buildRoute_(b);
@@ -569,17 +603,19 @@ function waitingOn_(b) {
   var s = currentStep_(b);
   if (!s) return [];
   var list = s.approvers.slice();
-  if (isFinalStep_(b) && b.submittedBy && list.indexOf(b.submittedBy) >= 0 && list.some(function (a) { return a !== b.submittedBy; })) {
-    list = list.filter(function (a) { return a !== b.submittedBy; });
+  var submitter = canonId_(b.submittedBy);
+  if (isFinalStep_(b) && b.submittedBy && list.indexOf(submitter) >= 0 && list.some(function (a) { return a !== submitter; })) {
+    list = list.filter(function (a) { return a !== submitter; });
   }
-  if (s.mode === "all") { var done = b.stepApprovals || []; list = list.filter(function (a) { return done.indexOf(a) < 0; }); }
+  if (s.mode === "all") { var done = (b.stepApprovals || []).map(canonId_); list = list.filter(function (a) { return done.indexOf(a) < 0; }); }
   return list;
 }
 function canApprove_(b, uid) {
   var s = currentStep_(b);
+  uid = canonId_(uid);
   if (!s || s.approvers.indexOf(uid) < 0) return false;
-  if (isFinalStep_(b) && b.submittedBy === uid && s.approvers.some(function (a) { return a !== uid; })) return false;
-  if (s.mode === "all" && (b.stepApprovals || []).indexOf(uid) >= 0) return false;
+  if (isFinalStep_(b) && sameId_(b.submittedBy, uid) && s.approvers.some(function (a) { return a !== uid; })) return false;
+  if (s.mode === "all" && (b.stepApprovals || []).map(canonId_).indexOf(uid) >= 0) return false;
   return true;
 }
 function nextApprovers_(b) {
@@ -728,7 +764,7 @@ function sendWeekdayDigest() {
     var u = users[uid];
     if (!u.digest || !u.active) return;
     var waiting = bills.filter(function (b) { return canApprove_(b, uid); });
-    var ready = (uid === "chad" || uid === "joel") ? bills.filter(function (b) { return b.status === "ready_to_pay"; }) : [];
+    var ready = isCfoRole_(uid) ? bills.filter(function (b) { return b.status === "ready_to_pay"; }) : [];
     if (!waiting.length && !ready.length) return; // only send when something is waiting
     var lines = waiting.map(function (b) { return "• " + b.vendorName + " $" + Number(b.amount).toFixed(2) + " – " + approvalLink_(b.id); });
     var body = "Good morning " + u.name + ",\n\n" + (waiting.length ? waiting.length + " waiting on your approval:\n" + lines.join("\n") + "\n\n" : "") +
@@ -753,8 +789,9 @@ function evanPayload_(b) {
   var isReimb = b.shortcut === "reimbursement";
   return {
     bill_id: b.id,
-    entity: e.name + " (" + e.legal + ")",
-    store_class: b.shortcut === "split" || hasSplitLines_(b) ? splitSummary_(b) : (classes[0] || ""),
+    // WZ, SPZ and ZFT all post to the one Ziggi's QuickBooks company; the class tells them apart.
+    entity: ZIG_COMPANIES_.indexOf(b.entity) >= 0 ? "Ziggi's Coffee (JACK of Diamonds Java, LLC)" : e.name + " (" + e.legal + ")",
+    store_class: b.shortcut === "split" || hasSplitLines_(b) ? splitSummary_(b) : (classes[0] || ZIG_CLASS_[b.entity] || ""),
     splits: b.shortcut === "split" || hasSplitLines_(b) ? (b.splits || []).map(function (s) { return { store_class: s.storeClass, percent: s.pct != null ? Number(s.pct) : null, amount: Math.round((Number(s.amount) || 0) * 100) / 100 }; }) : [],
     vendor_name: b.vendorName || (isReimb ? (b.employeeName || "") : ""),
     employee_name: isReimb ? (b.employeeName || b.vendorName || "") : "",
@@ -799,6 +836,12 @@ function importQboVendors(rows) {
   var flags = {};
   existing.forEach(function (v) { flags[v.entity + "|" + normName_(v.name)] = v; });
   var now = new Date().toISOString();
+  // Ziggi's QuickBooks vendors arrive as ZIG. Copy them to each Ziggi's Bills company.
+  rows = (rows || []).reduce(function (acc, r) {
+    if (String(r.entity || "").toUpperCase() === "ZIG") ZIG_COMPANIES_.forEach(function (c) { acc.push(Object.assign({}, r, { entity: c, id: r.id ? r.id + "-" + c : "" })); });
+    else acc.push(r);
+    return acc;
+  }, []);
   var out = rows.map(function (r) {
     var prev = flags[r.entity + "|" + normName_(r.name)] || {};
     var w9 = r.w9OnFile === "" || r.w9OnFile === undefined ? truthy_(prev.w9OnFile) : truthy_(r.w9OnFile);
@@ -832,6 +875,7 @@ function importQboVendors(rows) {
 function out_(obj) { return ContentService.createTextOutput(JSON.stringify(obj)).setMimeType(ContentService.MimeType.JSON); }
 
 function bootstrapPayload_(authUser) {
+  ensureZigMigration_();
   var allowed = authUser.entities || [];
   var vendors = readTable_("Vendors")
     .filter(function (v) { return allowed.indexOf(v.entity) >= 0; })
@@ -880,6 +924,7 @@ function bootstrapPayload_(authUser) {
     vendors: vendors,
     prefs: prefs,
     workflows: getWorkflows(),
+    directory: directoryPayload_(authUser),
     nextBillNumber: nextBillNumber_()
   };
 }
@@ -946,6 +991,9 @@ function doPost(e) {
   try {
     var body = JSON.parse((e && e.postData && e.postData.contents) || "{}");
     if (body.action === "ping") return out_({ ok: true, app: "B6 Bills", status: "running" });
+    // Bots have no sign-in. They use their own secret from Script Properties.
+    if (body.action === "botQueue") return out_(botQueue_(body));
+    if (body.action === "botDecision") return out_(botDecision_(body));
 
     var auth = requireAuth_(body.token);
     if (!auth.ok) return out_(auth);
@@ -970,6 +1018,9 @@ function doPost(e) {
         return out_({ ok: false, error: "forbidden", message: "You do not have access to this company." });
       }
       var existing = findBill_(bill.id);
+      if (bill.entity === "ZIG" && (!existing || existing.entity !== "ZIG")) {
+        return out_({ ok: false, error: "bad-entity", message: "Ziggi's Coffee is now three companies. Choose Ziggi's Wentzville, Ziggi's St. Peters, or Ziggi's Food Truck." });
+      }
       if (existing && authUser.entities.indexOf(existing.entity) < 0) {
         return out_({ ok: false, error: "forbidden", message: "That bill number belongs to another company. Reload Bills and try again." });
       }
@@ -983,6 +1034,7 @@ function doPost(e) {
       return out_(saveNotifyPrefs_(targetId, body.prefs || {}));
     }
     if (body.action === "saveWorkflow") return out_(saveWorkflow(body.entity, body.workflow, actor, authUser));
+    if (body.action === "saveBotHandoff") return out_(saveBotHandoff_(body.botId, body.delivery, actor, authUser));
     if (body.action === "addVendor") {
       var v = body.vendor || {};
       if (!v.entity || authUser.entities.indexOf(v.entity) < 0) {
@@ -1026,8 +1078,396 @@ function saveBill_(bill, actor) {
   if (w9MarkedOnFile) logAudit_(bill.id, actor || "system", "W-9 verified and marked on file", bill.vendorName || "");
   var becameFinal = (bill.status === "ready_to_pay" || bill.status === "paid") && (!prev || (prev.status !== "ready_to_pay" && prev.status !== "paid"));
   var result = { ok: true, bill: bill, w9MarkedOnFile: w9MarkedOnFile };
-  if (currentStep_(bill) && (!prev || prev.status !== bill.status)) result.notified = notifyApprovers_(bill);
+  if (currentStep_(bill) && (!prev || prev.status !== bill.status || prev.stepIndex !== bill.stepIndex)) { if (!result.notified) result.notified = notifyApprovers_(bill); dispatchBots_(bill); result.bill = bill; }
   if (becameFinal) { sendToEvan_(bill); notifySubmitter_(bill, "was approved"); }
   if (bill.status === "rejected" && (!prev || prev.status !== "rejected")) notifySubmitter_(bill, "was rejected");
   return result;
+}
+
+// ---------- live people from the main app ----------
+// The main app answers { action: "billsDirectory", secret } with every user (no emails or phones).
+// The shared secret is in Script Properties on both projects: BILLS_DIRECTORY_SECRET.
+var DIR_CACHE_KEY_ = "bills_directory_v1";
+var LEGACY_IDS_ = ["chad", "joel", "josh", "sam", "trey", "carter", "evan"];
+var LIVE_ = null; // per-request memo
+
+function fetchHubDirectory_() {
+  var secret = String(props_().getProperty("BILLS_DIRECTORY_SECRET") || "").trim();
+  if (!secret) return { ok: false, reason: "not-configured" };
+  var cache = null;
+  try { cache = CacheService.getScriptCache(); } catch (e) {}
+  if (cache) {
+    try { var hit = cache.get(DIR_CACHE_KEY_); if (hit) return JSON.parse(hit); } catch (e) {}
+  }
+  var res;
+  try {
+    res = UrlFetchApp.fetch(hubScriptUrl_(), { method: "post", contentType: "text/plain;charset=utf-8",
+      payload: JSON.stringify({ action: "billsDirectory", secret: secret }), muteHttpExceptions: true });
+  } catch (e) { return { ok: false, reason: "unreachable" }; }
+  var data = json_(res && res.getContentText ? res.getContentText() : "", null);
+  if (!data || !data.ok || !Array.isArray(data.users)) return { ok: false, reason: "refused" };
+  var out = { ok: true, users: data.users, fetchedAt: new Date().toISOString() };
+  if (cache) { try { cache.put(DIR_CACHE_KEY_, JSON.stringify(out), 60); } catch (e) {} }
+  // Keep the last good copy so a short main-app outage doesn't break routing.
+  try { setSetting_("directorySnapshot", JSON.stringify(out)); } catch (e) {}
+  return out;
+}
+
+function setting_(key) {
+  var v = "";
+  readTable_("Settings").forEach(function (r) { if (String(r.key) === key) v = r.value; });
+  return v;
+}
+function setSetting_(key, value) {
+  var sh = ss_().getSheetByName("Settings") || ss_().insertSheet("Settings");
+  if (sh.getLastRow() === 0) sh.getRange(1, 1, 1, 2).setValues([["key", "value"]]);
+  var keys = sh.getLastRow() > 1 ? sh.getRange(2, 1, sh.getLastRow() - 1, 1).getValues().map(function (r) { return String(r[0]); }) : [];
+  var i = keys.indexOf(key);
+  if (i >= 0) sh.getRange(i + 2, 2).setValue(value);
+  else sh.appendRow([key, value]);
+}
+
+// People the Bills backend knows about, keyed by Bills id (the Users tab override id when there is one,
+// otherwise the main-app userId). Falls back to the Bills Users tab when the main app can't be reached.
+function liveDirectory_() {
+  if (LIVE_) return LIVE_;
+  var fetched = fetchHubDirectory_();
+  var source = "main-app";
+  if (!fetched.ok) {
+    var snap = json_(setting_("directorySnapshot"), null);
+    if (snap && Array.isArray(snap.users)) { fetched = { ok: true, users: snap.users, fetchedAt: snap.fetchedAt, stale: true }; source = "snapshot"; }
+  }
+  var tab = users_();
+  var people = {}, aliases = {};
+  var available = !!fetched.ok;
+  if (available) {
+    fetched.users.forEach(function (hu) {
+      var hubId = String(hu.userId || "").trim();
+      if (!hubId) return;
+      var override = findBillsUserOverride_(hu, tab);
+      var mapped = hu.active === false ? null : mapHubUser_(hu, null);
+      var id = override ? String(override.id) : hubId;
+      var p = {
+        id: id, hubUserId: hubId,
+        name: (mapped && mapped.name) || String(hu.name || "").trim() || id,
+        label: (mapped && mapped.label) || String(hu.name || "").trim() || id,
+        role: mapped ? mapped.role : mapHubRole_(hu),
+        entities: mapped ? mapped.entities : [],
+        bot: hu.bot === true,
+        active: hu.active !== false && !(override && override.active === false),
+        hasBills: !!mapped
+      };
+      p.usable = p.active && p.hasBills;
+      people[id] = p;
+      aliases[hubId] = id;
+      aliases[id] = id;
+    });
+  } else {
+    source = "bills-users-tab";
+    Object.keys(tab).forEach(function (k) {
+      var u = tab[k];
+      people[k] = { id: k, hubUserId: "", name: u.name || k, label: u.label || u.name || k, role: u.role, entities: u.entities.length ? u.entities : ENTITY_ORDER.slice(),
+        bot: false, active: u.active !== false, hasBills: u.active !== false, usable: u.active !== false, unverified: true };
+      aliases[k] = k;
+    });
+  }
+  // Old built-in ids (chad, joel, ...) -> live Bills id.
+  var legacy = {};
+  LEGACY_IDS_.forEach(function (old) {
+    if (people[old]) { legacy[old] = old; return; }
+    var row = tab[old];
+    var first = old;
+    var matches = Object.keys(people).filter(function (id) {
+      var n = String(people[id].name || "").trim().toLowerCase();
+      if (row && row.name && n === String(row.name).trim().toLowerCase()) return true;
+      return n.split(/\s+/)[0] === first;
+    });
+    if (matches.length === 1) legacy[old] = matches[0];
+  });
+  Object.keys(legacy).forEach(function (old) { if (!aliases[old]) aliases[old] = legacy[old]; });
+  LIVE_ = { available: available, source: source, reason: fetched.ok ? "" : (fetched.reason || ""), stale: !!fetched.stale,
+    people: people, aliases: aliases, legacy: legacy };
+  return LIVE_;
+}
+function canonId_(id) {
+  id = String(id || "");
+  var d = liveDirectory_();
+  return d.aliases[id] || id;
+}
+function sameId_(a, b) { return canonId_(a) === canonId_(b); }
+function personName_(id) {
+  var d = liveDirectory_();
+  var p = d.people[canonId_(id)];
+  if (p) return p.name;
+  var t = users_()[id];
+  return t ? t.name : String(id || "");
+}
+function personProblem_(id) {
+  var d = liveDirectory_();
+  var c = canonId_(id);
+  var p = d.people[c];
+  if (!p) return LEGACY_IDS_.indexOf(String(id)) >= 0 ? "could not be matched to a current user" : "is not a current user";
+  if (!p.active) return "is deactivated";
+  if (!p.hasBills) return "no longer has Bills access";
+  return "";
+}
+
+// ---------- bot handoffs ----------
+// BotHandoffs tab: botUserId, delivery ("webhook" | "queue"), updatedAt, updatedBy.
+// Webhook addresses and secrets stay in Script Properties: BOT_WEBHOOK_<botUserId>, BOT_SECRET_<botUserId>.
+function botHandoffs_() {
+  var out = {};
+  if (!ss_().getSheetByName("BotHandoffs")) return out;
+  readTable_("BotHandoffs").forEach(function (r) {
+    var id = String(r.botUserId || "").trim();
+    if (id) out[id] = String(r.delivery || "").trim().toLowerCase();
+  });
+  return out;
+}
+function botDelivery_(botId) {
+  var h = botHandoffs_();
+  var mode = h[botId] || h[canonId_(botId)] || "";
+  if (mode === "webhook") return props_().getProperty("BOT_WEBHOOK_" + botId) ? "webhook" : "webhook-missing-url";
+  if (mode === "queue") return props_().getProperty("BOT_SECRET_" + botId) ? "queue" : "queue-missing-secret";
+  return "none";
+}
+function saveBotHandoff_(botId, delivery, actor, authUser) {
+  if (!authUser || authUser.hubAdmin !== true) return { ok: false, error: "Only Admins can change bot delivery." };
+  botId = canonId_(botId);
+  var p = liveDirectory_().people[botId];
+  if (!p || !p.bot) return { ok: false, error: "That user is not a bot." };
+  delivery = String(delivery || "none").toLowerCase();
+  if (["none", "webhook", "queue"].indexOf(delivery) < 0) return { ok: false, error: "Choose webhook, queue, or none." };
+  var sh = ss_().getSheetByName("BotHandoffs") || ss_().insertSheet("BotHandoffs");
+  if (sh.getLastRow() === 0) sh.getRange(1, 1, 1, 4).setValues([["botUserId", "delivery", "updatedAt", "updatedBy"]]).setFontWeight("bold");
+  var ids = sh.getLastRow() > 1 ? sh.getRange(2, 1, sh.getLastRow() - 1, 1).getValues().map(function (r) { return String(r[0]); }) : [];
+  var row = [botId, delivery, new Date().toISOString(), actor];
+  var i = ids.indexOf(botId);
+  if (i >= 0) sh.getRange(i + 2, 1, 1, 4).setValues([row]); else sh.appendRow(row);
+  logAudit_("BOT:" + botId, actor, "Updated bot delivery", delivery);
+  return { ok: true, botId: botId, delivery: delivery, status: botDelivery_(botId) };
+}
+function botPacket_(bill, step) {
+  return { event: "bill.approval_needed", sent_at: new Date().toISOString(), bot_step: step ? { id: step.id, name: step.name } : null, bill: evanPayload_(bill) };
+}
+// Called after a bill changes. Sends the bill to each bot waiting on the current step, once per step.
+function dispatchBots_(bill) {
+  if (!isPending_(bill)) return bill;
+  var step = currentStep_(bill);
+  if (!step) return bill;
+  var d = liveDirectory_();
+  var waiting = waitingOn_(bill);
+  var changed = false;
+  bill.botHandoffs = bill.botHandoffs || [];
+  waiting.forEach(function (uid) {
+    var p = d.people[canonId_(uid)];
+    if (!p || !p.bot) return;
+    var key = (bill.stepIndex || 0) + ":" + p.id;
+    if (bill.botHandoffs.indexOf(key) >= 0) return;
+    var mode = botDelivery_(p.id);
+    if (mode === "webhook") {
+      var payload = JSON.stringify(botPacket_(bill, step));
+      var headers = {};
+      var secret = props_().getProperty("BOT_SECRET_" + p.id);
+      if (secret) headers["X-B6-Signature"] = Utilities.computeHmacSha256Signature(payload, secret).map(function (x) { return ("0" + ((x + 256) % 256).toString(16)).slice(-2); }).join("");
+      try {
+        var res = UrlFetchApp.fetch(props_().getProperty("BOT_WEBHOOK_" + p.id), { method: "post", contentType: "application/json", headers: headers, payload: payload, muteHttpExceptions: true });
+        logAudit_(bill.id, "system", "Sent to bot " + p.name + " (HTTP " + res.getResponseCode() + ")", "");
+      } catch (e) { logAudit_(bill.id, "system", "Could not send to bot " + p.name, String(e)); }
+    } else if (mode === "queue") {
+      logAudit_(bill.id, "system", "Waiting for bot " + p.name + " to pick it up from its queue", "");
+    } else {
+      var why = mode === "webhook-missing-url" ? "webhook address is not set" : mode === "queue-missing-secret" ? "queue secret is not set" : "no delivery method configured";
+      logAudit_(bill.id, "system", "Bot " + p.name + " has " + why + " – bill not delivered to the bot", "");
+      bill.botHandoffs.push(key + ":problem");
+    }
+    bill.botHandoffs.push(key);
+    changed = true;
+  });
+  if (changed) writeBill_(bill);
+  return bill;
+}
+function botAuth_(body) {
+  var botId = canonId_(body.botId);
+  var p = liveDirectory_().people[botId];
+  var secret = String(props_().getProperty("BOT_SECRET_" + botId) || "");
+  if (!p || !p.bot || !p.usable || !secret || String(body.botSecret || "") !== secret) return null;
+  return p;
+}
+function botQueue_(body) {
+  var bot = botAuth_(body);
+  if (!bot) return { ok: false, error: "unauthorized" };
+  return { ok: true, bills: allBills_().filter(function (b) { return isPending_(b) && canApprove_(b, bot.id); }).map(function (b) { return botPacket_(b, currentStep_(b)).bill; }) };
+}
+function approveBillServer_(bill, uid, comment) {
+  var route = billRoute_(bill);
+  var idx = bill.stepIndex || 0;
+  var step = route[idx];
+  var when = new Date().toISOString();
+  bill.audit = (bill.audit || []).concat([{ at: when, actor: uid, action: step.name + " – Approved", comment: comment || "" }]);
+  var advance = true;
+  if (step.mode === "all") {
+    var done = uniq_((bill.stepApprovals || []).concat([uid]));
+    var still = waitingOn_(Object.assign({}, bill, { stepApprovals: done }));
+    if (still.length) { advance = false; bill.stepApprovals = done; }
+  }
+  if (!advance) return bill;
+  bill.stepApprovals = [];
+  if (idx + 1 < route.length) {
+    bill.stepIndex = idx + 1;
+    var nid = route[idx + 1].id;
+    bill.status = nid === "gm" ? "pending_gm" : nid === "cfo" ? "pending_cfo" : "pending";
+  } else {
+    bill.finalApprovedAt = when;
+    if (bill.alreadyPaid) { bill.status = "paid"; bill.audit.push({ at: when, actor: "system", action: "Already paid at submission – skipped Ready to Pay", comment: "" }); }
+    else bill.status = "ready_to_pay";
+  }
+  return bill;
+}
+function botDecision_(body) {
+  var bot = botAuth_(body);
+  if (!bot) return { ok: false, error: "unauthorized" };
+  var bill = findBill_(String(body.billId || ""));
+  if (!bill) return { ok: false, error: "Bill not found" };
+  if (!canApprove_(bill, bot.id)) return { ok: false, error: "This bill is not waiting on this bot." };
+  var decision = String(body.decision || "").toLowerCase();
+  var before = bill.status;
+  if (decision === "approve") bill = approveBillServer_(bill, bot.id, body.comment);
+  else if (decision === "reject") {
+    if (!String(body.comment || "").trim()) return { ok: false, error: "A rejection needs a reason." };
+    var step = currentStep_(bill);
+    bill.status = "rejected";
+    bill.audit = (bill.audit || []).concat([{ at: new Date().toISOString(), actor: bot.id, action: step.name + " – Rejected", comment: String(body.comment) }]);
+  } else return { ok: false, error: "decision must be approve or reject" };
+  writeBill_(bill);
+  (bill.audit || []).slice(-2).forEach(function (a) { if (a.actor === bot.id) logAudit_(bill.id, bot.id, a.action, a.comment); });
+  var becameFinal = (bill.status === "ready_to_pay" || bill.status === "paid") && before !== "ready_to_pay" && before !== "paid";
+  if (currentStep_(bill) && bill.status !== before) notifyApprovers_(bill);
+  if (becameFinal) { sendToEvan_(bill); notifySubmitter_(bill, "was approved"); }
+  if (bill.status === "rejected") notifySubmitter_(bill, "was rejected");
+  dispatchBots_(bill);
+  return { ok: true, billId: bill.id, status: bill.status };
+}
+
+// ---------- workflow health flags ----------
+function workflowIssues_() {
+  var d = liveDirectory_();
+  var issues = [];
+  var wfs = getWorkflows();
+  Object.keys(wfs).forEach(function (entity) {
+    (wfs[entity].steps || []).forEach(function (s, i) {
+      (s.approvers || []).forEach(function (a) {
+        var prob = personProblem_(a);
+        if (prob) issues.push({ entity: entity, step: i, approver: a, message: personName_(a) + " " + prob + ". Replace them." });
+        var p = d.people[canonId_(a)];
+        if (p && p.bot && p.usable) {
+          var mode = botDelivery_(p.id);
+          if (mode !== "webhook" && mode !== "queue") issues.push({ entity: entity, step: i, approver: a, bot: true,
+            message: "Bot " + p.name + " has " + (mode === "none" ? "no delivery method configured" : mode === "webhook-missing-url" ? "no webhook address set" : "no queue secret set") + ", so bills will not reach it." });
+        }
+      });
+    });
+  });
+  return issues;
+}
+function directoryPayload_(authUser) {
+  var d = liveDirectory_();
+  var people = Object.keys(d.people).map(function (k) { return d.people[k]; });
+  var out = {
+    available: d.available, source: d.source, stale: d.stale, reason: d.reason,
+    people: people, aliases: d.aliases, legacy: d.legacy,
+    issues: workflowIssues_()
+  };
+  if (authUser && authUser.hubAdmin === true) {
+    out.bots = people.filter(function (p) { return p.bot; }).map(function (p) { return { id: p.id, name: p.name, delivery: botHandoffs_()[p.id] || "none", status: botDelivery_(p.id) }; });
+  }
+  return out;
+}
+// Saved steps: old ids become live ids, and the old "store_gm" setting becomes the people it resolved to
+// for that company (Ziggi's: both store GMs, since one saved step covers every Ziggi's store).
+function migrateWorkflowSteps_(steps, entity) {
+  return (steps || []).map(function (s) {
+    s.approvers = uniq_((s.approvers || []).reduce(function (acc, a) {
+      return acc.concat(a === STORE_GM_ ? legacyStoreGmAll_(entity) : [canonId_(a)]);
+    }, []));
+    return s;
+  });
+}
+
+// Which of WZ, SPZ, ZFT an old ZIG bill belongs to, from its store/class (or split lines).
+function zigCompanyForBill_(b) {
+  var classes = billClasses_(b);
+  var found = [];
+  classes.forEach(function (c) {
+    var k = c.indexOf("WZ") >= 0 ? "WZ" : c.indexOf("SPZ") >= 0 ? "SPZ" : c.indexOf("ZFT") >= 0 ? "ZFT" : "";
+    if (k && found.indexOf(k) < 0) found.push(k);
+  });
+  if (found.length === 1) return { entity: found[0], shared: false };
+  if (found.length > 1) {
+    // Split across Ziggi's stores: keep it in the company with the largest share and keep the split lines.
+    var best = found[0], bestAmt = -1;
+    (b.splits || []).forEach(function (sp) {
+      var c = String(sp && sp.storeClass || "");
+      var k = c.indexOf("WZ") >= 0 ? "WZ" : c.indexOf("SPZ") >= 0 ? "SPZ" : c.indexOf("ZFT") >= 0 ? "ZFT" : "";
+      var amt = Number(sp && sp.amount) || 0;
+      if (k && amt > bestAmt) { best = k; bestAmt = amt; }
+    });
+    return { entity: best, shared: true };
+  }
+  return { entity: "WZ", shared: true };
+}
+
+// One-time, idempotent: move old ZIG bills, vendors and workflow rows onto WZ, SPZ and ZFT.
+function migrateZigCompanies_() {
+  var moved = 0;
+  allBills_().forEach(function (b) {
+    if (b.entity !== "ZIG") return;
+    var pick = zigCompanyForBill_(b);
+    b.entity = pick.entity;
+    if (!b.storeClass && !(b.splits && b.splits.length)) b.storeClass = ZIG_CLASS_[pick.entity];
+    b.audit = (b.audit || []).concat([{ at: new Date().toISOString(), actor: "system", action: "Moved from Ziggi's Coffee to " + ENTITIES[pick.entity].name + (pick.shared ? " (shared or unknown store/class)" : ""), comment: "" }]);
+    writeBill_(b);
+    moved++;
+  });
+  var vs = ss_().getSheetByName("Vendors");
+  if (vs && vs.getLastRow() > 1) {
+    var head = sheetHeaders_(vs, TABS.Vendors);
+    var ec = head.indexOf("entity");
+    var vals = vs.getRange(2, 1, vs.getLastRow() - 1, head.length).getValues();
+    var existing = {};
+    vals.forEach(function (r) { existing[String(r[ec]) + "|" + normName_(r[head.indexOf("name")])] = true; });
+    var add = [];
+    vals.forEach(function (r) {
+      if (String(r[ec]) !== "ZIG") return;
+      ZIG_COMPANIES_.forEach(function (c) {
+        if (existing[c + "|" + normName_(r[head.indexOf("name")])]) return;
+        var copy = r.slice(); copy[ec] = c; copy[head.indexOf("id")] = String(r[head.indexOf("id")]) + "-" + c; add.push(copy);
+      });
+    });
+    if (add.length) vs.getRange(vs.getLastRow() + 1, 1, add.length, head.length).setValues(add);
+  }
+  var wf = ss_().getSheetByName("Workflows");
+  if (wf && wf.getLastRow() > 1) {
+    var rows = readTable_("Workflows");
+    var have = {};
+    rows.forEach(function (r) { have[String(r.entity)] = true; });
+    rows.forEach(function (r) {
+      if (String(r.entity) !== "ZIG") return;
+      ZIG_COMPANIES_.forEach(function (c) { if (!have[c]) { wf.appendRow([c, r.steps, new Date().toISOString(), "migration"]); have[c] = true; } });
+    });
+  }
+  if (moved) logAudit_("", "system", "Moved " + moved + " Ziggi's Coffee bill(s) to WZ, SPZ or ZFT", "");
+  return moved;
+}
+function ensureZigMigration_() {
+  if (!ss_().getSheetByName("Bills")) return;
+  if (String(setting_("zigCompaniesMigrated") || "") === "1") return;
+  migrateZigCompanies_();
+  setSetting_("zigCompaniesMigrated", "1");
+}
+function isCfoRole_(uid) {
+  var p = liveDirectory_().people[canonId_(uid)];
+  if (p) return p.role === "cfo";
+  var t = users_()[uid];
+  return !!t && t.role === "cfo";
 }
