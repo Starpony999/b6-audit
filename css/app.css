@@ -551,6 +551,7 @@ form {
   min-width: 0;
   overflow: hidden;
 }
+.todo-card-due .todo-due-edit,
 .todo-card-actions .todo-due-edit {
   display: inline-flex;
   align-items: center;
@@ -561,16 +562,17 @@ form {
   overflow: hidden;
 }
 .todo-created {
-  margin: 6px 0 2px;
+  margin: 0;
   max-width: 100%;
   min-width: 0;
-  line-height: 1.4;
+  line-height: 1.35;
   overflow-wrap: anywhere;
   white-space: normal;
 }
 .todo-due-edit input[type="date"] {
   margin-top: 8px;
 }
+.todo-card-due .todo-due-edit input[type="date"],
 .todo-card-actions .todo-due-edit input[type="date"] {
   display: block;
   width: 100%;
@@ -583,11 +585,13 @@ form {
   padding: 8px 10px;
   box-sizing: border-box;
 }
+.todo-card-due .todo-due-edit input[type="date"]:disabled,
 .todo-card-actions .todo-due-edit input[type="date"]:disabled {
   opacity: 0.72;
   cursor: not-allowed;
 }
 @media (max-width: 699px) {
+  .todo-card-due .todo-due-edit,
   .todo-card-actions .todo-due-edit {
     flex: 1 1 100%;
   }
@@ -856,12 +860,18 @@ button.is-view-as-blocked { opacity: 0.6; }
   min-width: 0;
   max-width: 100%;
 }
-.todo-card-actions { margin-top: 10px; }
+.todo-card-actions { margin-top: 8px; }
+.todo-card-meta .todo-card-actions {
+  margin-top: 0;
+  margin-left: auto;
+  flex: 0 1 auto;
+}
 #view-pastdue .past-due-actions {
   justify-content: flex-end;
   flex: 0 1 auto;
   margin-left: auto;
 }
+.todo-card-status .status-control,
 .todo-card-actions .status-control,
 #view-pastdue .past-due-actions .status-control {
   margin: 0;
@@ -873,6 +883,7 @@ button.is-view-as-blocked { opacity: 0.6; }
 .todo-card-actions .button,
 #view-pastdue .past-due-actions button,
 #view-pastdue .past-due-actions .button,
+.todo-card-status button.status-pill,
 .todo-card-actions button.status-pill,
 #view-pastdue .past-due-actions button.status-pill {
   display: inline-flex;
@@ -911,6 +922,7 @@ button.status-pill, button.status-option {
   text-align: left;
 }
 #view-pastdue .past-due-actions button.status-pill,
+.todo-card-status button.status-pill,
 .todo-card-actions button.status-pill {
   display: inline-flex;
   align-items: center;
@@ -925,20 +937,24 @@ button.status-pill, button.status-option {
   transition: transform 0.12s ease, box-shadow 0.12s ease, filter 0.12s ease, background-color 0.12s ease;
 }
 #view-pastdue .past-due-actions button.status-pill:hover,
+.todo-card-status button.status-pill:hover,
 .todo-card-actions button.status-pill:hover,
 #view-pastdue .past-due-actions button.status-pill:focus-visible,
+.todo-card-status button.status-pill:focus-visible,
 .todo-card-actions button.status-pill:focus-visible {
   transform: translateY(-1px);
   filter: brightness(1.06);
   box-shadow: 0 3px 0 rgba(69, 28, 29, 0.22), 0 5px 10px rgba(69, 28, 29, 0.16);
 }
 #view-pastdue .past-due-actions button.status-pill:active,
+.todo-card-status button.status-pill:active,
 .todo-card-actions button.status-pill:active {
   transform: translateY(1px);
   filter: brightness(0.97);
   box-shadow: 0 1px 0 rgba(69, 28, 29, 0.18);
 }
 #view-pastdue .past-due-actions button.status-pill.is-saving,
+.todo-card-status button.status-pill.is-saving,
 .todo-card-actions button.status-pill.is-saving {
   opacity: 0.78;
   cursor: progress;
@@ -962,6 +978,11 @@ button.status-option { display: block; width: 100%; margin: 4px 0; }
   border-radius: 8px;
   padding: 6px;
   box-shadow: 0 8px 20px rgba(69, 28, 29, 0.16);
+}
+.todo-card-status .status-menu {
+  left: auto;
+  right: 0;
+  z-index: 8;
 }
 .status-todo { background: #e8b04a; color: #3a2500; border-color: #b07d1e; }
 .status-in_progress { background: #2f3f86; color: #f0e5d1; border-color: #1d2758; }
@@ -1379,12 +1400,100 @@ button.todo-store-option.is-current .store-badge {
   border-color: #e8b04a;
   color: #3a2500;
 }
+.todo-card {
+  position: relative;
+  overflow: visible;
+  padding: 10px 12px;
+  margin: 8px 0;
+}
+.todo-card p,
+.todo-card .todo-details,
+.todo-card .todo-created,
+.todo-card .todo-due-locked,
+.todo-card .todo-due-label {
+  margin: 0;
+}
+.todo-card-top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+  max-width: 100%;
+}
+.todo-card-top-main {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+  flex: 1 1 10rem;
+  min-width: 0;
+  max-width: 100%;
+}
+.todo-card-source {
+  margin: 0;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.todo-card-status {
+  flex: 0 0 auto;
+  margin-left: auto;
+  max-width: 100%;
+  position: relative;
+  z-index: 3;
+}
+.todo-card-title {
+  display: block;
+  margin: 6px 0 0;
+  color: var(--brand-text);
+  font-family: var(--font-display);
+  overflow-wrap: anywhere;
+}
+.todo-card .todo-details {
+  margin: 2px 0 0;
+}
+.todo-card-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 12px;
+  margin-top: 6px;
+  min-width: 0;
+  max-width: 100%;
+}
+.todo-card-assigned,
+.todo-card-meta .todo-created {
+  flex: 1 1 14rem;
+  min-width: 0;
+}
+.todo-card-due {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  flex: 1 1 14rem;
+  min-width: 0;
+  max-width: 100%;
+}
+.todo-card-due .todo-due-locked,
+.todo-card-due .todo-due-label {
+  flex: 0 1 auto;
+  min-width: 0;
+}
+.todo-card-status-note:empty {
+  display: none;
+}
+.todo-card .todo-updates {
+  margin-top: 8px;
+  padding-top: 8px;
+}
 .todo-card-badges {
   display: flex;
   flex-wrap: wrap;
   gap: 6px;
   align-items: center;
-  margin-bottom: 8px;
+  margin: 0;
 }
 .todo-view-tabs { margin: 8px 0 4px; }
 .todo-status-bar {
@@ -1476,6 +1585,7 @@ button.cert-report-btn {
 .cert-notes-hint { margin: 4px 0 0; }
 .cert-card textarea.cert-notes[aria-invalid="true"] { border-color: #8f1020; }
 .cert-note, .todo-details { margin: 0 0 8px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.todo-card .todo-details { margin: 2px 0 0; }
 .todo-updates {
   margin-top: 12px;
   padding-top: 10px;
@@ -2722,7 +2832,7 @@ dialog.install-dialog.install-dialog-fallback .install-dialog-card {
 }
 .saved-view-pill { flex-wrap: wrap; }
 #view-pastdue .past-due-copy strong,
-.card > strong, .card p, .todo-details {
+.card > strong, .card p, .todo-details, .todo-card-title, .todo-card-top, .todo-card-meta {
   overflow-wrap: anywhere;
   max-width: 100%;
 }

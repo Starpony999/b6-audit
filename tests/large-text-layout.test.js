@@ -61,6 +61,10 @@ test("header, todos, reports, home, and people rows wrap instead of colliding", 
   assert.match(rule(appCss, ".site-header-bar"), /flex-wrap:\s*wrap/);
   assert.match(rule(appCss, ".nav-row"), /flex-wrap:\s*wrap/);
   assert.match(rule(appCss, ".todo-status-bar"), /flex-wrap:\s*wrap/);
+  assert.match(rule(appCss, ".todo-card-top"), /flex-wrap:\s*wrap/);
+  assert.match(rule(appCss, ".todo-card-top-main"), /flex-wrap:\s*wrap/);
+  assert.match(rule(appCss, ".todo-card-meta"), /flex-wrap:\s*wrap/);
+  assert.match(rule(appCss, ".todo-card-due"), /flex-wrap:\s*wrap/);
   assert.match(rule(appCss, ".todo-store-bar"), /flex-wrap:\s*wrap/);
   assert.match(rule(appCss, ".filter-controls"), /flex-wrap:\s*wrap/);
   assert.match(rule(appCss, ".filter-chips"), /flex-wrap:\s*wrap/);
@@ -155,17 +159,17 @@ test("To-Do and Reports action buttons share one height and an even gap", () => 
   assert.match(buttons[1], /font-size:\s*1rem/);
   assert.match(buttons[1], /border:\s*2px solid transparent/);
   assert.match(buttons[1], /margin:\s*0/);
-  const dueEdit = appCss.match(/\.todo-card-actions \.todo-due-edit\s*\{([^}]+)\}/);
+  const dueEdit = appCss.match(/\.todo-card-due \.todo-due-edit,\s*\.todo-card-actions \.todo-due-edit\s*\{([^}]+)\}/);
   assert.ok(dueEdit);
   assert.match(dueEdit[1], /max-width:\s*100%/);
   assert.match(dueEdit[1], /min-width:\s*0/);
-  const dueInput = appCss.match(/\.todo-card-actions \.todo-due-edit input\[type="date"\]\s*\{([^}]+)\}/);
+  const dueInput = appCss.match(/\.todo-card-due \.todo-due-edit input\[type="date"\],\s*\.todo-card-actions \.todo-due-edit input\[type="date"\]\s*\{([^}]+)\}/);
   assert.ok(dueInput);
   assert.match(dueInput[1], /min-height:\s*44px/);
   assert.match(dueInput[1], /height:\s*auto/);
   assert.match(dueInput[1], /margin:\s*0/);
   assert.match(dueInput[1], /max-width:\s*100%/);
-  assert.match(appCss, /@media \(max-width: 699px\) \{\s*\.todo-card-actions \.todo-due-edit \{\s*flex:\s*1 1 100%;/);
+  assert.match(appCss, /@media \(max-width: 699px\) \{\s*\.todo-card-due \.todo-due-edit,\s*\.todo-card-actions \.todo-due-edit \{\s*flex:\s*1 1 100%;/);
 });
 
 test("the default header menu button and 40px people avatars stay in place", () => {
