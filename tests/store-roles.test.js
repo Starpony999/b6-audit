@@ -179,8 +179,12 @@ test("store_roles replaces a broader store column and an admin still opens every
   assert.equal(promoted.ok, true, promoted.message);
   assert.equal(promoted.user.admin, true);
   assert.equal(promoted.user.role, "admin");
+  assert.deepEqual(promoted.user.storeRoles, {});
+  assert.equal(String(userRow(h, "riley@example.com").store_roles || ""), "");
   assert.equal(userRow(h, "riley@example.com").store, "ALL");
   const asAdmin = h.call({ action: "login", email: "riley@example.com", password: "shared-secret" });
+  assert.deepEqual(asAdmin.user.storeRoles, {});
+  assert.deepEqual(asAdmin.stores.map((store) => store.code), ["WPR", "CPR", "WZ", "SPZ"]);
   assert.equal(h.call({ action: "getBuilderHome", token: asAdmin.token }).ok, true);
   assert.equal(h.call({ action: "beginAudit", token: asAdmin.token, templateId, store: "SPZ" }).ok, true);
   const onlyAdmin = h.call({

@@ -60,16 +60,17 @@ function badgeRow(person) {
     admin.className = "role-badge admin";
     admin.textContent = "Admin";
     row.appendChild(admin);
+  } else {
+    storeRoleParts(person).forEach((part) => {
+      const badge = document.createElement("span");
+      badge.className = "role-badge";
+      const code = document.createElement("span");
+      code.className = "store-badge " + brandFor(part.code);
+      code.textContent = part.code;
+      badge.append(code, document.createTextNode(roleLabel(part.role) || part.role));
+      row.appendChild(badge);
+    });
   }
-  storeRoleParts(person).forEach((part) => {
-    const badge = document.createElement("span");
-    badge.className = "role-badge";
-    const code = document.createElement("span");
-    code.className = "store-badge " + brandFor(part.code);
-    code.textContent = part.code;
-    badge.append(code, document.createTextNode(roleLabel(part.role) || part.role));
-    row.appendChild(badge);
-  });
   if (hasCustomPermissions(person)) {
     const custom = document.createElement("span");
     custom.className = "role-badge custom";
@@ -86,13 +87,12 @@ function badgeRow(person) {
 }
 
 function draftUserFromForm(root, person, adminBox) {
-  const storeRoles = readStoreRoles(root);
   const admin = adminBox ? adminBox.checked : !!(person && person.admin);
   return {
     userId: person && person.userId,
     admin,
     role: admin ? "admin" : "",
-    storeRoles,
+    storeRoles: admin ? {} : readStoreRoles(root),
     extraPermissions: person && person.extraPermissions,
     removedPermissions: person && person.removedPermissions,
   };
@@ -299,6 +299,45 @@ function readStoreRoles(root) {
     if (value) storeRoles[select.dataset.store] = value;
   });
   return storeRoles;
+}
+
+function storeRoleSection(editor, currentRoles, idPrefix, withHeading) {
+  const section = document.createElement("div");
+  section.className = "store-role-section";
+  if (withHeading) {
+    const levels = document.createElement("p");
+    levels.className = "muted";
+    levels.textContent = "What they can do at each store";
+    section.appendChild(levels);
+  }
+  section.appendChild(storeFields(editor, currentRoles, idPrefix));
+  return section;
+}
+
+function clearStoreRoleSelects(root) {
+  if (!root) return;
+  root.querySelectorAll("select[data-store]").forEach((select) => {
+    select.value = "";
+    Array.prototype.slice.call(select.querySelectorAll("option")).forEach((option) => {
+      option.selected = !option.value;
+    });
+  });
+}
+
+function syncAdminStoreSection(section, adminBox) {
+  if (!section) return;
+  const hide = !!(adminBox && adminBox.checked);
+  section.hidden = hide;
+  section.querySelectorAll("select[data-store]").forEach((select) => {
+    select.disabled = hide;
+    select.tabIndex = hide ? -1 : 0;
+  });
+  if (hide) clearStoreRoleSelects(section);
+}
+
+function submittedStoreRoles(root, adminBox) {
+  if (adminBox && adminBox.checked) return {};
+  return readStoreRoles(root);
 }
 
 export function canSetProfilePhoto(editor) {
@@ -639,7 +678,7 @@ export function renderPeople(box, data, reload, options) {
   intro.className = "muted";
   const senior = roleLabel("gm") || "Senior Management";
   intro.textContent = editor.admin
-    ? "Pick None, Team Member, Trainer, Manager, or " + senior + " at each store. Admins can open every store."
+    ? "Pick None, Team Member, Trainer, Manager, or " + senior + " at each store. Admin can open every store, checklists, and people."
     : "You can set Team Member, Trainer, Manager, or " + senior + " at stores where you are " + senior + ".";
   form.append(title, intro);
 
@@ -682,10 +721,12 @@ export function renderPeople(box, data, reload, options) {
     form.appendChild(label);
   }
 
-  const levels = document.createElement("p");
-  levels.className = "muted";
-  levels.textContent = "What they can do at each store";
-  form.append(levels, storeFields(editor, {}, "new-user"));
+  const addStoreSection = storeRoleSection(editor, {}, "new-user", true);
+  form.appendChild(addStoreSection);
+  if (adminBox) {
+    adminBox.addEventListener("change", () => syncAdminStoreSection(addStoreSection, adminBox));
+    syncAdminStoreSection(addStoreSection, adminBox);
+  }
   const addPermissions = createCustomPermissions(editor, null, form, adminBox);
   if (addPermissions) form.appendChild(addPermissions);
 
@@ -708,9 +749,8 @@ export function renderPeople(box, data, reload, options) {
     passwordMode.reset();
     if (photoField && typeof photoField.reset === "function") photoField.reset();
     if (adminBox) adminBox.checked = false;
-    form.querySelectorAll("select[data-store]").forEach((select) => {
-      select.value = "";
-    });
+    syncAdminStoreSection(addStoreSection, adminBox);
+    clearStoreRoleSelects(form);
     if (addPermissions && typeof addPermissions.resetPermissions === "function") {
       addPermissions.resetPermissions();
     }
@@ -733,7 +773,7 @@ export function renderPeople(box, data, reload, options) {
         email: email.value.trim(),
         generate_temp_password: !passwordMode.isCustom(),
         mustChangePassword: mustBox.checked,
-        storeRoles: readStoreRoles(form),
+        storeRoles: submittedStoreRoles(form, adminBox),
       };
       if (passwordMode.isCustom()) payload.password = passwordMode.password.value;
       if (adminBox) payload.admin = adminBox.checked;
@@ -862,7 +902,7 @@ function paintPerson(box, person, editor, reload, request, readFile, viewingAs) 
   const help = document.createElement("p");
   help.className = "muted";
   help.textContent = editor.admin
-    ? "Admin can open every store. Store levels stay on the account and apply if admin is turned off."
+    ? "Admin can open every store, checklists, and people."
     : "You can change the stores where you are " + (roleLabel("gm") || "Senior Management") + ". Other stores stay as they are.";
   panel.append(panelTitle, help);
 
@@ -890,11 +930,17 @@ function paintPerson(box, person, editor, reload, request, readFile, viewingAs) 
     label.className = "choice";
     adminBox = document.createElement("input");
     adminBox.type = "checkbox";
+    adminBox.id = "user-admin-" + person.userId;
     adminBox.checked = !!person.admin;
     label.append(adminBox, document.createTextNode(" Admin — can open every store, checklists, and people"));
     panel.appendChild(label);
   }
-  panel.appendChild(storeFields(editor, person.storeRoles || {}, "user-" + person.userId));
+  const editStoreSection = storeRoleSection(editor, person.storeRoles || {}, "user-" + person.userId, true);
+  panel.appendChild(editStoreSection);
+  if (adminBox) {
+    adminBox.addEventListener("change", () => syncAdminStoreSection(editStoreSection, adminBox));
+    syncAdminStoreSection(editStoreSection, adminBox);
+  }
   const editPermissions = createCustomPermissions(editor, person, panel, adminBox);
   if (editPermissions) panel.appendChild(editPermissions);
   const save = document.createElement("button");
@@ -914,7 +960,7 @@ function paintPerson(box, person, editor, reload, request, readFile, viewingAs) 
       const payload = {
         userId: person.userId,
         name: nameInput.value.trim(),
-        storeRoles: readStoreRoles(panel),
+        storeRoles: submittedStoreRoles(panel, adminBox),
       };
       if (adminBox) payload.admin = adminBox.checked;
       Object.assign(payload, permissionPayload(editPermissions));

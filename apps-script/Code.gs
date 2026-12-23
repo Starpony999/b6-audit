@@ -2263,7 +2263,7 @@ function addUserAction_(body, actor) {
     if (wantAdmin) {
       role = 'admin';
       store = 'ALL';
-      storeRoles = storeRolesJson_(next);
+      storeRoles = '';
     } else {
       role = summaryRoleFromMap_(next);
       store = summaryStoreFromMap_(next);
@@ -2396,7 +2396,7 @@ function updateUserAction_(body, actor) {
     if (wantAdmin) {
       fields.role = 'admin';
       fields.store = 'ALL';
-      fields.store_roles = storeRolesJson_(next);
+      fields.store_roles = '';
     } else {
       fields.role = summaryRoleFromMap_(next);
       fields.store = summaryStoreFromMap_(next);
