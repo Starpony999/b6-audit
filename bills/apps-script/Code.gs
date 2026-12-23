@@ -311,6 +311,8 @@ function mapHubStoresToEntities_(hubUser, billsStores) {
   });
   // The food truck is not a store in the main app. Anyone with Bills at either Ziggi's store gets ZFT.
   if ((mapped.indexOf("WZ") >= 0 || mapped.indexOf("SPZ") >= 0) && mapped.indexOf("ZFT") < 0) mapped.push("ZFT");
+  // A bot that covers every store covers every company, including B6 Management Group.
+  if (hubUser && hubUser.bot === true && HUB_STORES_.every(function (c) { return billsStores.indexOf(c) >= 0; }) && mapped.indexOf("B6") < 0) mapped.push("B6");
   return ENTITY_ORDER.filter(function (c) { return mapped.indexOf(c) >= 0; });
 }
 
@@ -1035,6 +1037,7 @@ function doPost(e) {
     }
     if (body.action === "saveWorkflow") return out_(saveWorkflow(body.entity, body.workflow, actor, authUser));
     if (body.action === "saveBotHandoff") return out_(saveBotHandoff_(body.botId, body.delivery, actor, authUser));
+    if (body.action === "saveBotWebhook") return out_(saveBotWebhook_(body, actor, authUser));
     if (body.action === "addVendor") {
       var v = body.vendor || {};
       if (!v.entity || authUser.entities.indexOf(v.entity) < 0) {
@@ -1224,12 +1227,85 @@ function botHandoffs_() {
   });
   return out;
 }
+// Older setup: final-approved packets go to Evan through EVAN_WEBHOOK_URL, signed with EVAN_WEBHOOK_SECRET.
+// A bot named "Evan Lorne" reuses that address and signing secret when it has no BOT_WEBHOOK_<id> of its own.
+function legacyEvanBot_(botId) {
+  var p = liveDirectory_().people[canonId_(botId)];
+  return !!p && p.bot && String(p.name || "").trim().toLowerCase() === "evan lorne";
+}
+// Where a bot's webhook goes: { url, legacy }. Never returned to anyone except as "has address" flags.
+function botWebhookTarget_(botId) {
+  botId = canonId_(botId);
+  var url = String(props_().getProperty("BOT_WEBHOOK_" + botId) || "").trim();
+  if (url) return { url: url, legacy: false };
+  if (legacyEvanBot_(botId)) {
+    var old = String(props_().getProperty("EVAN_WEBHOOK_URL") || "").trim();
+    if (old) return { url: old, legacy: true };
+  }
+  return { url: "", legacy: false };
+}
 function botDelivery_(botId) {
   var h = botHandoffs_();
   var mode = h[botId] || h[canonId_(botId)] || "";
-  if (mode === "webhook") return props_().getProperty("BOT_WEBHOOK_" + botId) ? "webhook" : "webhook-missing-url";
+  var target = botWebhookTarget_(botId);
+  // Evan with the older webhook and no choice yet counts as connected by webhook.
+  if (!mode && target.legacy) mode = "webhook";
+  if (mode === "webhook") return target.url ? "webhook" : "webhook-missing-url";
   if (mode === "queue") return props_().getProperty("BOT_SECRET_" + botId) ? "queue" : "queue-missing-secret";
   return "none";
+}
+function botDeliveryChoice_(botId) {
+  var h = botHandoffs_();
+  var mode = h[botId] || h[canonId_(botId)] || "";
+  if (!mode && botWebhookTarget_(botId).legacy) return "webhook";
+  return mode || "none";
+}
+function hmacHex_(payload, secret) {
+  return Utilities.computeHmacSha256Signature(payload, secret).map(function (x) { return ("0" + ((x + 256) % 256).toString(16)).slice(-2); }).join("");
+}
+// POST headers for a bot webhook. The sender key wakes a Grok Bot webhook routine.
+// The signing secret is separate: BOT_SIGNING_SECRET_<id>, or the older EVAN_WEBHOOK_SECRET for Evan's older address.
+// BOT_SECRET_<id> stays the secret the bot uses to approve or reject.
+function botWebhookHeaders_(botId, payload, target) {
+  botId = canonId_(botId);
+  var headers = {};
+  var key = String(props_().getProperty("BOT_SENDER_KEY_" + botId) || "");
+  if (key) {
+    // Stripe-style signature (preferred): t=<unix seconds>,v1=<HMAC-SHA256 of t + "." + raw body>.
+    var ts = String(Math.floor(Date.now() / 1000));
+    headers["X-Hub-Signature-256"] = "t=" + ts + ",v1=" + hmacHex_(ts + "." + payload, key);
+    headers["Authorization"] = "Bearer " + key;
+    headers["X-Automation-Key"] = key;
+  }
+  var signing = String(props_().getProperty("BOT_SIGNING_SECRET_" + botId) || "");
+  if (!signing && target && target.legacy) signing = String(props_().getProperty("EVAN_WEBHOOK_SECRET") || "");
+  if (!signing && !key) signing = String(props_().getProperty("BOT_SECRET_" + botId) || "");
+  if (signing) headers["X-B6-Signature"] = hmacHex_(payload, signing);
+  return headers;
+}
+function saveBotWebhook_(body, actor, authUser) {
+  if (!authUser || authUser.hubAdmin !== true) return { ok: false, error: "Only Admins can change bot delivery." };
+  var botId = canonId_(body.botId);
+  var p = liveDirectory_().people[botId];
+  if (!p || !p.bot) return { ok: false, error: "That user is not a bot." };
+  var props = props_();
+  if (body.webhookUrl !== undefined) {
+    var url = String(body.webhookUrl || "").trim();
+    if (url && !/^https:\/\/[^\s]+$/i.test(url)) return { ok: false, error: "Enter a webhook address that starts with https://" };
+    if (url) props.setProperty("BOT_WEBHOOK_" + botId, url); else props.deleteProperty("BOT_WEBHOOK_" + botId);
+  }
+  if (body.senderKey !== undefined && String(body.senderKey) !== "") props.setProperty("BOT_SENDER_KEY_" + botId, String(body.senderKey).trim());
+  if (body.clearSenderKey === true) props.deleteProperty("BOT_SENDER_KEY_" + botId);
+  if (body.delivery !== undefined) {
+    var r = saveBotHandoff_(botId, body.delivery, actor, authUser);
+    if (!r.ok) return r;
+  } else if (botDeliveryChoice_(botId) !== "webhook" && String(props.getProperty("BOT_WEBHOOK_" + botId) || "")) {
+    saveBotHandoff_(botId, "webhook", actor, authUser);
+  }
+  logAudit_("BOT:" + botId, actor, "Updated bot webhook settings", "");
+  return { ok: true, botId: botId, status: botDelivery_(botId), delivery: botDeliveryChoice_(botId),
+    hasWebhook: !!botWebhookTarget_(botId).url, usesLegacyEvanWebhook: botWebhookTarget_(botId).legacy,
+    hasSenderKey: !!props.getProperty("BOT_SENDER_KEY_" + botId) };
 }
 function saveBotHandoff_(botId, delivery, actor, authUser) {
   if (!authUser || authUser.hubAdmin !== true) return { ok: false, error: "Only Admins can change bot delivery." };
@@ -1267,11 +1343,10 @@ function dispatchBots_(bill) {
     var mode = botDelivery_(p.id);
     if (mode === "webhook") {
       var payload = JSON.stringify(botPacket_(bill, step));
-      var headers = {};
-      var secret = props_().getProperty("BOT_SECRET_" + p.id);
-      if (secret) headers["X-B6-Signature"] = Utilities.computeHmacSha256Signature(payload, secret).map(function (x) { return ("0" + ((x + 256) % 256).toString(16)).slice(-2); }).join("");
+      var target = botWebhookTarget_(p.id);
+      var headers = botWebhookHeaders_(p.id, payload, target);
       try {
-        var res = UrlFetchApp.fetch(props_().getProperty("BOT_WEBHOOK_" + p.id), { method: "post", contentType: "application/json", headers: headers, payload: payload, muteHttpExceptions: true });
+        var res = UrlFetchApp.fetch(target.url, { method: "post", contentType: "application/json", headers: headers, payload: payload, muteHttpExceptions: true });
         logAudit_(bill.id, "system", "Sent to bot " + p.name + " (HTTP " + res.getResponseCode() + ")", "");
       } catch (e) { logAudit_(bill.id, "system", "Could not send to bot " + p.name, String(e)); }
     } else if (mode === "queue") {
@@ -1379,7 +1454,11 @@ function directoryPayload_(authUser) {
     issues: workflowIssues_()
   };
   if (authUser && authUser.hubAdmin === true) {
-    out.bots = people.filter(function (p) { return p.bot; }).map(function (p) { return { id: p.id, name: p.name, delivery: botHandoffs_()[p.id] || "none", status: botDelivery_(p.id) }; });
+    out.bots = people.filter(function (p) { return p.bot; }).map(function (p) {
+      var t = botWebhookTarget_(p.id);
+      // Never send the webhook address or any key back to the screen.
+      return { id: p.id, name: p.name, delivery: botDeliveryChoice_(p.id), status: botDelivery_(p.id), hasWebhook: !!t.url, usesLegacyEvanWebhook: t.legacy, hasSenderKey: !!props_().getProperty("BOT_SENDER_KEY_" + p.id) };
+    });
   }
   return out;
 }
