@@ -1252,13 +1252,13 @@ var LEVEL_CAPABILITIES_ = {
   team: ['home', 'links', 'profile'],
   trainer: ['home', 'links', 'profile', 'certs', 'logs'],
   manager: ['home', 'links', 'profile', 'certs', 'certs.override', 'certs.export', 'audits', 'todos', 'issues', 'logs', 'logs.report', 'sales'],
-  gm: ['home', 'links', 'profile', 'certs', 'certs.override', 'certs.export', 'audits', 'todos', 'issues', 'people', 'logs', 'logs.report', 'logs.edit', 'sales']
+  gm: ['home', 'links', 'profile', 'certs', 'certs.override', 'certs.export', 'audits', 'todos', 'issues', 'people', 'logs', 'logs.report', 'logs.edit', 'sales', 'bills']
 };
 var ADMIN_CAPABILITIES_ = [
   'home', 'links', 'profile', 'certs', 'certs.override', 'certs.export',
   'audits', 'todos', 'issues', 'people',
   'builder', 'pastdue', 'certs.edit',
-  'logs', 'logs.report', 'logs.edit', 'sales'
+  'logs', 'logs.report', 'logs.edit', 'sales', 'bills'
 ];
 var CORE_CAPABILITIES_ = ['home', 'links', 'profile'];
 var ADMIN_ONLY_CAPABILITIES_ = ['builder', 'pastdue', 'certs.edit'];
@@ -1435,6 +1435,13 @@ function permissionListJson_(list) {
   return list && list.length ? JSON.stringify(list) : '';
 }
 
+// CFO, bookkeeper and owner have Bills by default, like Admin and Senior Management.
+// The main app has no such store level today; this applies if one of these is saved as a person's role.
+var BILLS_DEFAULT_ROLES_ = ['cfo', 'bookkeeper', 'owner'];
+function roleHasBillsByDefault_(user) {
+  return !!user && BILLS_DEFAULT_ROLES_.indexOf(String(user.role || '').toLowerCase().trim()) !== -1;
+}
+
 function baseCapabilitiesForUser_(user) {
   var held = [];
   function add(cap) {
@@ -1452,6 +1459,7 @@ function baseCapabilitiesForUser_(user) {
     list.forEach(add);
   });
   if (legacyIssueReporter_(user)) add('issues.report');
+  if (roleHasBillsByDefault_(user)) add('bills');
   return held;
 }
 
@@ -1483,6 +1491,7 @@ function baseHasCapability_(user, cap) {
   for (var i = 0; i < PHYSICAL_STORE_CODES.length; i++) {
     if (levelHasCapability_(map[PHYSICAL_STORE_CODES[i]], cap)) return true;
   }
+  if (cap === 'bills' && roleHasBillsByDefault_(user)) return true;
   if (cap === 'issues.report' && legacyIssueReporter_(user)) {
     for (var j = 0; j < PHYSICAL_STORE_CODES.length; j++) {
       if (userCanAccessStore_(user, PHYSICAL_STORE_CODES[j])) return true;
