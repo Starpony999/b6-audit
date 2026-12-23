@@ -32,14 +32,14 @@ export const LEVEL_CAPABILITIES = {
   team: ["home", "links", "profile"],
   trainer: ["home", "links", "profile", "certs", "logs"],
   manager: ["home", "links", "profile", "certs", "certs.override", "certs.export", "audits", "todos", "logs", "logs.report", "sales"],
-  gm: ["home", "links", "profile", "certs", "certs.override", "certs.export", "audits", "todos", "people", "logs", "logs.report", "logs.edit", "sales"],
+  gm: ["home", "links", "profile", "certs", "certs.override", "certs.export", "audits", "todos", "people", "logs", "logs.report", "logs.edit", "sales", "bills"],
 };
 
 export const ADMIN_CAPABILITIES = [
   "home", "links", "profile", "certs", "certs.override", "certs.export",
   "audits", "todos", "people",
   "builder", "pastdue", "certs.edit",
-  "logs", "logs.report", "logs.edit", "sales",
+  "logs", "logs.report", "logs.edit", "sales", "bills",
 ];
 
 // Always on. A custom permission cannot take these away.
@@ -65,6 +65,7 @@ export const CAPABILITY_COPY = {
   pastdue: { label: "Reports", description: "Open the Reports page." },
   "certs.edit": { label: "Manage certifications", description: "Edit certification templates and reported questions." },
   sales: { label: "Sales & Labor", description: "See daily and weekly sales, labor, and guest sentiment for their stores." },
+  bills: { label: "Bills", description: "Submit, approve, and track bills and reimbursements for their stores." },
 };
 
 // Screens that need a capability. Home, Links, Settings, and password
@@ -88,6 +89,7 @@ export const SCREEN_CAPABILITIES = {
   "builder-detail": "builder",
   pastdue: "pastdue",
   "cert-builder": "certs.edit",
+  bills: "bills",
 };
 
 const ROLE_LABELS = { admin: "Admin" };
@@ -174,6 +176,13 @@ export function canonicalCapability(cap) {
   return String(cap || "") === "schedules" ? "todos" : cap;
 }
 
+// CFO, bookkeeper and owner have Bills by default, like Admin and Senior Management.
+// The main app has no such store level today; this applies if one of these is saved as a person's role.
+export const BILLS_DEFAULT_ROLES = ["cfo", "bookkeeper", "owner"];
+export function roleHasBillsByDefault(user) {
+  return !!user && BILLS_DEFAULT_ROLES.indexOf(String(user.role || "").toLowerCase().trim()) !== -1;
+}
+
 export function baseCapabilities(user) {
   if (!user || typeof user !== "object") return [];
   const held = [];
@@ -183,6 +192,7 @@ export function baseCapabilities(user) {
     levelsHeld(user).forEach((level) => {
       (LEVEL_CAPABILITIES[level] || []).forEach(add);
     });
+    if (roleHasBillsByDefault(user)) add("bills");
   }
   return held;
 }
@@ -250,7 +260,7 @@ export function permissionLocked(editor, person, cap) {
 function baseHasCapability(user, cap) {
   if (isAdmin(user)) return ADMIN_CAPABILITIES.indexOf(cap) !== -1;
   if (levelsHeld(user).some((level) => (LEVEL_CAPABILITIES[level] || []).indexOf(cap) !== -1)) return true;
-  return false;
+  return cap === "bills" && roleHasBillsByDefault(user);
 }
 
 export function hasCapability(user, cap) {

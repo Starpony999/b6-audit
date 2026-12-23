@@ -158,6 +158,7 @@ import {
 import { detectPhotoEnvironment, mountRequiredPhoto } from "./profile-photo.js";
 import { bindPhotoModal, renderSettings } from "./settings.js";
 import { renderFeedback } from "./feedback.js";
+import { renderBillsPage, resetBillsPage } from "./bills-page.js";
 import {
   NEXT_KEY,
   canonicalIssuesHash,
@@ -176,7 +177,7 @@ import {
   submitLogin,
 } from "./login-submit.js";
 
-const VIEWS = ["login", "password", "photo", "settings", "feedback", "home", "links", "templates", "users", "audit", "todos", "mytodos", "pastdue", "start", "builder", "builder-detail", "builder-checklists", "certs", "cert-builder", "logs"];
+const VIEWS = ["login", "password", "photo", "settings", "feedback", "home", "links", "templates", "users", "audit", "todos", "mytodos", "pastdue", "start", "builder", "builder-detail", "builder-checklists", "certs", "cert-builder", "logs", "bills"];
 
 let photoModal = { open() {}, close() {}, isOpen() { return false; } };
 let photoGate = null;
@@ -529,6 +530,7 @@ function applyRoute(route) {
     renderBuilderChecklists(route, state.user, { stores: viewingStores(), storage: localStorage });
   }
   if (route.name === "certs") renderCerts(route, state.user);
+  if (route.name === "bills") renderBillsPage(document.getElementById("billsRoot"), route, { viewingAs: state.viewingAs });
   if (route.name === "cert-builder") {
     if (!hasCapability(state.user, "certs.edit")) {
       const root = document.getElementById("certBuilderBox");
@@ -992,6 +994,7 @@ function invalidateSignedInViews() {
   invalidateHome();
   clearCertViewCache();
   invalidateLogsView();
+  resetBillsPage();
   myTodosRequest += 1;
   const todosBox = document.getElementById("myTodosList");
   const todosBar = document.getElementById("myTodosStore");
@@ -1049,7 +1052,7 @@ function paintHome() {
   paintLinks();
   paintAccount();
   paintHeaderApps(state.user, state.user ? viewingStores() : []);
-  const loggedOutHidden = { certs: true, people: true, builder: true, pastdue: true, "certs.edit": true, logs: true, "logs.edit": true, todos: true };
+  const loggedOutHidden = { certs: true, people: true, builder: true, pastdue: true, "certs.edit": true, logs: true, "logs.edit": true, todos: true, bills: true };
   document.querySelectorAll("[data-cap]").forEach((el) => {
     const cap = el.dataset.cap;
     el.hidden = state.user ? !hasCapability(state.user, cap) : !!loggedOutHidden[cap];
@@ -3466,6 +3469,7 @@ async function logout() {
   autosave.suspend();
   try { await api("logout"); } catch (err) {}
   clearToken();
+  resetBillsPage();
   clearDraft(localStorage);
   clearDestination();
   if (photoGate) {

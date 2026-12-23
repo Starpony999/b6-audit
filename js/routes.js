@@ -11,6 +11,10 @@ export const NEXT_KEY = "b6audit.next";
 
 const ADMIN_SCREENS = { users: true, builder: true, "builder-detail": true, pastdue: true, "cert-builder": true };
 
+// Pages inside Bills. A bill and an approval link also carry a bill id.
+const BILLS_VIEWS = ["approvals", "new", "books", "alerts", "workflows"];
+const BILLS_RECORD_VIEWS = ["bill", "approve"];
+
 export function canUseCerts(role) {
   const name = String(role || "").toLowerCase();
   return name === "admin" || name === "gm" || name === "manager" || name === "trainer";
@@ -103,6 +107,11 @@ export function routeFromHash(hash) {
     }
   }
   if (head === "users") return { name: "users" };
+  if (head === "bills") {
+    const view = String(parts[1] || "").toLowerCase();
+    if (BILLS_RECORD_VIEWS.indexOf(view) !== -1 && parts[2]) return { name: "bills", billsView: view, billId: parts[2] };
+    return { name: "bills", billsView: BILLS_VIEWS.indexOf(view) !== -1 ? view : "home", billId: "" };
+  }
   if (head === "reports" || head === "past-due" || head === "pastdue") return { name: "pastdue" };
   if (head === "schedules") return { name: "mytodos", tab: "recurring", legacySchedules: true };
   if (head === "report" || head === "issues") return { name: "home", legacyIssues: true };
@@ -228,6 +237,12 @@ export function hashForRoute(route) {
     return "#/certifications";
   }
   if (name === "users") return "#/users";
+  if (name === "bills") {
+    if (BILLS_RECORD_VIEWS.indexOf(route.billsView) !== -1 && route.billId) {
+      return "#/bills/" + route.billsView + "/" + encodeURIComponent(route.billId);
+    }
+    return BILLS_VIEWS.indexOf(route.billsView) !== -1 ? "#/bills/" + route.billsView : "#/bills";
+  }
   if (name === "pastdue") return "#/reports";
   if (name === "logs" || name === "logs-fill" || name === "logs-history" || name === "logs-open" || name === "logs-templates" || name === "logs-template") {
     return hashForLog(route);
