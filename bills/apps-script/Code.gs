@@ -808,7 +808,7 @@ function evanPayload_(b) {
     payment_status: payment_status,
     payment_details: p ? { payment_method: p.method || "", payment_account: p.account || "", payment_date: p.date || "", check_number_or_ref: p.ref || "", check_photo: (p.photo && (p.photo.url || p.photo.name)) || "" } : null,
     intercompany: b.intercompany && b.intercompany.otherEntity ? { paid_on_other_entity_card: true, paid_by_entity: b.intercompany.otherEntity, flag: "Store Transfer To/From" } : { paid_on_other_entity_card: false },
-    approval_audit_trail: (b.audit || []).map(function (a) { return { who: a.actor === "system" ? "System" : (users[a.actor] ? users[a.actor].label : a.actor), action: a.action, at: a.at, comment: a.comment || "" }; }),
+    approval_audit_trail: (b.audit || []).map(function (a) { return { who: a.actor === "system" ? "System" : (users[a.actor] ? plainPersonName_(users[a.actor].name || users[a.actor].label) : plainPersonName_(a.actor)), action: a.action, at: a.at, comment: a.comment || "" }; }),
     w9_verification: w9,
     invoice_file: (b.attachment && (b.attachment.url || b.attachment.name)) || "",
     w9_file: (b.w9 && b.w9.file && (b.w9.file.url || b.w9.file.name)) || "",
@@ -1198,12 +1198,16 @@ function canonId_(id) {
   return d.aliases[id] || id;
 }
 function sameId_(a, b) { return canonId_(a) === canonId_(b); }
+// A person's name without a built-in role tag such as "(CFO)", "(GM)" or "(Bookkeeper)".
+function plainPersonName_(text) {
+  return String(text == null ? "" : text).replace(/\s*\((?:[A-Z0-9]{2,4}\s+)?(?:CFO|GM|Bookkeeper|DM|Admin)\)\s*$/i, "").trim();
+}
 function personName_(id) {
   var d = liveDirectory_();
   var p = d.people[canonId_(id)];
-  if (p) return p.name;
+  if (p) return plainPersonName_(p.name);
   var t = users_()[id];
-  return t ? t.name : String(id || "");
+  return t ? plainPersonName_(t.name || t.label) : plainPersonName_(id);
 }
 function personProblem_(id) {
   var d = liveDirectory_();
