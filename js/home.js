@@ -468,13 +468,8 @@ function launcherView(model, ctx) {
   page.appendChild(grid);
   if (access.todos || access.certs || access.audits) {
     const split = el("div", "home-split");
-    if (access.todos || access.audits) {
-      const next = el("section", "home-panel");
-      next.appendChild(section("Up next today"));
-      const upcoming = filterByStore(model.upNext, viewState.filter);
-      if (!upcoming.length) next.appendChild(empty("Nothing else is scheduled."));
-      upcoming.forEach((item) => next.appendChild(todoRow(item, model, ctx)));
-      split.appendChild(next);
+    if (access.todos) {
+      split.appendChild(weekTodosPanel(model, ctx));
     }
     if (access.certs || access.audits) {
       const activity = el("section", "home-panel");
