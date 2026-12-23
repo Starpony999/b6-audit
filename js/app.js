@@ -3420,7 +3420,7 @@ async function init() {
     if (!event.target.closest(".profile-menu") && !event.target.closest("#photoModal")) {
       closeAccountMenu();
     }
-    if (event.target.closest("#navDrawerNav a[data-nav], #siteNav a[data-nav]")) {
+    if (event.target.closest("#navDrawerNav a[data-nav], #navDrawerApps a[data-app], #siteNav a[data-nav]")) {
       closeSiteNav();
     }
   });
