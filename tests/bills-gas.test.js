@@ -110,7 +110,7 @@ test("setupBillsSheet is idempotent and creates all required tabs without wiping
   assert.equal(w.sheets.Users.data.length, 8, "running twice doesn't duplicate users");
   assert.equal(w.sheets.Bills.data.length, 2, "existing Bills row preserved");
   assert.equal(w.sheets.Vendors.data.length, 2, "existing Vendors row preserved");
-  assert.equal(w.sheets.Workflows.data.length, 5, "existing Workflows rows preserved");
+  assert.equal(w.sheets.Workflows.data.length, 7, "existing Workflows rows preserved");
 });
 
 test("unauthenticated, invalid, expired, and inactive tokens are rejected everywhere except ping", () => {
@@ -151,16 +151,16 @@ test("Hub session verification maps WPR GM, CPR GM, Ziggi's GM, Admin/DM/ALL, an
   assert.equal(cpr.me.role, "gm");
 
   const zig = w.call({ action: "me" }, "tok_zig_gm");
-  assert.deepEqual(Array.from(zig.me.entities), ["ZIG"]);
+  assert.deepEqual(Array.from(zig.me.entities), ["WZ", "ZFT"]);
   assert.equal(zig.me.role, "gm");
 
   const admin = w.call({ action: "me" }, "tok_chad");
-  assert.deepEqual(Array.from(admin.me.entities), ["WPR", "CPR", "ZIG", "B6"]);
+  assert.deepEqual(Array.from(admin.me.entities), ["WPR", "CPR", "WZ", "SPZ", "ZFT", "B6"]);
   assert.equal(admin.me.role, "cfo");
   assert.equal(admin.me.isAdmin, true);
 
   const dm = w.call({ action: "me" }, "tok_dm");
-  assert.deepEqual(Array.from(dm.me.entities), ["WPR", "CPR", "ZIG", "B6"]);
+  assert.deepEqual(Array.from(dm.me.entities), ["WPR", "CPR", "WZ", "SPZ", "ZFT", "B6"]);
   assert.equal(dm.me.role, "dm");
 
   // Bills Users tab entities override takes precedence
@@ -229,7 +229,7 @@ test("an active Bills Users tab row with role cfo or bookkeeper keeps Bills for 
   const cfo = w.call({ action: "me" }, "tok_row_cfo");
   assert.equal(cfo.ok, true);
   assert.equal(cfo.me.role.toLowerCase(), "cfo");
-  assert.deepEqual(Array.from(cfo.me.entities), ["WPR", "CPR", "ZIG", "B6"]);
+  assert.deepEqual(Array.from(cfo.me.entities), ["WPR", "CPR", "WZ", "SPZ", "ZFT", "B6"]);
   assert.equal(w.call({ action: "bootstrap" }, "tok_row_books").ok, true);
   assert.equal(w.call({ action: "bootstrap" }, "tok_row_off").error, "no-bills-access", "an inactive row gives nothing");
   assert.equal(w.call({ action: "bootstrap" }, "tok_row_removed").error, "no-bills-access", "Bills turned off in the main app stays off");
@@ -246,7 +246,7 @@ test("CFO, bookkeeper and owner have Bills by default, unless it is turned off",
   for (const token of ["tok_cfo", "tok_owner", "tok_evan"]) {
     const me = w.call({ action: "me" }, token);
     assert.equal(me.ok, true, token);
-    assert.deepEqual(Array.from(me.me.entities), ["WPR", "CPR", "ZIG", "B6"], token);
+    assert.deepEqual(Array.from(me.me.entities), ["WPR", "CPR", "WZ", "SPZ", "ZFT", "B6"], token);
   }
   assert.equal(w.call({ action: "bootstrap" }, "tok_cfo_off").error, "no-bills-access");
   assert.equal(w.call({ action: "bootstrap" }, "tok_books_removed").error, "no-bills-access");
@@ -262,7 +262,7 @@ test("turning Bills on for someone opens only the companies of their own stores"
   const boot = w.call({ action: "bootstrap" }, "tok_on");
   assert.equal(boot.ok, true);
   assert.deepEqual(boot.bills.map(b => b.id), ["B-4001"]);
-  assert.deepEqual(w.call({ action: "me" }, "tok_on_all").me.entities, ["WPR", "CPR", "ZIG"], "B6 Management Group is not a store");
+  assert.deepEqual(w.call({ action: "me" }, "tok_on_all").me.entities, ["WPR", "CPR", "WZ", "SPZ", "ZFT"], "B6 Management Group is not a store");
 });
 
 test("Senior Management at one store does not carry Bills to a store where they are Team", () => {
@@ -272,7 +272,7 @@ test("Senior Management at one store does not carry Bills to a store where they 
   });
   assert.deepEqual(w.call({ action: "me" }, "tok_mixed").me.entities, ["WPR"]);
   assert.equal(w.call({ action: "saveBill", bill: bill({ entity: "CPR" }) }, "tok_mixed").error, "forbidden");
-  assert.deepEqual(w.call({ action: "me" }, "tok_senior_all").me.entities, ["WPR", "CPR", "ZIG", "B6"]);
+  assert.deepEqual(w.call({ action: "me" }, "tok_senior_all").me.entities, ["WPR", "CPR", "WZ", "SPZ", "ZFT", "B6"]);
 });
 
 test("new bills get a number no company is using, and a number cannot replace another company's bill", () => {
@@ -291,7 +291,7 @@ test("backend routing matches the app: owner payee skips GM, B6 goes straight to
   assert.deepEqual(Array.from(w.ctx.buildRoute_(bill({ vendorName: "Abbey Brenneman" })), s => s.key), ["cfo"]);
   assert.deepEqual(Array.from(w.ctx.buildRoute_(bill({ entity: "CPR", vendorName: "Chad Brenneman" })), s => s.key), ["cfo"]);
   assert.deepEqual(Array.from(w.ctx.buildRoute_(bill({ entity: "B6" })), s => s.key), ["cfo"]);
-  assert.deepEqual(Array.from(w.ctx.gmApprovers_("ZIG", ["661 Salt Lick (SPZ)"])), ["carter"]);
+  assert.deepEqual(Array.from(w.ctx.legacyStoreGmPeople_("SPZ", ["661 Salt Lick (SPZ)"])), ["carter"]);
 });
 
 test("approval links use the public app address", () => {
@@ -403,7 +403,7 @@ test("QuickBooks vendor import keeps W-9 flags and stores mailing addresses", ()
   w.ctx.importQboVendors([{ entity: "ZIG", name: "Sample Linen Services LLC", address: "100 Sample Industrial Dr, Sample City, MO 63000", w9OnFile: true }]);
   w.ctx.importQboVendors([{ entity: "ZIG", name: "Sample Linen Services, LLC", address: "100 Sample Industrial Dr, Sample City, MO 63000", w9OnFile: "" }]);
   const v = w.call({ action: "bootstrap" }).vendors;
-  assert.equal(v.length, 1);
+  assert.equal(v.length, 3, "one copy per Ziggi's company");
   assert.equal(v[0].w9OnFile, true);
   assert.match(v[0].address, /Sample Industrial Dr/);
 });
@@ -415,11 +415,13 @@ test("setupBillsSheet creates the Workflows tab with the default per-company wor
   assert.deepEqual(Array.from(w.sheets.Workflows.data[0]), ["entity", "steps", "updatedAt", "updatedBy"]);
   const wf = w.ctx.getWorkflows();
   assert.deepEqual(Array.from(wf.WPR.steps, s => s.name), ["GM Approval", "CFO Approval"]);
-  assert.deepEqual(Array.from(wf.ZIG.steps[0].approvers), ["store_gm"]);
+  assert.deepEqual(Array.from(wf.WZ.steps[0].approvers), ["trey"], "WZ");
+  assert.deepEqual(Array.from(wf.SPZ.steps[0].approvers), ["carter"], "SPZ");
+  assert.deepEqual(Array.from(wf.ZFT.steps[0].approvers), ["trey", "carter"], "defaults name people, not the old store_gm setting");
   assert.deepEqual(Array.from(wf.B6.steps, s => s.id), ["cfo"]);
   w.ctx.setupBillsSheet();
-  assert.equal(w.sheets.Workflows.data.length, 5, "running twice doesn't duplicate rows");
-  assert.deepEqual(Object.keys(w.call({ action: "bootstrap" }).workflows), ["WPR", "CPR", "ZIG", "B6"]);
+  assert.equal(w.sheets.Workflows.data.length, 7, "running twice doesn't duplicate rows");
+  assert.deepEqual(Object.keys(w.call({ action: "bootstrap" }).workflows), ["WPR", "CPR", "WZ", "SPZ", "ZFT", "B6"]);
 });
 
 test("saveWorkflow stores a custom workflow; backend routing for bills without a snapshot follows it", () => {
@@ -431,7 +433,7 @@ test("saveWorkflow stores a custom workflow; backend routing for bills without a
   ];
   const r = w.call({ action: "saveWorkflow", entity: "WPR", workflow: { steps } }, "tok_chad");
   assert.equal(r.ok, true);
-  assert.equal(w.sheets.Workflows.data.length, 5, "updates the WPR row in place");
+  assert.equal(w.sheets.Workflows.data.length, 7, "updates the WPR row in place");
   assert.deepEqual(Array.from(w.ctx.getWorkflows().WPR.steps, s => s.name), ["Bookkeeper Check", "GM Approval", "CFO Approval"]);
   assert.deepEqual(Array.from(w.ctx.buildRoute_(bill()), s => s.id), ["evan", "gm", "cfo"]);
   assert.deepEqual(Array.from(w.ctx.buildRoute_(bill({ entity: "CPR" })), s => s.id), ["gm", "cfo"], "other companies unchanged");

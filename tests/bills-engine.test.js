@@ -376,9 +376,9 @@ test("Evan's payload includes splits array and readable store_class breakdown", 
 test("allowedEntities: GMs only see their own company; Chad, Joel and Evan see all four", () => {
   assert.deepEqual(E.allowedEntities("josh"), ["WPR"]);
   assert.deepEqual(E.allowedEntities("sam"), ["CPR"]);
-  assert.deepEqual(E.allowedEntities("trey"), ["ZIG"]);
-  assert.deepEqual(E.allowedEntities("carter"), ["ZIG"]);
-  for (const u of ["chad", "joel", "evan"]) assert.deepEqual(E.allowedEntities(u), ["WPR", "CPR", "ZIG", "B6"]);
+  assert.deepEqual(E.allowedEntities("trey"), ["WZ", "ZFT"]);
+  assert.deepEqual(E.allowedEntities("carter"), ["SPZ", "ZFT"]);
+  for (const u of ["chad", "joel", "evan"]) assert.deepEqual(E.allowedEntities(u), ["WPR", "CPR", "WZ", "SPZ", "ZFT", "B6"]);
   assert.equal(E.canSwitchEntities("josh"), false);
   assert.equal(E.canSwitchEntities("chad"), true);
   assert.equal(E.canAccessEntity("josh", "CPR"), false);
@@ -386,14 +386,14 @@ test("allowedEntities: GMs only see their own company; Chad, Joel and Evan see a
   // Sheet-style comma list and fallbacks
   assert.deepEqual(E.allowedEntities({ role: "cfo", entities: "WPR, CPR" }), ["WPR", "CPR"]);
   assert.deepEqual(E.allowedEntities({ role: "gm", entity: "CPR" }), ["CPR"]);
-  assert.deepEqual(E.allowedEntities({ role: "bookkeeper" }), ["WPR", "CPR", "ZIG", "B6"]);
+  assert.deepEqual(E.allowedEntities({ role: "bookkeeper" }), ["WPR", "CPR", "WZ", "SPZ", "ZFT", "B6"]);
   // clamping drafts / filters after a role switch
   assert.equal(E.clampEntity("sam", "WPR", false), "CPR");
   assert.equal(E.clampEntity("josh", "CPR", true), "WPR");
   assert.equal(E.clampEntity("chad", "CPR", true), "CPR");
   assert.equal(E.clampEntity("chad", "all", true), "all");
-  assert.equal(E.defaultClassFor("trey", "ZIG"), "100 Wilmer Meadows (WZ)");
-  assert.equal(E.defaultClassFor("carter", "ZIG"), "661 Salt Lick (SPZ)");
+  assert.equal(E.defaultClassFor("trey", "WZ"), "100 Wilmer Meadows (WZ)");
+  assert.equal(E.defaultClassFor("carter", "SPZ"), "661 Salt Lick (SPZ)");
 });
 
 // ---------- configurable approval workflows ----------
@@ -402,7 +402,7 @@ const step = (id, name, approvers, o = {}) => Object.assign({ id, name, approver
 
 test("default workflows reproduce today's WPR/CPR/ZIG/B6 routing", () => {
   const wf = E.defaultWorkflows();
-  assert.deepEqual(Object.keys(wf), ["WPR", "CPR", "ZIG", "B6"]);
+  assert.deepEqual(Object.keys(wf).filter(k => k !== "ZIG"), ["WPR", "CPR", "WZ", "SPZ", "ZFT", "B6"]);
   assert.deepEqual(wf.WPR.steps.map(s => [s.id, s.name, s.approvers, s.mode]), [["gm", "GM Approval", ["josh"], "any"], ["cfo", "CFO Approval", ["chad", "joel"], "any"]]);
   assert.deepEqual(wf.WPR.steps[0].skipVendors, ["Abbey Brenneman", "Chad Brenneman"]);
   assert.deepEqual(wf.CPR.steps[0].approvers, ["sam"]);
@@ -640,11 +640,11 @@ test("ACH / Direct Deposit is not an available payment or reimbursement method",
 test("mapHubUser maps WPR GM, CPR GM, Ziggi's GM, Admin/ALL, and respects Users entities override", () => {
   assert.deepEqual(E.mapHubUser({ userId: "u1", name: "Alex", role: "gm", store: "WPR", admin: false, active: true }, ["WPR"]).entities, ["WPR"]);
   assert.deepEqual(E.mapHubUser({ userId: "u2", name: "Blake", role: "gm", store: "CPR", admin: false, active: true }, ["CPR"]).entities, ["CPR"]);
-  assert.deepEqual(E.mapHubUser({ userId: "u3", name: "Casey", role: "gm", store: "WZ", admin: false, active: true }, ["WZ"]).entities, ["ZIG"]);
-  assert.deepEqual(E.mapHubUser({ userId: "u4", name: "Drew", role: "gm", store: "SPZ", admin: false, active: true }, ["SPZ"]).entities, ["ZIG"]);
-  assert.deepEqual(E.mapHubUser({ userId: "u5", name: "Chad", role: "admin", store: "ALL", admin: true, active: true }, ["WPR", "CPR", "WZ", "SPZ"]).entities, ["WPR", "CPR", "ZIG", "B6"]);
-  assert.deepEqual(E.mapHubUser({ userId: "u6", name: "Jordan", role: "dm", store: "ALL", admin: false, active: true }, ["WPR", "CPR", "WZ", "SPZ"]).entities, ["WPR", "CPR", "ZIG", "B6"]);
-  assert.deepEqual(E.mapHubUser({ userId: "u1", name: "Alex", role: "gm", store: "WPR", admin: false, active: true }, ["WPR"], { id: "alex", entities: "WPR,ZIG" }).entities, ["WPR", "ZIG"]);
+  assert.deepEqual(E.mapHubUser({ userId: "u3", name: "Casey", role: "gm", store: "WZ", admin: false, active: true }, ["WZ"]).entities, ["WZ", "ZFT"]);
+  assert.deepEqual(E.mapHubUser({ userId: "u4", name: "Drew", role: "gm", store: "SPZ", admin: false, active: true }, ["SPZ"]).entities, ["SPZ", "ZFT"]);
+  assert.deepEqual(E.mapHubUser({ userId: "u5", name: "Chad", role: "admin", store: "ALL", admin: true, active: true }, ["WPR", "CPR", "WZ", "SPZ"]).entities, ["WPR", "CPR", "WZ", "SPZ", "ZFT", "B6"]);
+  assert.deepEqual(E.mapHubUser({ userId: "u6", name: "Jordan", role: "dm", store: "ALL", admin: false, active: true }, ["WPR", "CPR", "WZ", "SPZ"]).entities, ["WPR", "CPR", "WZ", "SPZ", "ZFT", "B6"]);
+  assert.deepEqual(E.mapHubUser({ userId: "u1", name: "Alex", role: "gm", store: "WPR", admin: false, active: true }, ["WPR"], { id: "alex", entities: "WPR,ZIG" }).entities, ["WPR", "WZ", "SPZ", "ZFT"]);
   assert.equal(E.mapHubUser({ userId: "u7", name: "Off", role: "gm", store: "WPR", active: false }, ["WPR"]), null);
 });
 

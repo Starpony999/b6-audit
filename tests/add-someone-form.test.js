@@ -88,6 +88,7 @@ test("Add someone keeps a clean sequential tab order and does not drop focus whi
     "newUserName",
     "newUserEmail",
     "generate",
+    "newUserBot",
     "Choose a photo",
     "newUserAdmin",
     "WPR",
