@@ -347,3 +347,5 @@
 #billsRoot .switch { margin: 0; padding: 0; border: 0; }
 #billsRoot .switch::after { background: #fff; }
 #billsRoot .iconbtn { padding: 0; flex: none; }
+
+#billsRoot .notify-profile-link { font-weight: 600; text-decoration: underline; }
