@@ -22,6 +22,192 @@ let homeEpoch = 0;
 export function invalidateHome() {
   homeEpoch += 1;
   viewState = { filter: "ALL" };
+  clearHomeBundleCache();
+  panelMemo.clear();
+}
+
+// --- Home bundle cache (sessionStorage, stale-while-revalidate) ---
+// Repeat opens paint the lower Home section from the last getHome bundle right
+// away while a fresh getHome runs in the background.
+const HOME_BUNDLE_PREFIX = "b6audit.homeBundle.v1:";
+const HOME_BUNDLE_INDEX_KEY = HOME_BUNDLE_PREFIX + "index";
+const PANEL_SCOPE_KEY = "b6audit.homePanelScope.v1";
+const PANEL_CACHE_PREFIX = "b6audit.homePanel.v1:";
+const HOME_BUNDLE_TTL_MS = 5 * 60 * 1000;
+const VIEW_AS_STORAGE_KEY = "b6audit.viewAs";
+
+function sessionStore() {
+  try {
+    return typeof sessionStorage !== "undefined" && sessionStorage ? sessionStorage : null;
+  } catch (err) {
+    return null;
+  }
+}
+
+function homeBundleCacheKey(ctx) {
+  const user = (ctx && ctx.user) || {};
+  const email = String(user.email || "").trim().toLowerCase();
+  if (!email) return "";
+  const storesKey = (ctx.stores || [])
+    .map((store) => String((store && store.code) || store || "").toUpperCase())
+    .filter(Boolean)
+    .sort()
+    .join(",");
+  const caps = ["canAudits", "canTodos", "canCerts", "canLogs", "canPastDue", "narrow"]
+    .map((name) => (ctx[name] == null ? "-" : ctx[name] ? "1" : "0"))
+    .join("");
+  let viewAs = "";
+  const store = sessionStore();
+  try { viewAs = (store && store.getItem(VIEW_AS_STORAGE_KEY)) || ""; } catch (err) { viewAs = ""; }
+  return HOME_BUNDLE_PREFIX + [
+    email,
+    String(user.role || "").toLowerCase(),
+    String(ctx.scopeLabel || ""),
+    storesKey,
+    caps,
+    viewAs ? "as:" + viewAs : "self",
+  ].map((part) => encodeURIComponent(part)).join(":");
+}
+
+function readBundleIndex(store) {
+  try {
+    const list = JSON.parse(store.getItem(HOME_BUNDLE_INDEX_KEY) || "[]");
+    return Array.isArray(list) ? list.filter((key) => typeof key === "string") : [];
+  } catch (err) {
+    return [];
+  }
+}
+
+function readHomeBundleCache(ctx) {
+  if (!ctx || ctx.bundle) return null;
+  const store = sessionStore();
+  if (!store) return null;
+  const key = homeBundleCacheKey(ctx);
+  if (!key) return null;
+  try {
+    const raw = store.getItem(key);
+    if (!raw) return null;
+    const entry = JSON.parse(raw);
+    if (!entry || typeof entry !== "object" || !entry.bundle || typeof entry.bundle !== "object") return null;
+    const age = Date.now() - Number(entry.savedAt || 0);
+    if (!(age >= 0 && age <= HOME_BUNDLE_TTL_MS)) return null;
+    return entry.bundle;
+  } catch (err) {
+    return null;
+  }
+}
+
+function writeHomeBundleCache(ctx, bundle) {
+  if (!ctx || ctx.bundle || !bundle || typeof bundle !== "object") return;
+  const store = sessionStore();
+  if (!store) return;
+  const key = homeBundleCacheKey(ctx);
+  if (!key) return;
+  try {
+    store.setItem(key, JSON.stringify({ savedAt: Date.now(), bundle }));
+    const index = readBundleIndex(store);
+    if (index.indexOf(key) === -1) index.push(key);
+    store.setItem(HOME_BUNDLE_INDEX_KEY, JSON.stringify(index));
+  } catch (err) {}
+}
+
+function clearHomeBundleCache() {
+  const store = sessionStore();
+  if (!store) return;
+  const keys = new Set(readBundleIndex(store));
+  try {
+    if (typeof store.length === "number" && typeof store.key === "function") {
+      for (let i = 0; i < store.length; i += 1) {
+        const key = store.key(i);
+        if (key && key.indexOf(HOME_BUNDLE_PREFIX) === 0) keys.add(key);
+      }
+    }
+  } catch (err) {}
+  keys.forEach((key) => {
+    if (String(key).indexOf(HOME_BUNDLE_PREFIX) !== 0) return;
+    try { store.removeItem(key); } catch (err) {}
+  });
+  try { store.removeItem(HOME_BUNDLE_INDEX_KEY); } catch (err) {}
+  // Sales & Labor / Guest Comments snapshots share this scope key.
+  try { store.removeItem(PANEL_SCOPE_KEY); } catch (err) {}
+  try {
+    if (typeof store.length === "number" && typeof store.key === "function") {
+      const panelKeys = [];
+      for (let i = 0; i < store.length; i += 1) {
+        const key = store.key(i);
+        if (key && key.indexOf(PANEL_CACHE_PREFIX) === 0) panelKeys.push(key);
+      }
+      panelKeys.forEach((key) => { try { store.removeItem(key); } catch (err) {} });
+    }
+  } catch (err) {}
+  panelCacheKeys.forEach((key) => { try { store.removeItem(key); } catch (err) {} });
+  panelCacheKeys.clear();
+}
+
+// Storage stand-ins in tests may lack key()/length, so remember panel keys too.
+const panelCacheKeys = new Set();
+
+function homeScopePart(ctx) {
+  const key = homeBundleCacheKey(ctx);
+  return key ? key.slice(HOME_BUNDLE_PREFIX.length) : "";
+}
+
+// Tells js/sales-dashboard.js whose snapshot it may reuse.
+function writePanelScope(ctx) {
+  const store = sessionStore();
+  if (!store) return;
+  const scope = ctx && !ctx.bundle ? homeScopePart(ctx) : "";
+  try {
+    if (scope) store.setItem(PANEL_SCOPE_KEY, scope);
+    else store.removeItem(PANEL_SCOPE_KEY);
+  } catch (err) {}
+  if (scope) {
+    panelCacheKeys.add(PANEL_CACHE_PREFIX + "getSalesDashboard:" + scope);
+    panelCacheKeys.add(PANEL_CACHE_PREFIX + "getGuestComments:" + scope);
+  }
+}
+
+// --- Top panel (Sales & Labor / Guest Comments) memo ---
+// Layout or store-filter redraws can remount the top panel; the memo hands the
+// already-loaded (or still in-flight) answer back so it is not fetched twice.
+const panelMemo = new Map();
+
+function panelMemoKey(ctx, action) {
+  const user = (ctx && ctx.user) || {};
+  let viewAs = "";
+  const store = sessionStore();
+  try { viewAs = (store && store.getItem(VIEW_AS_STORAGE_KEY)) || ""; } catch (err) { viewAs = ""; }
+  return action + "|" + String(user.email || "").toLowerCase() + "|" + String(user.role || "") + "|" + viewAs;
+}
+
+function memoPanelApi(ctx, action) {
+  const base = ctx && ctx.api;
+  if (typeof base !== "function") return base;
+  const key = panelMemoKey(ctx, action);
+  return function memoApi(name, payload) {
+    if (name !== action) return base(name, payload);
+    const hit = panelMemo.get(key);
+    if (hit) return hit.promise;
+    const entry = { promise: null, data: undefined, settled: false };
+    entry.promise = Promise.resolve()
+      .then(() => base(name, payload))
+      .then((res) => {
+        entry.data = res;
+        entry.settled = true;
+        return res;
+      }, (err) => {
+        if (panelMemo.get(key) === entry) panelMemo.delete(key);
+        throw err;
+      });
+    panelMemo.set(key, entry);
+    return entry.promise;
+  };
+}
+
+function clearNode(node) {
+  if (!node) return;
+  node.textContent = "";
+  while (node.children && node.children.length) node.removeChild(node.children[0]);
 }
 
 function el(tag, className, text) {
@@ -465,36 +651,81 @@ function storeSelect(model, ctx, redraw) {
   return select;
 }
 
+function lowerHomeSkeleton() {
+  const wrap = el("div", "home-lower-skeleton");
+  wrap.setAttribute("aria-busy", "true");
+  wrap.setAttribute("role", "status");
+  wrap.setAttribute("aria-label", "Loading home");
+  const cards = el("div", "home-skel-cards");
+  for (let i = 0; i < 2; i += 1) {
+    const card = el("div", "b6-skel home-skel-card");
+    card.setAttribute("aria-hidden", "true");
+    cards.appendChild(card);
+  }
+  const lower = el("div", "b6-skel home-skel-panel");
+  lower.setAttribute("aria-hidden", "true");
+  wrap.append(cards, lower);
+  return wrap;
+}
+
+function topPanelKind(pageCtx) {
+  if (pageCtx.canSales) return "sales";
+  if (pageCtx.api || pageCtx.guestCommentsData) return "comments";
+  return "";
+}
+
+function activeStoreOf() {
+  return viewState.filter !== "ALL" ? viewState.filter : "";
+}
+
+function mountTopPanel(page, pageCtx) {
+  const kind = topPanelKind(pageCtx);
+  if (!kind) return;
+  const activeStore = activeStoreOf();
+  // Progressive Home keeps the already-mounted panel when the store filter
+  // did not change, so layout switches never restart or refetch it.
+  if (pageCtx.keepTopPanel && pageCtx.keepTopPanel.kind === kind && pageCtx.keepTopPanel.activeStore === activeStore) {
+    const kept = pageCtx.keepTopPanel.node;
+    if (kept && kept.parentElement) kept.parentElement.removeChild(kept);
+    page.appendChild(kept);
+    return;
+  }
+  const host = el("section", "home-panel sales-dash-panel");
+  const action = kind === "sales" ? "getSalesDashboard" : "getGuestComments";
+  host.id = kind === "sales" ? "homeSalesDashboard" : "homeGuestComments";
+  page.appendChild(host);
+  const given = kind === "sales" ? pageCtx.salesData : pageCtx.guestCommentsData;
+  const options = {
+    api: pageCtx.memoPanels ? memoPanelApi(pageCtx, action) : pageCtx.api,
+    activeStore,
+    data: given || null,
+  };
+  if (!options.data && pageCtx.memoPanels) {
+    const hit = panelMemo.get(panelMemoKey(pageCtx, action));
+    if (hit && hit.settled) options.data = hit.data;
+  }
+  if (kind === "sales") renderSalesDashboard(host, options);
+  else renderGuestCommentsOnly(host, options);
+  if (pageCtx.keepTopPanel) pageCtx.keepTopPanel = { node: host, kind, activeStore };
+}
+
 export function paintHome(root, model, ctx) {
   const pageCtx = ctx || {};
   viewState.filter = settleHomeStore(pageCtx.storage, pageCtx.user && pageCtx.user.email, model.stores);
   const redraw = () => paintHome(root, model, pageCtx);
   root.innerHTML = "";
+  clearNode(root);
   const page = el("div", "home");
   const top = head(model, pageCtx, redraw);
   const picker = storeSelect(model, pageCtx, redraw);
   if (picker && pageCtx.layout !== "scorecard") top.appendChild(picker);
   page.appendChild(top);
-  if (pageCtx.canSales) {
-    const salesHost = el("section", "home-panel sales-dash-panel");
-    salesHost.id = "homeSalesDashboard";
-    page.appendChild(salesHost);
-    renderSalesDashboard(salesHost, {
-      api: pageCtx.api,
-      activeStore: viewState.filter !== "ALL" ? viewState.filter : "",
-      data: pageCtx.salesData || null,
-    });
-  } else if (pageCtx.api || pageCtx.guestCommentsData) {
-    const commentsHost = el("section", "home-panel sales-dash-panel");
-    commentsHost.id = "homeGuestComments";
-    page.appendChild(commentsHost);
-    renderGuestCommentsOnly(commentsHost, {
-      api: pageCtx.api,
-      activeStore: viewState.filter !== "ALL" ? viewState.filter : "",
-      data: pageCtx.guestCommentsData || null,
-    });
-  }
-  if (pageCtx.layout === "launcher") page.appendChild(launcherView(model, pageCtx));
+  mountTopPanel(page, pageCtx);
+  if (pageCtx.lowerState === "loading") {
+    page.appendChild(lowerHomeSkeleton());
+  } else if (pageCtx.lowerState === "error") {
+    page.appendChild(el("p", "error", pageCtx.lowerError || "Home could not be loaded."));
+  } else if (pageCtx.layout === "launcher") page.appendChild(launcherView(model, pageCtx));
   else if (pageCtx.layout === "feed") {
     const feed = feedView(model, pageCtx);
     feed.addEventListener("homefilter", redraw);
@@ -549,42 +780,24 @@ async function loadHomeBundle(ctx) {
   return bundle;
 }
 
-export async function renderHome(root, ctx) {
-  if (!root) return;
-  const epoch = ++homeEpoch;
-  root.innerHTML = "<p class=\"muted\">Loading home…</p>";
-  const layout = readHomeLayout(ctx.storage, ctx.user, ctx.stores);
-  let paused = [];
-  let todos = [];
-  let certs = [];
-  let pastDueReport = null;
-  let logs = [];
-  try {
-    const bundle = await loadHomeBundle(ctx);
-    if (epoch !== homeEpoch) return;
-    paused = bundle.paused || [];
-    todos = mineTodos(bundle.todos || [], ctx.user && ctx.user.email);
-    certs = bundle.sessions || [];
-    pastDueReport = bundle.pastDue || null;
-    logs = bundle.logs || [];
-    if (ctx.narrow) {
-      paused = filterToStores(paused, ctx.stores);
-      todos = filterToStores(todos, ctx.stores);
-      certs = filterToStores(certs, ctx.stores);
-      logs = filterToStores(logs, ctx.stores);
-      if (pastDueReport) {
-        pastDueReport = Object.assign({}, pastDueReport, {
-          items: filterToStores(pastDueReport.items || [], ctx.stores),
-        });
-      }
+function homeModelFromBundle(ctx, bundle) {
+  let paused = bundle.paused || [];
+  let todos = mineTodos(bundle.todos || [], ctx.user && ctx.user.email);
+  let certs = bundle.sessions || [];
+  let pastDueReport = bundle.pastDue || null;
+  let logs = bundle.logs || [];
+  if (ctx.narrow) {
+    paused = filterToStores(paused, ctx.stores);
+    todos = filterToStores(todos, ctx.stores);
+    certs = filterToStores(certs, ctx.stores);
+    logs = filterToStores(logs, ctx.stores);
+    if (pastDueReport) {
+      pastDueReport = Object.assign({}, pastDueReport, {
+        items: filterToStores(pastDueReport.items || [], ctx.stores),
+      });
     }
-  } catch (err) {
-    if (epoch !== homeEpoch) return;
-    root.innerHTML = "<p class=\"error\">" + escapeHtml(err.message) + "</p>";
-    return;
   }
-  if (epoch !== homeEpoch) return;
-  const model = buildHomeModel({
+  return buildHomeModel({
     user: ctx.user,
     stores: ctx.stores,
     todos,
@@ -601,7 +814,16 @@ export async function renderHome(root, ctx) {
     scopeLabel: ctx.scopeLabel || "",
     canManageUsers: ctx.canManageUsers,
   });
-  paintHome(root, model, {
+}
+
+export async function renderHome(root, ctx) {
+  if (!root) return;
+  const epoch = ++homeEpoch;
+  // A new Home visit fetches the top panel fresh; redraws within this visit reuse it.
+  panelMemo.clear();
+  writePanelScope(ctx);
+  const layout = readHomeLayout(ctx.storage, ctx.user, ctx.stores);
+  const pageCtx = {
     user: ctx.user,
     stores: ctx.stores,
     storage: ctx.storage,
@@ -612,6 +834,45 @@ export async function renderHome(root, ctx) {
     canSales: ctx.canSales,
     api: ctx.api,
     salesData: ctx.salesData || null,
+    guestCommentsData: ctx.guestCommentsData || null,
     onStore: ctx.onStore,
-  });
+    keepTopPanel: { node: null, kind: "", activeStore: "" },
+    memoPanels: true,
+    lowerState: "loading",
+    lowerError: "",
+  };
+
+  // Paint the header and mount Sales & Labor (or Guest Comments) right away,
+  // in parallel with getHome, instead of waiting behind it.
+  const cached = readHomeBundleCache(ctx);
+  let model = null;
+  if (cached) {
+    try {
+      model = homeModelFromBundle(ctx, cached);
+      pageCtx.lowerState = "ready";
+    } catch (err) {
+      model = null;
+      pageCtx.lowerState = "loading";
+    }
+  }
+  paintHome(root, model || homeModelFromBundle(ctx, {}), pageCtx);
+
+  let bundle;
+  try {
+    bundle = await loadHomeBundle(ctx);
+    if (epoch !== homeEpoch) return;
+    model = homeModelFromBundle(ctx, bundle);
+  } catch (err) {
+    if (epoch !== homeEpoch) return;
+    // Keep showing the cached lower section if the refresh fails.
+    if (cached && model) return;
+    pageCtx.lowerState = "error";
+    pageCtx.lowerError = (err && err.message) || "Home could not be loaded.";
+    paintHome(root, homeModelFromBundle(ctx, {}), pageCtx);
+    return;
+  }
+  if (epoch !== homeEpoch) return;
+  writeHomeBundleCache(ctx, bundle);
+  pageCtx.lowerState = "ready";
+  paintHome(root, model, pageCtx);
 }

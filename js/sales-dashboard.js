@@ -1418,6 +1418,77 @@ function buildGuestCommentsCarousel(comments, storeCode, view, activeRow, state,
 }
 
 // Home page for people without Sales & Labor: the latest guest comments and nothing else.
+// --- Session snapshot for the Home top panel (stale-while-revalidate) ---
+// js/home.js writes the current viewer scope (email + View-As + stores) before
+// mounting this panel, and clears every snapshot on invalidateHome().
+export const PANEL_SCOPE_KEY = "b6audit.homePanelScope.v1";
+export const PANEL_CACHE_PREFIX = "b6audit.homePanel.v1:";
+const PANEL_CACHE_TTL_MS = 5 * 60 * 1000;
+
+function panelSessionStore() {
+  try {
+    return typeof sessionStorage !== "undefined" && sessionStorage ? sessionStorage : null;
+  } catch (err) {
+    return null;
+  }
+}
+
+function panelCacheKey(action) {
+  const store = panelSessionStore();
+  if (!store) return "";
+  let scope = "";
+  try { scope = store.getItem(PANEL_SCOPE_KEY) || ""; } catch (err) { scope = ""; }
+  if (!scope) return "";
+  return PANEL_CACHE_PREFIX + action + ":" + scope;
+}
+
+function readPanelCache(action) {
+  const key = panelCacheKey(action);
+  if (!key) return null;
+  try {
+    const raw = panelSessionStore().getItem(key);
+    if (!raw) return null;
+    const entry = JSON.parse(raw);
+    if (!entry || typeof entry !== "object" || !entry.data || typeof entry.data !== "object") return null;
+    const age = Date.now() - Number(entry.savedAt || 0);
+    if (!(age >= 0 && age <= PANEL_CACHE_TTL_MS)) return null;
+    return entry.data;
+  } catch (err) {
+    return null;
+  }
+}
+
+function writePanelCache(action, data) {
+  if (!data || typeof data !== "object" || data.ok === false) return;
+  const key = panelCacheKey(action);
+  if (!key) return;
+  try {
+    panelSessionStore().setItem(key, JSON.stringify({ savedAt: Date.now(), data }));
+  } catch (err) {}
+}
+
+function skeletonBox(className) {
+  const box = el("div", "b6-skel " + className);
+  box.setAttribute("aria-hidden", "true");
+  return box;
+}
+
+// Cold first load: header is already drawn; show subtle placeholder boxes
+// instead of an empty panel.
+function buildPanelSkeleton(commentsOnly) {
+  const wrap = el("div", "sales-dash-skeleton");
+  wrap.setAttribute("role", "status");
+  wrap.setAttribute("aria-label", commentsOnly ? "Loading guest comments" : "Loading Sales & Labor");
+  if (!commentsOnly) {
+    wrap.appendChild(skeletonBox("sales-skel-controls"));
+    const grid = el("div", "sales-skel-kpis");
+    for (let i = 0; i < 7; i += 1) grid.appendChild(skeletonBox("sales-skel-kpi"));
+    wrap.appendChild(grid);
+  }
+  wrap.appendChild(skeletonBox("sales-skel-comments"));
+  return wrap;
+}
+
 export function renderGuestCommentsOnly(host, options) {
   return renderSalesDashboard(host, Object.assign({}, options, { commentsOnly: true }));
 }
@@ -1537,8 +1608,11 @@ export function renderSalesDashboard(host, options) {
       titleWrap.appendChild(el("p", "sales-dash-freshness", commentsOnly ? "Loading latest comments…" : "Loading latest store numbers…"));
       head.appendChild(titleWrap);
       host.appendChild(head);
+      host.appendChild(buildPanelSkeleton(commentsOnly));
+      host.setAttribute("aria-busy", "true");
       return;
     }
+    host.removeAttribute("aria-busy");
 
     if (state.error) {
       titleWrap.appendChild(el("p", "sales-dash-freshness", "Could not load " + panelTitle + " right now."));
@@ -1868,15 +1942,27 @@ export function renderSalesDashboard(host, options) {
       paint();
       return;
     }
-    state.loading = true;
-    state.error = "";
-    paint();
+    const panelAction = commentsOnly ? "getGuestComments" : "getSalesDashboard";
+    // Repeat opens paint the last saved answer right away, then refresh quietly.
+    const cachedPanel = readPanelCache(panelAction);
+    let showingCached = false;
+    if (cachedPanel) {
+      state.loading = false;
+      state.data = cachedPanel;
+      showingCached = true;
+      paint();
+    } else {
+      state.loading = true;
+      state.error = "";
+      paint();
+    }
     for (let attempt = 0; ; attempt += 1) {
       try {
-        const res = await opts.api(commentsOnly ? "getGuestComments" : "getSalesDashboard", {});
+        const res = await opts.api(panelAction, {});
         if (stale()) return;
         state.loading = false;
         state.data = res;
+        writePanelCache(panelAction, res);
         paint();
         return;
       } catch (err) {
@@ -1888,6 +1974,10 @@ export function renderSalesDashboard(host, options) {
           await waitForRetry(RETRY_DELAYS_MS[attempt]);
           if (stale()) return;
           continue;
+        }
+        if (showingCached && !(err && (err.code === "forbidden" || err.code === "unauthorized"))) {
+          // Keep the saved panel on screen when the quiet refresh fails.
+          return;
         }
         state.loading = false;
         if (err && (err.code === "forbidden" || err.code === "unauthorized" || (commentsOnly && err.code === "unknown-action"))) {
