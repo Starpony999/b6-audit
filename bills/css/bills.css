@@ -91,7 +91,7 @@
 #billsRoot .chip { display: inline-flex; padding: 2px 8px; border-radius: 6px; font-size: 12px; font-weight: 600; background: var(--bl-soft); color: var(--ink); }
 #billsRoot .chip.ent-WPR { background: #FFF7ED; color: #9A3412; }
 #billsRoot .chip.ent-CPR { background: #FEF2F2; color: var(--bl-bad); }
-#billsRoot .chip.ent-ZIG { background: #ECFEFF; color: #155E75; }
+#billsRoot .chip.ent-WZ, #billsRoot .chip.ent-SPZ, #billsRoot .chip.ent-ZFT, #billsRoot .chip.ent-ZIG { background: #ECFEFF; color: #155E75; }
 #billsRoot .chip.ent-B6 { background: #EEF2FF; color: #3730A3; }
 #billsRoot .stats { display: grid; grid-template-columns: repeat(3,1fr); gap: 10px; }
 #billsRoot .stat { background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 12px; display: flex; flex-direction: column; align-items: flex-start; gap: 2px; cursor: pointer; min-height: 64px; }
