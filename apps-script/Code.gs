@@ -388,6 +388,7 @@ function dispatch_(body) {
     if (action === 'listHomeTips') return listHomeTips_();
     // Server-to-server: the Bills backend asks for the people who can use Bills.
     if (action === 'billsDirectory') return billsDirectory_(body);
+    if (action === 'billsCarryMobile') return billsCarryMobile_(body);
     if (action === 'ingestSalesDashboard') return ingestSalesDashboard_(body);
     if (action === 'ingestGuestComments') return ingestGuestComments_(body);
 
@@ -410,6 +411,7 @@ function dispatch_(body) {
     if (action === 'listViewAsTargets') return listViewAsTargets_(realUser);
 
     if (action === 'setProfilePhoto') return setProfilePhoto_(body, user);
+    if (action === 'setOwnMobile') return setOwnMobile_(body, user);
 
     // A preview uses the other person's permissions, but it does not make
     // them add a photo or change a password. The signed-in admin already passed those steps.
@@ -1908,7 +1910,8 @@ function toPublicUser_(u) {
     active: isTruthyActive_(u.active),
     bot: isBotUser_(u),
     mustChangePassword: isTruthyActive_(u.mustChangePassword),
-    avatarDataUrl: safePublicAvatar_(u.avatarDataUrl)
+    avatarDataUrl: safePublicAvatar_(u.avatarDataUrl),
+    mobile: String(u.mobile || '').trim()
   };
 }
 
@@ -2260,7 +2263,10 @@ function billsDirectory_(body) {
       extraPermissions: over.extraPermissions,
       removedPermissions: over.removedPermissions,
       active: isTruthyActive_(u.active),
-      bot: isBotUser_(u)
+      bot: isBotUser_(u),
+      // Contact details for Bills notifications. The Bills backend keeps them private.
+      email: String(u.email || '').trim(),
+      mobile: String(u.mobile || '').trim()
     };
   }).filter(function (u) { return u.userId; });
   return { ok: true, users: users };
@@ -2420,6 +2426,35 @@ function setProfilePhoto_(body, user) {
   var photo = normalizeAvatarDataUrl_(body && body.avatarDataUrl);
   setUserFields_(user.userId, { avatarDataUrl: photo });
   return { ok: true, user: toPublicUser_(findUserById_(user.userId)) };
+}
+
+// Profile mobile number, used for Bills text notifications. Only the signed-in person changes their own.
+function normalizeMobile_(raw) {
+  var v = String(raw == null ? '' : raw).trim();
+  if (!v) return '';
+  if (!/^[+()\d\s.\-]{7,25}$/.test(v) || v.replace(/\D/g, '').length < 7) throw fail_('Enter a mobile number with at least 7 digits.', 'bad-mobile');
+  return v;
+}
+function setOwnMobile_(body, user) {
+  var mobile = normalizeMobile_(body && body.mobile);
+  ensureNamedColumns_('Users', ['mobile']);
+  setUserFields_(user.userId, { mobile: mobile });
+  return { ok: true, user: toPublicUser_(findUserById_(user.userId)) };
+}
+// Bills asks the main app to copy an older Bills-only mobile number onto a profile that has none.
+function billsCarryMobile_(body) {
+  var want = String(PropertiesService.getScriptProperties().getProperty(PROP_BILLS_DIRECTORY_SECRET) || '').trim();
+  var got = String((body && body.secret) || '').trim();
+  if (!want || want.length < 24 || !got || !safeEqual_(got, want)) throw fail_('Not allowed.', 'forbidden');
+  var u = findUserById_(String(body.userId || ''));
+  if (!u) return { ok: false, error: 'not-found' };
+  if (String(u.mobile || '').trim()) return { ok: true, carried: false };
+  var mobile = '';
+  try { mobile = normalizeMobile_(body.mobile); } catch (e) { return { ok: false, error: 'bad-mobile' }; }
+  if (!mobile) return { ok: true, carried: false };
+  ensureNamedColumns_('Users', ['mobile']);
+  setUserFields_(u.userId, { mobile: mobile });
+  return { ok: true, carried: true };
 }
 
 function readIncomingStoreRoles_(body) {
