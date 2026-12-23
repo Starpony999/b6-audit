@@ -185,6 +185,17 @@ function logAudit_(billId, actor, action, comment) {
   if (sh) sh.appendRow([new Date().toISOString(), billId, actor, action, comment || ""]);
 }
 function users_() {
+  var out = usersTabOnly_();
+  // Live people who have no Bills Users row still get their notification switches and contacts.
+  var d = liveDirectory_();
+  if (d.available) Object.keys(d.people).forEach(function (id) {
+    if (!out[id]) out[id] = { id: id, name: d.people[id].name, label: d.people[id].label, role: d.people[id].role, email: "", emailOn: false, phone: "", smsOn: false, digest: false, active: d.people[id].active, entity: "", classes: [], entities: d.people[id].entities || [] };
+  });
+  applyProfileContacts_(out);
+  return out;
+}
+// The Bills Users and NotifyPrefs tabs only, without main-app profile contacts.
+function usersTabOnly_() {
   var out = {};
   readTable_("Users").forEach(function (u) {
     out[u.id] = {
@@ -217,6 +228,44 @@ function users_() {
     out[uid].digest = truthy_(p.digest);
   });
   return out;
+}
+// Notification contacts come from the person's main-app account: its email, and the mobile number on
+// their profile. Older Bills-only values are used only when the profile has none. Contacts stay on the
+// backend; bootstrap sends only the signed-in person's own.
+function applyProfileContacts_(out) {
+  var d = liveDirectory_();
+  if (!d.available || !d.contacts) return;
+  var byBillsId = {};
+  Object.keys(d.contacts).forEach(function (hubId) { byBillsId[d.aliases[hubId] || hubId] = d.contacts[hubId]; });
+  var carry = [];
+  Object.keys(out).forEach(function (uid) {
+    var c = byBillsId[uid];
+    if (!c) return;
+    var u = out[uid];
+    u.profileEmail = c.email || "";
+    u.profileMobile = c.mobile || "";
+    if (c.email) u.email = c.email;
+    if (c.mobile) u.phone = c.mobile;
+    else if (u.phone && c.hubUserId) carry.push({ hubUserId: c.hubUserId, mobile: u.phone });
+  });
+  if (carry.length) carryMobilesToProfiles_(carry);
+}
+// Ask the main app to put an old Bills mobile number on a profile that has none. Tried once per person per day.
+function carryMobilesToProfiles_(list) {
+  var secret = String(props_().getProperty("BILLS_DIRECTORY_SECRET") || "").trim();
+  var hub = String(props_().getProperty("HUB_SCRIPT_URL") || "").trim();
+  if (!secret || !hub) return;
+  var cache = null;
+  try { cache = CacheService.getScriptCache(); } catch (e) {}
+  list.forEach(function (item) {
+    var key = "carryMobile:" + item.hubUserId;
+    if (cache && cache.get(key)) return;
+    try {
+      UrlFetchApp.fetch(hub, { method: "post", contentType: "application/json", muteHttpExceptions: true,
+        payload: JSON.stringify({ action: "billsCarryMobile", secret: secret, userId: item.hubUserId, mobile: item.mobile }) });
+    } catch (e) {}
+    if (cache) { try { cache.put(key, "1", 21600); } catch (e) {} }
+  });
 }
 function truthy_(v) { return v === true || String(v).toLowerCase() === "true" || String(v) === "1" || String(v).toLowerCase() === "yes"; }
 function allBills_() { return readTable_("Bills").map(billFromRow_); }
@@ -337,7 +386,7 @@ function findBillsUserOverride_(hubUser, allUsers) {
 
 function mapHubUser_(hubUser, hubStores) {
   if (!hubUser || hubUser.active === false) return null;
-  var allUsers = users_();
+  var allUsers = usersTabOnly_();
   var override = findBillsUserOverride_(hubUser, allUsers);
   if (override && override.active === false) return null;
   var stores = billsStores_(hubUser, hubStores);
@@ -900,7 +949,7 @@ function bootstrapPayload_(authUser) {
   var directory = {};
   var us = users_();
   Object.keys(us).forEach(function (k) {
-    var canSeeContact = authUser.isAdmin || k === authUser.id;
+    var canSeeContact = k === authUser.id || canonId_(k) === canonId_(authUser.id);
     prefs[k] = {
       emailOn: us[k].emailOn,
       email: canSeeContact ? us[k].email : "",
@@ -949,7 +998,13 @@ function saveNotifyPrefs_(userId, p) {
   }
   var nIds = nsh.getLastRow() > 1 ? nsh.getRange(2, 1, nsh.getLastRow() - 1, 1).getValues().map(function (r) { return String(r[0]); }) : [];
   var ni = nIds.indexOf(String(userId));
-  var nrow = [String(userId), !!p.emailOn, String(p.email || ""), !!p.smsOn, String(p.phone || ""), !!p.digest, now];
+  // Notification settings no longer carry an email address or mobile number. Keep any older Bills-only
+  // values already stored, so an old mobile number is not lost before it is copied to the profile.
+  var prevRow = ni >= 0 ? nsh.getRange(ni + 2, 1, 1, TABS.NotifyPrefs.length).getValues()[0] : null;
+  var keepEmail = p.email !== undefined ? String(p.email || "") : (prevRow ? String(prevRow[2] || "") : "");
+  var keepPhone = p.phone !== undefined ? String(p.phone || "") : (prevRow ? String(prevRow[4] || "") : "");
+  if (prevRow && !keepPhone) keepPhone = String(prevRow[4] || "");
+  var nrow = [String(userId), !!p.emailOn, keepEmail, !!p.smsOn, keepPhone, !!p.digest, now];
   if (ni >= 0) nsh.getRange(ni + 2, 1, 1, nrow.length).setValues([nrow]);
   else nsh.appendRow(nrow);
 
@@ -959,7 +1014,10 @@ function saveNotifyPrefs_(userId, p) {
     var ids = sh.getRange(2, 1, sh.getLastRow() - 1, 1).getValues().map(function (r) { return String(r[0]); });
     var i = ids.indexOf(String(userId));
     if (i >= 0) {
-      sh.getRange(i + 2, 7, 1, 5).setValues([[p.email || "", !!p.emailOn, p.phone || "", !!p.smsOn, !!p.digest]]);
+      var prevU = sh.getRange(i + 2, 7, 1, 5).getValues()[0];
+      var uEmail = p.email !== undefined && p.email !== "" ? String(p.email) : String(prevU[0] || "");
+      var uPhone = p.phone !== undefined && p.phone !== "" ? String(p.phone) : String(prevU[2] || "");
+      sh.getRange(i + 2, 7, 1, 5).setValues([[uEmail, !!p.emailOn, uPhone, !!p.smsOn, !!p.digest]]);
     }
   }
   return { ok: true };
@@ -1140,9 +1198,13 @@ function liveDirectory_() {
     var snap = json_(setting_("directorySnapshot"), null);
     if (snap && Array.isArray(snap.users)) { fetched = { ok: true, users: snap.users, fetchedAt: snap.fetchedAt, stale: true }; source = "snapshot"; }
   }
-  var tab = users_();
-  var people = {}, aliases = {};
+  var tab = usersTabOnly_();
+  var people = {}, aliases = {}, contacts = {};
   var available = !!fetched.ok;
+  if (available) fetched.users.forEach(function (hu) {
+    var hubId = String(hu.userId || "").trim();
+    if (hubId) contacts[hubId] = { hubUserId: hubId, email: String(hu.email || "").trim(), mobile: String(hu.mobile || "").trim() };
+  });
   if (available) {
     fetched.users.forEach(function (hu) {
       var hubId = String(hu.userId || "").trim();
@@ -1189,7 +1251,7 @@ function liveDirectory_() {
   });
   Object.keys(legacy).forEach(function (old) { if (!aliases[old]) aliases[old] = legacy[old]; });
   LIVE_ = { available: available, source: source, reason: fetched.ok ? "" : (fetched.reason || ""), stale: !!fetched.stale,
-    people: people, aliases: aliases, legacy: legacy };
+    people: people, aliases: aliases, legacy: legacy, contacts: contacts };
   return LIVE_;
 }
 function canonId_(id) {
