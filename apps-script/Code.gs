@@ -386,6 +386,8 @@ function dispatch_(body) {
     if (action === 'bootstrapAdmin') return bootstrapAdmin_(body);
     if (action === 'logout') return logout_(body);
     if (action === 'listHomeTips') return listHomeTips_();
+    // Server-to-server: the Bills backend asks for the people who can use Bills.
+    if (action === 'billsDirectory') return billsDirectory_(body);
     if (action === 'ingestSalesDashboard') return ingestSalesDashboard_(body);
     if (action === 'ingestGuestComments') return ingestGuestComments_(body);
 
@@ -1904,6 +1906,7 @@ function toPublicUser_(u) {
     extraPermissions: userOverrides_(u).extraPermissions,
     removedPermissions: userOverrides_(u).removedPermissions,
     active: isTruthyActive_(u.active),
+    bot: isBotUser_(u),
     mustChangePassword: isTruthyActive_(u.mustChangePassword),
     avatarDataUrl: safePublicAvatar_(u.avatarDataUrl)
   };
@@ -2233,12 +2236,47 @@ function anyPasswordSet_() {
   return false;
 }
 
+// ---------- Bills directory (server-to-server) ----------
+// The Bills backend calls { action: "billsDirectory", secret }. The secret lives only in Script
+// Properties (BILLS_DIRECTORY_SECRET) on both projects, never in this public repo.
+// The reply lists every user with the fields Bills needs to decide Bills access, plus whether the
+// account is a bot. It never includes emails, phones, passwords, or profile photos.
+var PROP_BILLS_DIRECTORY_SECRET = 'BILLS_DIRECTORY_SECRET';
+function billsDirectory_(body) {
+  var want = String(PropertiesService.getScriptProperties().getProperty(PROP_BILLS_DIRECTORY_SECRET) || '').trim();
+  var got = String((body && body.secret) || '').trim();
+  if (!want || want.length < 24 || !got || !safeEqual_(got, want)) {
+    throw fail_('Not allowed.', 'forbidden');
+  }
+  var users = listUsers().map(function (u) {
+    var over = userOverrides_(u);
+    return {
+      userId: String(u.userId || ''),
+      name: String(u.name || ''),
+      role: String(u.role || ''),
+      store: String(u.store || ''),
+      admin: isAdmin_(u),
+      storeRoles: editableStoreRoles_(u),
+      extraPermissions: over.extraPermissions,
+      removedPermissions: over.removedPermissions,
+      active: isTruthyActive_(u.active),
+      bot: isBotUser_(u)
+    };
+  }).filter(function (u) { return u.userId; });
+  return { ok: true, users: users };
+}
+function isBotUser_(u) {
+  var v = u && u.bot;
+  return v === true || ['true', 'yes', '1', 'bot'].indexOf(String(v == null ? '' : v).trim().toLowerCase()) >= 0;
+}
+
 function login_(body) {
   ensureNamedColumns_('Users', USER_AUTH_COLUMNS);
   ensureSessionsSheet_();
   var email = String(body.email || '');
   var password = String(body.password || '');
   var user = findUserByEmail_(email);
+  if (user && isBotUser_(user)) user = null; // bots never sign in
   assertLoginAllowed_(email, user);
   if (password.length > 200) {
     noteLoginFailure_(email, user);
@@ -2402,7 +2440,46 @@ function readAdminAvatar_(body, actor) {
   return normalizeAvatarDataUrl_(body.avatarDataUrl);
 }
 
+// A bot is a user-list entry that never signs in and gets no invite email. It exists so an Admin
+// can pick it as a Bills approver. It gets a placeholder address on the reserved .invalid domain.
+function addBotUser_(body, actor) {
+  if (!isAdmin_(actor)) throw fail_('Only an admin can add a bot.', 'forbidden');
+  var name = normalizeRequiredText_(body.name, 'Name');
+  ensureNamedColumns_('Users', USER_AUTH_COLUMNS.concat(['bot']));
+  var userId = Utilities.getUuid();
+  var email = 'bot-' + userId.slice(0, 8) + '@b6.invalid';
+  var roles = readIncomingStoreRoles_(body) || {};
+  var anyStore = Object.keys(roles).some(function (k) { return String(roles[k] || '').trim() && String(roles[k]).trim().toLowerCase() !== 'none'; });
+  var draft = { userId: userId, name: name, email: email, role: anyStore ? summaryRoleFromMap_(roles) : 'team', store: anyStore ? summaryStoreFromMap_(roles) : 'ALL', active: true };
+  var overrides = { extraPermissions: [], removedPermissions: [] };
+  if (body.extraPermissions != null || body.removedPermissions != null) {
+    overrides = mergePermissionEdits_(actor, draft, body.extraPermissions, body.removedPermissions);
+  }
+  if (overrides.extraPermissions.indexOf('bills') < 0 && overrides.removedPermissions.indexOf('bills') < 0) overrides.extraPermissions.push('bills');
+  appendRowByHeaders_(getSheet_('Users'), {
+    userId: userId,
+    name: name,
+    email: email,
+    role: draft.role,
+    store: draft.store,
+    active: true,
+    store_roles: anyStore ? storeRolesJson_(roles) : '',
+    extraPermissions: permissionListJson_(overrides.extraPermissions),
+    removedPermissions: permissionListJson_(overrides.removedPermissions),
+    passwordHash: '',
+    salt: '',
+    passwordIterations: '',
+    mustChangePassword: false,
+    failedLoginCount: 0,
+    lockedUntil: '',
+    last_login_at: '',
+    bot: true
+  });
+  return { ok: true, user: toAdminUser_(findUserById_(userId)), bot: true, invite_sent: false };
+}
+
 function addUserAction_(body, actor) {
+  if (body && body.bot === true) return addBotUser_(body, actor);
   var name = normalizeRequiredText_(body.name, 'Name');
   var email = normalizeEmailKey_(body.email);
   if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) throw fail_('Enter a real email address.', 'bad-email');
