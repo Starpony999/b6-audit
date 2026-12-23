@@ -73,7 +73,7 @@ Bills marked **Already paid** at submission (store check / card, CIFN paid by st
 ## Approval links & notifications
 - \`#/bills/approve/<bill-id>\` opens the direct approval screen (details, address, attachment, W-9 status, history, comment, Approve / Reject).
 - After submit or a step approval, an **Approval link ready** card shows the link (Copy / Open) and which channels the next approver chose.
-- **Setup** tab: each person picks Email, Text (SMS) or both, their address/number, and the weekday 9 AM CT pending summary.
+- **Setup** tab: each person turns Email, Text (SMS) and the weekday 9 AM CT pending summary on or off. Emails go to the email on their main-app account. Texts go to the mobile number on their main-app profile (Settings, Mobile number). The screen shows which address and number will be used and has no separate Bills-only address or number box. An older Bills-only mobile number is copied to the profile only when the profile has none. Other people's emails and mobile numbers are never sent to the browser.
 
 ## Bookkeeper queue
 **Books** tab lists final-approved and paid bills with Evan's packet: \`entity, store_class, vendor_name, vendor_address, invoice_number, invoice_date, due_date, amount, shortcut_type, suggested_account, memo, payment_status, payment_details, approval_audit_trail, w9_verification, invoice_file, w9_file\` (+ \`bill_id\`, \`intercompany\`, \`status\`). Copy JSON, Download CSV, Webhook test preview.
