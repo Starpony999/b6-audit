@@ -64,7 +64,9 @@ export function detectPhotoEnvironment(win) {
   const mobileUa = /Android|iPhone|iPad|iPod/i.test(ua) || /\bMobile\b/i.test(ua);
   // A phone or tablet. A touch-screen laptop still has a mouse, so it keeps
   // the computer buttons (choose a file, and the webcam when it is there).
-  const phone = mobileUa || (coarse && noHover);
+  // iPadOS Safari sends a desktop Macintosh user agent, but it is a touch tablet.
+  const ipadOs = /Macintosh/i.test(ua) && Number(nav.maxTouchPoints || 0) > 1;
+  const phone = mobileUa || ipadOs || (coarse && noHover);
   const webcam = !!(nav.mediaDevices && typeof nav.mediaDevices.getUserMedia === "function");
   return { phone, webcam: webcam && !phone };
 }
@@ -118,6 +120,8 @@ export function mountRequiredPhoto(root, options) {
   video.muted = true;
   video.playsInline = true;
   video.setAttribute("playsinline", "");
+  video.setAttribute("muted", "");
+  video.setAttribute("autoplay", "");
   frame.append(canvas, video, empty);
   stage.appendChild(frame);
 
@@ -331,8 +335,10 @@ export function mountRequiredPhoto(root, options) {
       }
       stream = opened;
       video.srcObject = stream;
-      await video.play();
+      // Show the video before playing it; Safari can render a black frame
+      // if play() starts while the element is still hidden.
       showWebcam();
+      await video.play();
       setStatus("Look at the camera, then tap Use this photo.");
     } catch (err) {
       if (opened) opened.getTracks().forEach((track) => track.stop());
