@@ -578,17 +578,6 @@ function weekLineRow(line, ctx) {
   return link;
 }
 
-function weekTodosPanel(model, ctx) {
-  const week = el("section", "home-panel");
-  week.appendChild(section("This Week's To-Do's"));
-  const lines = model.weekLines || [];
-  if (!lines.length) week.appendChild(empty("Nothing due this week."));
-  lines.forEach((line) => {
-    week.appendChild(weekLineRow(line, ctx));
-  });
-  return week;
-}
-
 function scoreView(model, ctx) {
   const access = accessOf(model);
   const page = el("div", "home-score");

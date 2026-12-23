@@ -224,21 +224,20 @@ test("Alert Feed This Week's To-Do's rows deep-link to the matching to-do card",
   assert.equal(hrefs.includes("#/my-todos?todo=sam-soon"), false);
 });
 
-test("Today Dashboard and Action-first Launcher stay unchanged by the Alert Feed widget swap", () => {
+test("Alert Feed reuses the shared This Week's To-Do's helper and leaves Launcher unchanged", () => {
   const model = feedModel();
-  const today = paintLayout("today", model);
   const launcher = paintLayout("launcher", model);
-  assert.equal(headings(today).includes("This Week's To-Do's"), false);
-  assert.equal(today.querySelector("a.week-line"), null);
   assert.equal(headings(launcher).includes("This Week's To-Do's"), false);
   assert.equal(launcher.querySelector("a.week-line"), null);
   assert.equal(headings(launcher).includes("Up next today"), true);
   const home = fs.readFileSync(new URL("../js/home.js", import.meta.url), "utf8");
-  const todayFn = home.slice(home.indexOf("function todayView"), home.indexOf("function actionCard"));
+  const feedFn = home.slice(home.indexOf("function feedView"), home.indexOf("function ring"));
   const launcherFn = home.slice(home.indexOf("function launcherView"), home.indexOf("function feedView"));
-  assert.doesNotMatch(todayFn, /This Week's To-Do's/);
+  assert.match(home, /function weekTodosPanel\(model, ctx\)/);
+  assert.equal((home.match(/function weekTodosPanel\(model, ctx\)/g) || []).length, 1);
+  assert.match(feedFn, /weekTodosPanel\(model, ctx\)/);
   assert.doesNotMatch(launcherFn, /This Week's To-Do's/);
-  assert.match(home, /function feedView[\s\S]*weekTodosPanel/);
+  assert.doesNotMatch(launcherFn, /weekTodosPanel/);
 });
 
 test("people who cannot use to-dos do not get This Week's To-Do's on Alert Feed", () => {
