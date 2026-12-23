@@ -166,7 +166,14 @@
       <strong>Menu</strong>
       <button type="button" class="nav-drawer-close" id="navDrawerClose" aria-label="Close menu">×</button>
     </div>
-    <nav id="navDrawerNav" class="nav-drawer-nav" aria-label="Main menu"></nav>
+    <div class="nav-drawer-body">
+      <nav id="navDrawerNav" class="nav-drawer-nav" aria-label="Main menu"></nav>
+      <div id="navDrawerApps" class="nav-drawer-apps" hidden>
+        <div class="nav-drawer-rule" aria-hidden="true"></div>
+        <p class="nav-drawer-apps-label">Apps</p>
+        <nav id="navDrawerAppsList" class="nav-drawer-apps-list" aria-label="Apps"></nav>
+      </div>
+    </div>
   </aside>
   <div id="appsPopoverBackdrop" class="apps-popover-backdrop" hidden></div>
   <div id="viewAsBanner" class="view-as-banner no-print" hidden role="region" aria-label="Viewing as someone else">

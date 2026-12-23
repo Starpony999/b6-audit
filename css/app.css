@@ -2876,6 +2876,9 @@ a.header-app[data-tooltip]:focus-visible::after {
   flex-direction: column;
   padding: 12px 12px 24px;
   box-sizing: border-box;
+  overflow-x: hidden;
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
 }
 .nav-drawer-head {
   display: flex;
@@ -2883,6 +2886,17 @@ a.header-app[data-tooltip]:focus-visible::after {
   justify-content: space-between;
   gap: 8px;
   padding: 4px 4px 12px;
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: var(--card);
+}
+.nav-drawer-body {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
 }
 .nav-drawer-head strong {
   font-family: var(--font-display);
@@ -2901,24 +2915,111 @@ button.nav-drawer-close {
   line-height: 1;
   box-shadow: none;
 }
-.nav-drawer-nav {
+.nav-drawer-nav,
+.nav-drawer-apps-list {
   display: flex;
   flex-direction: column;
   gap: 4px;
 }
-.nav-drawer-nav a {
-  display: block;
-  padding: 12px 14px;
+.nav-drawer-nav a,
+.nav-drawer-apps-list a {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 14px;
   border-radius: 999px;
   color: var(--ink);
   text-decoration: none;
   font-weight: 700;
   min-height: 44px;
+  height: auto;
   box-sizing: border-box;
+}
+.nav-drawer-nav a .nav-icon,
+.nav-drawer-apps-list a .link-mark {
+  flex: 0 0 24px;
+  width: 24px;
+  height: 24px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+.nav-drawer-nav a .nav-icon svg {
+  width: 22px;
+  height: 22px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.nav-drawer-apps-list a .link-mark {
+  flex-basis: 24px;
+  border-radius: 6px;
+  background: transparent;
+  overflow: hidden;
+}
+.nav-drawer-apps-list a .link-mark img,
+.nav-drawer-apps-list a .link-mark svg {
+  width: 22px;
+  height: 22px;
+}
+.nav-drawer-nav a .nav-word,
+.nav-drawer-apps-list a .nav-word {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  line-height: 1.25;
+}
+.nav-drawer-nav a:hover,
+.nav-drawer-nav a:focus-visible,
+.nav-drawer-apps-list a:hover,
+.nav-drawer-apps-list a:focus-visible {
+  background: var(--cream);
+  color: var(--ink);
 }
 .nav-drawer-nav a.is-current {
   background: #F3E2C4;
   color: var(--brand-text);
+}
+.nav-drawer-nav a.is-current:hover,
+.nav-drawer-nav a.is-current:focus-visible {
+  background: #EBD3A8;
+  color: var(--brand-text);
+}
+[data-theme="pizza-ranch"] .nav-drawer-nav a.is-current {
+  background: #F8E6C8;
+  color: #AD1F2A;
+}
+[data-theme="pizza-ranch"] .nav-drawer-nav a.is-current:hover,
+[data-theme="pizza-ranch"] .nav-drawer-nav a.is-current:focus-visible {
+  background: #F3D7A8;
+  color: #AD1F2A;
+}
+[data-theme="ziggis"] .nav-drawer-nav a.is-current {
+  background: #D7EAF0;
+  color: #441F20;
+}
+[data-theme="ziggis"] .nav-drawer-nav a.is-current:hover,
+[data-theme="ziggis"] .nav-drawer-nav a.is-current:focus-visible {
+  background: #C5E0E8;
+  color: #441F20;
+}
+.nav-drawer-apps {
+  margin-top: 8px;
+}
+.nav-drawer-rule {
+  height: 1px;
+  margin: 8px 8px 10px;
+  background: var(--line);
+}
+.nav-drawer-apps-label {
+  margin: 0 14px 6px;
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--ink);
+  opacity: 0.68;
 }
 html.nav-drawer-open,
 html.apps-popover-open {

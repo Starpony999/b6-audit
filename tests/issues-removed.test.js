@@ -68,6 +68,10 @@ test("Issues is absent from the top bar, slide-out menu, Home, and Users custom 
   assert.equal(document.querySelector('#siteNav a[data-nav="issues"]'), null);
   assert.equal(document.querySelector('#navDrawerNav a[data-nav="issues"]'), null);
   assert.equal(Array.from(document.querySelectorAll("#navDrawerNav a")).some((link) => /issues/i.test(link.textContent)), false);
+  assert.doesNotMatch(html, /data-nav="schedules"/);
+  assert.doesNotMatch(html, />Schedules</);
+  assert.equal(document.querySelector('#siteNav a[data-nav="schedules"]'), null);
+  assert.equal(document.querySelector('#navDrawerNav a[data-nav="schedules"]'), null);
 
   const root = document.createElement("div");
   const model = buildHomeModel({

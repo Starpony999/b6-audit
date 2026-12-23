@@ -1,4 +1,4 @@
-// Signed-in header chrome: the slide-out word menu, desktop app icons,
+// Signed-in header chrome: the slide-out menu, desktop app icons,
 // and the phone Apps popover. Admin tools stay in the profile menu.
 
 import { createLinkMark, homeQuickLinks, payrollBrand } from "./links.js";
@@ -25,6 +25,21 @@ function navLabel(link) {
   return String(text || "").trim();
 }
 
+function navIcon(name) {
+  const icon = document.createElement("span");
+  icon.className = "nav-icon";
+  icon.setAttribute("aria-hidden", "true");
+  if (NAV_ICONS[name]) icon.innerHTML = NAV_ICONS[name];
+  return icon;
+}
+
+function navWord(label) {
+  const word = document.createElement("span");
+  word.className = "nav-word";
+  word.textContent = label;
+  return word;
+}
+
 export function syncPrimaryNav() {
   primaryNavLinks().forEach((link) => {
     const name = link.getAttribute("data-nav") || "";
@@ -33,27 +48,24 @@ export function syncPrimaryNav() {
     link.setAttribute("aria-label", label);
     link.setAttribute("data-tooltip", label);
     if (link.querySelector(".nav-icon") || link.querySelector("svg")) return;
-    const icon = document.createElement("span");
-    icon.className = "nav-icon";
-    icon.setAttribute("aria-hidden", "true");
-    if (NAV_ICONS[name]) icon.innerHTML = NAV_ICONS[name];
-    const word = document.createElement("span");
-    word.className = "nav-word";
-    word.textContent = label;
     link.textContent = "";
-    link.append(icon, word);
+    link.append(navIcon(name), navWord(label));
   });
   const drawer = byId("navDrawerNav");
   if (!drawer) return;
   drawer.textContent = "";
   primaryNavLinks().forEach((link) => {
+    const name = link.getAttribute("data-nav") || "";
+    const label = navLabel(link);
+    if (!label) return;
     const copy = document.createElement("a");
     copy.setAttribute("href", link.getAttribute("href") || "");
-    copy.setAttribute("data-nav", link.getAttribute("data-nav") || "");
+    copy.setAttribute("data-nav", name);
     const cap = link.getAttribute("data-cap");
     if (cap) copy.setAttribute("data-cap", cap);
     copy.hidden = !!link.hidden;
-    copy.textContent = navLabel(link);
+    copy.setAttribute("aria-label", label);
+    copy.append(navIcon(name), navWord(label));
     drawer.appendChild(copy);
   });
 }
@@ -151,6 +163,28 @@ function headerAppMark(item, brand) {
   return mark;
 }
 
+function drawerAppLink(item, brand) {
+  const link = document.createElement("a");
+  link.className = "nav-drawer-app";
+  link.setAttribute("href", item.href);
+  link.setAttribute("target", "_blank");
+  link.setAttribute("rel", "noopener noreferrer");
+  link.setAttribute("aria-label", item.label);
+  link.setAttribute("data-app", item.label);
+  const mark = createLinkMark(document, item.label, item.href, brand);
+  link.append(mark, navWord(item.label));
+  return link;
+}
+
+function paintDrawerApps(items, brand) {
+  const wrap = byId("navDrawerApps");
+  const list = byId("navDrawerAppsList");
+  if (!wrap || !list) return;
+  list.textContent = "";
+  items.forEach((item) => list.appendChild(drawerAppLink(item, brand)));
+  wrap.hidden = items.length === 0;
+}
+
 function appLink(item, brand, kind) {
   const link = document.createElement("a");
   link.className = kind === "tile" ? "apps-tile" : "header-app";
@@ -213,6 +247,7 @@ export function paintHeaderApps(user, stores) {
     items.forEach((item) => grid.appendChild(appLink(item, brand, "tile")));
     pop.appendChild(grid);
   }
+  paintDrawerApps(items, brand);
   const show = items.length > 0;
   if (wrap) wrap.hidden = !show;
   if (toggle) toggle.hidden = !show;
@@ -257,6 +292,13 @@ export function bindHeaderChrome(handlers) {
   }
   if (backdrop) {
     backdrop.addEventListener("click", () => closeNavDrawer());
+  }
+  const drawer = byId("navDrawer");
+  if (drawer) {
+    drawer.addEventListener("click", (event) => {
+      const link = event.target && event.target.closest ? event.target.closest("a") : null;
+      if (link) closeNavDrawer();
+    });
   }
   if (appsToggle) {
     appsToggle.addEventListener("click", (event) => {

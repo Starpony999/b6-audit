@@ -34,6 +34,8 @@ function mountChrome() {
   drawer.hidden = true;
   const close = document.createElement("button");
   close.id = "navDrawerClose";
+  const body = document.createElement("div");
+  body.className = "nav-drawer-body";
   const nav = document.createElement("nav");
   nav.id = "navDrawerNav";
   ["home", "links", "templates"].forEach((name) => {
@@ -43,7 +45,14 @@ function mountChrome() {
     link.textContent = name;
     nav.appendChild(link);
   });
-  drawer.append(close, nav);
+  const appsWrap = document.createElement("div");
+  appsWrap.id = "navDrawerApps";
+  appsWrap.hidden = true;
+  const appsList = document.createElement("nav");
+  appsList.id = "navDrawerAppsList";
+  appsWrap.appendChild(appsList);
+  body.append(nav, appsWrap);
+  drawer.append(close, body);
   const backdrop = document.createElement("div");
   backdrop.id = "navDrawerBackdrop";
   backdrop.hidden = true;
@@ -104,12 +113,26 @@ test("the signed-in header puts the hamburger left of the logo and keeps Admin o
   assert.doesNotMatch(topNav, />Admin</);
   assert.match(html, /id="navDrawer"/);
   assert.match(html, /id="navDrawerClose"/);
+  assert.match(html, /id="navDrawerApps"/);
+  assert.match(html, /id="headerAppsDesktop"/);
+  assert.match(html, /id="appsToggle"/);
   const drawer = html.slice(html.indexOf('id="navDrawerNav"'), html.indexOf("</aside>"));
   assert.doesNotMatch(drawer, /<svg/);
   assert.doesNotMatch(drawer, />Users</);
   assert.doesNotMatch(drawer, />Builder</);
   assert.doesNotMatch(drawer, /data-nav="schedules"/);
+  assert.doesNotMatch(drawer, />Issues</);
+  assert.doesNotMatch(drawer, />Schedules</);
+  assert.doesNotMatch(topNav, />Schedules</);
+  assert.doesNotMatch(html, /data-nav="schedules"/);
 });
+
+function drawerNavLabels() {
+  return Array.from(document.querySelectorAll("#navDrawerNav a[data-nav]")).map((link) => {
+    const word = link.querySelector(".nav-word");
+    return word ? word.textContent : link.textContent;
+  });
+}
 
 test("icons and drawer words are built from the existing nav list", () => {
   mountChrome();
@@ -117,22 +140,29 @@ test("icons and drawer words are built from the existing nav list", () => {
   assert.deepEqual(labels, ["Home", "Links", "Audit", "Schedules"]);
   assert.equal(document.querySelector('#siteNav a[data-nav="home"]').getAttribute("data-tooltip"), "Home");
   assert.ok(document.querySelector('#siteNav a[data-nav="schedules"] .nav-icon'));
-  const drawer = Array.from(document.querySelectorAll("#navDrawerNav a[data-nav]")).map((link) => link.textContent);
-  assert.deepEqual(drawer, ["Home", "Links", "Audit", "Schedules"]);
-  assert.equal(document.querySelector("#navDrawerNav svg"), null);
+  assert.deepEqual(drawerNavLabels(), ["Home", "Links", "Audit", "Schedules"]);
+  Array.from(document.querySelectorAll("#navDrawerNav a[data-nav]")).forEach((link) => {
+    const name = link.getAttribute("data-nav");
+    const icon = link.querySelector(".nav-icon");
+    const word = link.querySelector(".nav-word");
+    const topIcon = document.querySelector('#siteNav a[data-nav="' + name + '"] .nav-icon');
+    assert.ok(icon, name + " drawer icon");
+    assert.ok(word, name + " drawer label");
+    assert.equal(link.children[0], icon);
+    assert.equal(link.children[1], word);
+    assert.equal(icon.innerHTML, topIcon.innerHTML);
+    assert.match(String(icon.innerHTML || ""), /<svg/);
+  });
 
   const schedules = document.querySelector('#siteNav a[data-nav="schedules"]');
   schedules.remove();
   syncPrimaryNav();
   assert.equal(document.querySelector('#siteNav a[data-nav="schedules"]'), null);
   assert.equal(document.querySelector('#navDrawerNav a[data-nav="schedules"]'), null);
-  assert.deepEqual(
-    Array.from(document.querySelectorAll("#navDrawerNav a[data-nav]")).map((link) => link.textContent),
-    ["Home", "Links", "Audit"],
-  );
+  assert.deepEqual(drawerNavLabels(), ["Home", "Links", "Audit"]);
 });
 
-test("the hamburger opens a plain-word drawer and Escape closes it", () => {
+test("the hamburger opens the slide-out drawer and Escape closes it", () => {
   mountChrome();
   document.getElementById("navToggle").click();
   assert.equal(isNavDrawerOpen(), true);
@@ -164,6 +194,101 @@ test("the Apps button opens a popover that closes on Escape", () => {
   document.dispatchEvent({ type: "keydown", key: "Escape", preventDefault() {}, stopPropagation() {} });
   assert.equal(isAppsPopoverOpen(), false);
   closeHeaderChrome();
+});
+
+function person(role, store) {
+  const user = {
+    role,
+    name: role + " Person",
+    email: role + "@example.com",
+    store,
+  };
+  if (role === "admin") user.admin = true;
+  else user.storeRoles = { [store]: role === "gm" ? "gm" : role };
+  return user;
+}
+
+function drawerAppLabels() {
+  return Array.from(document.querySelectorAll("#navDrawerAppsList a[data-app]")).map((link) => link.getAttribute("data-app"));
+}
+
+function assertDrawerApps(expected, where) {
+  const wrap = document.getElementById("navDrawerApps");
+  const links = Array.from(document.querySelectorAll("#navDrawerAppsList a[data-app]"));
+  assert.equal(wrap.hidden, false, where);
+  assert.deepEqual(drawerAppLabels(), expected, where);
+  links.forEach((link) => {
+    const mark = link.querySelector(".link-mark");
+    const word = link.querySelector(".nav-word");
+    assert.ok(mark, where + " " + link.getAttribute("data-app") + " icon");
+    assert.ok(word, where + " " + link.getAttribute("data-app") + " label");
+    assert.equal(link.children[0], mark, where);
+    assert.equal(word.textContent, link.getAttribute("data-app"), where);
+    assert.equal(link.getAttribute("target"), "_blank", where);
+    assert.equal(link.getAttribute("rel"), "noopener noreferrer", where);
+    assert.equal(link.getAttribute("data-nav"), null, where);
+  });
+}
+
+test("the slide-out drawer lists brand-gated app links with icons below the page links", () => {
+  const ranch = [{ code: "WPR", label: "Pizza Ranch Wentzville" }];
+  const ziggis = [{ code: "SPZ", label: "Ziggi's Coffee St. Peters" }];
+  mountChrome();
+  paintHeaderApps(person("manager", "WPR"), ranch);
+  assertDrawerApps(["Payroll/HR", "7shifts", "WhatsApp", "PRU"], "pizza ranch");
+  assert.equal(document.getElementById("navDrawerApps").textContent.includes("Opus"), false);
+  assert.deepEqual(
+    Array.from(document.querySelectorAll("#headerAppsDesktop a.header-app")).map((link) => link.getAttribute("data-app")),
+    ["Payroll/HR", "7shifts", "WhatsApp", "PRU"],
+  );
+  assert.equal(document.getElementById("appsToggle").hidden, false);
+
+  paintHeaderApps(person("manager", "SPZ"), ziggis);
+  assertDrawerApps(["Payroll/HR", "7shifts", "WhatsApp", "Opus"], "ziggis");
+  assert.equal(document.getElementById("navDrawerApps").textContent.includes("PRU"), false);
+
+  paintHeaderApps(person("admin", "WPR"), ranch);
+  assertDrawerApps(["Payroll/HR", "7shifts", "WhatsApp", "PRU", "Opus"], "b6");
+  const pageLinks = document.querySelectorAll("#navDrawerNav a[data-nav]");
+  const appLinks = document.querySelectorAll("#navDrawerAppsList a[data-app]");
+  assert.ok(pageLinks.length > 0);
+  assert.ok(appLinks.length > 0);
+  assert.equal(document.querySelector("#navDrawerNav").parentElement, document.querySelector("#navDrawerApps").parentElement);
+
+  openNavDrawer();
+  appLinks[0].click();
+  assert.equal(isNavDrawerOpen(), false);
+
+  paintHeaderApps(null, ranch);
+  assert.equal(document.getElementById("navDrawerApps").hidden, true);
+  assert.equal(document.querySelectorAll("#navDrawerAppsList a[data-app]").length, 0);
+  assert.equal(document.getElementById("headerApps").hidden, true);
+  assert.equal(document.getElementById("appsToggle").hidden, true);
+});
+
+test("the top bar still shows page icons, app icons, and the phone Apps button", () => {
+  const html = fs.readFileSync(new URL("../index.html", import.meta.url), "utf8");
+  const header = html.slice(html.indexOf('<header class="site-header">'), html.indexOf("</header>"));
+  assert.match(header, /id="siteNav"/);
+  assert.match(header, /id="headerAppsDesktop"/);
+  assert.match(header, /id="appsToggle"/);
+  mountChrome();
+  ["home", "links", "templates"].forEach((name) => {
+    assert.ok(document.querySelector('#siteNav a[data-nav="' + name + '"] .nav-icon'), name);
+  });
+  paintHeaderApps(person("admin", "WPR"), [{ code: "WPR", label: "Pizza Ranch Wentzville" }]);
+  const topApps = document.querySelectorAll("#headerAppsDesktop a.header-app");
+  assert.equal(topApps.length, 5);
+  topApps.forEach((link) => {
+    assert.equal(link.className, "header-app");
+    assert.ok(link.querySelector(".link-mark"));
+    assert.equal(link.getAttribute("rel"), "noopener");
+  });
+  assert.equal(document.getElementById("appsToggle").hidden, false);
+  const css = fs.readFileSync(new URL("../css/app.css", import.meta.url), "utf8");
+  assert.match(css, /a\.header-app\s*\{[^}]*min-width:\s*44px/);
+  assert.match(css, /\.nav-drawer\s*\{[^}]*overflow-y:\s*auto/);
+  assert.match(css, /button\.apps-toggle \{ display: inline-flex; \}/);
 });
 
 test("primary nav marks Home and Audit as the current page", () => {
