@@ -3,7 +3,7 @@
 // from localStorage and authenticates every call against the private Bills Apps Script backend.
 import { SCRIPT_URL, API_URL, HUB_TOKEN_KEY } from "./config.js";
 import { DEMO_VENDORS, DEMO_PREFS, seedBills, SEED_NEXT_NUMBER } from "./demo-data.js";
-import { normalizeWorkflows, defaultWorkflows } from "./engine.js";
+import { normalizeWorkflows, defaultWorkflows, setLiveDirectory, migrateDemoZig } from "./engine.js";
 
 const K = { bills: "bills.data", vendors: "bills.vendors", prefs: "bills.prefs", role: "bills.role", seq: "bills.seq", workflows: "bills.workflows" };
 export function activeApiUrl() {
@@ -35,6 +35,7 @@ export const db = {
   authMessage: "",
   liveUser: null,
   liveUsers: {},
+  directory: null,
   onAuthChange: null,
   writes: 0, // changes sent this visit; a background refresh that started earlier is stale
   writing: 0,
@@ -58,6 +59,8 @@ export const db = {
     this.role = load(K.role, "chad");
     this.seq = load(K.seq, SEED_NEXT_NUMBER);
     // Older demo states have no saved workflows → defaults (today's GM → CFO flow).
+    const zig = migrateDemoZig(this.bills, this.vendors);
+    this.bills = zig.bills; this.vendors = zig.vendors;
     this.workflows = normalizeWorkflows(load(K.workflows, null));
     this.persist();
   },
@@ -117,6 +120,7 @@ export const db = {
     if (v) return v;
     return bill.newVendor ? { name: bill.vendorName, isNew: true, eligible1099: !!bill.newVendor1099, w9OnFile: false } : null;
   },
+  saveBotHandoff(botId, delivery) { return this.sync("saveBotHandoff", { botId, delivery }); },
   async sync(action, payload) {
     const url = activeApiUrl();
     if (!url) return null;
@@ -171,11 +175,13 @@ export const db = {
         this.authMessage = "";
         this.liveUser = j.me;
         this.liveUsers = j.users || {};
+        this.directory = j.directory || null;
+        setLiveDirectory(j.directory || null);
+        if (j.workflows) this.workflows = normalizeWorkflows(j.workflows);
         this.role = j.me.id;
         this.bills = Array.isArray(j.bills) ? j.bills : [];
         this.vendors = Array.isArray(j.vendors) ? j.vendors : [];
         this.prefs = j.prefs || {};
-        if (j.workflows) this.workflows = normalizeWorkflows(j.workflows);
         // Bill numbers are shared by every company, so the script sends the next free one.
         let maxSeq = Math.max(SEED_NEXT_NUMBER, Number(j.nextBillNumber) || 0);
         for (const b of this.bills) {

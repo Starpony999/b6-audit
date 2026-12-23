@@ -11,10 +11,12 @@ const byId = id => root.querySelector("#" + id);
 const isTyping = () => { const a = document.activeElement; return !!a && root.contains(a) && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName); };
 const esc = s => String(s == null ? "" : s).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const money = E.money;
+const canEditWf = () => E.canEditWorkflows(me(), isLive());
 const me = () => isLive() ? (db.liveUser || { id: db.role, name: "", label: "", role: "staff", entities: [] }) : (E.USERS[db.role] || E.USERS.chad);
 const fmtDate = d => { if (!d) return "—"; const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(d); if (!m) return d; return new Date(+m[1], +m[2] - 1, +m[3]).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" }); };
 const fmtWhen = t => { if (!t) return ""; const d = new Date(t); return d.toLocaleString("en-US", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }); };
-const who = a => a === "system" ? "System" : ((db.liveUsers && db.liveUsers[a] && db.liveUsers[a].name) || (E.USERS[a] ? E.USERS[a].name : a));
+const who = a => a === "system" ? "System" : (E.livePerson(a) ? E.livePerson(a).name : ((db.liveUsers && db.liveUsers[a] && db.liveUsers[a].name) || (E.USERS[a] ? E.USERS[a].name : a)));
+const personLabel = a => E.livePerson(a) ? E.approverLabel(a) : (E.USERS[a] ? E.USERS[a].label : String(a));
 
 const ICONS = {
   home: '<path d="M3 11.5 12 4l9 7.5"/><path d="M5.5 10v10h13V10"/>',
@@ -164,7 +166,7 @@ function viewHome() {
       '<a class="btn primary" href="#/bills/new">' + icon("plus") + 'New bill</a></section>' +
     linkReadyCard() +
     (mine.length ? '<section class="section"><h2>Waiting on you</h2><div class="stack">' + mine.map(b => billCard(b)).join("") + '</div></section>' : "") +
-    (E.CFO_IDS.includes(db.role) && ready.length ? '<section class="section"><h2>Ready to pay <span class="count">' + ready.length + '</span></h2><div class="stack">' + ready.map(b => billCard(b)).join("") + '</div></section>' : "") +
+    (E.canSeeReadyToPay(me(), db.workflows) && ready.length ? '<section class="section"><h2>Ready to pay <span class="count">' + ready.length + '</span></h2><div class="stack">' + ready.map(b => billCard(b)).join("") + '</div></section>' : "") +
     '<section class="stats">' +
       '<button class="stat" data-filter="pending"><b>' + counts.pending + '</b><span>In approval</span></button>' +
       '<button class="stat" data-filter="ready_to_pay"><b>' + counts.ready + '</b><span>Ready to pay</span></button>' +
@@ -185,7 +187,7 @@ function blankForm(shortcut) {
   const entity = E.clampEntity(u, u.role === "gm" ? u.entity : "WPR", false);
   return {
     id: null, shortcut: shortcut || null, entity, vendorId: "", vendorName: "", vendorAddress: "", newVendor: false, newVendor1099: false,
-    storeClass: E.defaultClassFor(u, entity), invoiceNumber: "", invoiceDate: todayISO(), dueDate: "", eventDate: "", serviceDate: "", amount: "",
+    storeClass: (E.ENTITIES[entity] && E.ENTITIES[entity].qbClass) || E.defaultClassFor(u, entity), invoiceNumber: "", invoiceDate: todayISO(), dueDate: "", eventDate: "", serviceDate: "", amount: "",
     memo: "", account: "", employeeName: "", reimbursementType: "", reimbursementMethod: "",
     reimbursingForOther: false, reimbursingPick: "", reimbursingOtherName: "",
     splitMode: "percent", splits: [{ storeClass: "", value: "" }, { storeClass: "", value: "" }],
@@ -554,7 +556,7 @@ function actionPanel(b, focused) {
         '<div class="btnrow"><button class="btn danger big" data-act="reject" data-id="' + esc(b.id) + '">' + icon("x") + 'Reject</button><button class="btn success big" data-act="approve" data-id="' + esc(b.id) + '">' + icon("check") + 'Approve</button></div>' +
         '<div class="small muted">Deciding as ' + esc(u.label) + '</div></section>';
     } else {
-      const waiting = E.waitingOn(b).map(a => E.USERS[a] ? E.USERS[a].label : a);
+      const waiting = E.waitingOn(b).map(a => personLabel(a));
       const already = step.mode === "all" && E.stepApprovals(b).includes(db.role);
       const isFinal = E.billRoute(b).length - 1 === (b.stepIndex || 0);
       html += '<section class="card actions muted-card"><b>Waiting on ' + esc(stepName(step)) + '</b>' +
@@ -565,9 +567,9 @@ function actionPanel(b, focused) {
     }
   }
   if (b.status === "ready_to_pay") {
-    html += E.canMarkPaid(b, db.role)
+    html += E.canMarkPaid(b, db.role, me())
       ? '<section class="card actions"><h3>Ready to pay</h3><p class="small muted">After the payment is made, record it here.</p><button class="btn primary big" data-act="openPaid" data-id="' + esc(b.id) + '">Mark paid</button></section>'
-      : '<section class="card actions muted-card"><b>Ready to pay</b><div class="small">Chad or Joel records the payment.</div></section>';
+      : '<section class="card actions muted-card"><b>Ready to pay</b><div class="small">' + esc(isLive() && E.isLiveDirectory() ? "The people on the final approval step, or an Admin, record the payment." : "Chad or Joel records the payment.") + '</div></section>';
   }
   if (focused && !step && b.status !== "ready_to_pay") html += '<section class="card actions muted-card"><b>' + esc(E.statusLabel(b)) + '</b><div class="small">No action needed.</div></section>';
   return html;
@@ -608,7 +610,7 @@ function viewApprovals() {
   const ready = db.bills.filter(b => b.status === "ready_to_pay");
   return '<div class="bills-page"><h2 class="pt">Approvals</h2>' + linkReadyCard() +
     '<section class="section"><h2>Waiting on you (' + esc(me().label) + ') <span class="count">' + mine.length + '</span></h2><div class="stack">' + (mine.length ? mine.map(b => billCard(b, { approveLinks: true })).join("") : '<div class="empty">Nothing waiting on you.</div>') + '</div></section>' +
-    (E.CFO_IDS.includes(db.role) ? '<section class="section"><h2>Ready to pay <span class="count">' + ready.length + '</span></h2><div class="stack">' + (ready.length ? ready.map(b => billCard(b)).join("") : '<div class="empty">Nothing ready to pay.</div>') + '</div></section>' : "") +
+    (E.canSeeReadyToPay(me(), db.workflows) ? '<section class="section"><h2>Ready to pay <span class="count">' + ready.length + '</span></h2><div class="stack">' + (ready.length ? ready.map(b => billCard(b)).join("") : '<div class="empty">Nothing ready to pay.</div>') + '</div></section>' : "") +
     '<section class="section"><h2>Waiting on others <span class="count">' + others.length + '</span></h2><div class="stack">' + (others.length ? others.map(b => billCard(b)).join("") : '<div class="empty">None.</div>') + '</div></section></div>';
 }
 
@@ -664,7 +666,7 @@ function wfPreviewLine(wf, entity) {
   const steps = E.workflowPreview(wf, entity);
   return '<div class="wf-preview" id="wfPreview"><div class="small muted">Live preview</div><div class="route-steps">' +
     steps.map((s, i) => '<span class="rs' + (i === 0 || i === steps.length - 1 ? " edge" : "") + '">' + esc(s) + '</span>' + (i < steps.length - 1 ? '<span class="ra">→</span>' : "")).join("") + '</div>' +
-    (entity === "ZIG" && wf.steps.some(s => s.approvers.includes(E.STORE_GM)) ? '<div class="small muted">Store GM = Trey for 100 Wilmer Meadows (WZ), Carter for 661 Salt Lick (SPZ), either for ZFT.</div>' : "") + '</div>';
+    '</div>';
 }
 
 function wfStepSummary(s, i, n, entity) {
@@ -681,13 +683,48 @@ function wfReadOnly(entity) {
   const wf = E.workflowFor(entity, db.workflows);
   return '<section class="card wf-ro"><h3>' + esc(E.ENTITIES[entity].name) + ' approval path</h3>' + wfPreviewLine(wf, entity) +
     '<div class="wf-steps">' + wf.steps.map((s, i) => wfStepSummary(s, i, wf.steps.length, entity)).join("") + '</div>' +
-    '<div class="small muted">Only Chad or Joel (CFO / Admin) can change approval workflows.</div></section>';
+    wf.steps.map((s, i) => stepFlags(s, i, entity)).join("") +
+    '<div class="small muted">Only Admins can change approval workflows.</div></section>';
+}
+
+// Problems with a step's approvers: deactivated, lost Bills access, unmatched old ids, bots with no delivery.
+function stepFlags(s, i, entity) {
+  const flags = [];
+  for (const a of s.approvers) {
+    const prob = E.personProblem(a);
+    if (prob) flags.push(E.approverName(a) + " " + prob + ". Replace them.");
+  }
+  if (!s.approvers.length) flags.push("No approver is picked for this step.");
+  const dir = E.liveDirectory();
+  if (dir) for (const x of dir.issues || []) if (x.entity === entity && x.step === i && x.bot) flags.push(x.message);
+  if (!flags.length) return "";
+  return '<div class="errbox wf-flag"><b>Needs attention:</b><ul>' + flags.map(f => '<li>' + esc(f) + '</li>').join("") + '</ul></div>';
+}
+
+function botDeliveryText(status) {
+  return status === "webhook" ? "Sent to the bot's webhook" : status === "queue" ? "The bot picks bills up from its queue"
+    : status === "webhook-missing-url" ? "Webhook chosen, but no webhook address is set in the Bills Script Properties"
+    : status === "queue-missing-secret" ? "Queue chosen, but no bot secret is set in the Bills Script Properties"
+    : "No delivery method configured – bills will not reach this bot";
+}
+
+// Admin-only: how each bot approver receives bills. Addresses and secrets live in Script Properties, not here.
+function botHandoffPanel() {
+  const dir = E.liveDirectory();
+  const bots = dir && Array.isArray(dir.bots) ? dir.bots : [];
+  if (!bots.length) return "";
+  return '<section class="card wf-bots"><div class="sec-h"><h3>Bot approvers</h3></div>' +
+    '<p class="small muted">A bot receives bills waiting on its step by webhook, or picks them up from its queue, then approves or rejects with its own secret. Webhook addresses and secrets are set in the Bills Apps Script → Script Properties as BOT_WEBHOOK_&lt;bot id&gt; and BOT_SECRET_&lt;bot id&gt;.</p>' +
+    bots.map(b => '<div class="field"><span class="fl">' + esc(b.name) + ' <span class="muted small">id ' + esc(b.id) + '</span></span>' +
+      '<select class="inp" data-botdelivery="' + esc(b.id) + '" aria-label="Delivery for ' + esc(b.name) + '">' +
+      [["none", "No delivery"], ["webhook", "Webhook"], ["queue", "Queue (bot checks for bills)"]].map(([v, t]) => '<option value="' + v + '"' + (b.delivery === v ? " selected" : "") + '>' + t + '</option>').join("") + '</select>' +
+      '<span class="hint' + (b.status === "webhook" || b.status === "queue" ? "" : " bad") + '">' + esc(botDeliveryText(b.status)) + '</span></div>').join("") +
+    '</section>';
 }
 
 function wfStepCard(s, i, n, entity) {
   const choices = E.approverChoices(entity);
   const last = i === n - 1;
-  const storeGm = entity === "ZIG" || s.approvers.includes(E.STORE_GM);
   return '<section class="card wf-step" data-step="' + i + '">' +
     '<div class="wf-step-h"><div class="wf-num">' + (i + 1) + '</div>' +
       '<input class="inp wf-name" data-wf="name" data-i="' + i + '" value="' + esc(s.name) + '" placeholder="Step name" aria-label="Step ' + (i + 1) + ' name" maxlength="40">' +
@@ -698,8 +735,9 @@ function wfStepCard(s, i, n, entity) {
       '</div></div>' +
     (last ? '<div class="small muted wf-final">Final step – its approval makes the bill Ready to Pay (or Paid if already paid).</div>' : "") +
     '<div class="field"><span class="fl">Who approves</span><div class="wf-approvers">' +
-      (storeGm ? '<label class="check wf-appr"><input type="checkbox" data-wfappr="' + i + '" data-uid="' + E.STORE_GM + '"' + (s.approvers.includes(E.STORE_GM) ? " checked" : "") + '><span>Store GM <em>(by store / class)</em></span></label>' : "") +
-      choices.map(uid => '<label class="check wf-appr"><input type="checkbox" data-wfappr="' + i + '" data-uid="' + uid + '"' + (s.approvers.includes(uid) ? " checked" : "") + '><span>' + esc(E.USERS[uid].label) + '</span></label>').join("") +
+      choices.map(uid => '<label class="check wf-appr"><input type="checkbox" data-wfappr="' + i + '" data-uid="' + uid + '"' + (s.approvers.some(a => E.samePerson(a, uid)) ? " checked" : "") + '><span>' + esc(E.approverLabel(uid)) + '</span></label>').join("") +
+      s.approvers.filter(a => !choices.some(uid => E.samePerson(a, uid))).map(a => '<label class="check wf-appr wf-missing"><input type="checkbox" data-wfappr="' + i + '" data-uid="' + esc(a) + '" checked><span>' + esc(E.approverLabel(a)) + ' <em>(' + esc(E.personProblem(a) || "not available for this company") + ')</em></span></label>').join("") +
+    '</div>' + stepFlags(s, i, entity) +
     '</div></div>' +
     '<div class="field"><span class="fl">Approval mode</span><div class="seg wide tiny">' +
       '<button type="button" class="' + (s.mode !== "all" ? "on" : "") + '" data-wfmode="any" data-i="' + i + '">Any one</button>' +
@@ -712,7 +750,7 @@ function wfStepCard(s, i, n, entity) {
 
 function viewWorkflows() {
   const u = me();
-  const admin = E.isAdmin(u);
+  const admin = canEditWf();
   const allowed = E.allowedEntities(u);
   if (!wfEntity || !allowed.includes(wfEntity)) wfEntity = allowed[0];
   const entity = wfEntity;
@@ -732,10 +770,9 @@ function viewWorkflows() {
       wfPreviewLine(d, entity) + (wfChanged(entity) ? '<div class="small wf-unsaved">Unsaved changes</div>' : "") + '</section>' +
     '<div class="wf-steps">' + d.steps.map((s, i) => wfStepCard(s, i, n, entity) + (i < n - 1 ? '<div class="wf-arrow" aria-hidden="true">↓</div>' : "")).join("") + '</div>' +
     '<section class="card wf-add"><div class="fl">Add a step <span class="muted small">(goes just before the final step – use ↑ ↓ to move it)</span></div><div class="wf-add-chips">' +
-      '<button type="button" class="pchip" data-act="wfAdd" data-tpl="dm">+ District Manager</button>' +
-      '<button type="button" class="pchip" data-act="wfAdd" data-tpl="evan">+ Bookkeeper Check (Evan)</button>' +
-      '<button type="button" class="pchip" data-act="wfAdd" data-tpl="custom">+ Custom Step</button></div>' +
-      '<div class="small muted">No District Manager user yet? Name the step and tick whoever covers it for now (e.g. Chad or Joel).</div></section>' +
+      '<button type="button" class="pchip" data-act="wfAdd" data-tpl="custom">+ Add step</button></div>' +
+      '<div class="small muted">Give the step any name, then tick who approves it. Approvers are the active people and bots who have Bills for this company.</div></section>' +
+    botHandoffPanel() +
     (wfErrors.length ? '<div class="errbox" id="wfErr"><b>Can\'t save yet:</b><ul>' + wfErrors.map(x => '<li>' + esc(x) + '</li>').join("") + '</ul></div>' : "") +
     '<div class="wf-save"><button class="btn primary big" data-act="wfSave">Save Workflow</button>' +
       '<div class="wf-save-links"><button type="button" class="linklike" data-act="wfReset">Reset to default</button>' +
@@ -755,15 +792,13 @@ function refreshWfPreview() {
 
 function wfAddStep(tpl) {
   const d = ensureDraft(wfDraftEntity);
-  const step = tpl === "dm" ? { id: E.newStepId(), name: "District Manager", approvers: [], mode: "any", skipVendors: [], skipIfSubmitterIsApprover: true }
-    : tpl === "evan" ? { id: E.newStepId(), name: "Bookkeeper Check", approvers: ["evan"], mode: "any", skipVendors: [], skipIfSubmitterIsApprover: true }
-    : { id: E.newStepId(), name: "", approvers: [], mode: "any", skipVendors: [], skipIfSubmitterIsApprover: true };
+  const step = { id: E.newStepId(), name: "", approvers: [], mode: "any", skipVendors: [], skipIfSubmitterIsApprover: true };
   const at = Math.max(0, d.steps.length - 1);
   d.steps.splice(at, 0, step);
   wfErrors = [];
   render();
   const el = root.querySelector('.wf-name[data-i="' + at + '"]');
-  if (el && tpl !== "evan") { el.focus(); if (tpl === "dm") el.select(); }
+  if (el) el.focus();
   else if (el) el.scrollIntoView({ behavior: "smooth", block: "center" });
 }
 function wfMove(i, dir) {
@@ -907,6 +942,12 @@ function render() {
 // ---------- events ----------
 async function onChange(ev) {
   const t = ev.target;
+  if (t.dataset && t.dataset.botdelivery !== undefined && canEditWf()) {
+    const res = await db.saveBotHandoff(t.dataset.botdelivery, t.value);
+    if (res && res.ok) { await db.pull(true); toast("Bot delivery saved"); }
+    else toast("Bot delivery was not saved. " + ((res && (res.message || res.error)) || "Check your connection."), "bad");
+    render(); return;
+  }
   if (t.id === "roleSel") {
     db.setRole(t.value); linkCard = null; wfDraft = null; wfEntity = null;
     entityFilter = E.clampEntity(db.role, entityFilter, true);
@@ -929,19 +970,19 @@ async function onChange(ev) {
     render(); return;
   }
   if (t.id === "mp_photo") { const f = t.files && t.files[0]; paidPhoto = f ? await readFile(f) : null; const n = byId("mp_photoName"); if (n) n.textContent = paidPhoto ? paidPhoto.name : ""; return; }
-  if (t.dataset && t.dataset.wf && wfDraft) {
+  if (t.dataset && t.dataset.wf && wfDraft && canEditWf()) {
     const i = +t.dataset.i;
     if (t.dataset.wf === "skip") { wfDraft.steps[i].skipVendors = t.value.split(",").map(x => x.trim()).filter(Boolean); }
     else wfDraft.steps[i].name = t.value;
     wfErrors = []; refreshWfPreview(); render(); return;
   }
-  if (t.dataset && t.dataset.wfappr !== undefined && wfDraft) {
+  if (t.dataset && t.dataset.wfappr !== undefined && wfDraft && canEditWf()) {
     const st = wfDraft.steps[+t.dataset.wfappr], uid = t.dataset.uid;
-    if (t.checked && !st.approvers.includes(uid)) st.approvers.push(uid);
-    if (!t.checked) st.approvers = st.approvers.filter(a => a !== uid);
+    if (t.checked && !st.approvers.some(x => E.samePerson(x, uid))) st.approvers.push(uid);
+    if (!t.checked) st.approvers = st.approvers.filter(x => !E.samePerson(x, uid));
     wfErrors = []; render(); return;
   }
-  if (t.dataset && t.dataset.wfskipself !== undefined && wfDraft) { wfDraft.steps[+t.dataset.wfskipself].skipIfSubmitterIsApprover = t.checked; render(); return; }
+  if (t.dataset && t.dataset.wfskipself !== undefined && wfDraft && canEditWf()) { wfDraft.steps[+t.dataset.wfskipself].skipIfSubmitterIsApprover = t.checked; render(); return; }
   if (t.dataset && t.dataset.reimbpick !== undefined && form) { form.reimbursingPick = t.value; syncReimbursement(); render(); if (form.reimbursingPick === E.REIMBURSE_OTHER) { const o = byId("reimbOtherName"); if (o) o.focus(); } return; }
   if (t.dataset && t.dataset.pref !== undefined) {
     const p = Object.assign({ emailOn: false, email: "", smsOn: false, phone: "", digest: false }, db.prefs[db.role]);
@@ -964,8 +1005,8 @@ async function onChange(ev) {
 
 function onInput(ev) {
   const t = ev.target;
-  if (t.dataset && t.dataset.wf === "name" && wfDraft) { wfDraft.steps[+t.dataset.i].name = t.value; wfErrors = []; refreshWfPreview(); return; }
-  if (t.dataset && t.dataset.wf === "skip" && wfDraft) { wfDraft.steps[+t.dataset.i].skipVendors = t.value.split(",").map(x => x.trim()).filter(Boolean); return; }
+  if (t.dataset && t.dataset.wf === "name" && wfDraft && canEditWf()) { wfDraft.steps[+t.dataset.i].name = t.value; wfErrors = []; refreshWfPreview(); return; }
+  if (t.dataset && t.dataset.wf === "skip" && wfDraft && canEditWf()) { wfDraft.steps[+t.dataset.i].skipVendors = t.value.split(",").map(x => x.trim()).filter(Boolean); return; }
   if (t.id === "vendorSearch") { vendorQuery = t.value; const pos = t.selectionStart; render(); const s = byId("vendorSearch"); if (s) { s.focus(); s.setSelectionRange(pos, pos); } return; }
   if (!form) return;
   if (t.dataset && t.dataset.reimbother !== undefined) {
@@ -1003,7 +1044,7 @@ function refreshPresetPreview() {
 function switchFormEntity(id) {
   form.entity = id; form.vendorId = ""; form.vendorName = ""; form.vendorAddress = ""; form.newVendor = false;
   syncReimbursement();
-  form.storeClass = E.defaultClassFor(me(), id); form.splitPreset = null; form.splitOn = false; form.cifnSplitOn = false;
+  form.storeClass = (E.ENTITIES[id] && E.ENTITIES[id].qbClass) || E.defaultClassFor(me(), id); form.splitPreset = null; form.splitOn = false; form.cifnSplitOn = false;
   if (form.shortcut === "split") form.splits = [{ storeClass: "", value: "" }, { storeClass: "", value: "" }];
 }
 
@@ -1013,7 +1054,7 @@ function onClick(ev) {
   const d = el.dataset || {};
   if (d.alertstab) { alertsTab = d.alertstab; if (current.tab) { current = { view: "alerts" }; history.replaceState(null, "", "#/bills/alerts"); } render(); return; }
   if (d.wfent) { wfEntity = d.wfent; wfDraft = null; render(); return; }
-  if (d.wfmode && wfDraft) { wfDraft.steps[+d.i].mode = d.wfmode === "all" ? "all" : "any"; render(); return; }
+  if (d.wfmode && wfDraft && canEditWf()) { wfDraft.steps[+d.i].mode = d.wfmode === "all" ? "all" : "any"; render(); return; }
   if (d.filter) { listFilter = d.filter; render(); return; }
   if (d.entity) { entityFilter = d.entity; render(); return; }
   if (d.book) { bookSel = d.book; render(); return; }
@@ -1038,29 +1079,29 @@ function onClick(ev) {
   if (d.clearfile && form) { if (d.clearfile === "attachment") form.attachment = null; else if (d.clearfile === "w9") form.w9.file = null; else form.payment.photo = null; render(); return; }
   const act = d.act;
   if (!act) return;
-  if (act === "wfAdd" && E.isAdmin(me())) { wfAddStep(d.tpl); return; }
-  if (act === "wfUp") { wfMove(+d.i, -1); return; }
-  if (act === "wfDown") { wfMove(+d.i, 1); return; }
-  if (act === "wfRemove" && wfDraft) {
+  if (act === "wfAdd" && canEditWf()) { wfAddStep(d.tpl); return; }
+  if (act === "wfUp" && canEditWf()) { wfMove(+d.i, -1); return; }
+  if (act === "wfDown" && canEditWf()) { wfMove(+d.i, 1); return; }
+  if (act === "wfRemove" && wfDraft && canEditWf()) {
     if (wfDraft.steps.length <= 1) { toast("A workflow needs at least one step.", "bad"); return; }
     const nm = wfDraft.steps[+d.i].name || "this step";
     if (!confirm("Remove “" + nm + "” from the " + E.ENTITIES[wfDraftEntity].short + " workflow?")) return;
     wfDraft.steps.splice(+d.i, 1); wfErrors = []; render(); return;
   }
-  if (act === "wfSave" && wfDraft && E.isAdmin(me())) {
+  if (act === "wfSave" && wfDraft && canEditWf()) {
     const wf = E.normalizeWorkflow(wfDraft);
     const res = E.validateWorkflow(wf);
     if (!res.ok) { wfErrors = res.errors; render(); const eb = byId("wfErr"); if (eb) eb.scrollIntoView({ behavior: "smooth", block: "center" }); return; }
     db.setWorkflow(wfDraftEntity, wf); wfDraft = cloneWf(wf); wfErrors = [];
     render(); toast(E.ENTITIES[wfDraftEntity].short + " workflow saved"); return;
   }
-  if (act === "wfReset" && E.isAdmin(me())) {
+  if (act === "wfReset" && canEditWf()) {
     const ent = wfEntity;
     if (!confirm("Reset the " + E.ENTITIES[ent].short + " workflow to the default?")) return;
     db.resetWorkflow(ent); wfDraft = null; wfErrors = []; render(); toast(E.ENTITIES[ent].short + " workflow reset to default"); return;
   }
   if (act === "retryAuth") { load(false); render(); return; }
-  if (act === "wfDiscard") { wfDraft = null; wfErrors = []; render(); return; }
+  if (act === "wfDiscard" && canEditWf()) { wfDraft = null; wfErrors = []; render(); return; }
   if (act === "backShortcut") { form = null; render(); return; }
   if (act === "reimbOther" && form) { form.reimbursingForOther = true; form.reimbursingPick = ""; syncReimbursement(); render(); return; }
   if (act === "reimbMe" && form) { form.reimbursingForOther = false; form.reimbursingPick = ""; form.reimbursingOtherName = ""; syncReimbursement(); render(); return; }
@@ -1082,7 +1123,7 @@ function onClick(ev) {
   if (act === "closePaid") { const m = byId("paidModal"); if (m) m.remove(); return; }
   if (act === "confirmPaid") {
     const det = { method: byId("mp_method").value, account: byId("mp_account").value, date: byId("mp_date").value, ref: byId("mp_ref").value, photo: paidPhoto };
-    try { const nb = E.markPaid(db.get(d.id), db.role, det); db.upsert(nb); byId("paidModal").remove(); toast("Marked paid"); render(); }
+    try { const nb = E.markPaid(db.get(d.id), db.role, det, undefined, me()); db.upsert(nb); byId("paidModal").remove(); toast("Marked paid"); render(); }
     catch (e) { byId("mp_err").textContent = e.message; }
     return;
   }

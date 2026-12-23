@@ -8,22 +8,40 @@ export const ENTITIES = {
   CPR: { id: "CPR", name: "Cottleville Pizza Ranch", legal: "B6 Ranch Cottleville, LLC", short: "Cottleville PR",
     classes: [], classRequired: false, classLabel: "", cifn: true,
     gm: { default: ["sam"] } },
+  // WZ, SPZ and ZFT are separate Bills companies for approval. All three go into the one Ziggi's QuickBooks company.
+  WZ: { id: "WZ", name: "Ziggi's Wentzville", legal: "JACK of Diamonds Java, LLC", short: "WZ",
+    classes: ["100 Wilmer Meadows (WZ)"], classRequired: false, classLabel: "Store / class", cifn: false, gm: { default: ["trey"] }, qbClass: "100 Wilmer Meadows (WZ)" },
+  SPZ: { id: "SPZ", name: "Ziggi's St. Peters", legal: "JACK of Diamonds Java, LLC", short: "SPZ",
+    classes: ["661 Salt Lick (SPZ)"], classRequired: false, classLabel: "Store / class", cifn: false, gm: { default: ["carter"] }, qbClass: "661 Salt Lick (SPZ)" },
+  ZFT: { id: "ZFT", name: "Ziggi's Food Truck", legal: "JACK of Diamonds Java, LLC", short: "ZFT",
+    classes: ["ZFT (Food Truck)"], classRequired: false, classLabel: "Store / class", cifn: false, gm: { default: ["trey", "carter"] }, qbClass: "ZFT (Food Truck)" },
+  // Legacy combined Ziggi's company. Not offered for new bills; kept so an old ZIG bill that has not
+  // been migrated yet still shows and routes the way it did.
   ZIG: { id: "ZIG", name: "Ziggi's Coffee", legal: "JACK of Diamonds Java, LLC", short: "Ziggi's",
     classes: ["100 Wilmer Meadows (WZ)", "661 Salt Lick (SPZ)", "ZFT (Food Truck)"], classRequired: true, classLabel: "Store / class", cifn: false,
-    gm: { "100 Wilmer Meadows (WZ)": ["trey"], "661 Salt Lick (SPZ)": ["carter"], "ZFT (Food Truck)": ["trey", "carter"] } },
+    gm: { "100 Wilmer Meadows (WZ)": ["trey"], "661 Salt Lick (SPZ)": ["carter"], "ZFT (Food Truck)": ["trey", "carter"] }, legacy: true },
   B6: { id: "B6", name: "B6 Management Group", legal: "B6 Management Group, LLC", short: "B6 Management",
     classes: [], classRequired: false, classLabel: "", cifn: false, gm: null }
 };
-export const ENTITY_IDS = ["WPR", "CPR", "ZIG", "B6"];
+export const ENTITY_IDS = ["WPR", "CPR", "WZ", "SPZ", "ZFT", "B6"];
+export const ZIG_COMPANIES = ["WZ", "SPZ", "ZFT"];
+// The QuickBooks company each Bills company posts to. WZ, SPZ and ZFT share Ziggi's Coffee.
+export function quickBooksCompany(entity) {
+  if (ZIG_COMPANIES.includes(entity) || entity === "ZIG") return "Ziggi's Coffee (JACK of Diamonds Java, LLC)";
+  const e = ENTITIES[entity];
+  return e ? e.name + " (" + e.legal + ")" : entity;
+}
+// Old "ZIG" in a saved company list means all three Ziggi's companies.
+function expandZig(list) { return (list || []).flatMap(x => String(x).trim().toUpperCase() === "ZIG" ? ZIG_COMPANIES : [String(x).trim().toUpperCase()]); }
 
 export const USERS = {
-  chad:   { id: "chad", name: "Chad", label: "Chad (CFO)", role: "cfo", entities: ["WPR", "CPR", "ZIG", "B6"] },
-  joel:   { id: "joel", name: "Joel", label: "Joel (CFO)", role: "cfo", entities: ["WPR", "CPR", "ZIG", "B6"] },
+  chad:   { id: "chad", name: "Chad", label: "Chad (CFO)", role: "cfo", entities: ["WPR", "CPR", "WZ", "SPZ", "ZFT", "B6"] },
+  joel:   { id: "joel", name: "Joel", label: "Joel (CFO)", role: "cfo", entities: ["WPR", "CPR", "WZ", "SPZ", "ZFT", "B6"] },
   josh:   { id: "josh", name: "Josh", label: "Josh (WPR GM)", role: "gm", entity: "WPR", entities: ["WPR"], classes: ["Restaurant", "Fun Zone"] },
   sam:    { id: "sam", name: "Sam", label: "Sam (CPR GM)", role: "gm", entity: "CPR", entities: ["CPR"], classes: [] },
-  trey:   { id: "trey", name: "Trey", label: "Trey (Ziggi's WZ GM)", role: "gm", entity: "ZIG", entities: ["ZIG"], defaultClass: "100 Wilmer Meadows (WZ)", classes: ["100 Wilmer Meadows (WZ)", "ZFT (Food Truck)"] },
-  carter: { id: "carter", name: "Carter", label: "Carter (Ziggi's SPZ GM)", role: "gm", entity: "ZIG", entities: ["ZIG"], defaultClass: "661 Salt Lick (SPZ)", classes: ["661 Salt Lick (SPZ)", "ZFT (Food Truck)"] },
-  evan:   { id: "evan", name: "Evan", label: "Evan (Bookkeeper)", role: "bookkeeper", entities: ["WPR", "CPR", "ZIG", "B6"] }
+  trey:   { id: "trey", name: "Trey", label: "Trey (Ziggi's WZ GM)", role: "gm", entity: "WZ", entities: ["WZ", "ZFT"], defaultClass: "100 Wilmer Meadows (WZ)", classes: ["100 Wilmer Meadows (WZ)", "ZFT (Food Truck)"] },
+  carter: { id: "carter", name: "Carter", label: "Carter (Ziggi's SPZ GM)", role: "gm", entity: "SPZ", entities: ["SPZ", "ZFT"], defaultClass: "661 Salt Lick (SPZ)", classes: ["661 Salt Lick (SPZ)", "ZFT (Food Truck)"] },
+  evan:   { id: "evan", name: "Evan", label: "Evan (Bookkeeper)", role: "bookkeeper", entities: ["WPR", "CPR", "WZ", "SPZ", "ZFT", "B6"] }
 };
 export const USER_IDS = Object.keys(USERS);
 export const CFO_IDS = ["chad", "joel"];
@@ -73,11 +91,11 @@ export const OWNER_PAYEES = ["Abbey Brenneman", "Chad Brenneman"];
 export const SHORTCUT_IDS = ["cifn", "reimbursement", "repairs", "split", "receipt", "standard"];
 export const SHORTCUTS = {
   cifn:          { id: "cifn", name: "CIFN / Fundraiser Payout", blurb: "Pay a school or group for a fundraiser night", entities: ["WPR", "CPR"], account: "504 - Advertising/Fundraisers" },
-  reimbursement: { id: "reimbursement", name: "Employee / Manager Reimbursement", blurb: "Get paid back for something you bought", entities: ENTITY_IDS, account: "" },
-  repairs:       { id: "repairs", name: "Repairs, Maintenance & Contractors", blurb: "Service calls, repairs, outside contractors", entities: ENTITY_IDS, account: "Repairs & Maintenance" },
-  split:         { id: "split", name: "Multi-Store / Split Bill", blurb: "One bill shared across stores or classes", entities: ENTITY_IDS, account: "" },
-  receipt:       { id: "receipt", name: "Store Check / Card Receipt Log", blurb: "Already paid by store check or card", entities: ENTITY_IDS, account: "" },
-  standard:      { id: "standard", name: "Standard Vendor Invoice", blurb: "A regular bill from a vendor", entities: ENTITY_IDS, account: "" }
+  reimbursement: { id: "reimbursement", name: "Employee / Manager Reimbursement", blurb: "Get paid back for something you bought", entities: ENTITY_IDS.concat(["ZIG"]), account: "" },
+  repairs:       { id: "repairs", name: "Repairs, Maintenance & Contractors", blurb: "Service calls, repairs, outside contractors", entities: ENTITY_IDS.concat(["ZIG"]), account: "Repairs & Maintenance" },
+  split:         { id: "split", name: "Multi-Store / Split Bill", blurb: "One bill shared across stores or classes", entities: ENTITY_IDS.concat(["ZIG"]), account: "" },
+  receipt:       { id: "receipt", name: "Store Check / Card Receipt Log", blurb: "Already paid by store check or card", entities: ENTITY_IDS.concat(["ZIG"]), account: "" },
+  standard:      { id: "standard", name: "Standard Vendor Invoice", blurb: "A regular bill from a vendor", entities: ENTITY_IDS.concat(["ZIG"]), account: "" }
 };
 
 export const REIMBURSEMENT_TYPES = {
@@ -112,7 +130,7 @@ export function allowedEntities(user) {
   const u = typeof user === "string" ? USERS[user] : user;
   if (!u) return ENTITY_IDS.slice();
   let list = Array.isArray(u.entities) ? u.entities : typeof u.entities === "string" ? u.entities.split(",") : null;
-  if (list) list = list.map(x => String(x).trim().toUpperCase()).filter(x => ENTITY_IDS.includes(x));
+  if (list) list = expandZig(list).filter(x => ENTITY_IDS.includes(x));
   if (!list || !list.length) list = u.role === "gm" && u.entity ? [u.entity] : ENTITY_IDS.slice();
   return ENTITY_IDS.filter(id => list.includes(id));
 }
@@ -144,32 +162,125 @@ export function billClasses(bill) {
   return bill.storeClass ? [bill.storeClass] : [];
 }
 
-export function gmApprovers(entity, classes) {
-  const e = ENTITIES[entity];
-  if (!e || !e.gm) return [];
+// Old built-in "store_gm" routing, kept only so existing demo data and old bill snapshots still resolve
+// to the people that setting pointed to. Saved live workflows are converted to those people on load.
+function legacyStoreGm(entity, classes) {
+  if (entity === "WPR") return ["josh"];
+  if (entity === "CPR") return ["sam"];
+  if (entity === "WZ") return ["trey"];
+  if (entity === "SPZ") return ["carter"];
+  if (entity === "ZFT") return ["trey", "carter"];
   if (entity === "ZIG") {
     const out = [];
-    for (const c of classes || []) for (const g of e.gm[c] || []) if (!out.includes(g)) out.push(g);
-    return out.length ? out : ["trey", "carter"];
+    for (const c of classes || []) {
+      if (c.includes("WZ")) out.push("trey");
+      else if (c.includes("SPZ")) out.push("carter");
+      else { out.push("trey"); out.push("carter"); }
+    }
+    return out.length ? uniq(out) : ["trey", "carter"];
   }
-  return e.gm.default.slice();
+  return [];
+}
+export function gmApprovers(entity, classes) { return legacyStoreGm(entity, classes).map(a => canonId(a)); }
+function legacyStoreGmAll(entity) {
+  const old = entity === "WPR" ? ["josh"] : entity === "CPR" ? ["sam"] : entity === "ZIG" || entity === "ZFT" ? ["trey", "carter"] : entity === "WZ" ? ["trey"] : entity === "SPZ" ? ["carter"] : [];
+  return old.map(a => canonId(a));
+}
+
+// Demo only: older saved demo data can still use the combined Ziggi's (ZIG) company.
+// Move those bills and vendors to WZ, SPZ or ZFT the same way the backend moves live data.
+const ZIG_DEMO_CLASS = { WZ: "100 Wilmer Meadows (WZ)", SPZ: "661 Salt Lick (SPZ)", ZFT: "ZFT (Food Truck)" };
+export function zigCompanyForBill(b) {
+  const classes = hasSplitLines(b) ? (b.splits || []).map(x => x && x.storeClass).filter(Boolean) : (b.storeClass ? [b.storeClass] : []);
+  const found = [];
+  for (const c of classes) {
+    const k = c.includes("WZ") ? "WZ" : c.includes("SPZ") ? "SPZ" : c.includes("ZFT") ? "ZFT" : "";
+    if (k && !found.includes(k)) found.push(k);
+  }
+  if (found.length === 1) return found[0];
+  let best = found[0] || "WZ", bestAmt = -1;
+  for (const sp of b.splits || []) {
+    const c = String((sp && sp.storeClass) || "");
+    const k = c.includes("WZ") ? "WZ" : c.includes("SPZ") ? "SPZ" : c.includes("ZFT") ? "ZFT" : "";
+    const amt = Number(sp && sp.amount) || 0;
+    if (k && amt > bestAmt) { best = k; bestAmt = amt; }
+  }
+  return best;
+}
+export function migrateDemoZig(bills, vendors) {
+  for (const b of bills || []) {
+    if (b.entity !== "ZIG") continue;
+    b.entity = zigCompanyForBill(b);
+    if (!b.storeClass && !(b.splits && b.splits.length)) b.storeClass = ZIG_DEMO_CLASS[b.entity];
+  }
+  const out = [];
+  for (const v of vendors || []) {
+    if (v.entity !== "ZIG") { out.push(v); continue; }
+    for (const c of ZIG_COMPANIES) out.push(Object.assign({}, v, { id: v.id + "-" + c, entity: c }));
+  }
+  return { bills: bills || [], vendors: vendors ? out : vendors };
+}
+
+// ---------- live people ----------
+// In the live app the backend sends the people who can use Bills (from the main app's user list).
+// Approver ids are live Bills ids. Old built-in ids (chad, joel, ...) are mapped through aliases.
+// The local demo has no main app, so it keeps the sample accounts above.
+let LIVE = null;
+export function setLiveDirectory(dir) {
+  if (!dir || !dir.people) { LIVE = null; return; }
+  const people = {};
+  for (const p of dir.people) if (p && p.id) people[p.id] = p;
+  LIVE = { people, aliases: dir.aliases || {}, legacy: dir.legacy || {}, 
+    issues: dir.issues || [], bots: dir.bots || [], available: dir.available !== false, source: dir.source || "", stale: !!dir.stale, reason: dir.reason || "" };
+}
+export function liveDirectory() { return LIVE; }
+export function isLiveDirectory() { return !!LIVE; }
+export function canonId(id) {
+  id = String(id == null ? "" : id);
+  return LIVE && LIVE.aliases[id] ? LIVE.aliases[id] : id;
+}
+export function samePerson(a, b) { return canonId(a) === canonId(b); }
+export function livePerson(id) { return LIVE ? LIVE.people[canonId(id)] || null : null; }
+export function directoryPeople() {
+  if (LIVE) return Object.values(LIVE.people);
+  return USER_IDS.map(id => Object.assign({ active: true, hasBills: true, usable: true, bot: false }, USERS[id]));
+}
+export function personProblem(id) {
+  if (id === STORE_GM) return "";
+  if (!LIVE) return USERS[id] ? "" : "is not a current user";
+  const p = livePerson(id);
+  if (!p) return "could not be matched to a current user";
+  if (p.active === false) return "is deactivated";
+  if (p.hasBills === false) return "no longer has Bills access";
+  return "";
 }
 
 // ---------- approval workflows (configurable per company) ----------
-// Admins (CFO: Chad / Joel) edit these in Alerts → Approval workflows. Each company has an ordered
+// Main-app Admins edit these in Alerts → Approval workflows; everyone else (including CFOs) sees them read-only. Each company has an ordered
 // list of steps. A bill copies ("snapshots") its company's steps when it is submitted, so editing a
 // workflow later never changes bills that are already moving through approval.
-export const STORE_GM = "store_gm"; // smart approver: the GM of the bill's store / class (Ziggi's WZ → Trey, SPZ → Carter)
+export const STORE_GM = "store_gm"; // old saved setting; converted to the people it resolved to when live workflows load
 export const ASSIGNED_STORE_GM = STORE_GM;
+
+// Live defaults: the old CFO approvers if they still match current users, otherwise nobody (flagged for an Admin).
+function defaultCfoApprovers() {
+  const out = [];
+  for (const old of ["chad", "joel"]) { const p = livePerson(old); if (p && p.active !== false && p.hasBills !== false && !out.includes(p.id)) out.push(p.id); }
+  return out;
+}
 
 export function defaultWorkflows() {
   const gm = approvers => ({ id: "gm", name: "GM Approval", approvers, mode: "any", skipVendors: [], skipIfSubmitterIsApprover: true });
   const prGm = approvers => Object.assign(gm(approvers), { skipVendors: OWNER_PAYEES.slice() });
-  const cfo = () => ({ id: "cfo", name: "CFO Approval", approvers: ["chad", "joel"], mode: "any", skipVendors: [], skipIfSubmitterIsApprover: false });
+  // "CFO Approval" is only a step name. Its approvers are whoever an Admin picks, never a built-in CFO role.
+  const cfo = () => ({ id: "cfo", name: "CFO Approval", approvers: LIVE ? defaultCfoApprovers() : ["chad", "joel"], mode: "any", skipVendors: [], skipIfSubmitterIsApprover: false });
   return {
-    WPR: { steps: [prGm(["josh"]), cfo()] },
-    CPR: { steps: [prGm(["sam"]), cfo()] },
-    ZIG: { steps: [gm([STORE_GM]), cfo()] },
+    WPR: { steps: [prGm(LIVE ? legacyStoreGmAll("WPR") : ["josh"]), cfo()] },
+    CPR: { steps: [prGm(LIVE ? legacyStoreGmAll("CPR") : ["sam"]), cfo()] },
+    WZ: { steps: [gm(LIVE ? legacyStoreGmAll("WZ") : ["trey"]), cfo()] },
+    SPZ: { steps: [gm(LIVE ? legacyStoreGmAll("SPZ") : ["carter"]), cfo()] },
+    ZFT: { steps: [gm(LIVE ? legacyStoreGmAll("ZFT") : ["trey", "carter"]), cfo()] },
+    ZIG: { steps: [gm(LIVE ? legacyStoreGmAll("ZIG") : [STORE_GM]), cfo()] },
     B6: { steps: [cfo()] }
   };
 }
@@ -177,6 +288,16 @@ export function defaultWorkflows() {
 export function isAdmin(user) {
   const u = typeof user === "string" ? USERS[user] : user;
   return !!u && (u.role === "cfo" || u.admin === true);
+}
+
+// Only a main-app Admin may add, edit, reorder, remove, reset, or save approval workflow steps.
+// The backend sends hubAdmin for the signed-in account; a CFO who is not an Admin has hubAdmin false.
+// Local demo accounts have no main-app role, so the demo keeps its old rule.
+export function canEditWorkflows(user, live = true) {
+  const u = typeof user === "string" ? USERS[user] : user;
+  if (!u) return false;
+  if (typeof u.hubAdmin === "boolean") return u.hubAdmin;
+  return !live && isAdmin(u);
 }
 
 const uniq = arr => [...new Set(arr)];
@@ -208,8 +329,11 @@ export function normalizeWorkflows(saved) {
   const out = defaultWorkflows();
   if (!saved || typeof saved !== "object") return out;
   for (const id of ENTITY_IDS) {
-    if (!saved[id]) continue;
-    const wf = normalizeWorkflow(saved[id]);
+    // An old combined Ziggi's workflow is the starting copy for any of WZ, SPZ, ZFT without its own.
+    const src = saved[id] || (ZIG_COMPANIES.includes(id) ? saved.ZIG : null);
+    if (!src) continue;
+    const wf = normalizeWorkflow(src);
+    if (LIVE) wf.steps = wf.steps.map(st => Object.assign({}, st, { approvers: uniq(st.approvers.flatMap(a => a === STORE_GM ? legacyStoreGmAll(id) : [canonId(a)])) }));
     if (validateWorkflow(wf).ok) out[id] = wf;
   }
   return out;
@@ -223,7 +347,7 @@ export function validateWorkflow(wf) {
     const n = i + 1;
     if (!String((s && s.name) || "").trim()) errors.push("Step " + n + " needs a name.");
     if (!s || !Array.isArray(s.approvers) || !s.approvers.filter(Boolean).length) errors.push("Step " + n + (s && s.name ? " (" + s.name.trim() + ")" : "") + " needs at least one approver.");
-    (s && s.approvers || []).forEach(a => { if (a !== STORE_GM && !USERS[a]) errors.push("Step " + n + " has an unknown approver."); });
+    (s && s.approvers || []).forEach(a => { if (a !== STORE_GM && !(LIVE ? livePerson(a) : USERS[a])) errors.push("Step " + n + " has an unknown approver."); });
   });
   const ids = steps.map(s => s && s.id).filter(Boolean);
   if (new Set(ids).size !== ids.length) errors.push("Each step needs its own id.");
@@ -238,10 +362,22 @@ export function workflowFor(entity, workflows) {
 
 // People who can be picked as approvers for a company (anyone with access to it).
 export function approverChoices(entity) {
+  if (LIVE) return Object.values(LIVE.people).filter(p => p.active !== false && p.hasBills !== false && (p.entities || []).includes(entity))
+    .sort((a, b) => String(a.name).localeCompare(String(b.name))).map(p => p.id);
   return USER_IDS.filter(id => allowedEntities(id).includes(entity));
 }
-export function approverName(a) { return a === STORE_GM ? "Store GM" : USERS[a] ? USERS[a].name : String(a); }
-export function approverLabel(a) { return a === STORE_GM ? "Store GM (by store / class)" : USERS[a] ? USERS[a].label : String(a); }
+export function approverName(a) {
+  if (a === STORE_GM) return "GM of this store";
+  const p = livePerson(a);
+  if (p) return p.name + (p.bot ? " (bot)" : "");
+  return USERS[a] ? USERS[a].name : String(a);
+}
+export function approverLabel(a) {
+  if (a === STORE_GM) return "GM of this store (older setting)";
+  const p = livePerson(a);
+  if (p) return p.name + (p.bot ? " (bot)" : "");
+  return USERS[a] ? USERS[a].label : String(a);
+}
 
 // "GM" for "GM Approval", "District Manager" for "District Manager".
 export function shortStepName(name) { return String(name || "Approval").replace(/\s+Approval$/i, "").trim() || "Approval"; }
@@ -257,13 +393,13 @@ export function buildRouteFromWorkflow(bill, wf) {
   const last = wf.steps.length - 1;
   const kept = [], skipped = [];
   wf.steps.forEach((s, i) => {
-    const approvers = uniq(s.approvers.flatMap(a => a === STORE_GM ? gmApprovers(bill.entity, billClasses(bill)) : [a]));
+    const approvers = uniq(s.approvers.flatMap(a => a === STORE_GM ? gmApprovers(bill.entity, billClasses(bill)) : [canonId(a)]));
     const step = { id: s.id, key: s.id, name: s.name, label: s.name, approvers, mode: s.mode, final: i === last };
     if (i !== last && bill.vendorName && s.skipVendors.some(v => norm(v) === norm(bill.vendorName))) {
       skipped.push({ step, why: "Payee is " + bill.vendorName + " – " + s.name + " skipped" });
       return;
     }
-    if (i !== last && s.skipIfSubmitterIsApprover && bill.submittedBy && approvers.length && approvers.every(a => a === bill.submittedBy)) {
+    if (i !== last && s.skipIfSubmitterIsApprover && bill.submittedBy && approvers.length && approvers.every(a => samePerson(a, bill.submittedBy))) {
       skipped.push({ step, why: "Submitter is the approver – " + s.name + " skipped" });
       return;
     }
@@ -272,7 +408,7 @@ export function buildRouteFromWorkflow(bill, wf) {
   if (!kept.length) {
     // Every step was skipped: the last step still decides (final approval is never skipped away).
     const s = wf.steps[last];
-    const approvers = uniq(s.approvers.flatMap(a => a === STORE_GM ? gmApprovers(bill.entity, billClasses(bill)) : [a]));
+    const approvers = uniq(s.approvers.flatMap(a => a === STORE_GM ? gmApprovers(bill.entity, billClasses(bill)) : [canonId(a)]));
     kept.push({ id: s.id, key: s.id, name: s.name, label: s.name, approvers, mode: s.mode, final: true });
     const k = skipped.findIndex(x => x.step.id === s.id); if (k >= 0) skipped.splice(k, 1);
   }
@@ -287,7 +423,7 @@ export function billRoute(bill) {
     return bill.route.map((s, i) => ({
       id: s.id || s.key || ("step" + (i + 1)), key: s.key || s.id || ("step" + (i + 1)),
       name: s.name || s.label || "Approval", label: s.label || s.name || "Approval",
-      approvers: (s.approvers || []).slice(), mode: s.mode === "all" ? "all" : "any",
+      approvers: uniq((s.approvers || []).flatMap(a => a === STORE_GM ? gmApprovers(bill.entity, billClasses(bill)) : [canonId(a)])), mode: s.mode === "all" ? "all" : "any",
       final: s.final !== undefined ? !!s.final : i === n - 1
     }));
   }
@@ -328,7 +464,7 @@ function isFinalStep(bill, step, route) {
 
 // Approvals already recorded on the current step (mode "all").
 export function stepApprovals(bill) {
-  const list = Array.isArray(bill.stepApprovals) ? bill.stepApprovals : [];
+  const list = (Array.isArray(bill.stepApprovals) ? bill.stepApprovals : []).map(a => canonId(a));
   const step = currentStep(bill);
   return step ? list.filter(a => step.approvers.includes(a)) : [];
 }
@@ -339,7 +475,8 @@ export function waitingOn(bill) {
   if (!step) return [];
   let list = step.approvers.slice();
   const final = isFinalStep(bill, step);
-  if (final && bill.submittedBy && list.includes(bill.submittedBy) && list.some(a => a !== bill.submittedBy)) list = list.filter(a => a !== bill.submittedBy);
+  const submitter = canonId(bill.submittedBy);
+  if (final && bill.submittedBy && list.includes(submitter) && list.some(a => a !== submitter)) list = list.filter(a => a !== submitter);
   if (step.mode === "all") { const done = stepApprovals(bill); list = list.filter(a => !done.includes(a)); }
   return list;
 }
@@ -370,15 +507,38 @@ export function statusClass(bill) { return isPending(bill) ? "pending" : bill.st
 
 export function canApprove(bill, userId) {
   const step = currentStep(bill);
+  userId = canonId(userId);
   if (!step || !step.approvers.includes(userId)) return false;
   // Nobody gives final approval to their own bill when someone else on that step can do it.
-  if (isFinalStep(bill, step) && bill.submittedBy === userId && step.approvers.some(a => a !== userId)) return false;
+  if (isFinalStep(bill, step) && samePerson(bill.submittedBy, userId) && step.approvers.some(a => a !== userId)) return false;
   if (step.mode === "all" && stepApprovals(bill).includes(userId)) return false;
   return true;
 }
 
-export function canMarkPaid(bill, userId) {
-  return bill.status === "ready_to_pay" && CFO_IDS.includes(userId);
+// Who records payment: the people picked on the bill's final approval step, plus a main-app Admin.
+// Bots don't record payments. The local demo keeps its sample rule.
+export function canMarkPaid(bill, userId, user) {
+  if (!bill || bill.status !== "ready_to_pay") return false;
+  if (!LIVE) return CFO_IDS.includes(userId);
+  return isFinalApproverOrAdmin(bill, userId, user);
+}
+function isFinalApproverOrAdmin(bill, userId, user) {
+  if (user && user.hubAdmin === true) return true;
+  const p = livePerson(userId);
+  if (p && p.bot) return false;
+  const route = billRoute(bill);
+  const last = route[route.length - 1];
+  return !!last && last.approvers.includes(canonId(userId));
+}
+// Who sees the Ready to pay list: a main-app Admin, or anyone picked on the final step of any company's workflow.
+export function canSeeReadyToPay(user, workflows) {
+  if (!LIVE) return CFO_IDS.includes(typeof user === "string" ? user : user && user.id);
+  if (!user) return false;
+  if (user.hubAdmin === true) return true;
+  const me = canonId(user.id);
+  const p = livePerson(me);
+  if (p && p.bot) return false;
+  return ENTITY_IDS.some(e => { const steps = workflowFor(e, workflows).steps; const last = steps[steps.length - 1]; return !!last && last.approvers.map(canonId).includes(me); });
 }
 
 function stamp(actor, action, comment, at) { return { at: at || new Date().toISOString(), actor, action, comment: comment || "" }; }
@@ -445,7 +605,7 @@ export function rejectBill(bill, userId, comment, at) {
 }
 
 export function markPaid(bill, userId, details, at) {
-  if (!canMarkPaid(bill, userId)) throw new Error("Only Chad or Joel can mark a Ready to Pay bill as paid.");
+  if (!canMarkPaid(bill, userId, arguments[4])) throw new Error(LIVE ? "Only the people on the final approval step, or an Admin, can mark a Ready to Pay bill as paid." : "Only Chad or Joel can mark a Ready to Pay bill as paid.");
   const d = details || {};
   const errs = [];
   if (!PAYMENT_METHODS.includes(d.method)) errs.push("Choose how it was paid.");
@@ -593,9 +753,9 @@ export function validateSplits(splits, total, mode) {
 // ---------- one-tap split presets ----------
 // The two classes a one-tap preset splits between, per company.
 export const SPLIT_PAIRS = {
+  ZIG: ["100 Wilmer Meadows (WZ)", "661 Salt Lick (SPZ)"],
   WPR: ["Restaurant", "Fun Zone"],
   CPR: ["Restaurant", "Fun Zone"],
-  ZIG: ["100 Wilmer Meadows (WZ)", "661 Salt Lick (SPZ)"]
 };
 export const SPLIT_PRESETS = [50, 70, 80];
 export function splitPair(entity) { return SPLIT_PAIRS[entity] ? SPLIT_PAIRS[entity].slice() : null; }
@@ -810,7 +970,7 @@ export function toCsv(rows) {
 }
 
 // ---------- Main B6 Hub user & store mapping ----------
-const HUB_STORE_TO_ENTITY = { WPR: "WPR", CPR: "CPR", WZ: "ZIG", SPZ: "ZIG", ZIG: "ZIG", B6: "B6" };
+const HUB_STORE_TO_ENTITY = { WPR: "WPR", CPR: "CPR", WZ: "WZ", SPZ: "SPZ", ZIG: "WZ", B6: "B6" };
 
 export function mapHubUser(hubUser, hubStores, overrideUser) {
   if (!hubUser || hubUser.active === false) return null;
@@ -826,8 +986,8 @@ export function mapHubUser(hubUser, hubStores, overrideUser) {
 
   let entities;
   const ovEnts = overrideUser && overrideUser.entities
-    ? (Array.isArray(overrideUser.entities) ? overrideUser.entities : String(overrideUser.entities).split(/[,|;]+/))
-        .map(x => String(x || "").trim().toUpperCase()).filter(x => ENTITY_IDS.includes(x))
+    ? expandZig(Array.isArray(overrideUser.entities) ? overrideUser.entities : String(overrideUser.entities).split(/[,|;]+/))
+        .filter(x => ENTITY_IDS.includes(x))
     : [];
   if (ovEnts.length) {
     entities = ENTITY_IDS.filter(id => ovEnts.includes(id));
@@ -846,6 +1006,7 @@ export function mapHubUser(hubUser, hubStores, overrideUser) {
         const ent = HUB_STORE_TO_ENTITY[String(s || "").trim().toUpperCase()];
         if (ent) mapped.add(ent);
       }
+      if (mapped.has("WZ") || mapped.has("SPZ")) mapped.add("ZFT");
       entities = ENTITY_IDS.filter(id => mapped.has(id));
     }
   }
