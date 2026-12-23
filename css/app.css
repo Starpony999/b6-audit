@@ -3088,3 +3088,16 @@ html.nav-drawer-open {
   overflow: hidden;
 }
 
+
+/* Assigned to dropdown on an existing to-do */
+.todo-assigned-edit { display: flex; flex-direction: column; align-items: stretch; gap: 2px; margin: 2px 0; }
+.todo-assigned-label { font-size: 0.9rem; }
+.todo-assigned-edit .todo-assignee-picker { width: 100%; min-width: 0; position: relative; margin-top: 0; }
+.todo-assigned-note { flex-basis: 100%; margin: 2px 0 0; }
+/* Compact existing to-do card: one assignee on the same line, Due: beside the date */
+.todo-assigned-edit { flex-direction: row; flex-wrap: wrap; align-items: center; gap: 6px; }
+.todo-assigned-edit .todo-assigned-label { flex: 0 0 auto; }
+.todo-assigned-edit .todo-assignee-picker { flex: 1 1 160px; width: auto; }
+.todo-card-due.todo-card-due-inline { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.todo-card-due.todo-card-due-inline .todo-due-label { margin: 0; flex: 0 0 auto; }
+.todo-card-due.todo-card-due-inline .todo-due-edit { flex: 1 1 11.5rem; }
