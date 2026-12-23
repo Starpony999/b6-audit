@@ -51,6 +51,10 @@ class Element {
     this.required = false;
     this.autocomplete = "";
     this.disabled = false;
+    this.open = false;
+    this.files = null;
+    this.placeholder = "";
+    this._tabIndex = null;
     this.style = {
       setProperty() {},
       getPropertyValue() { return ""; },
@@ -87,9 +91,29 @@ class Element {
   get childElementCount() { return this.children.length; }
   get childNodes() { return this.children; }
 
-  setAttribute(name, value) { this._attrs[name] = String(value); }
+  setAttribute(name, value) {
+    this._attrs[name] = String(value);
+    if (name === "id") this.id = String(value);
+    if (name === "for") this.htmlFor = String(value);
+    if (name === "tabindex") this._tabIndex = Number(value);
+  }
   getAttribute(name) { return Object.prototype.hasOwnProperty.call(this._attrs, name) ? this._attrs[name] : null; }
-  removeAttribute(name) { delete this._attrs[name]; }
+  removeAttribute(name) {
+    delete this._attrs[name];
+    if (name === "tabindex") this._tabIndex = null;
+  }
+
+  get tabIndex() {
+    if (this._tabIndex != null && !Number.isNaN(this._tabIndex)) return this._tabIndex;
+    if (this.getAttribute("tabindex") != null) return Number(this.getAttribute("tabindex"));
+    const tag = this.tagName;
+    if (tag === "INPUT" || tag === "SELECT" || tag === "TEXTAREA" || tag === "BUTTON" || tag === "SUMMARY" || tag === "A") return 0;
+    return -1;
+  }
+  set tabIndex(value) {
+    this._tabIndex = Number(value);
+    this._attrs.tabindex = String(value);
+  }
 
   get checked() { return this._checked; }
   set checked(value) {
