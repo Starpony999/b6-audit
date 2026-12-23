@@ -1735,6 +1735,12 @@ button.cert-picked { outline: 3px solid var(--accent); }
 .home-tile.hot { background: var(--maroon); border-color: var(--maroon); }
 .home-tile.hot strong, .home-tile.hot span { color: var(--on-brand); }
 .home-split { display: grid; gap: 16px; }
+.home-today-col {
+  display: grid;
+  gap: 16px;
+  align-content: start;
+  min-width: 0;
+}
 .home-section-head { justify-content: space-between; flex-wrap: wrap; }
 .home-section-head h2 { margin: 0; font-size: 1.15rem; min-width: 0; overflow-wrap: anywhere; }
 .home-row { justify-content: space-between; flex-wrap: wrap; padding: 12px 0; border-top: 1px solid var(--line); }
@@ -2076,6 +2082,8 @@ a.week-line:focus-visible {
 @media (min-width: 800px) {
   .home-tiles { grid-template-columns: repeat(4, minmax(0, 1fr)); }
   .home-split { grid-template-columns: 1.4fr 1fr; align-items: start; }
+  .home-today-split { grid-template-columns: 1fr 1fr; }
+  .home-today-split.is-single { grid-template-columns: 1fr; }
   .home-split-3 { grid-template-columns: 1fr 1fr 0.8fr; }
   .home-actions { grid-template-columns: repeat(5, minmax(0, 1fr)); }
   .score-cards { grid-template-columns: repeat(4, minmax(0, 1fr)); }
