@@ -152,3 +152,100 @@ test("the photo step is on the page and does not offer a skip", () => {
   assert.match(source, /image\/\*/);
   assert.match(source, /Save photo/);
 });
+
+const IPAD_MAC_UA = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Safari/605.1.15";
+
+function desktopPointerMedia(query) {
+  // Fine pointer with hover, as an iPad with a trackpad or a real Mac reports.
+  return { matches: false, media: query };
+}
+
+test("an iPad reporting itself as a Mac uses the native camera, not the webcam", () => {
+  const ipad = detectPhotoEnvironment({
+    matchMedia: desktopPointerMedia,
+    navigator: {
+      maxTouchPoints: 5,
+      userAgent: IPAD_MAC_UA,
+      mediaDevices: { getUserMedia() {} },
+    },
+  });
+  assert.deepEqual(ipad, { phone: true, webcam: false });
+  const buttons = photoSourceButtons(ipad);
+  assert.equal(buttons[0].id, "camera");
+  assert.equal(buttons[0].input, "camera");
+  assert.equal(buttons[0].capture, "user");
+});
+
+test("a real Mac with no touch points keeps the webcam", () => {
+  const mac = detectPhotoEnvironment({
+    matchMedia: desktopPointerMedia,
+    navigator: {
+      maxTouchPoints: 0,
+      userAgent: IPAD_MAC_UA,
+      mediaDevices: { getUserMedia() {} },
+    },
+  });
+  assert.deepEqual(mac, { phone: false, webcam: true });
+});
+
+async function withWebcamGate(play, run) {
+  const { installDom } = await import("./dom-harness.js");
+  const { mountRequiredPhoto } = await import("../js/profile-photo.js");
+  const document = installDom();
+  const hadNavigator = Object.prototype.hasOwnProperty.call(globalThis, "navigator");
+  const savedNavigator = hadNavigator
+    ? Object.getOwnPropertyDescriptor(globalThis, "navigator")
+    : null;
+  const tracks = [{ stopped: false, stop() { this.stopped = true; } }];
+  const stream = { getTracks: () => tracks };
+  Object.defineProperty(globalThis, "navigator", {
+    configurable: true,
+    value: { mediaDevices: { async getUserMedia() { return stream; } } },
+  });
+  const root = document.createElement("section");
+  document.body.appendChild(root);
+  const gate = mountRequiredPhoto(root, {
+    user: { name: "Sam" },
+    environment: { phone: false, webcam: true },
+  });
+  try {
+    const video = root.querySelector("video");
+    assert.ok(video, "video element exists");
+    const seen = { hiddenAtPlay: null, calls: 0 };
+    video.play = () => {
+      seen.calls += 1;
+      seen.hiddenAtPlay = video.hidden;
+      return play();
+    };
+    const webcamButton = root.querySelector('button[data-source="webcam"]');
+    assert.ok(webcamButton, "webcam button exists");
+    webcamButton.click();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    await run({ video, seen, tracks });
+  } finally {
+    gate.destroy();
+    if (savedNavigator) Object.defineProperty(globalThis, "navigator", savedNavigator);
+    else delete globalThis.navigator;
+  }
+}
+
+test("the webcam video is visible before it plays and is inline, muted and autoplay", async () => {
+  await withWebcamGate(() => Promise.resolve(), async ({ video, seen }) => {
+    assert.equal(seen.calls, 1);
+    assert.equal(seen.hiddenAtPlay, false);
+    assert.equal(video.hidden, false);
+    assert.equal(video.getAttribute("playsinline"), "");
+    assert.equal(video.getAttribute("muted"), "");
+    assert.equal(video.getAttribute("autoplay"), "");
+  });
+});
+
+test("if the webcam video cannot play, it hides again and the camera stops", async () => {
+  await withWebcamGate(() => Promise.reject(new Error("play failed")), async ({ video, seen, tracks }) => {
+    assert.equal(seen.calls, 1);
+    assert.equal(seen.hiddenAtPlay, false);
+    assert.equal(video.hidden, true);
+    assert.equal(tracks.every((track) => track.stopped), true);
+  });
+});
