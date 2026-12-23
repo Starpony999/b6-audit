@@ -442,6 +442,8 @@ function dispatch_(body) {
     if (action === 'markTodoDone') return markDone_(body, user);
     if (action === 'setTodoStatus') return setTodoStatus_(body, user);
     if (action === 'addTodoUpdate') return addTodoUpdate_(body, user);
+    if (action === 'listTodoReassignChoices') return listTodoReassignChoices_(body, user);
+    if (action === 'reassignTodo') return reassignTodo_(body, user);
     if (action === 'signMediaUpload') return signUpload_(body, requireCapability_(user, 'audits'));
     if (action === 'signMediaRead') return signRead_(body, user);
 
@@ -4446,7 +4448,8 @@ function listMyTodos_(user) {
       created_by_name: created.created_by_name,
       cantDoReason: String(t.cantDoReason || ''),
       updates: updatesByTodo[todoId] || [],
-      canPostUpdate: userCanPostTodoUpdate_(t, user)
+      canPostUpdate: userCanPostTodoUpdate_(t, user),
+      canReassign: userCanTouchTodo_(t, user)
     };
   });
 }
@@ -4571,6 +4574,139 @@ function addTodoUpdate_(body, user) {
   };
   appendRowByHeaders_(getSheet_('TodoUpdates'), update);
   return { ok: true, update: publicTodoUpdate_(update) };
+}
+
+// Reassigning an existing to-do. Anyone who can already change that to-do
+// (change its status or due date) can reassign it, whatever its status.
+// The choices are the same people who can be picked when a to-do is created
+// for that to-do's store.
+function todoReassignStores_(todo) {
+  var stores = todoStoreCodes_(todo.store).filter(function (code) {
+    try { assertPhysicalStore_(code); return true; } catch (err) { return false; }
+  });
+  return stores;
+}
+function todoReassignChoices_(todo) {
+  var stores = todoReassignStores_(todo);
+  var seen = {};
+  var out = [];
+  listUsers().forEach(function (person) {
+    if (!isTruthyActive_(person.active)) return;
+    var email = String(person.email || '').trim();
+    var key = normalizeEmailKey_(email);
+    if (!key || seen[key]) return;
+    var ok = stores.length
+      ? stores.some(function (code) { return userCanAccessStore_(person, code); })
+      : true;
+    if (!ok) return;
+    seen[key] = true;
+    var roleStore = stores.filter(function (code) { return userCanAccessStore_(person, code); })[0] || stores[0] || '';
+    out.push({
+      email: email,
+      name: String(person.name || '') || email,
+      role: (roleStore && roleAtStore_(person, roleStore)) || String(person.role || ''),
+      roleAtStore: (roleStore && roleAtStore_(person, roleStore)) || String(person.role || ''),
+      store: String(person.store || '')
+    });
+  });
+  return out.sort(function (a, b) {
+    return String(a.name || a.email).localeCompare(String(b.name || b.email));
+  });
+}
+function requireTodoReassign_(todo, user) {
+  if (!userCanTouchTodo_(todo, user)) throw fail_('You cannot change that to-do.', 'forbidden');
+}
+function listTodoReassignChoices_(body, user) {
+  var todo = findTodo_(body.todoId);
+  requireTodoReassign_(todo, user);
+  return {
+    ok: true,
+    todoId: String(todo.todoId),
+    assignedTo: String(todo.assignedTo || ''),
+    people: todoReassignChoices_(todo)
+  };
+}
+function reassignTodo_(body, user) {
+  var historyUpdate = null;
+  var todo = findTodo_(body.todoId);
+  requireTodoReassign_(todo, user);
+  var raw = body.assignees != null ? body.assignees : body.assignedTo;
+  var requested = todoAssigneeEmails_(Array.isArray(raw) ? raw.join(',') : raw);
+  var stores = todoReassignStores_(todo);
+  var allowed = {};
+  todoReassignChoices_(todo).forEach(function (p) { allowed[normalizeEmailKey_(p.email)] = p.email; });
+  var next = [];
+  var seen = {};
+  requested.forEach(function (email) {
+    var key = normalizeEmailKey_(email);
+    if (seen[key]) return;
+    if (!allowed[key]) {
+      throw fail_('Cannot assign to ' + email + ' for store ' + (stores.join(', ') || String(todo.store || '')) + '. That person is inactive or their store access does not include this location.', 'bad-assignee');
+    }
+    seen[key] = true;
+    next.push(allowed[key]);
+  });
+  var before = todoAssigneeEmails_(todo.assignedTo).map(normalizeEmailKey_).sort().join(',');
+  var after = next.map(normalizeEmailKey_).sort().join(',');
+  var value = joinTodoValues_(next);
+  if (before !== after) {
+    var info = sheetIndex_(getSheet_('Todos'));
+    var wrote = false;
+    for (var i = 1; i < info.data.length; i++) {
+      if (String(info.data[i][info.map.todoId]) !== String(todo.todoId)) continue;
+      writeCell_(info, i, 'assignedTo', value);
+      wrote = true;
+      break;
+    }
+    if (!wrote) throw fail_('To-do not found.', 'not-found');
+    // Tell only the people who are newly assigned.
+    var previous = todoAssigneeEmails_(todo.assignedTo).map(normalizeEmailKey_);
+    var notifyRows = next.filter(function (email) {
+      return previous.indexOf(normalizeEmailKey_(email)) === -1;
+    }).map(function (email) {
+      return {
+        todoId: String(todo.todoId),
+        title: String(todo.title || ''),
+        details: String(todo.details || ''),
+        assignedTo: email,
+        store: String(todo.store || ''),
+        dueDate: String(todo.dueDate || ''),
+        mediaUrls: String(todo.mediaUrls || '')
+      };
+    });
+    if (notifyRows.length) {
+      try { notifyAssignmentDigests_(notifyRows, stores[0] || String(todo.store || ''), null); } catch (err) {}
+    }
+    historyUpdate = recordTodoAssignmentChange_(todo, user, todo.assignedTo, value);
+  }
+  var updated = findTodo_(todo.todoId);
+  return {
+    ok: true,
+    todoId: String(todo.todoId),
+    assignedTo: String(updated.assignedTo || ''),
+    changed: before !== after,
+    update: historyUpdate,
+    todos: listMyTodos_(user)
+  };
+}
+
+// Assignment changes are kept in the to-do's Updates as another record.
+function todoAssigneeNames_(raw) {
+  var names = todoAssigneeEmails_(raw).map(function (email) { return displayPersonName_(email, ''); });
+  return names.length ? names.join(', ') : 'Unassigned';
+}
+function recordTodoAssignmentChange_(todo, user, previous, next) {
+  ensureTodoUpdatesSheet_();
+  var update = {
+    id: Utilities.getUuid(),
+    todo_id: String(todo.todoId || ''),
+    author_email: String(user && user.email || ''),
+    author_name: displayPersonName_(user && user.email, user && user.name),
+    text: 'Changed assigned to from ' + todoAssigneeNames_(previous) + ' to ' + todoAssigneeNames_(next) + '.',
+    created_at: now_().toISOString()
+  };
+  appendRowByHeaders_(getSheet_('TodoUpdates'), update);
+  return publicTodoUpdate_(update);
 }
 
 function updateDue_(body, user) {
@@ -5051,7 +5187,8 @@ function pastDue_(admin) {
       created_by: todoCreatedByValue_(t),
       created_by_name: todoCreatedByNameValue_(t),
       cantDoReason: String(t.cantDoReason || ''),
-      updates: updatesByTodo[String(t.todoId || '')] || []
+      updates: updatesByTodo[String(t.todoId || '')] || [],
+      canReassign: userCanTouchTodo_(t, admin)
     });
     if (isClosedTodoStatus_(status)) return;
     if (!dueParts || delta === null || delta >= 0) return;
