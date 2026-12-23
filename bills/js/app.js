@@ -635,9 +635,9 @@ function viewAlerts(tab) {
   return '<div class="bills-page"><h2 class="pt">Notification settings</h2>' + alertsTabs() + '<p class="sub">Choose how <b>' + esc(meName()) + '</b> gets approval links. Each person sets their own.</p>' +
     '<section class="card form">' +
     '<label class="switchrow"><span>' + icon("mail") + '<span><b>Email</b><em>Approval links and decisions</em></span></span><input type="checkbox" class="switch" data-pref="emailOn"' + (p.emailOn ? " checked" : "") + '></label>' +
-    field("Email address", '<input class="inp" type="email" data-pref="email" value="' + esc(p.email) + '" placeholder="name@example.com">', isLive() ? "" : "Demo uses placeholder addresses only.") +
+    '<p class="muted notify-contact">' + (p.email ? 'Bills emails go to <b>' + esc(p.email) + '</b>, the email on your app account.' : 'Bills emails go to the email on your app account.') + '</p>' +
     '<label class="switchrow"><span>' + icon("sms") + '<span><b>Text (SMS)</b><em>A short text with the approval link</em></span></span><input type="checkbox" class="switch" data-pref="smsOn"' + (p.smsOn ? " checked" : "") + '></label>' +
-    field("Mobile number", '<input class="inp" type="tel" data-pref="phone" value="' + esc(p.phone) + '" placeholder="(555) 010-0100">') +
+    '<p class="muted notify-contact">' + (p.phone ? 'Texts go to <b>' + esc(p.phone) + '</b>, the mobile number on your profile. <a class="notify-profile-link" href="#/settings?section=mobile">Change it on your profile</a>' : 'No mobile number is on your profile. <a class="notify-profile-link" href="#/settings?section=mobile">Add a mobile number on your profile</a> to get texts.') + '</p>' +
     '<label class="switchrow"><span>' + icon("bell") + '<span><b>Weekday 9 AM CT pending summary</b><em>Only sent when something is waiting on you</em></span></span><input type="checkbox" class="switch" data-pref="digest"' + (p.digest ? " checked" : "") + '></label>' +
     '<div class="summary-chip">Approval links will reach you by: <b>' + esc(E.channelLabel(ch)) + '</b></div>' +
     '</section></div>';
