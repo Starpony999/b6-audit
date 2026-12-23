@@ -13,8 +13,8 @@ const DEFAULT_HUB_TOKENS = {
   tok_sam:    { ok: true, user: { userId: "sam",    name: "Sam",    email: "sam.demo@example.com",    role: "gm",    store: "CPR", admin: false, active: true }, stores: ["CPR"] },
   tok_trey:   { ok: true, user: { userId: "trey",   name: "Trey",   email: "trey.demo@example.com",   role: "gm",    store: "WZ",  admin: false, active: true }, stores: ["WZ"] },
   tok_carter: { ok: true, user: { userId: "carter", name: "Carter", email: "carter.demo@example.com", role: "gm",    store: "SPZ", admin: false, active: true }, stores: ["SPZ"] },
-  tok_evan:   { ok: true, user: { userId: "evan",   name: "Evan",   email: "evan.demo@example.com",   role: "bookkeeper", store: "ALL", admin: false, active: true }, stores: ["WPR", "CPR", "WZ", "SPZ"] },
-  tok_dm:     { ok: true, user: { userId: "dm_1",   name: "Jordan", email: "dm.demo@example.com",     role: "dm",    store: "ALL", admin: false, active: true }, stores: ["WPR", "CPR", "WZ", "SPZ"] },
+  tok_evan:   { ok: true, user: { userId: "evan",   name: "Evan",   email: "evan.demo@example.com",   role: "bookkeeper", store: "ALL", admin: false, active: true, extraPermissions: ["bills"] }, stores: ["WPR", "CPR", "WZ", "SPZ"] },
+  tok_dm:     { ok: true, user: { userId: "dm_1",   name: "Jordan", email: "dm.demo@example.com",     role: "dm",    store: "ALL", admin: false, active: true, extraPermissions: ["bills"] }, stores: ["WPR", "CPR", "WZ", "SPZ"] },
   tok_wpr_gm: { ok: true, user: { userId: "hub_wpr_gm", name: "Taylor", email: "wprgm.demo@example.com", role: "gm", store: "WPR", admin: false, active: true }, stores: ["WPR"] },
   tok_cpr_gm: { ok: true, user: { userId: "hub_cpr_gm", name: "Morgan", email: "cprgm.demo@example.com", role: "gm", store: "CPR", admin: false, active: true }, stores: ["CPR"] },
   tok_zig_gm: { ok: true, user: { userId: "hub_zig_gm", name: "Casey",  email: "ziggm.demo@example.com", role: "gm", store: "WZ",  admin: false, active: true }, stores: ["WZ"] },
@@ -176,6 +176,113 @@ test("Hub session verification maps WPR GM, CPR GM, Ziggi's GM, Admin/DM/ALL, an
   const forbiddenSave = w.call({ action: "saveBill", bill: bill({ id: "B-3003", entity: "WPR" }) }, "tok_cpr_gm");
   assert.equal(forbiddenSave.ok, false);
   assert.equal(forbiddenSave.error, "forbidden");
+});
+
+// ---------- who has Bills ----------
+const hubPerson = (user, stores) => ({ ok: true, user: Object.assign({ userId: "p1", name: "Sample Person", email: "p1@example.com", role: "manager", store: "WPR", admin: false, active: true, extraPermissions: [], removedPermissions: [] }, user), stores });
+const hubStores = levels => Object.keys(levels).map(code => ({ code, label: code + " store", role: levels[code] }));
+const BILLS_CALLS = [
+  { action: "me" }, { action: "bootstrap" }, { action: "workflows" }, { action: "bookkeeperQueue" },
+  { action: "saveBill", bill: bill() }, { action: "saveWorkflow", entity: "WPR", workflow: { steps: [] } },
+  { action: "savePrefs", userId: "p1", prefs: {} }
+];
+
+test("Bills refuses signed-in people who do not have Bills, on every action", () => {
+  const people = {
+    tok_team: hubPerson({ role: "team", storeRoles: { WPR: "team" } }, hubStores({ WPR: "team" })),
+    tok_manager: hubPerson({ role: "manager", storeRoles: { WPR: "manager" } }, hubStores({ WPR: "manager" })),
+    tok_manager_all: hubPerson({ role: "manager", store: "ALL" }, ["WPR", "CPR", "WZ", "SPZ"]),
+    tok_gm_off: hubPerson({ role: "gm", storeRoles: { WPR: "gm" }, removedPermissions: ["bills"] }, hubStores({ WPR: "gm" })),
+    tok_admin_off: hubPerson({ role: "admin", store: "ALL", admin: true, removedPermissions: ["bills"] }, ["WPR"])
+  };
+  const w = makeWorld({}, people);
+  submitted(w, bill({ id: "B-4001" }), "amber", "tok_chad");
+  const before = JSON.stringify([w.sheets.Bills.data, w.sheets.Workflows.data, w.sheets.NotifyPrefs.data]);
+  for (const token of Object.keys(people)) {
+    for (const body of BILLS_CALLS) {
+      const res = w.call(body, token);
+      assert.equal(res.ok, false, token + " " + body.action);
+      assert.equal(res.error, "no-bills-access", token + " " + body.action);
+      assert.equal("bills" in res, false);
+    }
+    for (const action of ["bootstrap", "workflows", "bookkeeperQueue", "me"]) {
+      assert.equal(w.get({ action }, token).error, "no-bills-access", token + " GET " + action);
+    }
+  }
+  assert.equal(JSON.stringify([w.sheets.Bills.data, w.sheets.Workflows.data, w.sheets.NotifyPrefs.data]), before, "nothing was written");
+});
+
+test("an active Bills Users tab row with role cfo or bookkeeper keeps Bills for a lower Hub role", () => {
+  const w = makeWorld({}, {
+    tok_row_cfo: hubPerson({ userId: "p_cfo", role: "manager", storeRoles: { WPR: "manager" } }, hubStores({ WPR: "manager" })),
+    tok_row_books: hubPerson({ userId: "p_books", role: "team", storeRoles: { CPR: "team" } }, hubStores({ CPR: "team" })),
+    tok_row_off: hubPerson({ userId: "p_off", role: "team", storeRoles: { WPR: "team" } }, hubStores({ WPR: "team" })),
+    tok_row_removed: hubPerson({ userId: "p_removed", role: "team", storeRoles: { WPR: "team" }, removedPermissions: ["bills"] }, hubStores({ WPR: "team" })),
+    tok_row_gm: hubPerson({ userId: "p_gm", role: "team", storeRoles: { WPR: "team" } }, hubStores({ WPR: "team" }))
+  });
+  const row = (id, role, active) => [id, "Sample", "Sample", role, "WPR", "", id + "@example.com", false, "", false, false, active, "WPR,CPR,ZIG,B6"];
+  w.sheets.Users.appendRow(row("p_cfo", "CFO", true));
+  w.sheets.Users.appendRow(row("p_books", "bookkeeper", true));
+  w.sheets.Users.appendRow(row("p_off", "cfo", false));
+  w.sheets.Users.appendRow(row("p_removed", "cfo", true));
+  w.sheets.Users.appendRow(row("p_gm", "gm", true));
+  const cfo = w.call({ action: "me" }, "tok_row_cfo");
+  assert.equal(cfo.ok, true);
+  assert.equal(cfo.me.role.toLowerCase(), "cfo");
+  assert.deepEqual(Array.from(cfo.me.entities), ["WPR", "CPR", "ZIG", "B6"]);
+  assert.equal(w.call({ action: "bootstrap" }, "tok_row_books").ok, true);
+  assert.equal(w.call({ action: "bootstrap" }, "tok_row_off").error, "no-bills-access", "an inactive row gives nothing");
+  assert.equal(w.call({ action: "bootstrap" }, "tok_row_removed").error, "no-bills-access", "Bills turned off in the main app stays off");
+  assert.equal(w.call({ action: "bootstrap" }, "tok_row_gm").error, "no-bills-access", "a row with another role does not open Bills");
+});
+
+test("CFO, bookkeeper and owner have Bills by default, unless it is turned off", () => {
+  const w = makeWorld({}, {
+    tok_cfo: hubPerson({ role: "cfo", store: "ALL" }, ["WPR", "CPR", "WZ", "SPZ"]),
+    tok_owner: hubPerson({ role: "Owner", store: "ALL" }, ["WPR", "CPR", "WZ", "SPZ"]),
+    tok_cfo_off: hubPerson({ role: "cfo", store: "ALL", removedPermissions: ["bills"] }, ["WPR", "CPR", "WZ", "SPZ"]),
+    tok_books_removed: hubPerson({ role: "bookkeeper", store: "ALL", removedPermissions: ["bills"] }, ["WPR", "CPR", "WZ", "SPZ"])
+  });
+  for (const token of ["tok_cfo", "tok_owner", "tok_evan"]) {
+    const me = w.call({ action: "me" }, token);
+    assert.equal(me.ok, true, token);
+    assert.deepEqual(Array.from(me.me.entities), ["WPR", "CPR", "ZIG", "B6"], token);
+  }
+  assert.equal(w.call({ action: "bootstrap" }, "tok_cfo_off").error, "no-bills-access");
+  assert.equal(w.call({ action: "bootstrap" }, "tok_books_removed").error, "no-bills-access");
+});
+
+test("turning Bills on for someone opens only the companies of their own stores", () => {
+  const w = makeWorld({}, {
+    tok_on: hubPerson({ role: "manager", storeRoles: { WPR: "manager" }, extraPermissions: ["bills"] }, hubStores({ WPR: "manager" })),
+    tok_on_all: hubPerson({ role: "manager", store: "ALL", extraPermissions: ["bills"] }, ["WPR", "CPR", "WZ", "SPZ"])
+  });
+  submitted(w, bill({ id: "B-4001", entity: "WPR" }), "amber", "tok_chad");
+  submitted(w, bill({ id: "B-4002", entity: "CPR" }), "amber", "tok_chad");
+  const boot = w.call({ action: "bootstrap" }, "tok_on");
+  assert.equal(boot.ok, true);
+  assert.deepEqual(boot.bills.map(b => b.id), ["B-4001"]);
+  assert.deepEqual(w.call({ action: "me" }, "tok_on_all").me.entities, ["WPR", "CPR", "ZIG"], "B6 Management Group is not a store");
+});
+
+test("Senior Management at one store does not carry Bills to a store where they are Team", () => {
+  const w = makeWorld({}, {
+    tok_mixed: hubPerson({ role: "gm", store: "WPR,CPR", storeRoles: { WPR: "gm", CPR: "team" } }, hubStores({ WPR: "gm", CPR: "team" })),
+    tok_senior_all: hubPerson({ role: "gm", store: "ALL", storeRoles: { WPR: "gm", CPR: "gm", WZ: "gm", SPZ: "gm" } }, hubStores({ WPR: "gm", CPR: "gm", WZ: "gm", SPZ: "gm" }))
+  });
+  assert.deepEqual(w.call({ action: "me" }, "tok_mixed").me.entities, ["WPR"]);
+  assert.equal(w.call({ action: "saveBill", bill: bill({ entity: "CPR" }) }, "tok_mixed").error, "forbidden");
+  assert.deepEqual(w.call({ action: "me" }, "tok_senior_all").me.entities, ["WPR", "CPR", "ZIG", "B6"]);
+});
+
+test("new bills get a number no company is using, and a number cannot replace another company's bill", () => {
+  const w = makeWorld();
+  submitted(w, bill({ id: "B-5007", entity: "CPR" }), "amber", "tok_chad");
+  const boot = w.call({ action: "bootstrap" }, "tok_wpr_gm");
+  assert.deepEqual(boot.bills, []);
+  assert.equal(boot.nextBillNumber, 5008);
+  assert.equal(w.call({ action: "saveBill", bill: bill({ id: "B-5007", entity: "WPR" }) }, "tok_wpr_gm").error, "forbidden");
+  assert.equal(w.ctx.findBill_("B-5007").entity, "CPR");
 });
 
 test("backend routing matches the app: owner payee skips GM, B6 goes straight to CFO", () => {

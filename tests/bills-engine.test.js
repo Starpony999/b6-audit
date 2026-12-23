@@ -222,10 +222,7 @@ test("per-user Email/SMS channel resolution", () => {
 });
 
 test("direct approval links and plan for the next approvers", () => {
-  assert.equal(E.approvalLink("B-1051"), "https://app.b6management.com/bills/#approve/B-1051");
-  assert.equal(E.parseApprovalHash("#approve/B-1051"), "B-1051");
-  assert.equal(E.parseApprovalHash("#/approve/B-1051"), "B-1051");
-  assert.equal(E.parseApprovalHash("#/books"), null);
+  assert.equal(E.approvalLink("B-1051"), "https://app.b6management.com/#/bills/approve/B-1051");
   const b = E.submitBill(base({ entity: "WPR" }), "amber");
   const plan = E.notificationPlan(b, { josh: { emailOn: true, email: "j@example.com", smsOn: true, phone: "555" } });
   assert.deepEqual(plan.map(p => [p.userId, p.label]), [["josh", "Email + Text (SMS)"]]);
