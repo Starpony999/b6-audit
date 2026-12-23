@@ -102,9 +102,30 @@ function permissionState(section) {
   return section._permissionState || { extraPermissions: [], removedPermissions: [] };
 }
 
+function focusedPermissionCap(section) {
+  const active = typeof document !== "undefined" ? document.activeElement : null;
+  if (!active || !section.contains(active)) return "";
+  return (active.dataset && active.dataset.cap) || "";
+}
+
+function restorePermissionFocus(section, cap) {
+  if (!cap) return;
+  const again = section.querySelector('input[data-cap="' + cap + '"]');
+  if (again && typeof again.focus === "function") again.focus();
+}
+
+function syncCustomPermissionChrome(section, count) {
+  const empty = count === 0;
+  section.hidden = empty;
+  if (section._help) section._help.hidden = empty;
+  if (section._reset) section._reset.hidden = empty;
+  if (section._empty) section._empty.hidden = !empty;
+}
+
 function paintPermissionRows(section, editor, person, draft) {
   const list = section.querySelector(".custom-permission-list");
   if (!list) return;
+  const focusedCap = focusedPermissionCap(section);
   list.textContent = "";
   const grantable = (editor.grantablePermissions && editor.grantablePermissions.length)
     ? editor.grantablePermissions
@@ -114,9 +135,11 @@ function paintPermissionRows(section, editor, person, draft) {
   const overrides = normalizeOverrides(shaped, state.extraPermissions, state.removedPermissions);
   section._permissionState = overrides;
   const effective = effectiveCapabilities(Object.assign({}, draft, overrides));
+  let painted = 0;
   grantable.forEach((cap) => {
     const copy = CAPABILITY_COPY[cap];
     if (!copy) return;
+    painted += 1;
     const row = document.createElement("label");
     row.className = "choice custom-permission";
     const box = document.createElement("input");
@@ -167,6 +190,8 @@ function paintPermissionRows(section, editor, person, draft) {
     });
     list.appendChild(row);
   });
+  syncCustomPermissionChrome(section, painted);
+  restorePermissionFocus(section, focusedCap);
 }
 
 function createCustomPermissions(editor, person, form, adminBox) {
@@ -184,6 +209,10 @@ function createCustomPermissions(editor, person, form, adminBox) {
   help.textContent = "These start from the role at each store. Turn one off to take it away, or turn one on to add it for this person only.";
   const list = document.createElement("div");
   list.className = "custom-permission-list";
+  const empty = document.createElement("p");
+  empty.className = "muted custom-permissions-empty";
+  empty.hidden = true;
+  empty.textContent = "There are no extra permissions to change for this person.";
   const reset = document.createElement("button");
   reset.type = "button";
   reset.className = "secondary";
@@ -192,8 +221,16 @@ function createCustomPermissions(editor, person, form, adminBox) {
     section._permissionState = { extraPermissions: [], removedPermissions: [] };
     paintPermissionRows(section, editor, person, draftUserFromForm(form, person, adminBox));
   });
-  section.append(summary, help, list, reset);
+  section._help = help;
+  section._reset = reset;
+  section._empty = empty;
+  section.append(summary, help, list, empty, reset);
   const refresh = () => paintPermissionRows(section, editor, person, draftUserFromForm(form, person, adminBox));
+  section.resetPermissions = () => {
+    section._permissionState = { extraPermissions: [], removedPermissions: [] };
+    section.open = false;
+    refresh();
+  };
   form.addEventListener("change", (event) => {
     const target = event.target;
     if (!target) return;
@@ -424,6 +461,14 @@ export function createProfilePhotoField(doc, options) {
     isBusy() { return busy; },
     read() { return profilePhotoChange(opts.current, next); },
     refresh() { paintField(); },
+    reset() {
+      next = null;
+      busy = false;
+      file.value = "";
+      file.files = null;
+      setStatus("");
+      paintField();
+    },
   };
 }
 
@@ -431,14 +476,37 @@ function note(id) {
   const node = document.createElement("p");
   node.className = "muted";
   node.id = id;
+  node.setAttribute("role", "status");
   return node;
 }
 
-function setNote(id, message, failed, warning) {
+function setNote(id, message, failed, warning, success) {
   const node = document.getElementById(id);
   if (!node) return;
   node.textContent = message || "";
-  node.className = failed ? "error" : (warning ? "warning" : "muted");
+  node.className = failed ? "error" : (warning ? "warning" : (success ? "success" : "muted"));
+}
+
+function labeledField(id, text, input) {
+  const wrap = document.createElement("p");
+  wrap.className = "field";
+  const label = document.createElement("label");
+  label.htmlFor = id;
+  label.setAttribute("for", id);
+  label.textContent = text;
+  input.id = id;
+  wrap.append(label, input);
+  return wrap;
+}
+
+function clearLiveAddFormIdentity() {
+  const status = document.getElementById("userStatus");
+  const liveForm = status && status.closest ? status.closest("form") : null;
+  if (!liveForm) return;
+  const liveName = liveForm.querySelector("#newUserName");
+  const liveEmail = liveForm.querySelector("#newUserEmail");
+  if (liveName) liveName.value = "";
+  if (liveEmail) liveEmail.value = "";
 }
 
 export function lastSignedInLabel(person) {
@@ -461,9 +529,7 @@ export function addUserInviteNote(result, name, email) {
     if (result.invite_error) text += " " + result.invite_error;
     return { text, warning: true };
   }
-  let text = who + " was added.";
-  if (address) text += " An invite email was sent to " + address + ".";
-  return { text, warning: false };
+  return { text: "Added " + who + " and sent their invite email.", warning: false };
 }
 
 export function resendInviteConfirm(name) {
@@ -520,10 +586,13 @@ function passwordModeField() {
 
   const password = document.createElement("input");
   password.type = "text";
+  password.id = "newUserPassword";
+  password.name = "newUserPassword";
   password.placeholder = "Temporary password (10+ characters)";
   password.autocomplete = "off";
   password.setAttribute("aria-label", "Temporary password");
-  const passwordWrap = fieldWrap(password);
+  password.tabIndex = -1;
+  const passwordWrap = labeledField("newUserPassword", "Temporary password", password);
   passwordWrap.hidden = true;
   password.required = false;
 
@@ -531,17 +600,26 @@ function passwordModeField() {
     const custom = choose.checked;
     passwordWrap.hidden = !custom;
     password.required = custom;
+    password.tabIndex = custom ? 0 : -1;
+    password.disabled = !custom;
     if (!custom) password.value = "";
   }
   generate.addEventListener("change", sync);
   choose.addEventListener("change", sync);
   box.append(generateLabel, chooseLabel, hint, passwordWrap);
+  sync();
   return {
     root: box,
     generate,
     choose,
     password,
     isCustom() { return choose.checked; },
+    reset() {
+      generate.checked = true;
+      choose.checked = false;
+      password.value = "";
+      sync();
+    },
   };
 }
 
@@ -552,7 +630,9 @@ export function renderPeople(box, data, reload, options) {
   const editor = data.editor || { admin: false, stores: [] };
   box.innerHTML = "";
   const form = document.createElement("form");
-  form.className = "card";
+  form.className = "card add-person-form";
+  form.setAttribute("autocomplete", "off");
+  form.autocomplete = "off";
   const title = document.createElement("strong");
   title.textContent = "Add someone";
   const intro = document.createElement("p");
@@ -565,16 +645,18 @@ export function renderPeople(box, data, reload, options) {
 
   const name = document.createElement("input");
   name.type = "text";
+  name.name = "newUserName";
   name.placeholder = "Name";
   name.autocomplete = "off";
   name.required = true;
   const email = document.createElement("input");
   email.type = "email";
+  email.name = "newUserEmail";
   email.placeholder = "Email";
   email.autocomplete = "off";
   email.required = true;
   const passwordMode = passwordModeField();
-  form.append(fieldWrap(name), fieldWrap(email), passwordMode.root);
+  form.append(labeledField("newUserName", "Name", name), labeledField("newUserEmail", "Email", email), passwordMode.root);
 
   let photoField = null;
   if (canSetProfilePhoto(editor)) {
@@ -595,6 +677,7 @@ export function renderPeople(box, data, reload, options) {
     adminBox = document.createElement("input");
     adminBox.type = "checkbox";
     adminBox.id = "newUserAdmin";
+    adminBox.name = "newUserAdmin";
     label.append(adminBox, document.createTextNode(" Admin — can open every store, checklists, and people"));
     form.appendChild(label);
   }
@@ -610,12 +693,32 @@ export function renderPeople(box, data, reload, options) {
   mustChange.className = "choice";
   const mustBox = document.createElement("input");
   mustBox.type = "checkbox";
+  mustBox.id = "newUserMustChange";
+  mustBox.name = "newUserMustChange";
   mustBox.checked = true;
   mustChange.append(mustBox, document.createTextNode(" They choose a new password the first time they sign in"));
   const save = document.createElement("button");
   save.type = "submit";
   save.textContent = "Add person";
   form.append(mustChange, save, note("userStatus"));
+
+  function resetAddSomeoneForm() {
+    name.value = "";
+    email.value = "";
+    passwordMode.reset();
+    if (photoField && typeof photoField.reset === "function") photoField.reset();
+    if (adminBox) adminBox.checked = false;
+    form.querySelectorAll("select[data-store]").forEach((select) => {
+      select.value = "";
+    });
+    if (addPermissions && typeof addPermissions.resetPermissions === "function") {
+      addPermissions.resetPermissions();
+    }
+    mustBox.checked = true;
+    save.disabled = false;
+    if (photoField) photoField.refresh();
+  }
+
   form.addEventListener("submit", async (event) => {
     event.preventDefault();
     if (photoField && photoField.isBusy()) {
@@ -638,8 +741,12 @@ export function renderPeople(box, data, reload, options) {
       Object.assign(payload, profilePhotoPayload(editor, photoField && photoField.read()));
       const result = await request("addUser", payload);
       const flash = addUserInviteNote(result, payload.name, payload.email);
+      resetAddSomeoneForm();
       await reload();
-      setNote("userStatus", flash.text, false, flash.warning);
+      clearLiveAddFormIdentity();
+      setNote("userStatus", flash.text, false, flash.warning, !flash.warning);
+      const status = document.getElementById("userStatus");
+      if (status && typeof status.scrollIntoView === "function") status.scrollIntoView({ block: "nearest" });
     } catch (err) {
       setNote("userStatus", err.message, true);
       save.disabled = false;

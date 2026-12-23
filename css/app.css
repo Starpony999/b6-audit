@@ -516,6 +516,9 @@ form label, .card > label { display: block; margin-top: 8px; }
 label.choice { display: inline-flex; align-items: center; gap: 6px; margin: 8px 12px 0 0; color: var(--ink); }
 label.choice input { width: auto; margin: 0; }
 .warning { color: #8A5A12; font-weight: 700; }
+.success { color: #1b5e20; font-weight: 700; }
+.add-person-form .field { margin: 0; }
+.add-person-form .field label { font-weight: 700; }
 .password-mode {
   margin: 12px 0 0;
   padding: 10px 12px;
@@ -1841,6 +1844,22 @@ button.cert-picked { outline: 3px solid var(--accent); }
   min-height: 48px;
   display: flex;
   align-items: center;
+  gap: 8px;
+  list-style: none;
+}
+.custom-permissions > summary::-webkit-details-marker { display: none; }
+.custom-permissions > summary::before {
+  content: "";
+  width: 0.45rem;
+  height: 0.45rem;
+  border-right: 2px solid var(--brand-text);
+  border-bottom: 2px solid var(--brand-text);
+  transform: rotate(-45deg);
+  flex: 0 0 auto;
+}
+.custom-permissions[open] > summary::before {
+  transform: rotate(45deg);
+  margin-top: -3px;
 }
 .custom-permission-list { display: grid; gap: 4px; margin: 4px 0 10px; }
 .custom-permission {

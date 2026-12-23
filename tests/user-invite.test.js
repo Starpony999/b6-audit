@@ -332,8 +332,7 @@ test("the add form generates by default, and Users shows last sign-in plus Resen
   assert.equal(calls[0].action, "addUser");
   assert.equal(calls[0].payload.generate_temp_password, true);
   assert.equal(Object.prototype.hasOwnProperty.call(calls[0].payload, "password"), false);
-  assert.match(doc.getElementById("userStatus").textContent, /Pat Lee was added/);
-  assert.match(doc.getElementById("userStatus").textContent, /invite email was sent to pat@example.com/);
+  assert.match(doc.getElementById("userStatus").textContent, /Added Pat Lee and sent their invite email/);
 
   choose.checked = true;
   choose.dispatchEvent({ type: "change" });
