@@ -2026,6 +2026,7 @@ button.cert-picked { outline: 3px solid var(--accent); }
 }
 .home-chip.is-current { background: var(--maroon); color: var(--on-brand); }
 .home-banner { margin: 12px 0; }
+.home-feed .home-panel { margin: 16px 0; }
 .home-banner.hot { background: var(--maroon); color: var(--on-brand); }
 .home-store { width: auto; margin: 0; }
 .score-cards { grid-template-columns: 1fr 1fr; }
