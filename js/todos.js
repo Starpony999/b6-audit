@@ -582,21 +582,72 @@ function cardByAttr(root, attr, value) {
   return null;
 }
 
+function stickyOffset(card) {
+  const doc = (card && card.ownerDocument) || (typeof document !== "undefined" ? document : null);
+  let offset = 16;
+  if (!doc || typeof doc.querySelector !== "function") return offset;
+  const banner = doc.querySelector(".view-as-banner");
+  if (banner && !banner.hidden && typeof banner.getBoundingClientRect === "function") {
+    offset += banner.getBoundingClientRect().height || 0;
+  }
+  return offset;
+}
+
+export function scrollCardIntoView(card) {
+  if (!card) return false;
+  const offset = stickyOffset(card);
+  if (card.style && typeof card.style.setProperty === "function") {
+    card.style.setProperty("scroll-margin-top", offset + "px");
+  } else if (card.style) {
+    card.style.scrollMarginTop = offset + "px";
+  }
+  if (typeof card.scrollIntoView === "function") {
+    card.scrollIntoView({ block: "start", inline: "nearest" });
+  }
+  const view = typeof window !== "undefined" ? window : null;
+  if (view && typeof card.getBoundingClientRect === "function" && typeof view.scrollTo === "function") {
+    const rect = card.getBoundingClientRect();
+    const top = (view.scrollY || view.pageYOffset || 0) + rect.top - offset;
+    view.scrollTo(0, Math.max(0, top));
+  }
+  return true;
+}
+
 export function revealFocusedCard(card) {
   if (!card) return false;
   card.classList.add("is-focused");
   card.setAttribute("tabindex", "-1");
-  if (typeof card.focus === "function") card.focus();
-  if (typeof card.scrollIntoView === "function") card.scrollIntoView({ block: "center" });
+  if (typeof card.focus === "function") {
+    try { card.focus({ preventScroll: true }); }
+    catch (err) { card.focus(); }
+  }
+  scrollCardIntoView(card);
+  return true;
+}
+
+// Route changes reset the window to the top, and the To-Dos list paints after
+// the network returns. Scroll again after layout so the card stays in view.
+export function scheduleCardReveal(card) {
+  if (!revealFocusedCard(card)) return false;
+  const again = () => {
+    if (!card) return;
+    if (card.isConnected === false) return;
+    scrollCardIntoView(card);
+  };
+  if (typeof requestAnimationFrame === "function") requestAnimationFrame(again);
+  if (typeof setTimeout === "function") {
+    setTimeout(again, 40);
+    setTimeout(again, 180);
+  }
   return true;
 }
 
 export function revealTodoCard(root, todoId) {
-  return revealFocusedCard(cardByAttr(root, "data-todo-id", todoId));
+  return scheduleCardReveal(cardByAttr(root, "data-todo-id", todoId));
 }
 
 export function revealScheduleCard(root, scheduleId) {
-  return revealFocusedCard(cardByAttr(root, "data-schedule", scheduleId));
+  return scheduleCardReveal(cardByAttr(root, "data-schedule", scheduleId));
 }
 
 export function missingFocusNotice(message) {

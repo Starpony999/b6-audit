@@ -32,12 +32,12 @@ const STORES = [
   { code: "CPR", label: "Store Two" },
 ];
 
-function bundle(title) {
+function bundle(title, email) {
   return {
     ok: true,
     home: {
       paused: [],
-      todos: [{ todoId: "t-" + title, title, store: "WPR", status: "todo", dueState: "past", dueDate: "2026-01-01" }],
+      todos: [{ todoId: "t-" + title, title, store: "WPR", status: "todo", dueState: "past", dueDate: "2026-01-01", assignedTo: email || "manager@example.test" }],
       sessions: [],
       logs: [],
       pastDue: null,
@@ -215,14 +215,14 @@ test("View-As never reads the admin's own cached Home", async () => {
   const root = setupDom();
   invalidateHome();
   const admin = { email: "admin@example.test", name: "Admin Person", role: "admin", admin: true };
-  await renderHome(root, managerCtx((action) => Promise.resolve(action === "getHome" ? bundle("Admin only task") : salesPayload("x")), { user: admin }));
+  await renderHome(root, managerCtx((action) => Promise.resolve(action === "getHome" ? bundle("Admin only task", admin.email) : salesPayload("x")), { user: admin }));
   assert.match(root.textContent, /Admin only task/);
   globalThis.sessionStorage.setItem("b6audit.viewAs", JSON.stringify({ mode: "role", role: "manager" }));
   const home = deferred();
   const done = renderHome(root, managerCtx((action) => (action === "getHome" ? home.promise : Promise.resolve(salesPayload("x"))), { user: admin }));
   await tick();
   assert.equal(root.textContent.includes("Admin only task"), false);
-  home.resolve(bundle("Preview task"));
+  home.resolve(bundle("Preview task", admin.email));
   await done;
   globalThis.sessionStorage.removeItem("b6audit.viewAs");
   invalidateHome();

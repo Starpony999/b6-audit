@@ -594,7 +594,7 @@ function scoreView(model, ctx) {
   const split = el("div", "home-split home-split-3");
   if (access.todos) {
     const week = el("section", "home-panel");
-    week.appendChild(section("This week"));
+    week.appendChild(section("This Week's To-Do's"));
     if (!model.weekLines.length) week.appendChild(empty("Nothing due this week."));
     model.weekLines.forEach((line) => {
       week.appendChild(weekLineRow(line, ctx));
