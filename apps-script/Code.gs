@@ -230,7 +230,8 @@ function doPost(e) {
     // then came back as "The app is busy." Writes still take the lock.
     if (isReadAction_(action)) {
       // Only Home and "who am I" skip setup writes; other reads still seed as before.
-      SCHEMA_READONLY_ = action === 'getHome' || action === 'me' || action === 'getHomeLayoutConfig';
+      // Every read skips setup writes (creating tabs, adding columns, seeding).
+      SCHEMA_READONLY_ = true;
       return respond_(dispatch_(body || {}));
     }
     var written = withLock_(function () { return dispatch_(body || {}); });
@@ -287,6 +288,10 @@ var READ_ACTIONS_ = {
   getCertSession: true,
   listCertBuilder: true,
   listSchedules: true,
+  // Listing paused audits no longer deletes expired ones (that happens on
+  // pause, resume, and the reminder job), so it is a plain read.
+  listPausedAudits: true,
+  listTodoReassignChoices: true,
   listIssues: true,
   listEquipment: true,
   getEquipment: true,
@@ -338,6 +343,8 @@ var SCHEMA_READONLY_ = false;
 function beginRequest_() {
   SS_CACHE_ = null;
   ROW_CACHE_ = {};
+  TABLE_MEMO_ = null;
+  SESSION_MEMO_ = null;
   CERT_READY_ = false;
   VIEW_AS_ACTIVE_ = false;
   SCHEMA_READONLY_ = false;
@@ -462,7 +469,7 @@ function dispatch_(body) {
     if (action === 'deleteReportView') return deleteReportView_(body, requireCapability_(user, 'pastdue'));
     if (action === 'listUsers') {
       var editor = requireUserEditor_(user);
-      ensureNamedColumns_('Users', USER_AUTH_COLUMNS);
+      if (!SCHEMA_READONLY_) ensureNamedColumns_('Users', USER_AUTH_COLUMNS);
       return { ok: true, users: listUsersWithAvatars_().map(toListedUser_), editor: editorPayload_(editor) };
     }
     if (action === 'addUser') return addUserAction_(body, requireUserEditor_(user));
@@ -528,8 +535,42 @@ function dispatch_(body) {
 function getSheet_(name) {
   var ss = activeSpreadsheet_();
   var sheet = ss.getSheetByName(name);
+  if (!sheet && SCHEMA_READONLY_ && READONLY_OPTIONAL_TABS_[name]) return emptySheetStub_(name);
   if (!sheet) throw fail_('Missing sheet tab: ' + name, 'schema');
   return sheet;
+}
+
+// Tabs that page loads used to create on demand. A read never creates them,
+// so a missing one reads as an empty tab with its normal headers.
+var READONLY_OPTIONAL_TABS_ = {
+  Schedules: 1, Issues: 1, Equipment: 1, HomeTips: 1, PausedAudits: 1, ReportViews: 1,
+  LogTemplates: 1, LogItems: 1, LogEntries: 1, LogAnswers: 1, LogDigests: 1,
+  CertTemplates: 1, CertQuestions: 1, CertSessions: 1, CertAnswers: 1, CertReports: 1
+};
+
+function emptySheetStub_(name) {
+  var headers = {
+    Schedules: typeof SCHEDULE_HEADERS !== 'undefined' ? SCHEDULE_HEADERS : [],
+    Issues: typeof ISSUE_HEADERS !== 'undefined' ? ISSUE_HEADERS : [],
+    Equipment: typeof EQUIPMENT_HEADERS !== 'undefined' ? EQUIPMENT_HEADERS : [],
+    HomeTips: typeof HOME_TIP_HEADERS !== 'undefined' ? HOME_TIP_HEADERS : [],
+    PausedAudits: ['auditId', 'templateId', 'templateName', 'store', 'auditorEmail', 'auditorName', 'sectionIndex', 'updatedAt', 'startedAt'],
+    ReportViews: REPORT_VIEW_HEADERS_,
+    LogTemplates: typeof LOG_TEMPLATE_HEADERS !== 'undefined' ? LOG_TEMPLATE_HEADERS : [],
+    LogItems: typeof LOG_ITEM_HEADERS !== 'undefined' ? LOG_ITEM_HEADERS : [],
+    LogEntries: typeof LOG_ENTRY_HEADERS !== 'undefined' ? LOG_ENTRY_HEADERS : [],
+    LogAnswers: typeof LOG_ANSWER_HEADERS !== 'undefined' ? LOG_ANSWER_HEADERS : [],
+    LogDigests: typeof LOG_DIGEST_HEADERS !== 'undefined' ? LOG_DIGEST_HEADERS : []
+  }[name] || [];
+  var values = [headers.slice()];
+  return {
+    __emptyStub: true,
+    getName: function () { return name; },
+    getLastRow: function () { return 1; },
+    getLastColumn: function () { return Math.max(headers.length, 1); },
+    getDataRange: function () { return { getValues: function () { return values.map(function (r) { return r.slice(); }); } }; },
+    getRange: function () { return { getValues: function () { return [headers.slice()]; }, getValue: function () { return ''; } }; }
+  };
 }
 
 function trimHeaders_(headerRow) {
@@ -1682,7 +1723,9 @@ function mergeStoreRoleEdits_(actor, current, incoming) {
 function listUsers() {
   // Profile photos are large. Every sign-in check used to pull every photo
   // just to read a name and a password. The people screen asks for them.
-  return rowsToObjectsSkipping_(getSheet_('Users'), ['avatarDataUrl']);
+  return cachedTableRows_('Users', function () {
+    return rowsToObjectsSkipping_(getSheet_('Users'), ['avatarDataUrl']);
+  });
 }
 
 function listUsersWithAvatars_() {
@@ -1702,7 +1745,8 @@ function readAvatarCell_(sheet, sheetRow) {
 function findUserByEmail_(email) {
   var needle = normalizeEmailKey_(email);
   if (!needle) return null;
-  var users = listUsers();
+  // Sign-in and account lookups read the Users tab itself, never a cached copy.
+  var users = rowsToObjectsSkipping_(getSheet_('Users'), ['avatarDataUrl']);
   for (var i = 0; i < users.length; i++) {
     if (normalizeEmailKey_(users[i].email) === needle) return users[i];
   }
@@ -1939,6 +1983,9 @@ function userLockActive_(user) {
 }
 
 function setUserFields_(userId, fields) {
+  // Role, store, permission, password, or active changes must not be hidden by
+  // a cached session.
+  bumpAuthRev_();
   ensureNamedColumns_('Users', USER_AUTH_COLUMNS);
   var info = sheetIndex_(getSheet_('Users'));
   var idCol = info.map.userId;
@@ -2083,12 +2130,93 @@ function sessionRecordFromRow_(info, index) {
   return obj;
 }
 
+// Short-lived lookup of a signed-in session, so each request does not scan the
+// Sessions tab. Only the token hash is stored as the key. Entries carry the
+// auth revision they were written under; logout, password changes, account
+// changes, and deactivation bump that revision (or remove the one token), so a
+// revoked session is never served from the cache.
+var SESSION_CACHE_TTL_SEC = 90;
+var AUTH_REV_KEY_ = 'auth:rev:v1';
+var SESSION_MEMO_ = null;
+
+function authCache_() {
+  try { return CacheService.getScriptCache(); } catch (err) { return null; }
+}
+
+function authRev_() {
+  if (SESSION_MEMO_ && SESSION_MEMO_.rev != null) return SESSION_MEMO_.rev;
+  var rev = '0';
+  try {
+    var cache = authCache_();
+    rev = (cache && cache.get(AUTH_REV_KEY_)) || '0';
+  } catch (err) { rev = '0'; }
+  if (!SESSION_MEMO_) SESSION_MEMO_ = {};
+  SESSION_MEMO_.rev = rev;
+  return rev;
+}
+
+function bumpAuthRev_() {
+  SESSION_MEMO_ = null;
+  try {
+    var cache = authCache_();
+    if (cache) cache.put(AUTH_REV_KEY_, String(Date.now()) + '-' + String(Math.floor(Math.random() * 1000000)), 21600);
+  } catch (err) {}
+}
+
+function sessionCacheKey_(tokenHash) {
+  return 'sess:v1:' + String(tokenHash);
+}
+
+function forgetSessionCache_(tokenHash) {
+  try {
+    var cache = authCache_();
+    if (cache) cache.remove(sessionCacheKey_(tokenHash));
+  } catch (err) {}
+}
+
+function cachedSession_(tokenHash) {
+  try {
+    var cache = authCache_();
+    if (!cache) return null;
+    var raw = cache.get(sessionCacheKey_(tokenHash));
+    if (!raw) return null;
+    var hit = JSON.parse(raw);
+    if (!hit || hit.rev !== authRev_() || !hit.userId) return null;
+    return { userId: hit.userId, expiresAt: hit.expiresAt, revoked: false };
+  } catch (err) {
+    return null;
+  }
+}
+
+function rememberSession_(tokenHash, rec) {
+  try {
+    var cache = authCache_();
+    if (!cache) return;
+    var exp = new Date(rec.expiresAt).getTime();
+    if (!isFinite(exp)) return;
+    // Never keep an entry past the session's own expiry.
+    var ttl = Math.floor((exp - now_().getTime()) / 1000);
+    if (ttl <= 0) return;
+    ttl = Math.min(ttl, SESSION_CACHE_TTL_SEC);
+    cache.put(sessionCacheKey_(tokenHash), JSON.stringify({
+      rev: authRev_(),
+      userId: String(rec.userId || ''),
+      expiresAt: exp
+    }), ttl);
+  } catch (err) {}
+}
+
 function requireSession_(token) {
   var raw = String(token || '').trim();
   if (!raw) throw fail_('Sign in required.', 'unauthorized');
-  var found = findSessionRow_(sha256Hex_(raw));
-  if (!found) throw fail_('Sign in required.', 'unauthorized');
-  var rec = sessionRecordFromRow_(found.info, found.index);
+  var tokenHash = sha256Hex_(raw);
+  var rec = cachedSession_(tokenHash);
+  if (!rec) {
+    var found = findSessionRow_(tokenHash);
+    if (!found) throw fail_('Sign in required.', 'unauthorized');
+    rec = sessionRecordFromRow_(found.info, found.index);
+    if (!isTruthyActive_(rec.revoked)) rememberSession_(tokenHash, rec);
+  }
   if (isTruthyActive_(rec.revoked)) throw fail_('Sign in required.', 'unauthorized');
   var exp = new Date(rec.expiresAt);
   if (!rec.expiresAt || isNaN(exp.getTime()) || exp.getTime() <= now_().getTime()) {
@@ -2230,6 +2358,7 @@ function logout_(body) {
   if (found && found.info.map.revoked != null) {
     writeCell_(found.info, found.index, 'revoked', true);
   }
+  forgetSessionCache_(sha256Hex_(raw));
   return { ok: true };
 }
 
@@ -2372,6 +2501,7 @@ function bootstrapAdmin_(body) {
     userId = Utilities.getUuid();
     var store = 'ALL';
     try { store = normalizeAppliesToValue_(body.store || 'ALL'); } catch (err) { store = 'ALL'; }
+    bumpAuthRev_();
     appendRowByHeaders_(getSheet_('Users'), {
       userId: userId,
       name: name,
@@ -2421,6 +2551,7 @@ function changeOwnPassword_(body, user) {
     failedLoginCount: 0,
     lockedUntil: ''
   });
+  bumpAuthRev_();
   return { ok: true, user: toPublicUser_(findUserById_(user.userId)) };
 }
 
@@ -2493,7 +2624,8 @@ function addBotUser_(body, actor) {
     overrides = mergePermissionEdits_(actor, draft, body.extraPermissions, body.removedPermissions);
   }
   if (overrides.extraPermissions.indexOf('bills') < 0 && overrides.removedPermissions.indexOf('bills') < 0) overrides.extraPermissions.push('bills');
-  appendRowByHeaders_(getSheet_('Users'), {
+  bumpAuthRev_();
+    appendRowByHeaders_(getSheet_('Users'), {
     userId: userId,
     name: name,
     email: email,
@@ -2583,7 +2715,8 @@ function addUserAction_(body, actor) {
     last_login_at: ''
   };
   if (avatar != null) row.avatarDataUrl = avatar;
-  appendRowByHeaders_(getSheet_('Users'), row);
+  bumpAuthRev_();
+    appendRowByHeaders_(getSheet_('Users'), row);
   var invite = sendUserInvite_(name, email, password);
   var result = {
     ok: true,
@@ -2769,6 +2902,7 @@ function setActive_(body, admin) {
 }
 
 function revokeSessionsForUser_(userId) {
+  bumpAuthRev_();
   var sheet = SpreadsheetApp.getActiveSpreadsheet().getSheetByName('Sessions');
   if (!sheet) return;
   var info = sheetIndex_(sheet);
@@ -2780,6 +2914,7 @@ function revokeSessionsForUser_(userId) {
 }
 
 function deleteUserRow_(userId) {
+  bumpAuthRev_();
   var sheet = getSheet_('Users');
   var data = sheet.getDataRange().getValues();
   var headers = trimHeaders_(data[0] || []);
@@ -2985,13 +3120,62 @@ function normalizePoints_(points) {
 }
 
 function listTemplates() {
-  return rowsToObjects_(getSheet_('Templates'));
+  return cachedTableRows_('Templates', function () {
+    return rowsToObjects_(getSheet_('Templates'));
+  });
+}
+
+// Short-lived copies of whole reference tabs (templates, people without
+// photos). The key carries the write revision, which every successful save
+// bumps, so a change made in the app shows up on the next read. A change typed
+// straight into the spreadsheet can take up to TABLE_CACHE_TTL_SEC to show.
+var TABLE_CACHE_TTL_SEC = 60;
+var TABLE_CACHE_MAX_CHARS = 90000;
+var TABLE_MEMO_ = null;
+
+function tableCacheRev_() {
+  try {
+    var cache = authCache_();
+    if (!cache) return '';
+    return (cache.get(HOME_CACHE_REV_KEY) || '0') + ':' + authRev_();
+  } catch (err) { return ''; }
+}
+
+function cachedTableRows_(name, loader) {
+  if (TABLE_MEMO_ && TABLE_MEMO_[name]) return TABLE_MEMO_[name];
+  var rev = tableCacheRev_();
+  var key = rev ? 'tbl:v1:' + name + ':' + rev : '';
+  if (key) {
+    try {
+      var hit = authCache_().get(key);
+      if (hit) {
+        var parsed = JSON.parse(hit);
+        if (Object.prototype.toString.call(parsed) === '[object Array]') {
+          if (!TABLE_MEMO_) TABLE_MEMO_ = {};
+          TABLE_MEMO_[name] = parsed;
+          return parsed;
+        }
+      }
+    } catch (err) {}
+  }
+  var rows = loader();
+  if (key) {
+    try {
+      var json = JSON.stringify(rows);
+      if (json.length <= TABLE_CACHE_MAX_CHARS) authCache_().put(key, json, TABLE_CACHE_TTL_SEC);
+    } catch (err2) {}
+  }
+  if (!TABLE_MEMO_) TABLE_MEMO_ = {};
+  TABLE_MEMO_[name] = rows;
+  return rows;
 }
 
 function findTemplateById_(templateId) {
   var id = String(templateId || '').trim();
   if (!id) throw fail_('Template id is required.', 'bad-request');
-  var templates = listTemplates();
+  // Lookups read the sheet itself, so a template saved earlier in the same
+  // request is found even though the cached list is from before the save.
+  var templates = rowsToObjects_(getSheet_('Templates'));
   for (var i = 0; i < templates.length; i++) {
     if (String(templates[i].templateId) === id) return templates[i];
   }
@@ -3451,7 +3635,8 @@ function resumePausedAudit_(body, user) {
 }
 
 function listPausedAudits_(body, user) {
-  discardExpiredPausedAudits_();
+  // Read-only: expired pauses are hidden here and removed later by pause,
+  // resume, or the reminder job, which already clean them up.
   var storeFilter = String(body.store || '').trim();
   if (storeFilter) {
     storeFilter = assertPhysicalStore_(storeFilter);
@@ -3459,7 +3644,9 @@ function listPausedAudits_(body, user) {
   }
   if (!ensurePausedAuditsSheet_()) return { ok: true, paused: [] };
   var me = normalizeEmailKey_(user.email);
+  var listNow = now_();
   var rows = rowsToObjects_(getSheet_('PausedAudits')).filter(function (row) {
+    if (pauseIsStale_(row.updatedAt, listNow)) return false;
     if (storeFilter && String(row.store || '').toUpperCase() !== storeFilter) return false;
     if (!isAdmin_(user) && !userHasCapabilityAtStore_(user, row.store, 'audits')) return false;
     if (isAdmin_(user)) return true;
@@ -5936,6 +6123,7 @@ function homeTipDate_(iso) {
 
 function ensureHomeTipsSheet_() {
   var sheet = ensureCertSheet_('HomeTips', HOME_TIP_HEADERS);
+  if (!sheet) return sheet;
   if (sheet.getLastRow() < 2) {
     HOME_TIP_SEEDS.forEach(function (row) { sheet.appendRow(row); });
   }
@@ -5997,9 +6185,9 @@ function homeTipDateOut_(value) {
 }
 
 function listHomeTips_() {
-  ensureHomeTipsSheet_();
+  var tipsSheet = ensureHomeTipsSheet_();
   var tips = [];
-  rowsToObjects_(getSheet_('HomeTips')).forEach(function (row) {
+  (tipsSheet ? rowsToObjects_(tipsSheet) : []).forEach(function (row) {
     if (!homeTipActive_(row.Active)) return;
     var brand = canonicalHomeTipBrand_(row.Brand);
     var text = String(row.Tip || '').trim();
@@ -6017,10 +6205,6 @@ function listHomeTips_() {
 
 function ensureCertSheets_() {
   if (CERT_READY_) return;
-  if (SCHEMA_READONLY_) {
-    CERT_READY_ = true;
-    return;
-  }
   ensureCertSheet_('CertTemplates', CERT_TEMPLATE_HEADERS);
   ensureCertSheet_('CertQuestions', CERT_QUESTION_HEADERS);
   ensureCertSheet_('CertSessions', CERT_SESSION_HEADERS);
@@ -6028,7 +6212,7 @@ function ensureCertSheets_() {
   ensureCertSheet_('CertReports', CERT_REPORT_HEADERS);
   // Preview stays read-only. Rewriting question text here is a spreadsheet
   // write, and Start Certification used to sit on Loading while that ran.
-  if (!VIEW_AS_ACTIVE_) repairCertQuestionContent_();
+  if (!VIEW_AS_ACTIVE_ && !SCHEMA_READONLY_) repairCertQuestionContent_();
   CERT_READY_ = true;
 }
 
@@ -6334,7 +6518,7 @@ function importLegacyCertNames_(names) {
 
 function seedCertTemplatesIfEmpty_() {
   ensureCertSheets_();
-  if (SCHEMA_READONLY_ && !SpreadsheetApp.getActiveSpreadsheet().getSheetByName('CertTemplates')) return [];
+  if (!SpreadsheetApp.getActiveSpreadsheet().getSheetByName('CertTemplates')) return [];
   if (VIEW_AS_ACTIVE_) return [];
   if (certTemplates_().length) return [];
   var names = readLegacyCertNames_();
@@ -7072,6 +7256,7 @@ var SCHEDULE_HEADERS = [
 function ensureSchedulesSheet_() {
   var ss = SpreadsheetApp.getActiveSpreadsheet();
   var sheet = ss.getSheetByName('Schedules');
+  if (SCHEMA_READONLY_) return sheet || null;
   if (!sheet) {
     sheet = ss.insertSheet('Schedules');
     sheet.appendRow(SCHEDULE_HEADERS);
@@ -7333,8 +7518,8 @@ function writeScheduleFields_(scheduleId, fields) {
 }
 
 function listSchedules_(user) {
-  ensureSchedulesSheet_();
-  var rows = rowsToObjects_(getSheet_('Schedules')).filter(function (row) {
+  var scheduleSheet = ensureSchedulesSheet_();
+  var rows = (scheduleSheet ? rowsToObjects_(scheduleSheet) : []).filter(function (row) {
     return editorCanSeeSchedule_(row, user);
   }).map(publicSchedule_);
   rows.sort(function (a, b) {
@@ -7632,6 +7817,7 @@ function ensureIssuesSheet_() {
 function ensureEquipmentSheet_() {
   var ss = SpreadsheetApp.getActiveSpreadsheet();
   var sheet = ss.getSheetByName('Equipment');
+  if (SCHEMA_READONLY_) return sheet || null;
   if (!sheet) {
     sheet = ss.insertSheet('Equipment');
     sheet.appendRow(EQUIPMENT_HEADERS);
@@ -7839,7 +8025,9 @@ function listIssues_(body, user) {
   if (statusFilter && statusFilter.toLowerCase() !== 'all') statusFilter = canonicalIssueStatus_(statusFilter);
   else statusFilter = '';
   var equipmentFilter = String(body.equipmentId || '').trim();
-  var issues = rowsToObjects_(getSheet_('Issues')).filter(function (row) {
+  var equipmentSheet = SCHEMA_READONLY_ ? ensureEquipmentSheet_() : getSheet_('Equipment');
+  var issuesSheet = SCHEMA_READONLY_ ? ensureIssuesSheet_() : getSheet_('Issues');
+  var issues = (issuesSheet ? rowsToObjects_(issuesSheet) : []).filter(function (row) {
     if (allowed.indexOf(String(row.store || '')) === -1) return false;
     if (storeFilter && String(row.store) !== storeFilter) return false;
     if (statusFilter && String(row.status) !== statusFilter) return false;
@@ -7850,7 +8038,7 @@ function listIssues_(body, user) {
     if (a.createdAt === b.createdAt) return a.title.localeCompare(b.title);
     return a.createdAt < b.createdAt ? 1 : -1;
   });
-  var equipment = rowsToObjects_(getSheet_('Equipment')).filter(function (row) {
+  var equipment = (equipmentSheet ? rowsToObjects_(equipmentSheet) : []).filter(function (row) {
     return allowed.indexOf(String(row.store || '')) !== -1;
   }).map(publicEquipment_);
   equipment.sort(function (a, b) {
@@ -8046,7 +8234,8 @@ function saveEquipment_(body, user) {
 function getEquipment_(body, user) {
   var row = findEquipmentRow_(body.equipmentId);
   if (!canReportIssueAt_(user, row.store)) throw fail_('That equipment is outside your stores.', 'forbidden');
-  var issues = rowsToObjects_(ensureIssuesSheet_()).filter(function (issue) {
+  var equipIssuesSheet = ensureIssuesSheet_();
+  var issues = (equipIssuesSheet ? rowsToObjects_(equipIssuesSheet) : []).filter(function (issue) {
     return String(issue.equipment_id) === String(row.id);
   }).map(publicIssue_);
   issues.sort(function (a, b) {
@@ -8220,12 +8409,13 @@ function ensureLogSheet_(name, headers) {
   var ss = SpreadsheetApp.getActiveSpreadsheet();
   var sheet = ss.getSheetByName(name);
   var created = '';
+  if (SCHEMA_READONLY_) return created;
   if (!sheet) {
     sheet = ss.insertSheet(name);
     sheet.appendRow(headers);
     created = name;
   }
-  headers.forEach(function (header) { ensureColumn_(sheet, header); });
+  if (!SCHEMA_READONLY_) headers.forEach(function (header) { ensureColumn_(sheet, header); });
   return created;
 }
 
@@ -8241,7 +8431,7 @@ function ensureLogSheets_() {
     var name = ensureLogSheet_(pair[0], pair[1]);
     if (name) created.push(name);
   });
-  seedLogTemplates_();
+  if (!SCHEMA_READONLY_) seedLogTemplates_();
   return { created: created };
 }
 
