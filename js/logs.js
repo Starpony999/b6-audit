@@ -1,4 +1,5 @@
 import { api } from "./api.js";
+import { readScreenCache, writeScreenCache, skeletonHtml } from "./screen-cache.js";
 import { calendarDayKey, formatChicagoWhen } from "./dates.js";
 import { fillBuilderAreaNav } from "./builder.js";
 import { openChecklistPoster } from "./checklist-qr.js";
@@ -120,8 +121,7 @@ export async function renderLogs(route, user, extras) {
   if (!root) return;
   const token = ++renderToken;
   const name = route && route.name;
-  root.innerHTML = "";
-  root.appendChild(el("p", "muted", "Loading checklists…"));
+  root.innerHTML = skeletonHtml("Loading checklists…", 3);
   try {
     if (name === "logs-open") await openFromQr(root, route, user, extras, token);
     else if (name === "logs-fill") await paintFill(root, route, user, token);
@@ -180,9 +180,29 @@ async function paintToday(root, route, user, extras, token) {
     root.append(el("h1", "", "Checklists"), el("p", "muted", "Your account is not on a store yet."));
     return;
   }
-  const data = await api("listLogsToday", { store });
+  // Repeat visits draw the last checklist list for this store right away.
+  const cached = readScreenCache(user, "logsToday", store);
+  let painted = false;
+  if (cached) {
+    try {
+      lastLogsToday = cached;
+      drawToday(root, cached, user, extras, store);
+      painted = true;
+    } catch (err) { painted = false; }
+  }
+  if (!painted) {
+    root.innerHTML = skeletonHtml("Loading checklists…", 3);
+  }
+  let data;
+  try {
+    data = await api("listLogsToday", { store });
+  } catch (err) {
+    if (painted) return;
+    throw err;
+  }
   if (token !== renderToken) return;
   lastLogsToday = data;
+  writeScreenCache(user, "logsToday", data, store);
   drawToday(root, data, user, extras, store);
 }
 

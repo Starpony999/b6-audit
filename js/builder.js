@@ -1,4 +1,5 @@
 import { api } from "./api.js";
+import { readScreenCache, writeScreenCache, skeletonHtml } from "./screen-cache.js";
 import { appliesValue, escapeHtml } from "./audit-ui.js";
 import { openChecklistPoster } from "./checklist-qr.js";
 import { hasCapability } from "./roles.js";
@@ -113,17 +114,33 @@ export async function loadBuilderHome() {
   auth.textContent = "Checking access…";
   createBox.hidden = true;
   document.getElementById("builderSchema").hidden = true;
-  list.textContent = "Loading…";
+  const cached = readScreenCache(builderUser(), "builder");
+  let painted = false;
+  if (cached && cached.access) {
+    auth.textContent = "Signed in as admin: " + (cached.access.email || "");
+    createBox.hidden = false;
+    document.getElementById("builderSchema").hidden = false;
+    renderTemplates(cached.templates || []);
+    painted = true;
+  } else {
+    list.innerHTML = skeletonHtml("Loading…", 3);
+  }
   try {
     const payload = await api("getBuilderHome");
+    writeScreenCache(builderUser(), "builder", payload);
     auth.textContent = "Signed in as admin: " + (payload.access.email || "");
     createBox.hidden = false;
     document.getElementById("builderSchema").hidden = false;
     renderTemplates(payload.templates || []);
   } catch (err) {
+    if (painted) return;
     auth.textContent = err.message || "Only an admin can use the template builder.";
     list.textContent = "";
   }
+}
+
+function builderUser() {
+  return deps && deps.state ? deps.state.user : null;
 }
 
 function renderTemplates(templates) {

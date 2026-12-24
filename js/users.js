@@ -1,4 +1,5 @@
 import { api } from "./api.js";
+import { readScreenCache, writeScreenCache, skeletonHtml } from "./screen-cache.js";
 import { formatChicagoCreatedWhen } from "./dates.js";
 import { fileToAvatarDataUrl, initialsFor, isAvatarDataUrl } from "./profile.js";
 import {
@@ -1153,11 +1154,19 @@ export async function renderUsers(box, user, options) {
     box.innerHTML = "<p class=\"muted\">Only an admin, or " + (roleLabel("gm") || "Senior Management") + " for their stores, can change people.</p>";
     return;
   }
-  box.textContent = "Loading people…";
   const reload = () => renderUsers(box, user, options);
+  // Repeat visits show the last people list right away and refresh quietly.
+  const cached = readScreenCache(user, "users");
+  let painted = false;
+  if (cached) {
+    try { renderPeople(box, cached, reload, options); painted = true; } catch (err) { painted = false; }
+  }
+  if (!painted) box.innerHTML = skeletonHtml("Loading people…", 4);
   try {
-    renderPeople(box, await api("listUsers"), reload, options);
+    const fresh = await api("listUsers");
+    writeScreenCache(user, "users", fresh);
+    renderPeople(box, fresh, reload, options);
   } catch (err) {
-    box.textContent = err.message || "People could not be loaded.";
+    if (!painted) box.textContent = err.message || "People could not be loaded.";
   }
 }

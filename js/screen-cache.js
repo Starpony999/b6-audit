@@ -1,0 +1,143 @@
+// Per-user screen cache (sessionStorage, stale-while-revalidate).
+// Repeat visits to a screen paint the last answer right away while the fresh
+// answer loads in the background. Entries belong to one signed-in person and
+// one View-as choice, expire after a few minutes, and are dropped after any
+// save, on sign-out, and when View as changes.
+
+const PREFIX = "b6audit.screen.v1:";
+const TTL_MS = 5 * 60 * 1000;
+const VIEW_AS_KEY = "b6audit.viewAs";
+const TOKEN_KEY = "b6audit.token";
+
+function store() {
+  try {
+    return typeof sessionStorage !== "undefined" && sessionStorage ? sessionStorage : null;
+  } catch (err) {
+    return null;
+  }
+}
+
+function tokenFingerprint() {
+  let token = "";
+  try { token = localStorage.getItem(TOKEN_KEY) || ""; } catch (err) { token = ""; }
+  if (!token) return "";
+  // Not the token itself: a short fingerprint is enough to separate sign-ins.
+  let hash = 5381;
+  for (let i = 0; i < token.length; i += 1) hash = ((hash * 33) ^ token.charCodeAt(i)) >>> 0;
+  return hash.toString(36) + ":" + token.length;
+}
+
+export function screenScope(user) {
+  const email = String((user && user.email) || "").trim().toLowerCase();
+  const fp = tokenFingerprint();
+  if (!email || !fp) return "";
+  let viewAs = "";
+  const s = store();
+  try { viewAs = (s && s.getItem(VIEW_AS_KEY)) || ""; } catch (err) { viewAs = ""; }
+  return [fp, email, String((user && user.role) || "").toLowerCase(), viewAs ? "as:" + viewAs : "self"]
+    .map((part) => encodeURIComponent(part))
+    .join(":");
+}
+
+function fullKey(user, name, extra) {
+  const scope = screenScope(user);
+  if (!scope) return "";
+  return PREFIX + scope + ":" + encodeURIComponent(String(name || "")) + (extra ? ":" + encodeURIComponent(String(extra)) : "");
+}
+
+export function readScreenCache(user, name, extra) {
+  const s = store();
+  const key = fullKey(user, name, extra);
+  if (!s || !key) return null;
+  try {
+    const raw = s.getItem(key);
+    if (!raw) return null;
+    const entry = JSON.parse(raw);
+    if (!entry || typeof entry !== "object" || entry.data == null) return null;
+    const age = Date.now() - Number(entry.savedAt || 0);
+    if (!(age >= 0 && age <= TTL_MS)) {
+      s.removeItem(key);
+      return null;
+    }
+    return entry.data;
+  } catch (err) {
+    return null;
+  }
+}
+
+export function writeScreenCache(user, name, data, extra) {
+  const s = store();
+  const key = fullKey(user, name, extra);
+  if (!s || !key || data == null) return;
+  try {
+    s.setItem(key, JSON.stringify({ savedAt: Date.now(), data }));
+  } catch (err) {}
+}
+
+export function clearScreenCaches() {
+  const s = store();
+  if (!s) return;
+  try {
+    const drop = [];
+    for (let i = 0; i < s.length; i += 1) {
+      const key = s.key(i);
+      if (key && (key.indexOf(PREFIX) === 0 || key.indexOf(ME_PREFIX) === 0)) drop.push(key);
+    }
+    drop.forEach((key) => s.removeItem(key));
+  } catch (err) {}
+}
+
+// --- cached "me" for instant paint on a full page load ---
+const ME_PREFIX = "b6audit.meCache.v1:";
+const ME_TTL_MS = 10 * 60 * 1000;
+
+export function readMeCache() {
+  const s = store();
+  const fp = tokenFingerprint();
+  if (!s || !fp) return null;
+  try {
+    const raw = s.getItem(ME_PREFIX + fp);
+    if (!raw) return null;
+    const entry = JSON.parse(raw);
+    if (!entry || !entry.me || !entry.me.user) return null;
+    const age = Date.now() - Number(entry.savedAt || 0);
+    if (!(age >= 0 && age <= ME_TTL_MS)) return null;
+    return entry.me;
+  } catch (err) {
+    return null;
+  }
+}
+
+export function writeMeCache(me) {
+  const s = store();
+  const fp = tokenFingerprint();
+  if (!s || !fp || !me || !me.user) return;
+  try {
+    s.setItem(ME_PREFIX + fp, JSON.stringify({ savedAt: Date.now(), me }));
+  } catch (err) {}
+}
+
+export function clearMeCache() {
+  clearScreenCaches();
+}
+
+// Skeleton placeholder shown while a screen loads for the first time.
+export function skeletonHtml(label, rows) {
+  const count = Math.max(1, Number(rows) || 3);
+  let html = '<div class="screen-skeleton" role="status" aria-live="polite"><span class="sr-only">' +
+    String(label || "Loading…").replace(/[<>&"]/g, "") + "</span>";
+  for (let i = 0; i < count; i += 1) html += '<div class="skeleton-card" aria-hidden="true"></div>';
+  return html + "</div>";
+}
+
+// Actions that only read. Anything else is treated as a save and clears the
+// screen caches, so a saved change is never hidden behind an older copy.
+export const READ_ONLY_ACTIONS = new Set([
+  "ping", "me", "getHome", "listHomeTips", "listViewAsTargets", "listTemplatesForStore",
+  "listSavedAudits", "listEligibleAssignees", "listTodoCreateForm", "listMyTodos", "signMediaRead",
+  "getBuilderHome", "listBuilderQuestions", "getPastDueReport", "listReportViews", "listUsers",
+  "listCertHome", "getCertSession", "listCertBuilder", "listSchedules", "listIssues",
+  "listEquipment", "getEquipment", "getLogForm", "openLog", "listLogReport", "listLogTemplates",
+  "getSalesDashboard", "getGuestComments", "getHomeLayoutConfig", "listPausedAudits", "listLogsToday",
+  "listTodoReassignChoices", "billsDirectory",
+]);

@@ -1,4 +1,5 @@
 import { api } from "./api.js";
+import { readScreenCache, writeScreenCache, skeletonHtml } from "./screen-cache.js";
 import { escapeHtml } from "./audit-ui.js";
 import { formatChicagoWhen, formatFriendlyDate } from "./dates.js";
 import { parseCertUpload } from "./cert-import.js";
@@ -86,15 +87,26 @@ function certListFromDelete(user, saved, sessionId) {
 
 async function renderList(root, user) {
   const epoch = ++certListEpoch;
-  root.innerHTML = "<h1>Certifications</h1><p class=\"muted\">Loading…</p>";
+  // Repeat visits draw the last certification list right away and refresh quietly.
+  const cached = readScreenCache(user, "certs");
+  let painted = false;
+  if (cached) {
+    try {
+      paintCertList(root, user, scopeViewData(localStorage, user, cached));
+      painted = true;
+    } catch (err) { painted = false; }
+  }
+  if (!painted) root.innerHTML = "<h1>Certifications</h1>" + skeletonHtml("Loading…", 3);
   try {
-    const data = scopeViewData(localStorage, user, await api("listCertHome"));
+    const raw = await api("listCertHome");
+    writeScreenCache(user, "certs", raw);
+    const data = scopeViewData(localStorage, user, raw);
     if (epoch !== certListEpoch) return;
     lastCertHome = data;
     lastCertHomeUser = certCacheUserKey(user);
     paintCertList(root, user, data);
   } catch (err) {
-    if (epoch !== certListEpoch) return;
+    if (epoch !== certListEpoch || painted) return;
     root.innerHTML = "<h1>Certifications</h1><p class=\"error\">" + escapeHtml(err.message) + "</p>";
   }
 }

@@ -161,6 +161,14 @@ import { bindPhotoModal, renderSettings } from "./settings.js";
 import { renderFeedback } from "./feedback.js";
 import { renderBillsPage, resetBillsPage } from "./bills-page.js";
 import {
+  clearScreenCaches,
+  readMeCache,
+  readScreenCache,
+  skeletonHtml,
+  writeMeCache,
+  writeScreenCache,
+} from "./screen-cache.js";
+import {
   NEXT_KEY,
   canonicalIssuesHash,
   canonicalReportsHash,
@@ -800,22 +808,19 @@ async function renderSettingsPage(route) {
   const canViewAs = state.actorAdmin && !state.viewingAs;
   let people = [];
   let peopleError = "";
-  if (canViewAs) {
-    try {
-      const listed = await api("listViewAsTargets");
-      const selfId = state.user && state.user.userId;
-      people = (listed.users || []).filter((person) => !selfId || String(person.userId) !== String(selfId));
-    } catch (err) {
-      peopleError = err.message || "People could not be loaded.";
-    }
-  }
-  if (state.user && !state.viewingAs) {
-    try {
-      rememberHomeLayoutConfig(await api("getHomeLayoutConfig"));
-    } catch (err) {
-      // Keep the layouts already on this account or device if the refresh fails.
-    }
-  }
+  // The people list and the saved layout load together.
+  const peopleLoad = canViewAs ? api("listViewAsTargets").then((listed) => {
+    const selfId = state.user && state.user.userId;
+    people = (listed.users || []).filter((person) => !selfId || String(person.userId) !== String(selfId));
+  }).catch((err) => {
+    peopleError = err.message || "People could not be loaded.";
+  }) : Promise.resolve();
+  const layoutLoad = (state.user && !state.viewingAs) ? api("getHomeLayoutConfig").then((config) => {
+    rememberHomeLayoutConfig(config);
+  }).catch(() => {
+    // Keep the layouts already on this account or device if the refresh fails.
+  }) : Promise.resolve();
+  await Promise.all([peopleLoad, layoutLoad]);
   if (!root || routeFromHash(location.hash || "").name !== "settings") return;
   renderSettings(root, {
     user: state.user,
@@ -992,6 +997,7 @@ function dropInProgressAudit() {
 }
 
 function invalidateSignedInViews() {
+  clearScreenCaches();
   invalidateHome();
   clearCertViewCache();
   invalidateLogsView();
@@ -1149,51 +1155,64 @@ async function loadTemplates() {
         : "Your account does not cover a store yet. Ask an admin.");
     return;
   }
-  box.textContent = "Loading checklists for " + store + "…";
+  const cachedTemplates = readScreenCache(state.user, "templates", store);
+  let templatesPainted = false;
+  if (cachedTemplates && Array.isArray(cachedTemplates.templates) && cachedTemplates.templates.length) {
+    drawTemplateCards(box, cachedTemplates.templates);
+    templatesPainted = true;
+  } else {
+    box.innerHTML = skeletonHtml("Loading checklists for " + store + "…", 3);
+  }
   const pausedBox = document.getElementById("pausedForStore");
   if (pausedBox) pausedBox.innerHTML = "";
+  // Paused audits, checklists, and saved audits load together instead of one
+  // after another.
   const savedAudits = loadSavedAudits(store);
-  try {
-    const paused = await api("listPausedAudits", { store });
+  const pausedLoad = api("listPausedAudits", { store }).then((paused) => {
     if (pausedBox) renderPausedList(pausedBox, paused.paused || [], "");
-  } catch (err) {
+  }).catch((err) => {
     if (pausedBox) pausedBox.textContent = err.message;
-  }
+  });
   try {
     const data = await api("listTemplatesForStore", { store });
+    writeScreenCache(state.user, "templates", { templates: data.templates || [] }, store);
     const templates = data.templates || [];
     if (!templates.length) {
       box.textContent = "No checklists apply to " + store + ". Ask an admin to set Applies to.";
-      await savedAudits;
+      await Promise.all([savedAudits, pausedLoad]);
       return;
     }
-    box.innerHTML = "";
-    templates.forEach((template) => {
-      const card = document.createElement("div");
-      card.className = "card";
-      card.innerHTML =
-        "<strong>" + escapeHtml(template.name) + "</strong>" +
-        '<p class="muted">' + escapeHtml(template.description || "") + "</p>" +
-        '<p class="muted">Applies to: ' + escapeHtml(template.appliesTo || "ALL") + "</p>";
-      const button = document.createElement("button");
-      button.type = "button";
-      button.textContent = "Select";
-      button.addEventListener("click", () => startAudit(template.templateId));
-      card.appendChild(button);
-      if (canUseCerts(state.user)) {
-        const qr = document.createElement("button");
-        qr.type = "button";
-        qr.className = "secondary";
-        qr.textContent = "QR code";
-        qr.addEventListener("click", () => openChecklistPoster(template, viewingStores()));
-        card.append(document.createTextNode(" "), qr);
-      }
-      box.appendChild(card);
-    });
+    drawTemplateCards(box, templates);
   } catch (err) {
-    box.textContent = err.message;
+    if (!templatesPainted) box.textContent = err.message;
   }
-  await savedAudits;
+  await Promise.all([savedAudits, pausedLoad]);
+}
+
+function drawTemplateCards(box, templates) {
+  box.innerHTML = "";
+  templates.forEach((template) => {
+    const card = document.createElement("div");
+    card.className = "card";
+    card.innerHTML =
+      "<strong>" + escapeHtml(template.name) + "</strong>" +
+      '<p class="muted">' + escapeHtml(template.description || "") + "</p>" +
+      '<p class="muted">Applies to: ' + escapeHtml(template.appliesTo || "ALL") + "</p>";
+    const button = document.createElement("button");
+    button.type = "button";
+    button.textContent = "Select";
+    button.addEventListener("click", () => startAudit(template.templateId));
+    card.appendChild(button);
+    if (canUseCerts(state.user)) {
+      const qr = document.createElement("button");
+      qr.type = "button";
+      qr.className = "secondary";
+      qr.textContent = "QR code";
+      qr.addEventListener("click", () => openChecklistPoster(template, viewingStores()));
+      card.append(document.createTextNode(" "), qr);
+    }
+    box.appendChild(card);
+  });
 }
 
 async function openStartedAudit(payload, opts) {
@@ -1813,25 +1832,38 @@ async function loadMyTodos(route) {
   if (bar) bar.textContent = "";
   if (tabs) tabs.textContent = "";
   if (statusBar) statusBar.textContent = "";
-  box.textContent = "Loading…";
+  // Repeat visits draw the last to-do list right away and refresh quietly.
+  let todosPainted = false;
+  const cachedTodos = myTodosTab === "recurring" ? null : readScreenCache(state.user, "myTodos");
+  if (cachedTodos && Array.isArray(cachedTodos.todos)) {
+    try {
+      myTodosCache = cachedTodos.todos;
+      renderMyTodos(myTodosCache);
+      todosPainted = true;
+    } catch (err) { todosPainted = false; }
+  }
+  if (!todosPainted) box.innerHTML = skeletonHtml("Loading…", 3);
   try {
+    // My to-dos and the recurring count load together.
+    // On the Recurring tab the recurring list loads the schedules itself.
+    const wantsRecurring = canSeeRecurringTodos(state.user) && myTodosTab !== "recurring";
+    const schedulesLoad = wantsRecurring ? api("listSchedules").catch(() => null) : Promise.resolve(null);
     const data = await api("listMyTodos");
     if (request !== myTodosRequest) return;
     myTodosCache = data.todos || [];
-    if (canSeeRecurringTodos(state.user)) {
-      try {
-        const listed = await api("listSchedules");
-        if (request !== myTodosRequest) return;
-        myRecurringCount = (listed.schedules || []).length;
-      } catch (err) {
-        myRecurringCount = 0;
-      }
-    } else {
-      myRecurringCount = 0;
-    }
+    writeScreenCache(state.user, "myTodos", { todos: myTodosCache });
     renderMyTodos(myTodosCache);
+    if (!wantsRecurring) {
+      myRecurringCount = 0;
+    } else {
+      const listed = await schedulesLoad;
+      if (request !== myTodosRequest) return;
+      myRecurringCount = listed ? (listed.schedules || []).length : 0;
+      // The recurring tab already lists schedules itself; only refresh the tab count here.
+      if (myTodosTab !== "recurring" && tabs && tabs.isConnected !== false) renderMyTodos(myTodosCache);
+    }
   } catch (err) {
-    if (request !== myTodosRequest) return;
+    if (request !== myTodosRequest || todosPainted) return;
     if (bar) bar.textContent = "";
     if (tabs) tabs.textContent = "";
     if (statusBar) statusBar.textContent = "";
@@ -2903,17 +2935,35 @@ async function loadPastDueViews() {
 
 async function loadPastDue() {
   paintReportsHeader(state.user);
-  setStatus("pastDueAuth", "Loading Reports…");
-  document.getElementById("pastDueBox").textContent = "";
+  // Repeat visits draw the last report right away and refresh quietly.
+  let pastDuePainted = false;
+  const cachedReport = readScreenCache(state.user, "pastDue");
+  if (cachedReport && cachedReport.report) {
+    try {
+      pastDueReport = cachedReport.report;
+      pastDueViews = Array.isArray(cachedReport.views) ? cachedReport.views : [];
+      pastDueFilters = loadPastDueFilters(localStorage, state.user && state.user.email);
+      pastDueUndos = [];
+      renderPastDuePage();
+      pastDuePainted = true;
+    } catch (err) { pastDuePainted = false; }
+  }
+  if (!pastDuePainted) {
+    setStatus("pastDueAuth", "Loading Reports…");
+    document.getElementById("pastDueBox").innerHTML = skeletonHtml("Loading Reports…", 3);
+  }
   const filters = document.getElementById("pastDueFilters");
   if (filters) filters.innerHTML = "";
   try {
+    const viewsLoad = loadPastDueViews();
     pastDueReport = await api("getPastDueReport");
     pastDueFilters = loadPastDueFilters(localStorage, state.user && state.user.email);
     pastDueUndos = [];
-    await loadPastDueViews();
+    await viewsLoad;
+    writeScreenCache(state.user, "pastDue", { report: pastDueReport, views: pastDueViews });
     renderPastDuePage();
   } catch (err) {
+    if (pastDuePainted) return;
     setStatus("pastDueAuth", err.message, true);
   }
 }
@@ -3595,6 +3645,7 @@ async function logout() {
   autosave.suspend();
   try { await api("logout"); } catch (err) {}
   clearToken();
+  clearScreenCaches();
   resetBillsPage();
   clearDraft(localStorage);
   clearDestination();
@@ -3810,6 +3861,17 @@ async function init() {
   showShell(requested.name === "login" ? "home" : requested.name);
   const loginBtn = document.getElementById("logoutBtn");
   if (loginBtn) loginBtn.textContent = "Signing in…";
+  // A repeat load in this tab can paint from the last "me" right away while
+  // the real "me" is checked. Only a finished account (password set, photo
+  // added, not viewing as someone else) is painted early, so the password and
+  // profile-photo steps still wait for the server.
+  let paintedEarly = false;
+  const cachedMe = readMeCache();
+  if (cachedMe && cachedMe.user && !cachedMe.viewingAs && !readViewAs(sessionStorage, getToken())
+      && !shouldForceLoginSteps(cachedMe.user, false) && !needsProfilePhoto(cachedMe.user)) {
+    paintedEarly = true;
+    enterSignedIn(cachedMe);
+  }
   try {
     let me;
     try {
@@ -3822,8 +3884,14 @@ async function init() {
         throw err;
       }
     }
-    enterSignedIn(me);
+    writeMeCache(me);
+    if (paintedEarly) reconcileEarlyPaint(cachedMe, me);
+    else enterSignedIn(me);
   } catch (err) {
+    if (paintedEarly && err.code !== "unauthorized" && err.code !== "session-expired" && err.code !== "needs-profile-photo") {
+      // Busy or offline: keep showing the cached screen.
+      return;
+    }
     state.ready = true;
     if (loginBtn) loginBtn.textContent = "Login";
     const expired = err.code === "unauthorized" || err.code === "session-expired";
@@ -3844,6 +3912,34 @@ async function init() {
     if (root && (requested.name === "home" || requested.name === "login" || !location.hash)) {
       root.innerHTML = "<p class=\"error\">" + escapeHtml(err.message || "Couldn't open home.") + "</p>";
     }
+  }
+}
+
+function meSignature(me) {
+  const user = (me && me.user) || {};
+  const copy = Object.assign({}, user);
+  delete copy.avatarDataUrl;
+  return JSON.stringify([copy, (me && me.stores) || [], (me && me.viewingAs) || null, !!(me && me.actorAdmin)]);
+}
+
+// After an early paint from the cached "me", apply the fresh answer. If the
+// account, stores, or permissions changed, redraw the current screen.
+function reconcileEarlyPaint(cachedMe, me) {
+  const loginBtn = document.getElementById("logoutBtn");
+  if (shouldForceLoginSteps(me.user, me.viewingAs) || (!me.viewingAs && needsProfilePhoto(me.user))) {
+    enterSignedIn(me);
+    return;
+  }
+  const changed = meSignature(cachedMe) !== meSignature(me);
+  applyMe(me);
+  if (me.user && cachedMe.user && me.user.avatarDataUrl == null && cachedMe.user.avatarDataUrl) {
+    state.user = Object.assign({}, state.user, { avatarDataUrl: cachedMe.user.avatarDataUrl });
+  }
+  paintHome();
+  if (loginBtn) loginBtn.textContent = "Login";
+  if (changed) {
+    invalidateSignedInViews();
+    openCurrentRoute();
   }
 }
 

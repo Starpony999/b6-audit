@@ -1337,9 +1337,11 @@ export async function renderHome(root, ctx) {
   }
   paintHome(root, model || homeModelFromBundle(ctx, {}), pageCtx);
 
-  if (ctx.api) {
-    try {
-      const remote = await ctx.api("getHomeLayoutConfig");
+  // "me" already returns the saved layout, so Home does not wait on a second
+  // request for it. Only ask when the layout is not known yet, and even then
+  // load it alongside getHome instead of before it.
+  const layoutRefresh = (ctx.api && !ctx.homeLayoutConfig)
+    ? ctx.api("getHomeLayoutConfig").then((remote) => {
       if (epoch !== homeEpoch) return;
       if (remote && remote.homeLayoutConfig) {
         pageCtx.layoutConfig = parseHomeLayoutConfig(remote.homeLayoutConfig);
@@ -1348,10 +1350,8 @@ export async function renderHome(root, ctx) {
         writeHomeLayoutConfig(ctx.storage, ctx.user && ctx.user.email, pageCtx.layoutConfig);
         paintHome(root, model || homeModelFromBundle(ctx, {}), pageCtx);
       }
-    } catch (err) {
-      if (epoch !== homeEpoch) return;
-    }
-  }
+    }).catch(() => {})
+    : Promise.resolve();
 
   let bundle;
   try {

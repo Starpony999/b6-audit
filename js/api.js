@@ -8,6 +8,7 @@ import {
   viewAsBlocks,
   viewAsPayload,
 } from "./view-as.js";
+import { clearScreenCaches, READ_ONLY_ACTIONS } from "./screen-cache.js";
 
 const TOKEN_KEY = "b6audit.token";
 
@@ -121,6 +122,10 @@ export async function api(action, payload, opts) {
     const bad = new Error("That link didn't answer with audit data. Check the web app URL (it should end in /exec).");
     bad.code = "bad-response";
     throw bad;
+  }
+  // Any save can change what a cached screen shows, so drop the screen caches.
+  if (data && data.ok !== false && !READ_ONLY_ACTIONS.has(action) && action !== "login") {
+    try { clearScreenCaches(); } catch (cacheErr) {}
   }
   if (!data || data.ok === false) {
     const err = new Error((data && data.message) || "The request was not accepted.");
