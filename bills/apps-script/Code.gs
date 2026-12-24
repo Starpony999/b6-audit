@@ -425,6 +425,11 @@ function mapHubUser_(hubUser, hubStores) {
   };
 }
 
+// How long a checked main-app sign-in is remembered before Bills asks the main
+// app again. A sign-out, deactivation, or role change in the main app can take
+// up to this long to reach Bills.
+var HUB_SESSION_CACHE_SEC_ = 240;
+
 // Asks the main app who this token belongs to. Returns { user, stores } or null.
 function hubSession_(token) {
   var raw = String(token || "").trim();
@@ -464,7 +469,7 @@ function hubSession_(token) {
   delete data.user.avatarDataUrl;
   var session = { user: data.user, stores: data.stores || [] };
   if (cache && cacheKey) {
-    try { cache.put(cacheKey, JSON.stringify(session), 60); } catch (e) {}
+    try { cache.put(cacheKey, JSON.stringify(session), HUB_SESSION_CACHE_SEC_); } catch (e) {}
   }
   return session;
 }
@@ -1045,11 +1050,18 @@ function doGet(e) {
   return out_({ ok: false, error: "Unknown action" });
 }
 
+// Page loads and lists only read. They do not take the script lock, so one
+// slow save no longer makes every open Bills page wait behind it.
+var BILLS_READ_ACTIONS_ = { ping: 1, me: 1, bootstrap: 1, workflows: 1, bookkeeperQueue: 1, botQueue: 1 };
+
 function doPost(e) {
-  var lock = LockService.getScriptLock();
-  lock.waitLock(20000);
+  var lock = null;
   try {
     var body = JSON.parse((e && e.postData && e.postData.contents) || "{}");
+    if (!BILLS_READ_ACTIONS_[String(body.action || "")]) {
+      lock = LockService.getScriptLock();
+      lock.waitLock(20000);
+    }
     if (body.action === "ping") return out_({ ok: true, app: "B6 Bills", status: "running" });
     // Bots have no sign-in. They use their own secret from Script Properties.
     if (body.action === "botQueue") return out_(botQueue_(body));
@@ -1114,7 +1126,7 @@ function doPost(e) {
   } catch (err) {
     return out_({ ok: false, error: String(err && err.message || err) });
   } finally {
-    lock.releaseLock();
+    if (lock) lock.releaseLock();
   }
 }
 
