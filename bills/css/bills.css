@@ -349,3 +349,11 @@
 #billsRoot .iconbtn { padding: 0; flex: none; }
 
 #billsRoot .notify-profile-link { font-weight: 600; text-decoration: underline; }
+
+/* Loading placeholder while Bills loads for the first time. */
+#billsRoot .bills-skeleton { display: grid; gap: 12px; margin: 8px 0; }
+#billsRoot .bills-skeleton-card {
+  height: 76px;
+  border-radius: 12px;
+  background: rgba(127, 127, 127, 0.14);
+}
