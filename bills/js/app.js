@@ -110,7 +110,10 @@ function demoBar() {
 }
 
 function viewAuthGate() {
-  if (db.authStatus === "loading") return '<p class="muted" role="status">Loading bills…</p>';
+  if (db.authStatus === "loading") {
+    return '<div class="bills-skeleton" role="status" aria-live="polite"><p class="muted">Loading bills…</p>' +
+      '<div class="bills-skeleton-card" aria-hidden="true"></div><div class="bills-skeleton-card" aria-hidden="true"></div><div class="bills-skeleton-card" aria-hidden="true"></div></div>';
+  }
   const s = db.authStatus;
   const title = s === "error" ? "Bills didn't load" : s === "denied" ? "Bills isn't turned on for you" : "Sign in again";
   return '<section class="card auth-card" role="alert"><h2>' + title + '</h2><p class="muted">' + esc(db.authMessage) + '</p>' +
@@ -1207,6 +1210,8 @@ export function openBills(host, route) {
   render();
   if (!isLive()) return Promise.resolve();
   if (!fresh && db.authStatus === "loading") return Promise.resolve();
+  // A saved copy from earlier in this tab is already on screen; refresh quietly.
+  if (fresh && db.fromCache && db.authStatus === "authenticated") return load(true);
   if (fresh || db.authStatus !== "authenticated") return load(false);
   if (Date.now() - loadedAt > REFRESH_MS) return load(true);
   return Promise.resolve();

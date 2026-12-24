@@ -29,6 +29,51 @@ function save(key, val) { try { localStorage.setItem(key, JSON.stringify(val)); 
 
 export const todayISO = () => { const d = new Date(); return new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 10); };
 
+// Last Bills load for this sign-in, kept in sessionStorage so coming back to
+// Bills in the same tab paints right away while a fresh load runs quietly.
+const BOOT_CACHE_PREFIX = "bills.boot.v1:";
+const BOOT_CACHE_TTL_MS = 10 * 60 * 1000;
+
+function bootCacheKey() {
+  const token = getHubToken();
+  if (!token) return "";
+  let hash = 5381;
+  for (let i = 0; i < token.length; i += 1) hash = ((hash * 33) ^ token.charCodeAt(i)) >>> 0;
+  return BOOT_CACHE_PREFIX + hash.toString(36) + ":" + token.length;
+}
+
+export function clearBillsBootCache() {
+  try {
+    const s = sessionStorage;
+    const drop = [];
+    for (let i = 0; i < s.length; i += 1) {
+      const key = s.key(i);
+      if (key && key.indexOf(BOOT_CACHE_PREFIX) === 0) drop.push(key);
+    }
+    drop.forEach((key) => s.removeItem(key));
+  } catch { /* no session storage */ }
+}
+
+function readBillsBootCache() {
+  const key = bootCacheKey();
+  if (!key) return null;
+  try {
+    const raw = sessionStorage.getItem(key);
+    if (!raw) return null;
+    const entry = JSON.parse(raw);
+    if (!entry || !entry.payload || !entry.payload.me) return null;
+    const age = Date.now() - Number(entry.savedAt || 0);
+    if (!(age >= 0 && age <= BOOT_CACHE_TTL_MS)) return null;
+    return entry.payload;
+  } catch { return null; }
+}
+
+function writeBillsBootCache(payload) {
+  const key = bootCacheKey();
+  if (!key || !payload) return;
+  try { sessionStorage.setItem(key, JSON.stringify({ savedAt: Date.now(), payload })); } catch { /* full or blocked */ }
+}
+
 export const db = {
   bills: [], vendors: [], prefs: {}, role: "chad", seq: SEED_NEXT_NUMBER, workflows: defaultWorkflows(),
   authStatus: "demo", // "demo" | "loading" | "authenticated" | "unauthenticated" | "denied" | "error"
@@ -47,6 +92,11 @@ export const db = {
       const tok = getHubToken();
       this.authStatus = tok ? "loading" : "unauthenticated";
       this.authMessage = tok ? "" : "Your sign-in ended. Sign in again to open Bills.";
+      const cached = tok ? readBillsBootCache() : null;
+      if (cached) {
+        this.applyBootstrap(cached);
+        this.fromCache = true;
+      }
       return;
     }
     this.authStatus = "demo";
@@ -135,6 +185,8 @@ export const db = {
     }
     this.writes += 1;
     this.writing += 1;
+    // A save changes the list, so the saved copy is dropped until the next load.
+    clearBillsBootCache();
     try {
       const r = await fetch(url, {
         method: "POST",
@@ -172,24 +224,15 @@ export const db = {
       const j = await r.json();
       if (stale()) return;
       if (j && j.ok && j.me) {
-        this.authStatus = "authenticated";
-        this.authMessage = "";
-        this.liveUser = j.me;
-        this.liveUsers = j.users || {};
-        this.directory = j.directory || null;
-        setLiveDirectory(j.directory || null);
-        if (j.workflows) this.workflows = normalizeWorkflows(j.workflows);
-        this.role = j.me.id;
-        this.bills = Array.isArray(j.bills) ? j.bills : [];
-        this.vendors = Array.isArray(j.vendors) ? j.vendors : [];
-        this.prefs = j.prefs || {};
-        // Bill numbers are shared by every company, so the script sends the next free one.
-        let maxSeq = Math.max(SEED_NEXT_NUMBER, Number(j.nextBillNumber) || 0);
-        for (const b of this.bills) {
-          const m = /^B-(\d+)$/.exec(String(b.id || ""));
-          if (m && +m[1] >= maxSeq) maxSeq = +m[1] + 1;
-        }
-        this.seq = maxSeq;
+        this.applyBootstrap(j);
+        this.fromCache = false;
+        writeBillsBootCache(j);
+      } else if (j && (j.error === "unauthorized" || j.error === "session-expired" || j.error === "no-bills-access")) {
+        // The sign-in ended or Bills was turned off: drop the saved copy and
+        // show the refusal, even if the saved copy was painted first.
+        clearBillsBootCache();
+        this.fromCache = false;
+        this.refused(j);
       } else if (!this.refused(j) && !quiet) {
         this.authStatus = "error";
         this.authMessage = (j && j.error) || "Could not load bills right now. Please try again.";
@@ -200,5 +243,25 @@ export const db = {
       this.authStatus = "error";
       this.authMessage = "Could not reach the Bills service. Check your connection and try again.";
     }
+  },
+  applyBootstrap(j) {
+    this.authStatus = "authenticated";
+    this.authMessage = "";
+    this.liveUser = j.me;
+    this.liveUsers = j.users || {};
+    this.directory = j.directory || null;
+    setLiveDirectory(j.directory || null);
+    if (j.workflows) this.workflows = normalizeWorkflows(j.workflows);
+    this.role = j.me.id;
+    this.bills = Array.isArray(j.bills) ? j.bills : [];
+    this.vendors = Array.isArray(j.vendors) ? j.vendors : [];
+    this.prefs = j.prefs || {};
+    // Bill numbers are shared by every company, so the script sends the next free one.
+    let maxSeq = Math.max(SEED_NEXT_NUMBER, Number(j.nextBillNumber) || 0);
+    for (const b of this.bills) {
+      const m = /^B-(\d+)$/.exec(String(b.id || ""));
+      if (m && +m[1] >= maxSeq) maxSeq = +m[1] + 1;
+    }
+    this.seq = maxSeq;
   }
 };
