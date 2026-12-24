@@ -381,6 +381,8 @@ test('an empty certification list is filled with the ten known names and a data 
     bootstrapSecret: 'setup-phrase-for-tests-only',
   });
   h.seed('Certifications', ['Employee', 'Notes'], [['Kenzie Gowen', 'Pizza Buffet']]);
+  // Page loads no longer set up tabs; the first certification write does.
+  assert.equal(h.call({ action: 'importLegacyCertifications', token: admin.token }).ok, true);
   const home = h.call({ action: 'listCertHome', token: admin.token });
   assert.equal(home.ok, true, home.message);
   const names = home.templates.map((item) => item.name).sort();

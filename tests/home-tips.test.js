@@ -146,8 +146,15 @@ test("listHomeTips is public and returns only active display fields", () => {
   const again = h.raw({ action: "listHomeTips" });
   assert.equal(again.ok, true);
 
+  // The public tip list is a read and no longer creates or seeds the tab.
+  assert.equal(h.sheets.HomeTips, undefined);
+  assert.equal(first.tips.length, 0);
+  h.context.ensureHomeTipsSheet_();
   const sheet = h.sheets.HomeTips;
   assert.ok(sheet);
+  const seeded = h.raw({ action: "listHomeTips" });
+  assert.equal(seeded.ok, true);
+  first.tips = seeded.tips;
   assert.deepEqual(Array.from(sheet._rows[0]), ["Brand", "Tip", "Active", "Notes", "Label", "Show From", "Show Until"]);
   const stored = objectsFrom(sheet);
   const missions = stored.filter((row) => row.Label === "Our mission");

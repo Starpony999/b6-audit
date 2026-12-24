@@ -85,6 +85,7 @@ test("today's food waste and history include a run whose sheet day is a UTC time
   const h = createHarness();
   h.context.B6_TEST_NOW = TODAY;
   const admin = bootAdmin(h);
+  h.call({ action: "ensureSchema", token: admin.token });
   addUser(h, admin.token, {
     name: "Morgan",
     email: "morgan@example.com",
@@ -169,6 +170,7 @@ test("resolving a follow-up returns immediately and history no longer lists it",
   const h = createHarness();
   h.context.B6_TEST_NOW = TODAY;
   const admin = bootAdmin(h);
+  h.call({ action: "ensureSchema", token: admin.token });
   addUser(h, admin.token, {
     name: "Morgan",
     email: "morgan@example.com",
@@ -239,6 +241,7 @@ test("a Ziggi's checklist QR picker lists only Ziggi's stores", () => {
   const h = createHarness();
   h.context.B6_TEST_NOW = TODAY;
   const admin = bootAdmin(h);
+  h.call({ action: "ensureSchema", token: admin.token });
   const templates = h.call({ action: "listLogTemplates", token: admin.token });
   const opening = templateNamed(templates, "Ziggi's Opening");
   const picked = h.call({ action: "openLog", token: admin.token, templateId: opening.templateId });
@@ -264,6 +267,7 @@ test("View as Trainer can open Start Certification without a write, and listCert
   const h = createHarness();
   h.context.B6_TEST_NOW = TODAY;
   const admin = bootAdmin(h);
+  assert.equal(h.call({ action: "importLegacyCertifications", token: admin.token }).ok, true);
   const seeded = h.call({ action: "listCertHome", token: admin.token });
   assert.equal(seeded.ok, true, seeded.message);
   const before = JSON.stringify(h.sheets.CertQuestions ? h.sheets.CertQuestions._rows : []);
@@ -275,7 +279,7 @@ test("View as Trainer can open Start Certification without a write, and listCert
   assert.equal(preview.ok, true, preview.message);
   assert.deepEqual(preview.stores.map((store) => store.code), ["WZ"]);
   assert.equal((preview.templates || []).length > 0, true);
-  assert.equal(JSON.stringify(h.sheets.CertQuestions._rows), before);
+  assert.equal(JSON.stringify(h.sheets.CertQuestions ? h.sheets.CertQuestions._rows : []), before);
   const managerPreview = h.call({
     action: "listCertHome",
     token: admin.token,

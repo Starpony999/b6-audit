@@ -54,6 +54,7 @@ test("starter checklists match the brands and the line-check windows", () => {
   const h = createHarness();
   at(h, MORNING);
   const admin = bootAdmin(h);
+  h.call({ action: "ensureSchema", token: admin.token });
   const list = h.call({ action: "listLogTemplates", token: admin.token });
   assert.equal(list.ok, true, list.message);
   assert.deepEqual(list.templates.map((item) => item.seedKey).sort(), [
@@ -160,6 +161,7 @@ test("an out-of-range temperature needs a corrective action and a recheck", () =
   const h = createHarness();
   at(h, LATE);
   const admin = bootAdmin(h);
+  h.call({ action: "ensureSchema", token: admin.token });
   addUser(h, admin.token, { name: "Riley", email: "riley@example.com", storeRoles: { WPR: "trainer" } });
   addUser(h, admin.token, { name: "Morgan", email: "morgan@example.com", storeRoles: { WPR: "manager" } });
   const riley = login(h, "riley@example.com");
@@ -287,6 +289,7 @@ test("food waste uses the template cost and shows up in the daily total", () => 
   const h = createHarness();
   at(h, LATE);
   const admin = bootAdmin(h);
+  h.call({ action: "ensureSchema", token: admin.token });
   addUser(h, admin.token, { name: "Riley", email: "riley@example.com", storeRoles: { WPR: "trainer", WZ: "trainer" } });
   const riley = login(h, "riley@example.com");
   const templates = h.call({ action: "listLogTemplates", token: admin.token });
@@ -336,6 +339,7 @@ test("incomplete checklist emails stay off until an admin turns them on", () => 
   const h = createHarness();
   at(h, MORNING);
   const admin = bootAdmin(h);
+  h.call({ action: "ensureSchema", token: admin.token });
   addUser(h, admin.token, { name: "Morgan", email: "morgan@example.com", storeRoles: { WPR: "manager" } });
   addUser(h, admin.token, { name: "Avery", email: "avery@example.com", storeRoles: { WPR: "gm" } });
   const listed = h.call({ action: "listLogTemplates", token: admin.token });
@@ -374,6 +378,7 @@ test("overdue logs email managers once, and the morning note includes yesterday"
   const h = createHarness();
   at(h, MORNING);
   const admin = bootAdmin(h);
+  h.call({ action: "ensureSchema", token: admin.token });
   const setting = h.call({ action: "setIncompleteChecklistEmails", token: admin.token, enabled: true });
   assert.equal(setting.ok, true, setting.message);
   addUser(h, admin.token, { name: "Morgan", email: "morgan@example.com", storeRoles: { WPR: "manager" } });
@@ -408,6 +413,7 @@ test("a GM edits checklists for their stores, and history keeps the waste total"
   const h = createHarness();
   at(h, MORNING);
   const admin = bootAdmin(h);
+  h.call({ action: "ensureSchema", token: admin.token });
   addUser(h, admin.token, { name: "Avery", email: "avery@example.com", storeRoles: { WPR: "gm" } });
   const avery = login(h, "avery@example.com");
   const starters = h.call({ action: "listLogTemplates", token: avery.token });

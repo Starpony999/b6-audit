@@ -83,11 +83,8 @@ test('saved report views need past due access, and View as can list but not save
   const listed = h.call({ action: 'listReportViews', token: admin.token });
   assert.equal(listed.ok, true, listed.message);
   assert.deepEqual(listed.views, []);
-  assert.ok(h.sheets.ReportViews);
-  const headers = h.sheets.ReportViews._rows[0].map((cell) => String(cell || '').trim());
-  ['id', 'name', 'filters_json', 'created_by', 'created_at', 'owner_email'].forEach((header) => {
-    assert.equal(headers.includes(header), true, header);
-  });
+  // Listing saved views is a read and does not create the tab.
+  assert.equal(h.sheets.ReportViews, undefined);
 
   const previewList = h.call({
     action: 'listReportViews',

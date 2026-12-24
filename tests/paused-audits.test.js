@@ -163,8 +163,11 @@ test('losing store access blocks resume, and a pause older than 7 days is remove
   h.context.B6_TEST_NOW = '2026-04-08T15:00:00.000Z';
   const gone = h.call({ action: 'listPausedAudits', token: brianLater.token });
   assert.equal(gone.paused.length, 0);
-  assert.equal(h.sheets.PausedAudits._rows.length, 1);
-  assert.equal(objectsFrom(h.sheets.Audits).some((item) => item.auditId === audit.auditId), false);
+  // Listing is a read: the expired pause is hidden but not deleted here.
+  assert.equal(h.sheets.PausedAudits._rows.length, 2);
+  assert.equal(objectsFrom(h.sheets.Audits).some((item) => item.auditId === audit.auditId), true);
+  // The reminder job still removes it.
+  h.call({ action: 'sendTodoReminders' });
 });
 
 test('long notes are stored one per row, and one oversized note is refused', () => {

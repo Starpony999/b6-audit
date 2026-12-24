@@ -213,19 +213,14 @@ test("the page links the manifest, icons, and Apple install tags", () => {
   assert.equal((html.match(/Add to Home Screen/g) || []).length, 1);
 });
 
-test("the service worker always loads fresh files and does not cache API calls", () => {
+test("the service worker caches static files, revalidates them, and leaves API calls alone", () => {
   const worker = read("sw.js");
   assert.match(worker, /addEventListener\("fetch"/);
   assert.match(worker, /addEventListener\("install"/);
   assert.match(worker, /skipWaiting\(/);
-  assert.match(worker, /cache:\s*"no-store"/);
+  assert.equal(/cache:\s*"no-store"/.test(worker), false, "no forced re-download");
   assert.match(worker, /url\.origin !== self\.location\.origin/);
-  assert.match(worker, /caches\.delete/);
-  assert.equal(worker.includes("caches.open"), false);
-  assert.equal(worker.includes("caches.match"), false);
-  assert.equal(worker.includes(".put("), false);
-  assert.equal(worker.includes(".add("), false);
-  assert.equal(worker.includes("addAll"), false);
+  assert.match(worker, /request\.method !== "GET"/);
   assert.match(read("js/install.js"), /sw\.js/);
 });
 
