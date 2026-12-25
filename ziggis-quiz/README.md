@@ -1,5 +1,12 @@
 # Ziggi's Daily Drink Recipe Quiz
 
+**Drink Quiz now lives in the main app at `#/ziggis-quiz`.** `index.html` here only forwards old bookmarks to it.
+The app uses `data/questions.json` (the only question bank) plus `js/quiz-engine.js`, `js/weighting.js`,
+`js/dashboard.js`, and `js/util.js` from this folder. The screens are in `js/ziggis-quiz-app.js` at the site root, and
+scores are saved in the QuizAttempts tab by the main `apps-script/Code.gs`.
+
+The rest of this page describes the old standalone quiz. Its page code, PIN dashboard, and Apps Script are not used anymore.
+
 Lives at **app.b6management.com/ziggis-quiz/**. Self-contained: nothing here touches the B6 audit app's
 root files, storage keys (this uses "zq.*" only), or Apps Script project.
 
