@@ -820,7 +820,7 @@ function paintEdit() {
     ]),
     el("p", { class: "muted inv-hint", text: "Drag ≡ or use ▲ ▼ to change the shelf order. Change an item's area, Par, or what 1 Each means. Nothing changes until you tap Save." }),
     list,
-    el("div", { class: "inv-bar inv-edit-bar" }, [status, button("Done", leaveEdit, "secondary"), save]),
+    el("div", { class: "inv-bar inv-edit-bar" }, [status, button("Cancel", leaveEdit, "secondary"), save]),
   ]);
   host.querySelector(".inv").classList.add("inv-counting", "inv-editing");
 }
