@@ -111,6 +111,8 @@
         <a href="#/certifications" data-nav="certs" data-cap="certs" hidden>Certifications</a>
         <a href="#/my-todos" data-nav="mytodos">To-Dos</a>
         <a href="#/bills" data-nav="bills" data-cap="bills" hidden>Bills</a>
+        <a href="#/inventory" data-nav="inventory" data-cap="inventory" hidden>Inventory / Order</a>
+        <a href="faq.html" data-nav="faq">FAQ</a>
       </nav>
       <span id="whoami" class="visually-hidden"></span>
       <div class="header-account">
@@ -203,29 +205,43 @@
                 <input id="loginEmail" type="email" autocomplete="username" required>
                 <label for="loginPassword">Password</label>
                 <input id="loginPassword" type="password" autocomplete="current-password" required>
+                <p class="gh-forgot"><a href="#/reset-password" id="forgotPasswordLink">Forgot password?</a></p>
                 <button type="submit" id="loginSubmit">
                   <span class="login-spinner" aria-hidden="true"></span>
                   <span class="login-submit-label">Sign in</span>
                 </button>
                 <p id="loginStatus" class="muted" role="status"></p>
               </form>
-              <p class="gh-boot"><button type="button" id="showBootstrap" class="secondary">First admin setup</button></p>
-              <form id="bootstrapForm" class="card gh-bootstrap" hidden>
-                <strong>Create the first admin</strong>
-                <p class="muted">Use this once, after BOOTSTRAP_SECRET is set on the script. It will not replace a password that already exists.</p>
-                <label for="bootName">Name</label>
-                <input id="bootName" type="text" autocomplete="name">
-                <label for="bootEmail">Email</label>
-                <input id="bootEmail" type="email" autocomplete="username">
-                <label for="bootPassword">Password (at least 10 characters)</label>
-                <input id="bootPassword" type="password" autocomplete="new-password">
-                <label for="bootPassword2">Type the password again</label>
-                <input id="bootPassword2" type="password" autocomplete="new-password">
-                <label for="bootSecret">Setup phrase</label>
-                <input id="bootSecret" type="password" autocomplete="off">
-                <button type="submit">Create admin and sign in</button>
-                <p id="bootStatus" class="muted" role="status"></p>
-              </form>
+              <div id="resetPanel" class="card gh-signin gh-reset" hidden>
+                <form id="resetRequestForm" novalidate>
+                  <h2>Reset password</h2>
+                  <p class="note">Enter the email you use to sign in. We'll email you a 6-digit code and a reset link.</p>
+                  <label for="resetEmail">Email</label>
+                  <input id="resetEmail" type="email" autocomplete="username" inputmode="email">
+                  <button type="submit" id="resetSendBtn">Send Reset Code</button>
+                  <p id="resetRequestStatus" class="muted" role="status"></p>
+                  <p class="gh-reset-links"><button type="button" class="gh-linkbtn" id="resetHaveCode">Already have a code?</button><a href="#/login" id="resetBackFromRequest">Back to Sign In</a></p>
+                </form>
+                <form id="resetCompleteForm" novalidate hidden>
+                  <h2>Set a new password</h2>
+                  <p class="note" id="resetConfirmNote">Enter the 6-digit code from your email, then choose a new password.</p>
+                  <p id="resetNeutral" class="gh-reset-note" role="status" hidden></p>
+                  <label for="resetCodeEmail">Email</label>
+                  <input id="resetCodeEmail" type="email" autocomplete="username" inputmode="email">
+                  <div id="resetCodeWrap">
+                    <label for="resetCode">6-digit code</label>
+                    <input id="resetCode" class="gh-reset-code" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="7" pattern="[0-9 ]*">
+                  </div>
+                  <label for="resetNewPassword">New password</label>
+                  <input id="resetNewPassword" type="password" autocomplete="new-password">
+                  <p class="note gh-reset-rule">Use at least 10 characters.</p>
+                  <label for="resetNewPassword2">Confirm new password</label>
+                  <input id="resetNewPassword2" type="password" autocomplete="new-password">
+                  <button type="submit" id="resetSaveBtn">Save New Password</button>
+                  <p id="resetCompleteStatus" class="muted" role="status"></p>
+                  <p class="gh-reset-links"><button type="button" class="gh-linkbtn" id="resetResend">Didn't get it? Resend</button><a href="#/login" id="resetBackFromComplete">Back to Sign In</a></p>
+                </form>
+              </div>
             </div>
           </div>
         </div>
@@ -393,6 +409,9 @@
 
     <section id="view-bills" class="view">
       <div id="billsRoot"></div>
+    </section>
+    <section id="view-inventory" class="view">
+      <div id="inventoryRoot"></div>
     </section>
     <section id="view-pastdue" class="view">
       <p><a class="button" href="#/home" data-nav="home">← Home</a></p>

@@ -119,7 +119,7 @@ On **Todos**, add these if they are not there. They stay blank until an email ac
 
 `Answers.mediaUrls` and `Todos.mediaUrls` should already exist. New rows store a private file key such as `audits/…/photo.jpg`, not a Google Drive link. Old Drive links already in the sheet are left alone.
 
-People who are already on the Users tab have no password yet. They cannot sign in until an admin sets one. The first admin can be the existing row: use that person's email in first-admin setup and the script fills the password columns on that row instead of adding a duplicate. It will not overwrite a password that is already there.
+People who are already on the Users tab have no password yet. They cannot sign in until an admin sets one. The first admin can be the existing row: use that person's email in step 6 and the script fills the password columns on that row instead of adding a duplicate. It will not overwrite a password that is already there.
 
 ### 3. Paste the script
 
@@ -187,12 +187,14 @@ Clicking **Export to Google Doc** on the website does not show Google's Allow sc
 
 ### 6. Create the first admin (no default password)
 
-1. Open the site (or a local preview) after step 7, or wait until the `/exec` URL is in `js/config.js`.
-2. On the sign-in page, open **First admin setup**.
-3. Enter your name, your email (the one already on the Users tab if you want to keep that row), a password of at least 10 characters, and the setup phrase.
-4. Sign-in should succeed. Then in Apps Script, **delete the `BOOTSTRAP_SECRET` property**.
+The sign-in page does not offer this. It is only needed for a brand-new install where no account has a password yet.
 
-There is no built-in password such as `admin` or `password`. If the setup phrase is wrong eight times, setup pauses for 15 minutes. After any account has a password, this screen stops working. Use **Users → Reset password** after that.
+1. Deploy the script first, so you have its `/exec` URL.
+2. Send a POST to that URL with a JSON body holding `action` set to `bootstrapAdmin`, plus `name`, `email` (the one already on the Users tab if you want to keep that row), `password` and `passwordConfirm` (at least 10 characters), `bootstrapSecret` (the setup phrase), and `store` set to `ALL`.
+3. Sign in on the website with that email and password.
+4. Then in Apps Script, **delete the `BOOTSTRAP_SECRET` property**.
+
+There is no built-in password such as `admin` or `password`. If the setup phrase is wrong eight times, setup pauses for 15 minutes. After any account has a password, this action stops working. Use **Users → Reset password** after that.
 
 ### 7. The `/exec` URL is already in the website
 
