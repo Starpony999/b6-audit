@@ -103,6 +103,8 @@ test("Feedback is linked only from the footer, profile menu, and Settings", () =
   assert.match(html, /id="feedbackRoot"/);
   assert.match(footer, /href="#\/feedback"/);
   assert.match(footer, />Feedback</);
+  assert.match(footer, /href="faq\.html"/);
+  assert.match(footer, />FAQ</);
   assert.match(drop, /href="#\/feedback"[^>]*>Feedback</);
   assert.doesNotMatch(nav, /feedback/i);
   assert.doesNotMatch(nav, /#\/feedback/);

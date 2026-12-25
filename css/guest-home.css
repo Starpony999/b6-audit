@@ -519,16 +519,6 @@ html.is-guest #view-login.view {
 .gh-foot-logo { height: 60px; width: auto; display: block; }
 .gh-foot-small { margin-top: 14px; }
 .gh-foot-copy { margin-top: 14px; color: var(--gh-muted); }
-#view-login a.gh-faq {
-  display: inline-block;
-  margin: 6px 0 2px;
-  color: var(--gh-maroon);
-  font-weight: 700;
-  font-size: 14px;
-  text-decoration: underline;
-  text-decoration-thickness: 2px;
-  text-underline-offset: 3px;
-}
 
 @media (min-width: 900px) {
   .gh-wrap { padding: 0 56px; }
@@ -578,5 +568,4 @@ html.is-guest #view-login.view {
   .gh-foot .gh-wrap { display: flex; justify-content: space-between; align-items: flex-end; }
   .gh-foot-logo { height: 72px; }
   .gh-foot-copy { margin-top: 0; text-align: right; }
-  #view-login a.gh-faq { font-size: 15px; }
 }

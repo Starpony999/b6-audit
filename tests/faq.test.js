@@ -228,7 +228,7 @@ test("Ziggi's and B6 switch themes without placeholder policy text", () => {
   assert.equal(BRANDS.map((brand) => brand.id).join(","), "pizza-ranch,ziggis,b6");
 });
 
-test("top bar, footer, seams, and the home FAQ link are wired", () => {
+test("top bar, footer, seams, and the app FAQ link are wired", () => {
   const doc = mount();
   assert.equal(doc.querySelector(".home-btn").getAttribute("href"), "index.html#/home");
   assert.match(doc.querySelector(".home-btn").textContent, /← Home/);
@@ -249,8 +249,17 @@ test("top bar, footer, seams, and the home FAQ link are wired", () => {
   assert.ok(doc.querySelector('[data-seam="b6"] .gold-rule'));
 
   const html = read("index.html");
-  assert.match(html, /<a class="gh-faq" href="faq\.html">FAQ<\/a>/);
+  const login = html.slice(html.indexOf('id="view-login"'), html.indexOf('id="view-settings"'));
+  const footer = html.slice(html.indexOf('id="siteFooter"'), html.indexOf("</footer>", html.indexOf('id="siteFooter"')));
+  assert.equal(login.includes("faq.html"), false);
+  assert.equal(login.includes("gh-faq"), false);
+  assert.doesNotMatch(login, />FAQ</);
+  assert.match(footer, /<a href="faq\.html">FAQ<\/a>/);
+  assert.match(footer, /href="#\/feedback"/);
   assert.equal(html.includes('href="#faq"'), false);
+  assert.equal(html.includes('class="gh-faq"'), false);
+  assert.doesNotMatch(read("css/guest-home.css"), /gh-faq/);
+  assert.match(read("css/app.css"), /\.site-footer \{[^}]*display:\s*flex/);
   assert.match(read("js/app.js"), /location\.replace\("faq\.html"\)/);
   const page = read("faq.html");
   assert.match(page, /css\/faq\.css/);
