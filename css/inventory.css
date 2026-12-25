@@ -223,3 +223,57 @@
 .inv-move { width: 40px; min-height: 40px; padding: 0; font-size: 0.9rem; }
 .inv-edit-bar { gap: 8px; }
 .inv-edit-bar .inv-save { flex: 1 1 auto; margin: 0; text-align: left; }
+
+/* List view: tappable Cases / Each boxes (no software keyboard) and a docked built-in keypad. */
+.inv-compact .inv-qty-box { display: flex; align-items: center; justify-content: center; width: 100%; box-sizing: border-box; height: 42px; min-height: 42px; margin: 0; padding: 0 4px; background: #fff; color: var(--ink); border: 1px solid #b7a48a; border-radius: 6px; font-size: 1.2rem; font-weight: 700; text-align: center; touch-action: manipulation; -webkit-tap-highlight-color: transparent; }
+.inv-compact .inv-qty-box .inv-qty-value { display: block; min-width: 1ch; line-height: 1; }
+.inv-compact .inv-qty-box.is-on { border-color: var(--maroon); background: #fff6e4; box-shadow: 0 0 0 3px #f0d48a; }
+.inv-compact .inv-qty-box.is-on .inv-qty-value::after { content: ""; display: inline-block; width: 2px; height: 1.1em; margin-left: 1px; vertical-align: -0.15em; background: var(--maroon); animation: inv-caret 1s steps(1) infinite; }
+@keyframes inv-caret { 50% { opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { .inv-compact .inv-qty-box.is-on .inv-qty-value::after { animation: none; } }
+.inv-item.inv-compact { scroll-margin-top: 130px; scroll-margin-bottom: 330px; }
+.inv-list-mode { padding-bottom: 340px; }
+.inv-list-mode.inv-list-pad-hidden { padding-bottom: 96px; }
+.inv-list-mode.inv-list-pad-hidden .inv-item.inv-compact { scroll-margin-bottom: 110px; }
+
+.inv-list-dock { display: block; padding: 6px 8px calc(6px + env(safe-area-inset-bottom)); background: #efe4d0; }
+.inv-list-dock-inner { width: 100%; max-width: 440px; margin: 0 auto; }
+.inv-list-status { display: flex; align-items: center; gap: 6px; padding: 0 2px 6px; }
+.inv-list-status .inv-bar-text > span { margin-bottom: 3px; font-size: 0.82rem; }
+.inv-list-status .inv-progress { height: 6px; }
+.inv-list-status button { flex: 0 0 auto; min-height: 36px; padding: 4px 8px; font-size: 0.8rem; border-radius: 8px; white-space: nowrap; }
+.inv-list-status .inv-pad-toggle { background: var(--card); }
+.inv-list-keypad { margin: 0; padding: 0; background: transparent; border-top: 0; }
+.inv-list-keypad .inv-keys { grid-template-columns: repeat(3, 1fr); gap: 5px; }
+.inv-list-keypad .inv-key { min-height: 40px; border-radius: 9px; font-size: 1.35rem; }
+.inv-list-keypad .inv-key-actions { gap: 6px; margin-top: 5px; }
+.inv-list-keypad .inv-key-actions button { min-height: 42px; font-size: 1rem; border-radius: 9px; }
+.inv-list-dock.is-pad-hidden .inv-list-status { padding-bottom: 2px; }
+@media (max-width: 360px) {
+  .inv-list-status button { padding: 4px 6px; font-size: 0.74rem; }
+}
+@media (min-width: 700px) {
+  .inv-list-keypad .inv-key { min-height: 44px; }
+  .inv-list-keypad .inv-key-actions button { min-height: 46px; }
+}
+
+/* Review button in the counting header. */
+.inv-review-open { min-height: 34px; padding: 4px 12px; border-radius: 999px; border: 1.5px solid var(--maroon); background: var(--maroon); color: var(--on-brand); font-size: 0.9rem; }
+
+/* Review: items left blank are submitted as 0. */
+.inv-blank summary { cursor: pointer; font-weight: 700; min-height: 28px; }
+.inv-blank-hint { margin: 8px 0 4px; font-size: 0.9rem; }
+.inv-blank-list { list-style: none; margin: 0; padding: 0; }
+.inv-blank-item { display: block; width: 100%; margin: 4px 0; padding: 8px 10px; text-align: left; background: var(--card); color: var(--ink); border: 1px solid var(--line); border-radius: 8px; }
+.inv-blank-item span { display: block; }
+.inv-blank-item .inv-item-meta { font-weight: 400; }
+
+/* Keep Back, Areas, List | Focus, Edit, and Review on one row on phones. */
+@media (max-width: 480px) {
+  .inv-count-bar { gap: 4px 4px; padding: 8px 8px; }
+  .inv-count-head { gap: 4px; }
+  .inv-count-bar .inv-back { padding: 6px 7px; }
+  .inv-area-switch-label { padding: 6px 7px; font-size: 0.8rem; }
+  .inv-layout { padding: 4px 8px; font-size: 0.85rem; }
+  .inv-edit-open, .inv-review-open { padding: 4px 8px; font-size: 0.85rem; }
+}
