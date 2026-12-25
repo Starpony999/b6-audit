@@ -100,6 +100,17 @@ var INVENTORY_HEADERS_ = {
 };
 var INVENTORY_MODES_ = { both: true, inventory: true, order: true };
 var INVENTORY_RANCH_STORES_ = { WPR: true, CPR: true };
+var QUIZ_ATTEMPTS_SHEET = 'QuizAttempts';
+// questionIds lets the next quiz bring back missed drinks and lets the team page show how often a question was asked.
+var QUIZ_HEADERS_ = ['id', 'userId', 'userName', 'store', 'mode', 'category', 'score', 'total', 'pct', 'passed', 'missedIds', 'completedAt', 'questionIds'];
+// A quiz is saved only when every question is right, so a saved quiz is always completed.
+var QUIZ_PASS_PCT_ = 100;
+var QUIZ_TEAM_DAYS_ = 31;
+var QUIZ_OWN_LIMIT_ = 60;
+var QUIZ_MAX_QUESTIONS_ = 500;
+var QUIZ_MODES_ = { quick: true, category: true, seasonal: true, full: true };
+// Same names as CATEGORIES in ziggis-quiz/js/importer.js. tests/ziggis-quiz-app.test.js checks them.
+var QUIZ_CATEGORIES_ = ['Syrup Pumps', 'Milk & Fill Lines', 'Shots', 'Steaming & Toppings', 'Hot/Iced/Frozen Builds', 'Ingredients', 'Rules'];
 var INVENTORY_DEFAULT_NOTES_ = {
   WPR: { inventoryNote: 'Sunday and end of month', orderNote: 'Sunday and Wednesday' }
 };
@@ -138,7 +149,8 @@ var VIEW_AS_READ_ACTIONS_ = [
   'getHomeLayoutConfig',
   'getInventoryHome',
   'getInventorySession',
-  'listInventoryHistory'
+  'listInventoryHistory',
+  'getQuizData'
 ];
 
 var PROP_APP_URL = 'APP_URL';
@@ -265,8 +277,8 @@ function doPost(e) {
     var written = withLock_(function () { return dispatch_(body || {}); });
     // Any successful save changes what Home shows, so older cached Home
     // answers stop matching. Signing in or out does not change Home data.
-    // Neither does a count being typed in, which saves every few seconds.
-    if (action !== 'login' && action !== 'logout' && action !== 'saveInventoryDraft' && (!written || written.ok !== false)) bumpHomeCacheRev_();
+    // Neither does a count being typed in, which saves every few seconds, or a quiz score.
+    if (action !== 'login' && action !== 'logout' && action !== 'saveInventoryDraft' && action !== 'saveQuizAttempt' && (!written || written.ok !== false)) bumpHomeCacheRev_();
     return respond_(written);
   } catch (err) {
     if (err && err.code) return respond_(publicError_(err));
@@ -333,7 +345,8 @@ var READ_ACTIONS_ = {
   getHomeLayoutConfig: true,
   getInventoryHome: true,
   getInventorySession: true,
-  listInventoryHistory: true
+  listInventoryHistory: true,
+  getQuizData: true
 };
 
 function isReadAction_(action) {
@@ -462,6 +475,7 @@ function dispatch_(body) {
 
     if (action === 'saveHomeLayoutConfig') return saveHomeLayoutConfig_(body, realUser);
     if (action === 'submitFeedback') return submitFeedback_(body, user);
+    if (action === 'submitTeamMemberTuesday') return submitTeamMemberTuesday_(body, user);
     if (action === 'getSalesDashboard') return getSalesDashboard_(user);
     if (action === 'getGuestComments') return getGuestComments_(user);
 
@@ -558,6 +572,8 @@ function dispatch_(body) {
     if (action === 'signLogPhoto') return signLogPhoto_(body, requireCapability_(user, 'logs'));
     if (action === 'deleteLogEntry') return deleteLogEntry_(body, requireAdmin_(user));
 
+    if (action === 'getQuizData') return getQuizData_(user);
+    if (action === 'saveQuizAttempt') return saveQuizAttempt_(body, user);
     if (action === 'getInventoryHome') return getInventoryHome_(body, requireCapability_(user, 'inventory'));
     if (action === 'getInventorySession') return getInventorySession_(body, requireCapability_(user, 'inventory'));
     if (action === 'listInventoryHistory') return listInventoryHistory_(body, requireCapability_(user, 'inventory'));
@@ -590,7 +606,8 @@ var READONLY_OPTIONAL_TABS_ = {
   Schedules: 1, Issues: 1, Equipment: 1, HomeTips: 1, PausedAudits: 1, ReportViews: 1,
   LogTemplates: 1, LogItems: 1, LogEntries: 1, LogAnswers: 1, LogDigests: 1,
   CertTemplates: 1, CertQuestions: 1, CertSessions: 1, CertAnswers: 1, CertReports: 1,
-  InventoryCatalog: 1, InventorySessions: 1, InventorySettings: 1
+  InventoryCatalog: 1, InventorySessions: 1, InventorySettings: 1,
+  QuizAttempts: 1
 };
 
 function emptySheetStub_(name) {
@@ -608,7 +625,8 @@ function emptySheetStub_(name) {
     LogDigests: typeof LOG_DIGEST_HEADERS !== 'undefined' ? LOG_DIGEST_HEADERS : [],
     InventoryCatalog: INVENTORY_HEADERS_.InventoryCatalog,
     InventorySessions: INVENTORY_HEADERS_.InventorySessions,
-    InventorySettings: INVENTORY_HEADERS_.InventorySettings
+    InventorySettings: INVENTORY_HEADERS_.InventorySettings,
+    QuizAttempts: QUIZ_HEADERS_
   }[name] || [];
   var values = [headers.slice()];
   return {
@@ -11518,4 +11536,398 @@ function saveInventorySettings_(body, user) {
     appendRowByHeaders_(inventorySheet_(INVENTORY_SETTINGS_SHEET), fields);
   }
   return { ok: true, store: store, settings: inventorySettings_(store) };
+}
+
+// ---------------------------------------------------------------------------
+// Drink Quiz
+//
+// QuizAttempts holds one row per finished quiz. The questions are in
+// ziggis-quiz/data/questions.json on the website, so the page does the
+// grading. This script works out the score from the ids and decides who may
+// see it. Keep quizAccess_ in step with quizStoresFor, canUseDrinkQuiz, and
+// quizTeamStoresFor in js/roles.js.
+
+function quizAccess_(user) {
+  var admin = isAdmin_(user);
+  var stores = ZIGGIS_STORES.filter(function (code) { return admin || userCanAccessStore_(user, code); });
+  return {
+    allowed: admin || stores.length > 0 || gmStoreCodes_(user).length > 0,
+    stores: stores,
+    teamStores: stores.filter(function (code) {
+      return admin || STORE_LEVEL_RANK_[roleAtStore_(user, code)] >= STORE_LEVEL_RANK_.manager;
+    })
+  };
+}
+
+function requireQuizAccess_(user) {
+  var access = quizAccess_(user);
+  if (!access.allowed) throw fail_("Drink Quiz is for Ziggi's stores.", 'forbidden');
+  return access;
+}
+
+// A save makes the tab the first time it is needed. A read never does.
+function quizRows_() {
+  if (!SCHEMA_READONLY_ && !activeSpreadsheet_().getSheetByName(QUIZ_ATTEMPTS_SHEET)) ensureCertSheet_(QUIZ_ATTEMPTS_SHEET, QUIZ_HEADERS_);
+  return rowsToObjectsSkipping_(getSheet_(QUIZ_ATTEMPTS_SHEET), []);
+}
+
+function quizIdList_(value) {
+  return String(value || '').split(',').filter(function (id) { return !!id; });
+}
+
+function publicQuizAttempt_(row) {
+  return {
+    id: String(row.id || ''),
+    userId: String(row.userId || ''),
+    userName: String(row.userName || ''),
+    store: String(row.store || ''),
+    mode: String(row.mode || ''),
+    category: String(row.category || ''),
+    score: Number(row.score) || 0,
+    total: Number(row.total) || 0,
+    pct: Number(row.pct) || 0,
+    passed: isTruthyActive_(row.passed),
+    missedIds: quizIdList_(row.missedIds),
+    questionIds: quizIdList_(row.questionIds),
+    completedAt: String(row.completedAt || '')
+  };
+}
+
+function readQuizIds_(value, label) {
+  if (Object.prototype.toString.call(value) !== '[object Array]') throw fail_(label + ' could not be read.', 'bad-request');
+  if (value.length > QUIZ_MAX_QUESTIONS_) throw fail_('That quiz has too many questions.', 'bad-request');
+  var seen = {};
+  return value.map(function (raw) {
+    var id = String(raw || '');
+    if (!/^[a-z][a-z0-9-]{1,59}$/i.test(id) || seen[id]) throw fail_(label + ' could not be read.', 'bad-request');
+    seen[id] = true;
+    return id;
+  });
+}
+
+function saveQuizAttempt_(body, user) {
+  var access = requireQuizAccess_(user);
+  var id = String(body.id || '');
+  if (!/^q-[a-z0-9-]{6,60}$/.test(id)) throw fail_('That quiz could not be read.', 'bad-request');
+  var mode = String(body.mode || '');
+  if (QUIZ_MODES_[mode] !== true) throw fail_('Pick a quiz from the list.', 'bad-request');
+  var category = mode === 'category' ? String(body.category || '') : '';
+  if (mode === 'category' && QUIZ_CATEGORIES_.indexOf(category) === -1) throw fail_('Pick a category from the list.', 'bad-request');
+  var store = normalizePhysicalStore_(body.store);
+  if (store ? access.stores.indexOf(store) === -1 : access.stores.length > 0) {
+    throw fail_("Pick one of your Ziggi's stores.", 'bad-store');
+  }
+  var questionIds = readQuizIds_(body.questionIds, 'The questions');
+  if (!questionIds.length) throw fail_('That quiz has no answers.', 'bad-request');
+  var missedIds = readQuizIds_(body.missedIds, 'The missed questions');
+  missedIds.forEach(function (missed) {
+    if (questionIds.indexOf(missed) === -1) throw fail_('The missed questions could not be read.', 'bad-request');
+  });
+  // A retry after a dropped connection sends the same id, so it is saved once.
+  var saved = quizRows_().filter(function (row) {
+    return String(row.id) === id && String(row.userId) === String(user.userId);
+  })[0];
+  if (saved) return { ok: true, attempt: publicQuizAttempt_(saved) };
+  if (body.mastered !== true) throw fail_('Keep going until every question is right.', 'bad-request');
+  var score = questionIds.length - missedIds.length;
+  var row = {
+    id: id, userId: String(user.userId), userName: String(user.name || ''), store: store, mode: mode, category: category,
+    score: score, total: questionIds.length, pct: Math.round(100 * score / questionIds.length),
+    passed: true,
+    missedIds: missedIds.join(','), completedAt: now_().toISOString(), questionIds: questionIds.join(',')
+  };
+  appendRowByHeaders_(getSheet_(QUIZ_ATTEMPTS_SHEET), row);
+  return { ok: true, attempt: publicQuizAttempt_(row) };
+}
+
+function getQuizData_(user) {
+  var access = requireQuizAccess_(user);
+  var attempts = quizRows_().map(publicQuizAttempt_).sort(function (a, b) {
+    return b.completedAt < a.completedAt ? -1 : b.completedAt > a.completedAt ? 1 : 0;
+  });
+  var own = attempts.filter(function (a) { return a.userId === String(user.userId); });
+  return {
+    ok: true,
+    passPct: QUIZ_PASS_PCT_,
+    attempts: own.slice(0, QUIZ_OWN_LIMIT_),
+    attemptCount: own.length,
+    bestPct: own.reduce(function (best, a) { return Math.max(best, a.pct); }, 0),
+    team: access.teamStores.length ? quizTeam_(access.teamStores, attempts) : null
+  };
+}
+
+// Admins oversee every store, so they are not counted as someone who still owes a quiz.
+function quizTeam_(stores, attempts) {
+  var onRoster = {};
+  var roster = listUsers().filter(function (person) {
+    return isTruthyActive_(person.active) && !isBotUser_(person) && !isAdmin_(person);
+  }).map(function (person) {
+    return {
+      userId: String(person.userId || ''),
+      name: String(person.name || ''),
+      stores: stores.filter(function (code) { return userCanAccessStore_(person, code); })
+    };
+  }).filter(function (person) { return person.userId && person.stores.length; });
+  roster.forEach(function (person) { onRoster[person.userId] = true; });
+  var since = new Date(now_().getTime() - QUIZ_TEAM_DAYS_ * 86400000).toISOString();
+  return {
+    stores: stores,
+    roster: roster,
+    attempts: attempts.filter(function (a) {
+      return onRoster[a.userId] && stores.indexOf(a.store) !== -1 && a.completedAt >= since;
+    })
+  };
+}
+
+// --- Team Member Tuesday (native form) ---
+// The Google Form "Team Member Tuesday - Team Version" asks for a Google
+// sign-in before it accepts a response (its formResponse address sends a
+// signed-out request to the Google sign-in page), so the app cannot post to
+// it from the server. Instead each submission is added as a new row on the
+// "Team Member Version" tab of the same response spreadsheet the form writes
+// to, and the app emails the notification that Google Forms would have sent.
+// The spreadsheet id and the notification address live in Script Properties,
+// never in this file.
+var TUESDAY_SHEET_ID_PROP_ = 'TUESDAY_RESPONSES_SHEET_ID';
+var TUESDAY_NOTIFY_PROP_ = 'TUESDAY_NOTIFY_EMAIL';
+var TUESDAY_TAB_PROP_ = 'TUESDAY_RESPONSES_TAB';
+var TUESDAY_DEFAULT_TAB_ = 'Team Member Version';
+var TUESDAY_STORES_ = ['Wentzville', 'Cottleville', 'Both'];
+var TUESDAY_RANCH_CODES_ = ['WPR', 'CPR'];
+var TUESDAY_LIMITS_ = { email: 254, fullName: 200, likes: 5000, future: 5000, favoritePizza: 500 };
+var TUESDAY_FORM_TITLE_ = 'Team Member Tuesday - Team Version';
+
+function tuesdayProp_(key) {
+  try {
+    return String(PropertiesService.getScriptProperties().getProperty(key) || '').trim();
+  } catch (err) {
+    return '';
+  }
+}
+
+// Pizza Ranch people (anyone with WPR or CPR), Senior Management, and Admins.
+function canUseTeamMemberTuesday_(user) {
+  if (!user) return false;
+  if (isAdmin_(user)) return true;
+  var ranch = TUESDAY_RANCH_CODES_.some(function (code) { return userCanAccessStore_(user, code); });
+  if (ranch) return true;
+  var map = explicitStoreRoleMap_(user) || legacyStoreRoleMap_(user);
+  return Object.keys(map).some(function (code) { return map[code] === 'gm'; });
+}
+
+function tuesdayText_(value, max, label) {
+  var text = String(value == null ? '' : value).replace(/\r\n/g, '\n').trim();
+  if (text.length > max) throw fail_(label + ' can be up to ' + max + ' characters.', 'bad-request');
+  return text;
+}
+
+// Keep typed answers as plain text. A leading = + - or @ would otherwise be
+// read as a formula when the row is written.
+function tuesdayCell_(text) {
+  var value = String(text == null ? '' : text);
+  return /^[=+\-@]/.test(value) ? "'" + value : value;
+}
+
+function tuesdayStartDate_(body) {
+  var month = Number(body.startMonth);
+  var day = Number(body.startDay);
+  var year = Number(body.startYear);
+  if (!body.startMonth || !body.startDay || !body.startYear ||
+      !Number.isInteger(month) || !Number.isInteger(day) || !Number.isInteger(year)) {
+    throw fail_('Enter the month, day, and year you started working for PR.', 'bad-request');
+  }
+  if (month < 1 || month > 12) throw fail_('The start month must be from 1 to 12.', 'bad-request');
+  if (year < 1950 || year > 2100) throw fail_('Enter a 4-digit start year.', 'bad-request');
+  var daysInMonth = new Date(Date.UTC(year, month, 0)).getUTCDate();
+  if (day < 1 || day > daysInMonth) throw fail_('That start day is not in that month.', 'bad-request');
+  return month + '/' + day + '/' + year;
+}
+
+// Stores this person is assigned to, from their own Users record.
+function tuesdayAssignedCodes_(user) {
+  var explicit = explicitStoreRoleMap_(user);
+  if (explicit) {
+    return Object.keys(explicit).filter(function (code) { return !!explicit[code]; });
+  }
+  return PHYSICAL_STORE_CODES.filter(function (code) {
+    try { return userCoversPhysicalStore_(user && user.store, code); } catch (err) { return false; }
+  });
+}
+
+function tuesdayIsSeniorManagement_(user) {
+  var map = explicitStoreRoleMap_(user) || legacyStoreRoleMap_(user);
+  return Object.keys(map).some(function (code) { return map[code] === 'gm'; });
+}
+
+// Returns the fixed store choice when the person is assigned to specific
+// Pizza Ranch store(s), or '' when they may choose (Admins and Senior
+// Management who are not limited to specific stores, or no ranch store).
+function tuesdayLockedStore_(user) {
+  var codes = tuesdayAssignedCodes_(user);
+  var ranch = TUESDAY_RANCH_CODES_.filter(function (code) { return codes.indexOf(code) !== -1; });
+  var leadership = isAdmin_(user) || tuesdayIsSeniorManagement_(user);
+  var unrestricted = leadership && PHYSICAL_STORE_CODES.every(function (code) { return codes.indexOf(code) !== -1; });
+  if (unrestricted || !ranch.length) return '';
+  if (ranch.length === 2) return 'Both';
+  return ranch[0] === 'WPR' ? 'Wentzville' : 'Cottleville';
+}
+
+// Email and full name always come from the signed-in account, never from the
+// phone, because nobody fills this out for someone else.
+function validateTeamMemberTuesday_(body, user) {
+  body = body || {};
+  var email = String(user && user.email || '').trim();
+  var fullName = String(user && user.name || '').trim() || String(user && user.username || '').trim();
+  if (!email) throw fail_('Your account has no email address. Ask an admin to add one.', 'bad-request');
+  if (!fullName) throw fail_('Your account has no name. Ask an admin to add one.', 'bad-request');
+  var lockedStore = tuesdayLockedStore_(user);
+  var store = lockedStore || String(body.store == null ? '' : body.store).trim();
+  if (TUESDAY_STORES_.indexOf(store) === -1) throw fail_('Choose which Pizza Ranch you work at.', 'bad-request');
+  var startDate = tuesdayStartDate_(body);
+  var likes = tuesdayText_(body.likes, TUESDAY_LIMITS_.likes, 'Why you like working at PR');
+  if (!likes) throw fail_('Tell us why you like working at PR.', 'bad-request');
+  var future = tuesdayText_(body.future, TUESDAY_LIMITS_.future, 'Your future plans');
+  if (!future) throw fail_('Tell us what you want to do in the future.', 'bad-request');
+  var favoritePizza = tuesdayText_(body.favoritePizza, TUESDAY_LIMITS_.favoritePizza, 'Your favorite pizza');
+  if (!favoritePizza) throw fail_('Enter your favorite pizza.', 'bad-request');
+  return { email: email, fullName: fullName, store: store, startDate: startDate, likes: likes, future: future, favoritePizza: favoritePizza };
+}
+
+function tuesdayHeaderKey_(header) {
+  return String(header == null ? '' : header).replace(/\s+/g, ' ').trim().toLowerCase();
+}
+
+// Finds each column by its heading, so a moved column still gets the right answer.
+function tuesdayColumns_(headers) {
+  var cols = {};
+  headers.forEach(function (header, index) {
+    var key = tuesdayHeaderKey_(header);
+    if (!key) return;
+    if (key === 'timestamp' && cols.timestamp == null) cols.timestamp = index;
+    else if (key === 'email address' && cols.email == null) cols.email = index;
+    else if (key.indexOf('talent release') !== -1 && cols.release == null) cols.release = index;
+    else if (key === 'what is your full name?' && cols.fullName == null) cols.fullName = index;
+    else if (key === 'what pizza ranch do you work at?' && cols.store == null) cols.store = index;
+    else if (key.indexOf('when did you start working for pr') === 0 && cols.startDate == null) cols.startDate = index;
+    else if (key === 'why do you like working at pr?' && cols.likes == null) cols.likes = index;
+    else if (key.indexOf('what do you want do in the future') === 0 && cols.future == null) cols.future = index;
+    else if (key === 'what is your favorite pizza?' && cols.favoritePizza == null) cols.favoritePizza = index;
+  });
+  var missing = ['timestamp', 'email', 'fullName', 'store', 'startDate', 'likes', 'future', 'favoritePizza'].filter(function (name) {
+    return cols[name] == null;
+  });
+  if (missing.length) {
+    throw fail_('The Team Member Tuesday response sheet is missing a column this form needs.', 'tuesday-sheet-columns');
+  }
+  return cols;
+}
+
+function tuesdayResponseSheet_() {
+  var id = tuesdayProp_(TUESDAY_SHEET_ID_PROP_);
+  if (!id) throw fail_('Team Member Tuesday is not connected to its response sheet yet. Ask an admin to finish setup.', 'tuesday-not-configured');
+  var book;
+  try {
+    book = SpreadsheetApp.openById(id);
+  } catch (err) {
+    throw fail_('The app could not open the Team Member Tuesday response sheet. Ask an admin to share it with the app account as an Editor.', 'tuesday-sheet-access');
+  }
+  var tab = tuesdayProp_(TUESDAY_TAB_PROP_) || TUESDAY_DEFAULT_TAB_;
+  var sheet = book.getSheetByName(tab);
+  if (!sheet) throw fail_('The Team Member Tuesday response sheet has no "' + tab + '" tab.', 'tuesday-sheet-tab');
+  return { book: book, sheet: sheet };
+}
+
+function tuesdayTimestamp_(book) {
+  var tz = 'America/Chicago';
+  try {
+    if (book && book.getSpreadsheetTimeZone && book.getSpreadsheetTimeZone()) tz = book.getSpreadsheetTimeZone();
+  } catch (err) {}
+  // Built by hand so the stamp matches the sheet's M/D/YYYY HH:MM:SS style.
+  var parts = Utilities.formatDate(now_(), tz, 'yyyy-MM-dd HH:mm:ss').split(/[- :]/);
+  return Number(parts[1]) + '/' + Number(parts[2]) + '/' + parts[0] + ' ' + parts[3] + ':' + parts[4] + ':' + parts[5];
+}
+
+function tuesdayNotify_(answer, submittedBy, stamp) {
+  var to = tuesdayProp_(TUESDAY_NOTIFY_PROP_);
+  if (!to) return { sent: false, reason: 'not-configured' };
+  var lines = [
+    'A new Team Member Tuesday response was submitted in the B6 Management app.',
+    '',
+    'Timestamp: ' + stamp,
+    'Email Address: ' + answer.email,
+    'What is your full name? ' + answer.fullName,
+    'What Pizza Ranch do you work at? ' + answer.store,
+    'When did you start working for PR? ' + answer.startDate,
+    'Why do you like working at PR? ' + answer.likes,
+    'What do you want to do in the future? ' + answer.future,
+    'What is your favorite pizza? ' + answer.favoritePizza,
+    '',
+    'Submitted by app account: ' + submittedBy,
+    '',
+    'It was added to the Team Member Tuesday (Responses) sheet.'
+  ];
+  var html = '<div style="font-family:Arial,Helvetica,sans-serif;color:#4C2310">' +
+    '<h2 style="color:#AD1F2A;margin:0 0 8px">New Team Member Tuesday response</h2>' +
+    '<p>' + escapeMailHtml_(answer.fullName) + ' (' + escapeMailHtml_(answer.store) + ') submitted the Team Member Tuesday form in the B6 Management app.</p>' +
+    '<table cellpadding="6" style="border-collapse:collapse">' +
+    [
+      ['Timestamp', stamp],
+      ['Email Address', answer.email],
+      ['Full name', answer.fullName],
+      ['Pizza Ranch', answer.store],
+      ['Started working for PR', answer.startDate],
+      ['Why do you like working at PR?', answer.likes],
+      ['Future plans', answer.future],
+      ['Favorite pizza', answer.favoritePizza],
+      ['Submitted by app account', submittedBy]
+    ].map(function (pair) {
+      return '<tr><td style="border:1px solid #D6A471;font-weight:bold;vertical-align:top">' + escapeMailHtml_(pair[0]) +
+        '</td><td style="border:1px solid #D6A471;white-space:pre-wrap">' + escapeMailHtml_(pair[1]) + '</td></tr>';
+    }).join('') +
+    '</table><p>It was added to the Team Member Tuesday (Responses) sheet.</p></div>';
+  try {
+    MailApp.sendEmail({
+      to: to,
+      subject: 'New Team Member Tuesday response: ' + answer.fullName + ' (' + answer.store + ')',
+      body: lines.join('\n'),
+      htmlBody: html,
+      name: 'B6 Management App'
+    });
+    return { sent: true, reason: '' };
+  } catch (err) {
+    try { console.error('tuesday notify: ' + (err && err.message)); } catch (e) {}
+    return { sent: false, reason: 'send-failed' };
+  }
+}
+
+function submitTeamMemberTuesday_(body, user) {
+  if (!canUseTeamMemberTuesday_(user)) {
+    throw fail_('Team Member Tuesday is for Pizza Ranch team members.', 'forbidden');
+  }
+  var answer = validateTeamMemberTuesday_(body, user);
+  var target = tuesdayResponseSheet_();
+  var sheet = target.sheet;
+  var lastCol = Math.max(sheet.getLastColumn(), 1);
+  var headers = sheet.getRange(1, 1, 1, lastCol).getValues()[0];
+  var cols = tuesdayColumns_(headers);
+  var stamp = tuesdayTimestamp_(target.book);
+  var row = [];
+  for (var i = 0; i < headers.length; i += 1) row.push('');
+  row[cols.timestamp] = stamp;
+  row[cols.email] = tuesdayCell_(answer.email);
+  row[cols.fullName] = tuesdayCell_(answer.fullName);
+  row[cols.store] = answer.store;
+  row[cols.startDate] = answer.startDate;
+  row[cols.likes] = tuesdayCell_(answer.likes);
+  row[cols.future] = tuesdayCell_(answer.future);
+  row[cols.favoritePizza] = tuesdayCell_(answer.favoritePizza);
+  // The old Talent Release upload column stays blank, like recent form responses.
+  try {
+    sheet.appendRow(row);
+  } catch (err) {
+    throw fail_('The app could not save to the Team Member Tuesday response sheet. Ask an admin to share it with the app account as an Editor.', 'tuesday-sheet-access');
+  }
+  var submittedBy = String(user && (user.email || user.username) || '').trim();
+  var notify = tuesdayNotify_(answer, submittedBy, stamp);
+  return { ok: true, submittedAt: stamp, notified: notify.sent, notifyStatus: notify.sent ? 'sent' : notify.reason };
 }
