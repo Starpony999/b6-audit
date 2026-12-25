@@ -6,9 +6,11 @@ import { installDom, keydown } from "./dom-harness.js";
 import {
   BRANDS,
   COMING_SOON_NOTE,
+  FAQ_SIGN_IN_HREF,
   PIZZA_RANCH_FAQS,
   UNIFORM_CHART_ALT,
   bodyBlocks,
+  bootFaq,
   cleanCell,
   filterDocs,
   mountFaq,
@@ -232,8 +234,8 @@ test("top bar, footer, seams, and the app FAQ link are wired", () => {
   const doc = mount();
   assert.equal(doc.querySelector(".home-btn").getAttribute("href"), "index.html#/home");
   assert.match(doc.querySelector(".home-btn").textContent, /← Home/);
-  assert.equal(doc.querySelector(".login-btn").getAttribute("href"), "index.html#/login");
-  assert.equal(doc.querySelector(".login-btn").textContent, "Login");
+  assert.equal(doc.querySelector(".login-btn"), null);
+  assert.equal(/Login/.test(doc.querySelector(".top-acts").textContent), false);
   const logos = Array.from(doc.querySelectorAll("img"))
     .map((img) => img.getAttribute("src"))
     .filter((src) => src && src.indexOf("b6-logo-clean.png") !== -1);
@@ -265,6 +267,13 @@ test("top bar, footer, seams, and the app FAQ link are wired", () => {
   assert.match(page, /css\/faq\.css/);
   assert.match(page, /js\/faq\.js/);
   assert.match(page, /data-brand="pizza-ranch"/);
+  assert.match(page, /class="faq-checking"/);
+  assert.match(page, /id="faqRoot" hidden/);
+  assert.match(page, /localStorage\.getItem\("b6audit\.token"\)/);
+  assert.match(page, /location\.replace\("index\.html"\)/);
+  assert.equal(page.includes("index.html#/login"), false);
+  assert.match(read("js/faq.js"), /api\("me"\)/);
+  assert.match(read("js/app.js"), /if \(!getToken\(\)\) return false;/);
 
   const css = read("css/faq.css");
   assert.match(css, /html\[data-brand="pizza-ranch"\][\s\S]*?#AD1F2A/);
@@ -280,5 +289,163 @@ test("top bar, footer, seams, and the app FAQ link are wired", () => {
   assert.ok(chart.size > 20 * 1024, chart.size);
   ["pr-torn-d.svg", "pr-torn-p.svg", "zg-curve-d.svg", "zg-curve-p.svg"].forEach((name) => {
     assert.ok(fs.existsSync(path.join(root, "assets/faq/seams", name)));
+  });
+});
+
+function memoryStore(seed) {
+  const data = new Map(Object.entries(seed || {}));
+  return {
+    getItem: (key) => (data.has(key) ? data.get(key) : null),
+    setItem: (key, value) => data.set(key, String(value)),
+    removeItem: (key) => data.delete(key),
+  };
+}
+
+function faqDoc() {
+  const doc = installDom();
+  doc.documentElement.classList.add("faq-checking");
+  const host = doc.createElement("div");
+  host.id = "faqRoot";
+  host.hidden = true;
+  host.setAttribute("hidden", "");
+  doc.body.appendChild(host);
+  return doc;
+}
+
+function faqMarkup(doc) {
+  return [
+    doc.getElementById("faqRoot") && doc.getElementById("faqRoot").textContent,
+    doc.body && doc.body.textContent,
+  ].join("\n");
+}
+
+async function withFaqAuth(setup, run) {
+  const saved = {
+    localStorage: globalThis.localStorage,
+    fetch: globalThis.fetch,
+    location: globalThis.location,
+  };
+  const redirects = [];
+  globalThis.localStorage = memoryStore();
+  globalThis.location = {
+    hostname: "localhost",
+    hash: "",
+    replace(href) { redirects.push(String(href)); },
+  };
+  try {
+    if (setup) await setup({ redirects });
+    return await run({ redirects });
+  } finally {
+    globalThis.localStorage = saved.localStorage;
+    globalThis.fetch = saved.fetch;
+    globalThis.location = saved.location;
+  }
+}
+
+test("signed-out visitors are sent to sign-in and never see FAQ content", async () => {
+  await withFaqAuth(null, async ({ redirects }) => {
+    const doc = faqDoc();
+    const state = await bootFaq(doc, { replace: (href) => redirects.push(href) });
+    assert.equal(state, null);
+    assert.deepEqual(redirects, [FAQ_SIGN_IN_HREF]);
+    assert.equal(doc.getElementById("faqMain"), null);
+    assert.equal(doc.querySelector(".qa"), null);
+    assert.equal(doc.querySelector(".hero-band"), null);
+    assert.equal(/Frequently Asked Questions/.test(faqMarkup(doc)), false);
+    assert.equal(/What Are the Uniform Requirements/.test(faqMarkup(doc)), false);
+    assert.equal(doc.documentElement.classList.contains("faq-checking"), true);
+    assert.equal(doc.getElementById("faqRoot").hidden, true);
+  });
+});
+
+test("an expired or invalid session is sent to sign-in without rendering the FAQ", async () => {
+  await withFaqAuth(() => {
+    globalThis.localStorage.setItem("b6audit.token", "stale-token");
+    globalThis.fetch = async () => ({
+      text: async () => JSON.stringify({
+        ok: false,
+        error: "session-expired",
+        message: "Your session expired. Sign in again.",
+      }),
+    });
+  }, async ({ redirects }) => {
+    const doc = faqDoc();
+    const pending = bootFaq(doc, { replace: (href) => redirects.push(href) });
+    assert.equal(doc.getElementById("faqMain"), null);
+    assert.equal(/Frequently Asked Questions/.test(faqMarkup(doc)), false);
+    const state = await pending;
+    assert.equal(state, null);
+    assert.deepEqual(redirects, [FAQ_SIGN_IN_HREF]);
+    assert.equal(globalThis.localStorage.getItem("b6audit.token"), null);
+    assert.equal(doc.querySelector(".qa"), null);
+    assert.equal(/Pizza Ranch/.test(faqMarkup(doc)), false);
+  });
+});
+
+test("FAQ content stays hidden while the session check is still running", async () => {
+  let release;
+  const held = new Promise((resolve) => { release = resolve; });
+  await withFaqAuth(() => {
+    globalThis.localStorage.setItem("b6audit.token", "live-token");
+    globalThis.fetch = async () => {
+      await held;
+      return {
+        text: async () => JSON.stringify({
+          ok: true,
+          user: { name: "Alex", email: "alex@example.com", role: "team" },
+        }),
+      };
+    };
+  }, async ({ redirects }) => {
+    const doc = faqDoc();
+    const pending = bootFaq(doc, { replace: (href) => redirects.push(href) });
+    await Promise.resolve();
+    assert.equal(doc.getElementById("faqMain"), null);
+    assert.equal(doc.querySelector(".qa"), null);
+    assert.equal(/Frequently Asked Questions/.test(faqMarkup(doc)), false);
+    assert.equal(doc.documentElement.classList.contains("faq-checking"), true);
+    release();
+    const state = await pending;
+    assert.ok(state);
+    assert.deepEqual(redirects, []);
+    assert.equal(doc.querySelectorAll(".qa").length, 11);
+    assert.equal(doc.documentElement.classList.contains("faq-checking"), false);
+    assert.equal(doc.getElementById("faqRoot").hidden, false);
+    assert.equal(doc.querySelector(".login-btn"), null);
+  });
+});
+
+test("signed-in users can open and view the FAQ page", async () => {
+  await withFaqAuth(() => {
+    globalThis.localStorage.setItem("b6audit.token", "live-token");
+    globalThis.fetch = async (_url, opts) => {
+      const body = JSON.parse(opts.body);
+      assert.equal(body.action, "me");
+      assert.equal(body.token, "live-token");
+      return {
+        text: async () => JSON.stringify({
+          ok: true,
+          user: { name: "Alex", email: "alex@example.com", role: "team" },
+        }),
+      };
+    };
+  }, async ({ redirects }) => {
+    const doc = faqDoc();
+    const state = await bootFaq(doc, { replace: (href) => redirects.push(href) });
+    assert.ok(state);
+    assert.equal(state.brand, "pizza-ranch");
+    assert.deepEqual(redirects, []);
+    assert.equal(doc.querySelectorAll(".qa").length, 11);
+    assert.match(doc.querySelector(".home-btn").textContent, /← Home/);
+    assert.equal(doc.querySelector(".home-btn").getAttribute("href"), "index.html#/home");
+    assert.equal(doc.querySelector(".login-btn"), null);
+    const chart = doc.querySelector("[data-chart] img");
+    assert.equal(chart.getAttribute("src"), "assets/faq/uniform-guide.webp");
+    doc.querySelector('[data-brand-pick="ziggis"]').click();
+    assert.equal(doc.documentElement.getAttribute("data-brand"), "ziggis");
+    doc.querySelector('[data-brand-pick="b6"]').click();
+    assert.equal(doc.documentElement.getAttribute("data-brand"), "b6");
+    doc.querySelector('[data-brand-pick="pizza-ranch"]').click();
+    assert.equal(doc.querySelectorAll(".qa").length, 11);
   });
 });

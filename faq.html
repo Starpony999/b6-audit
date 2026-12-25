@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="en" data-brand="pizza-ranch">
+<html lang="en" data-brand="pizza-ranch" class="faq-checking">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -12,11 +12,29 @@
   <link rel="apple-touch-icon" href="assets/apple-touch-icon.png">
   <link rel="stylesheet" href="assets/home/fonts.css">
   <link rel="stylesheet" href="css/faq.css">
+  <style>
+    html.faq-checking body { visibility: hidden; }
+  </style>
+  <script>
+    (function () {
+      // Hide the page until js/faq.js confirms a live sign-in. A missing
+      // token can leave immediately, before any FAQ markup is painted.
+      try {
+        var token = localStorage.getItem("b6audit.token") || "";
+        if (!token) {
+          location.replace("index.html");
+          return;
+        }
+      } catch (err) {
+        location.replace("index.html");
+      }
+    })();
+  </script>
 </head>
 <body>
-  <div id="faqRoot"></div>
+  <div id="faqRoot" hidden></div>
   <noscript>
-    <p><a href="index.html#/home">← Home</a> · <a href="index.html#/login">Login</a></p>
+    <p><a href="index.html">Sign in</a> to view the FAQ.</p>
   </noscript>
   <script type="module" src="js/faq.js"></script>
 </body>

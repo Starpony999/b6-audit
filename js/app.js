@@ -3683,6 +3683,8 @@ function openCurrentRoute() {
 
 function leaveForFaqPage() {
   if ((location.hash || "") !== "#faq") return false;
+  // Signed-out visitors never reach the FAQ, including the old #faq hash.
+  if (!getToken()) return false;
   location.replace("faq.html");
   return true;
 }
