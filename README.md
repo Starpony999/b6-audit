@@ -37,6 +37,7 @@ https://app.b6management.com/
 | `js/cert-score.js` | The website. Pass, retake, and override scoring. |
 | `js/cert-import.js` | The website. Reads a Word, CSV, or text file into questions before anything is saved. |
 | `js/audit-ui.js` | The website. Section order, due dates, and hiding point values during an audit. |
+| `js/ziggis-quiz-page.js`, `js/ziggis-quiz-app.js`, `js/ziggis-quiz-data.js` | The website. Drink Quiz for Ziggi's stores: questions, scores, history, and the managers' Team Progress. Questions come from `ziggis-quiz/data/questions.json`. |
 | `js/media.js` | The website. Compresses photos and uploads them straight to Backblaze. |
 | `manifest.webmanifest` | The website. The name, colors, and icon for Add to Home Screen. |
 | `sw.js` | The website. Lets a phone install the page. It does not save old pages or audit data. |
@@ -455,6 +456,7 @@ The first time someone opens Checklists, the script adds five tabs if they are m
 | LogEntries | One saved log: store, day, time window, who finished it, and when. |
 | LogAnswers | Each line on that log, including a temperature, a corrective action, a recheck, or a waste quantity. |
 | LogDigests | A marker so the morning summary email goes out once per person per day. |
+| QuizAttempts | One row per finished Drink Quiz: who, which store, the score, and the ids of the questions asked and missed. Made on the first save. |
 
 Starter templates are added once, and only if that starter is not already there. Admins can rename them, change the lines, or turn them off. They are not replaced on the next visit.
 
