@@ -130,3 +130,16 @@ test("Focus keypad Next and Previous move one box at a time, across items and ar
   assert.equal(prev("001|00100001", "e"), "001|00100001 c");
   assert.equal(prev("001|00100001", "c"), null, "disabled on the very first box");
 });
+
+test("List view uses tappable boxes and a docked keypad instead of text boxes", async () => {
+  const fs = await import("node:fs");
+  const app = fs.readFileSync(new URL("../js/inventory-app.js", import.meta.url), "utf8");
+  const card = app.slice(app.indexOf("function countCard(item)"), app.indexOf("function markActiveRow()"));
+  assert.equal(card.includes('el("input"'), false, "List boxes are not inputs, so phones and iPads never open the software keyboard");
+  assert.equal(card.includes('class: "inv-qty-box"'), true);
+  assert.equal(app.includes('id: "invListPad"'), true, "List view has a docked keypad");
+  assert.equal(app.includes('"Show keypad"'), true);
+  assert.equal(app.includes('"Leave blank for 0. Next moves to the next box."'), true);
+  const css = fs.readFileSync(new URL("../css/inventory.css", import.meta.url), "utf8");
+  assert.match(css, /\.inv-list-dock-inner \{[^}]*max-width: 440px/);
+});

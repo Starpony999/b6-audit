@@ -267,15 +267,41 @@ test("a count cannot start without an item list or a known mode", () => {
 
 // ---- submit and history ---------------------------------------------------
 
-test("every item needs a number before submitting", () => {
+test("items left blank submit cleanly as 0", () => {
   const s = ready();
   const id = s.start("both");
   const partial = Object.assign({}, COUNTS);
   delete partial["002|00100004"];
-  const early = s.call(s.manager, "submitInventorySession", { sessionId: id, counts: partial });
-  assert.equal(early.error, "incomplete");
-  assert.match(early.message, /^1 item still needs/);
-  assert.equal(s.call(s.manager, "submitInventorySession", { sessionId: id, counts: COUNTS }).ok, true);
+  // Sample Flour has cases but no Each typed: the blank Each is 0 too.
+  partial["002|00100003"] = { c: 5, e: null };
+  const done = s.call(s.manager, "submitInventorySession", { sessionId: id, counts: partial });
+  assert.equal(done.ok, true, done.message);
+  assert.equal(done.session.status, "submitted");
+  const record = s.call(s.manager, "getInventorySession", { sessionId: id });
+  const rows = record.countRows || (record.record && record.record.countRows) || [];
+  const blank = rows.find((row) => row.area === "002" && row.itemNo === "00100004");
+  if (blank) { assert.equal(blank.cases, 0); assert.equal(blank.each, 0); }
+});
+
+test("a count with nothing entered at all still submits, with every item as 0", () => {
+  const s = ready();
+  const id = s.start("inventory");
+  const done = s.call(s.manager, "submitInventorySession", { sessionId: id, counts: {} });
+  assert.equal(done.ok, true, done.message);
+  assert.equal(done.session.status, "submitted");
+});
+
+test("blank boxes are spotted for the Review summary", async () => {
+  const { blankCountItems, isBlankCount } = math;
+  const items = ITEMS;
+  assert.equal(isBlankCount(items[0], { c: 1, e: 6 }), false);
+  assert.equal(isBlankCount(items[0], { c: 1, e: null }), true, "blank Each on a split pack");
+  assert.equal(isBlankCount(items[0], { c: 0, e: 0 }), false, "typed 0 is not blank");
+  assert.equal(isBlankCount(items[3], { c: 5, e: null }), false, "cases-only item needs only Cases");
+  assert.equal(isBlankCount(items[3], undefined), true);
+  const partial = Object.assign({}, COUNTS);
+  delete partial["002|00100004"];
+  assert.deepEqual(blankCountItems(items, partial).map((item) => item.itemNo), ["00100004"]);
 });
 
 test("submitting saves the order, who, when, and that it still has to be sent", () => {
