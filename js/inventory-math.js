@@ -74,6 +74,18 @@ export function isEntered(entry) {
   return !!entry && (numberOrNull(entry.c) !== null || numberOrNull(entry.e) !== null);
 }
 
+// A blank box counts as 0. An item is left blank when its Cases box is blank,
+// or when it has an Each box and that is blank.
+export function isBlankCount(item, entry) {
+  const e = entry || {};
+  if (numberOrNull(e.c) === null) return true;
+  return caseCount(item.packSize) > 1 && numberOrNull(e.e) === null;
+}
+
+export function blankCountItems(items, counts) {
+  return items.filter((item) => isBlankCount(item, (counts || {})[itemKey(item)]));
+}
+
 // Rows that must be counted. A truck order needs only the items it can order.
 export function requiredItems(items, mode) {
   if (mode !== "order") return items.slice();

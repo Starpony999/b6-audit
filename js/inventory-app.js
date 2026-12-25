@@ -7,7 +7,7 @@ import { formatChicagoWhen } from "./dates.js";
 import { readScreenCache, writeScreenCache, skeletonHtml } from "./screen-cache.js";
 import {
   INVENTORY_MODES, RANCH_INVENTORY_STORES, areaProgress, caseCount, countSheetCsv, csvName, isEntered, itemKey,
-  martinItem, martinOrderCsv, modeLabel, money, nextUncounted, orderLines, orderTotals, readCatalogFile,
+  martinItem, martinOrderCsv, modeLabel, money, nextUncounted, orderLines, orderTotals, readCatalogFile, blankCountItems,
   readTypedQty, requiredItems, shortQty,
 } from "./inventory-math.js";
 import { createDraftSaver } from "./inventory-draft.js";
@@ -128,6 +128,7 @@ export function renderInventory(target, nextRoute, context) {
 
 export function resetInventory() {
   visit += 1;
+  unbindListKeys();
   if (current) current.saver.stop();
   current = null;
   ctx = null;
@@ -352,13 +353,17 @@ function paintDraft() {
 function showRemote() {
   if (!current || !ctx) return;
   const active = document.activeElement;
-  if (!host.contains(active) || active.tagName !== "INPUT") { paintDraft(); return; }
-  if (route.inventoryView !== "count" || current.layout === "focus") return;
-  current.required.forEach((item) => {
-    const card = host.querySelector('[data-key="' + itemKey(item) + '"]');
-    if (card && !card.contains(active)) card.replaceWith(countCard(item));
-  });
-  updateProgress();
+  if (route.inventoryView === "count" && !current.edit && layout() !== "focus" && host.querySelector(".inv-list")) {
+    current.listDraft = null;
+    current.required.forEach((item) => {
+      const card = host.querySelector('.inv-item[data-key="' + itemKey(item) + '"]');
+      if (card) card.replaceWith(countCard(item));
+    });
+    markActiveRow();
+    updateProgress();
+    return;
+  }
+  if (!host.contains(active) || active.tagName !== "INPUT") paintDraft();
 }
 
 function paintClosed(err) {
@@ -457,6 +462,17 @@ function switchLayout(next) {
   paintCount(true);
 }
 
+function reviewLabel() {
+  return current.session.mode === "inventory" ? "Review and submit inventory" : "Review and submit the order";
+}
+
+// Review is always one tap away. Blank items are submitted as 0.
+function openReview() {
+  commitFocus();
+  current.saver.flush();
+  go("review", { sessionId: current.session.id });
+}
+
 function countHeader(area) {
   const areas = areaProgress(current.required, current.saver.counts);
   const here = areas.find((item) => item.code === area.code) || { counted: 0, total: 0 };
@@ -477,6 +493,7 @@ function countHeader(area) {
     el("div", { class: "inv-area-switch" }, [el("span", { class: "inv-area-switch-label", "aria-hidden": "true", text: "Areas ▾" }), select]),
     el("div", { class: "inv-layouts", role: "group", "aria-label": "Counting layout" }, [pick("list", "List"), pick("focus", "Focus")]),
     readOnly() ? null : el("button", { type: "button", class: "inv-edit-open", text: "Edit", "aria-label": "Edit shelf order, Pars, and Each meanings for this area", onclick: startEdit }),
+    el("button", { type: "button", class: "inv-review-open", text: "Review", "aria-label": reviewLabel(), onclick: openReview }),
   ]);
 }
 
@@ -500,37 +517,85 @@ function paintCount(focusActive) {
     focus ? focusView(item) : listView(area),
     focus ? null : listBar(),
   ].filter(Boolean));
-  host.querySelector(".inv").classList.toggle("inv-counting", true);
-  host.querySelector(".inv").classList.toggle("inv-focus-mode", focus);
+  const root = host.querySelector(".inv");
+  root.classList.toggle("inv-counting", true);
+  root.classList.toggle("inv-focus-mode", focus);
+  root.classList.toggle("inv-list-mode", !focus);
+  root.classList.toggle("inv-list-pad-hidden", !focus && !!current.listPadHidden);
   updateProgress();
-  if (focus) return;
-  const card = host.querySelector('[data-key="' + current.activeKey + '"]');
-  if (focusActive && card) {
-    const input = card.querySelector('input[data-field="' + current.field + '"]') || card.querySelector("input");
-    card.scrollIntoView({ block: "center" });
-    if (input) input.focus({ preventScroll: true });
-  }
+  if (focus) { unbindListKeys(); return; }
+  bindListKeys();
+  markActiveRow();
+  if (focusActive) scrollListActive(false);
 }
 
 // ---- List -----------------------------------------------------------------
+// List view uses the same built-in keypad as Focus. The Cases and Each boxes
+// are buttons, not text boxes, so tapping one on an iPhone or iPad never opens
+// the software keyboard. A hardware keyboard still types straight into the
+// active box, and hides the docked keypad so the list gets the full height.
+
+let listKeysBound = false;
 
 function listView(area) {
   const items = areaItems(area.code);
   const areas = areaProgress(current.required, current.saver.counts);
   const next = areas[areas.findIndex((a) => a.code === area.code) + 1];
   return el("div", { class: "inv-list" }, [
-    el("p", { class: "muted inv-hint", text: "Every item needs a number. Enter 0 if there is none. Next moves to the next box." }),
+    el("p", { class: "muted inv-hint", text: "Leave blank for 0. Next moves to the next box." }),
     el("div", { class: "inv-items" }, items.map(countCard)),
     next ? button("Next area: " + next.code + " " + next.name + " →", () => setArea(next.code), "inv-next-area secondary") : null,
   ]);
 }
 
 function listBar() {
-  return el("div", { class: "inv-bar" }, [
-    el("div", { class: "inv-bar-text" }, [el("span", { id: "invLeft" }), el("div", { id: "invBarProgress" })]),
-    el("button", { type: "button", id: "invNext", class: "inv-bar-next", text: "Next →", onclick: listNext }),
-    el("button", { type: "button", id: "invJump", class: "secondary", onclick: barAction }),
+  const hidden = !!current.listPadHidden;
+  const prevStop = previousFocusStop(current.required, splits, current.activeKey, current.field);
+  const keys = ["1", "2", "3", "4", "5", "6", "7", "8", "9", ".", "0", "back"];
+  const toggle = el("button", {
+    type: "button", id: "invPadToggle", class: "secondary inv-pad-toggle",
+    text: hidden ? "Show keypad" : "Hide keypad", "aria-expanded": String(!hidden), "aria-controls": "invListPad",
+    onclick: () => setListPadHidden(!current.listPadHidden),
+  });
+  return el("div", { class: "inv-bar inv-list-dock" + (hidden ? " is-pad-hidden" : ""), id: "invListDock" }, [
+    el("div", { class: "inv-list-dock-inner" }, [
+      el("div", { class: "inv-list-status" }, [
+        el("div", { class: "inv-bar-text" }, [el("span", { id: "invLeft" }), el("div", { id: "invBarProgress" })]),
+        el("button", { type: "button", id: "invJump", class: "secondary", onclick: barAction }),
+        toggle,
+      ]),
+      el("div", { class: "inv-keypad inv-list-keypad", id: "invListPad", role: "group", "aria-label": "Number keypad", hidden: hidden || null }, [
+        el("div", { class: "inv-keys" }, keys.map((k) => el("button", {
+          type: "button", class: "inv-key" + (k === "back" ? " inv-key-back" : ""), "data-key-press": k,
+          "aria-label": k === "back" ? "Delete" : k, text: k === "back" ? "⌫" : k, disabled: readOnly(),
+          onmousedown: (event) => event.preventDefault(),
+          onclick: () => listPress(k),
+        }))),
+        el("div", { class: "inv-key-actions" }, [
+          el("button", { type: "button", id: "invPrev", class: "inv-prev-item", text: "← Previous", disabled: !prevStop, onclick: listPrevious }),
+          el("button", { type: "button", id: "invNext", class: "inv-next-item inv-bar-next", text: "Next →", onclick: listNext }),
+        ]),
+      ]),
+    ]),
   ]);
+}
+
+function setListPadHidden(hidden) {
+  if (!current) return;
+  current.listPadHidden = !!hidden;
+  const dock = document.getElementById("invListDock");
+  if (dock) {
+    dock.classList.toggle("is-pad-hidden", current.listPadHidden);
+    const pad = dock.querySelector("#invListPad");
+    if (pad) pad.hidden = current.listPadHidden;
+    const toggle = dock.querySelector("#invPadToggle");
+    if (toggle) {
+      toggle.textContent = current.listPadHidden ? "Show keypad" : "Hide keypad";
+      toggle.setAttribute("aria-expanded", String(!current.listPadHidden));
+    }
+  }
+  const root = host && host.querySelector(".inv");
+  if (root) root.classList.toggle("inv-list-pad-hidden", current.listPadHidden);
 }
 
 function focusStop(stop) {
@@ -543,22 +608,83 @@ function focusStop(stop) {
   paintCount(true);
 }
 
+// The text in each List box while it is being typed, so "2." stays "2." on screen.
+function listDraftFor(key) {
+  if (current.listDraft && current.listDraft.key === key) return current.listDraft;
+  const entry = current.saver.counts[key] || {};
+  const show = (v) => (v === null || v === undefined ? "" : String(v));
+  current.listDraft = { key, c: show(entry.c), e: show(entry.e) };
+  return current.listDraft;
+}
+
+function activeListField() {
+  const item = current.required[requiredIndex(current.activeKey)];
+  return current.field === "e" && item && splits(item) ? "e" : "c";
+}
+
+function saveListDraft() {
+  const draft = current.listDraft;
+  if (readOnly() || !draft) return;
+  const item = current.required[requiredIndex(draft.key)];
+  if (!item) return;
+  current.saver.setCount(draft.key, { c: keypadValue(draft.c), e: splits(item) ? keypadValue(draft.e) : null });
+  const card = host.querySelector('.inv-item[data-key="' + draft.key + '"]');
+  if (card) card.classList.toggle("is-counted", isEntered(current.saver.counts[draft.key]));
+  updateProgress();
+}
+
+// Show the typed text and which box is active, without redrawing the list.
+function paintListBoxes() {
+  if (!host) return;
+  const field = activeListField();
+  host.querySelectorAll(".inv-list .inv-qty-box").forEach((box) => {
+    const key = box.closest("[data-key]").getAttribute("data-key");
+    const on = key === current.activeKey && box.dataset.field === field;
+    box.classList.toggle("is-on", on);
+    box.setAttribute("aria-pressed", String(on));
+    if (current.listDraft && current.listDraft.key === key) {
+      box.querySelector(".inv-qty-value").textContent = current.listDraft[box.dataset.field] || "";
+    }
+  });
+  const prev = document.getElementById("invPrev");
+  if (prev) prev.disabled = !previousFocusStop(current.required, splits, current.activeKey, field);
+}
+
+function pickListBox(key, field) {
+  setActive(key, field);
+  listDraftFor(key);
+  // Picking a box selects what is there, so the first press replaces it.
+  current.listReplace = true;
+  markActiveRow();
+  paintListBoxes();
+  scrollListActive(true);
+}
+
+function listPress(k) {
+  if (readOnly() || !current || !host || !host.querySelector(".inv-list")) return;
+  const key = current.activeKey;
+  if (!key) return;
+  const field = activeListField();
+  const draft = listDraftFor(key);
+  draft[field] = keypadPress(draft[field], k, current.listReplace !== false && k !== "back");
+  current.listReplace = false;
+  paintListBoxes();
+  saveListDraft();
+}
+
 // Next → moves Cases → Each → the next item's Cases, and on to the next area.
 function listNext() {
-  const active = document.activeElement;
-  let key = current.activeKey;
-  let field = current.field;
-  if (active && active.dataset && active.dataset.field && active.closest("[data-key]")) {
-    key = active.closest("[data-key]").getAttribute("data-key");
-    field = active.dataset.field;
-  }
-  const stop = nextListStop(current.required, splits, key, field);
-  if (!stop) {
-    current.saver.flush();
-    if (!nextUncounted(current.required, current.saver.counts, "")) { go("review", { sessionId: current.session.id }); return; }
-    barAction();
-    return;
-  }
+  const stop = nextListStop(current.required, splits, current.activeKey, activeListField());
+  current.listReplace = true;
+  if (!stop) { openReview(); return; }
+  focusStop(stop);
+}
+
+// ← Previous moves back Each → Cases → the previous item, and into the previous area.
+function listPrevious() {
+  const stop = previousFocusStop(current.required, splits, current.activeKey, activeListField());
+  if (!stop) return;
+  current.listReplace = true;
   focusStop(stop);
 }
 
@@ -566,8 +692,55 @@ function barAction() {
   const items = current.required;
   const at = requiredIndex(current.activeKey);
   const next = nextUncounted(items, current.saver.counts, at > 0 ? itemKey(items[at - 1]) : (at === 0 ? "" : ""));
+  current.listReplace = true;
   if (!next) { current.saver.flush(); go("review", { sessionId: current.session.id }); return; }
   setArea(next.area, itemKey(next));
+}
+
+// A hardware keyboard types into the active List box.
+// Modals stay in the page while closed (hidden), so only a visible one counts.
+function openModal() {
+  return Array.from(document.querySelectorAll("dialog[open], [aria-modal='true']")).some((node) => {
+    if (node.closest("[hidden]")) return false;
+    return !node.getClientRects || node.getClientRects().length > 0;
+  });
+}
+
+function onListKey(event) {
+  if (!current || !ctx || !host || !route) return;
+  if (route.inventoryView !== "count" || current.edit || layout() === "focus") return;
+  if (!host.querySelector(".inv-list")) return;
+  if (event.defaultPrevented || event.ctrlKey || event.metaKey || event.altKey) return;
+  const target = event.target;
+  const tag = target && target.tagName;
+  if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || (target && target.isContentEditable)) return;
+  if (openModal()) return;
+  const key = event.key;
+  const shiftTab = key === "Tab" && event.shiftKey;
+  if (key === "Tab" && !event.shiftKey) return;
+  const digit = /^[0-9]$/.test(key) || key === "." || key === "Decimal";
+  const previous = key === "ArrowUp" || key === "ArrowDown" || shiftTab;
+  if (!digit && key !== "Backspace" && key !== "Enter" && !previous) return;
+  // Enter or Space on a focused button presses that button, as usual.
+  if ((key === "Enter" || key === " ") && tag === "BUTTON" && !target.classList.contains("inv-qty-box")) return;
+  event.preventDefault();
+  if (digit || key === "Backspace" || key === "Enter") setListPadHidden(true);
+  if (digit) listPress(key === "Decimal" ? "." : key);
+  else if (key === "Backspace") listPress("back");
+  else if (key === "Enter") listNext();
+  else listPrevious();
+}
+
+function bindListKeys() {
+  if (listKeysBound || typeof document === "undefined" || !document.addEventListener) return;
+  document.addEventListener("keydown", onListKey);
+  listKeysBound = true;
+}
+
+function unbindListKeys() {
+  if (!listKeysBound) return;
+  if (typeof document !== "undefined" && document.removeEventListener) document.removeEventListener("keydown", onListKey);
+  listKeysBound = false;
 }
 
 function updateProgress() {
@@ -596,39 +769,20 @@ function updateProgress() {
 function countCard(item) {
   const key = itemKey(item);
   const entry = current.saver.counts[key] || {};
+  const draft = current.listDraft && current.listDraft.key === key ? current.listDraft : null;
   const card = el("article", { class: "inv-item inv-compact", "data-key": key });
-  const error = el("p", { class: "inv-item-error", role: "alert", hidden: true, text: "Enter a number from 0 to 9999." });
   const make = (field, label) => {
     const id = "inv-" + field + "-" + key.replace("|", "-");
-    const input = el("input", {
-      id, type: "text", inputmode: "decimal", autocomplete: "off", enterkeyhint: "next", maxlength: "7", disabled: readOnly(),
-      "data-field": field,
-      value: entry[field] === null || entry[field] === undefined ? "" : String(entry[field]),
-      oninput: changed,
-      onfocus: () => { setActive(key, field); markActiveRow(); input.select(); keepAboveKeyboard(card); },
-      onblur: () => current && current.saver.flushSoon(),
-      onkeydown: (event) => {
-        if (event.key !== "Enter") return;
-        event.preventDefault();
-        listNext();
-      },
-    });
-    return { input, node: el("div", { class: "inv-qty" }, [el("label", { for: id, text: label }), input]) };
+    const saved = entry[field] === null || entry[field] === undefined ? "" : String(entry[field]);
+    const box = el("button", {
+      id, type: "button", class: "inv-qty-box", "data-field": field, "aria-pressed": "false",
+      "aria-label": label + " for " + item.description, disabled: readOnly(),
+      onclick: () => pickListBox(key, field),
+    }, [el("span", { class: "inv-qty-value", text: draft ? draft[field] : saved })]);
+    return { box, node: el("div", { class: "inv-qty" }, [el("span", { class: "inv-qty-label", text: label }), box]) };
   };
   const cases = make("c", "Cases");
   const each = splits(item) ? make("e", "Each") : null;
-  function changed() {
-    const c = readTypedQty(cases.input.value);
-    const e = each ? readTypedQty(each.input.value) : null;
-    const bad = Number.isNaN(c) || Number.isNaN(e);
-    error.hidden = !bad;
-    cases.input.setAttribute("aria-invalid", String(Number.isNaN(c)));
-    if (each) each.input.setAttribute("aria-invalid", String(Number.isNaN(e)));
-    // A number we can't read leaves the item uncounted, so it can't slip through.
-    current.saver.setCount(key, bad ? { c: null, e: null } : { c, e });
-    card.classList.toggle("is-counted", isEntered(current.saver.counts[key]));
-    updateProgress();
-  }
   card.classList.toggle("is-counted", isEntered(entry));
   card.classList.toggle("is-active", key === current.activeKey);
   card.append(
@@ -638,25 +792,23 @@ function countCard(item) {
     ]),
     el("div", { class: "inv-entry" }, [cases.node,
       each ? each.node : el("div", { class: "inv-qty inv-qty-na" }, [el("span", { class: "inv-qty-label", text: "Each" }), el("span", { class: "inv-na", text: "N/A" })])]),
-    error,
   );
   return card;
 }
 
 function markActiveRow() {
+  if (!host || !current) return;
   host.querySelectorAll(".inv-item.is-active").forEach((node) => node.classList.remove("is-active"));
   const card = host.querySelector('.inv-item[data-key="' + current.activeKey + '"]');
   if (card) card.classList.add("is-active");
+  if (host.querySelector(".inv-list")) paintListBoxes();
 }
 
-// Keep the row being typed in above the phone keyboard.
-function keepAboveKeyboard(card) {
-  setTimeout(() => {
-    const view = window.visualViewport;
-    const box = card.getBoundingClientRect();
-    const bottom = view ? view.offsetTop + view.height : window.innerHeight;
-    if (box.bottom > bottom - 90 || box.top < 120) card.scrollIntoView({ block: "center" });
-  }, 250);
+// Keep the active row in view above the docked keypad.
+function scrollListActive(smooth) {
+  const card = host && host.querySelector('.inv-item[data-key="' + current.activeKey + '"]');
+  if (!card || !card.scrollIntoView) return;
+  try { card.scrollIntoView({ block: "center", behavior: smooth ? "smooth" : "auto" }); } catch (err) { card.scrollIntoView(); }
 }
 
 // ---- Focus ----------------------------------------------------------------
@@ -1086,6 +1238,7 @@ function paintReview() {
   const left = areas.reduce((sum, area) => sum + area.total - area.counted, 0);
   const ordering = session.mode !== "inventory";
   const status = el("div", { "aria-live": "polite" });
+  const blank = blankCountItems(required, saver.counts);
   const submit = button(ordering ? "Submit order" : "Submit inventory", async () => {
     submit.disabled = true;
     status.textContent = "";
@@ -1101,21 +1254,13 @@ function paintReview() {
       submit.disabled = false;
       status.append(notice(err.message, "error"));
     }
-  }, "inv-submit", { disabled: left > 0 || readOnly() });
+  }, "inv-submit", { disabled: readOnly() });
   const parts = [
     pageTop(ordering ? "Review truck order" : "Review inventory", { label: "Back to count", run: () => go("count", { sessionId: session.id }) }),
     el("p", { class: "muted inv-store-name", text: storeChoiceLabel(session.store) + " · " + modeLabel(session.mode) }),
     saveLine(),
   ];
-  if (left) {
-    parts.push(el("div", { class: "inv-notice inv-notice-warn", role: "status" }, [
-      el("p", { text: left + (left === 1 ? " item has" : " items have") + " no count yet." + (ordering ? " Those are treated as 0 on hand here, so the order may be too big." : "") + " Finish counting to submit." }),
-      button("Go to next uncounted", () => {
-        const next = nextUncounted(required, saver.counts, "");
-        if (next) { current.area = next.area; go("count", { sessionId: session.id }); }
-      }, "secondary"),
-    ]));
-  }
+  if (blank.length) parts.push(blankSummary(blank));
   if (ordering) parts.push(...orderReview(items, saver, submit, left));
   else {
     parts.push(el("div", { class: "card" }, areas.map((area) => el("p", { class: "inv-area-row" }, [
@@ -1125,6 +1270,30 @@ function paintReview() {
   }
   parts.push(status, submit);
   paint(parts);
+}
+
+// Blank items and blank boxes are submitted as 0. The list opens to check them,
+// and tapping one goes back to that box in the count.
+function blankSummary(blank) {
+  const jump = (item) => {
+    const key = itemKey(item);
+    const entry = current.saver.counts[key] || {};
+    const field = entry.c === null || entry.c === undefined ? "c" : "e";
+    current.area = item.area;
+    setActive(key, field);
+    current.listReplace = true;
+    go("count", { sessionId: current.session.id });
+  };
+  return el("details", { class: "inv-notice inv-notice-warn inv-blank", role: "status" }, [
+    el("summary", { text: blank.length + (blank.length === 1 ? " item" : " items") + " left blank will be submitted as 0" }),
+    el("p", { class: "inv-blank-hint", text: "Tap an item to go back and enter a count." }),
+    el("ul", { class: "inv-blank-list" }, blank.map((item) => el("li", {}, [
+      el("button", { type: "button", class: "inv-blank-item", onclick: () => jump(item) }, [
+        el("span", { text: item.description }),
+        el("span", { class: "inv-item-meta", text: item.area + " " + (item.areaName || "") + "  ·  Pack " + (item.packSize || "not listed") }),
+      ]),
+    ]))),
+  ]);
 }
 
 function orderReview(items, saver, submit, left) {
@@ -1148,7 +1317,7 @@ function orderReview(items, saver, submit, left) {
     blocked.hidden = !unset.length;
     blocked.textContent = unset.length + (unset.length === 1 ? " item has its par in pounds, so it needs" : " items have their par in pounds, so they need") +
       " an order quantity from you. Enter 0 to skip.";
-    submit.disabled = left > 0 || unset.length > 0 || readOnly();
+    submit.disabled = unset.length > 0 || readOnly();
     return now;
   };
   const filter = (label, all) => button(label, () => { reviewShowAll = all; fill(); }, "inv-filter", { "data-all": String(all) });
