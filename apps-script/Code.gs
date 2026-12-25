@@ -80,6 +80,29 @@ var GUEST_COMMENTS_HEADERS_ = [
 var GUEST_COMMENTS_MAX_RETURN = 200;
 var GUEST_COMMENTS_TEAM_MAX_PER_STORE = 20;
 var GUEST_COMMENTS_LOOKBACK_DAYS = 90;
+var INVENTORY_CATALOG_SHEET = 'InventoryCatalog';
+var INVENTORY_SESSIONS_SHEET = 'InventorySessions';
+var INVENTORY_SETTINGS_SHEET = 'InventorySettings';
+var INVENTORY_CACHE_PREFIX_ = 'inventoryCatalog:v1:';
+var INVENTORY_MAX_ITEMS_ = 1000;
+// One Sheets cell holds 50,000 characters.
+var INVENTORY_CELL_CHARS_ = 45000;
+var INVENTORY_SNAPSHOT_COLUMNS_ = ['saved1', 'saved2', 'saved3', 'saved4'];
+var INVENTORY_LONG_COLUMNS_ = ['countsJson', 'ordersJson'].concat(INVENTORY_SNAPSHOT_COLUMNS_);
+var INVENTORY_HEADERS_ = {
+  InventoryCatalog: ['store', 'sort', 'area', 'areaName', 'itemNo', 'description', 'packSize', 'price', 'par', 'highlight', 'orderArea', 'updatedAt', 'updatedBy',
+    'eachLabel', 'parSyncPending', 'orderSyncPending'],
+  InventorySessions: [
+    'sessionId', 'store', 'mode', 'status', 'startedAt', 'startedBy', 'startedByName', 'updatedAt', 'updatedBy', 'updatedByName',
+    'submittedAt', 'submittedBy', 'submittedByName', 'portalSync', 'revision', 'lastArea', 'itemCount', 'orderCases', 'orderTotal'
+  ].concat(INVENTORY_LONG_COLUMNS_),
+  InventorySettings: ['store', 'inventoryNote', 'orderNote', 'updatedAt', 'updatedBy']
+};
+var INVENTORY_MODES_ = { both: true, inventory: true, order: true };
+var INVENTORY_RANCH_STORES_ = { WPR: true, CPR: true };
+var INVENTORY_DEFAULT_NOTES_ = {
+  WPR: { inventoryNote: 'Sunday and end of month', orderNote: 'Sunday and Wednesday' }
+};
 var VIEW_AS_READONLY_MESSAGE_ = 'You\'re looking at the app as someone else, so this can\'t be saved. Tap Exit to go back to your own account.';
 // Reads a preview may make. Keep this identical to VIEW_AS_READ_ACTIONS
 // in js/view-as.js. tests/view-as.test.js fails if the two lists drift.
@@ -112,7 +135,10 @@ var VIEW_AS_READ_ACTIONS_ = [
   'listLogTemplates',
   'getSalesDashboard',
   'getGuestComments',
-  'getHomeLayoutConfig'
+  'getHomeLayoutConfig',
+  'getInventoryHome',
+  'getInventorySession',
+  'listInventoryHistory'
 ];
 
 var PROP_APP_URL = 'APP_URL';
@@ -136,6 +162,8 @@ var USER_AUTH_COLUMNS = [
   'removedPermissions'
 ];
 var USER_PROFILE_COLUMNS = ['avatarDataUrl'];
+// Never copied into the short people-list cache.
+var USER_CREDENTIAL_COLUMNS_ = ['passwordHash', 'salt', 'passwordIterations'];
 var USER_HOME_LAYOUT_COLUMNS = ['homeLayoutConfig'];
 var HOME_LAYOUT_MAX_CUSTOM_ = 3;
 var HOME_LAYOUT_NAME_MAX_ = 40;
@@ -237,7 +265,8 @@ function doPost(e) {
     var written = withLock_(function () { return dispatch_(body || {}); });
     // Any successful save changes what Home shows, so older cached Home
     // answers stop matching. Signing in or out does not change Home data.
-    if (action !== 'login' && action !== 'logout' && (!written || written.ok !== false)) bumpHomeCacheRev_();
+    // Neither does a count being typed in, which saves every few seconds.
+    if (action !== 'login' && action !== 'logout' && action !== 'saveInventoryDraft' && (!written || written.ok !== false)) bumpHomeCacheRev_();
     return respond_(written);
   } catch (err) {
     if (err && err.code) return respond_(publicError_(err));
@@ -301,7 +330,10 @@ var READ_ACTIONS_ = {
   listLogTemplates: true,
   getSalesDashboard: true,
   getGuestComments: true,
-  getHomeLayoutConfig: true
+  getHomeLayoutConfig: true,
+  getInventoryHome: true,
+  getInventorySession: true,
+  listInventoryHistory: true
 };
 
 function isReadAction_(action) {
@@ -392,6 +424,8 @@ function dispatch_(body) {
     if (action === 'login') return login_(body);
     if (action === 'bootstrapAdmin') return bootstrapAdmin_(body);
     if (action === 'logout') return logout_(body);
+    if (action === 'requestPasswordReset') return requestPasswordReset_(body);
+    if (action === 'completePasswordReset') return completePasswordReset_(body);
     if (action === 'listHomeTips') return listHomeTips_();
     // Server-to-server: the Bills backend asks for the people who can use Bills.
     if (action === 'billsDirectory') return billsDirectory_(body);
@@ -524,6 +558,16 @@ function dispatch_(body) {
     if (action === 'signLogPhoto') return signLogPhoto_(body, requireCapability_(user, 'logs'));
     if (action === 'deleteLogEntry') return deleteLogEntry_(body, requireAdmin_(user));
 
+    if (action === 'getInventoryHome') return getInventoryHome_(body, requireCapability_(user, 'inventory'));
+    if (action === 'getInventorySession') return getInventorySession_(body, requireCapability_(user, 'inventory'));
+    if (action === 'listInventoryHistory') return listInventoryHistory_(body, requireCapability_(user, 'inventory'));
+    if (action === 'saveInventoryDraft') return saveInventoryDraft_(body, requireCapability_(user, 'inventory'));
+    if (action === 'submitInventorySession') return submitInventorySession_(body, requireCapability_(user, 'inventory'));
+    if (action === 'importInventoryCatalog') return importInventoryCatalog_(body, requireAdmin_(user));
+    if (action === 'updateInventoryItem') return updateInventoryItem_(body, requireCapability_(user, 'inventory'));
+    if (action === 'saveInventoryShelfOrder') return saveInventoryShelfOrder_(body, requireCapability_(user, 'inventory'));
+    if (action === 'saveInventorySettings') return saveInventorySettings_(body, requireAdmin_(user));
+
     throw fail_('Unknown action.', 'unknown-action');
   } catch (err) {
     return publicError_(err);
@@ -545,7 +589,8 @@ function getSheet_(name) {
 var READONLY_OPTIONAL_TABS_ = {
   Schedules: 1, Issues: 1, Equipment: 1, HomeTips: 1, PausedAudits: 1, ReportViews: 1,
   LogTemplates: 1, LogItems: 1, LogEntries: 1, LogAnswers: 1, LogDigests: 1,
-  CertTemplates: 1, CertQuestions: 1, CertSessions: 1, CertAnswers: 1, CertReports: 1
+  CertTemplates: 1, CertQuestions: 1, CertSessions: 1, CertAnswers: 1, CertReports: 1,
+  InventoryCatalog: 1, InventorySessions: 1, InventorySettings: 1
 };
 
 function emptySheetStub_(name) {
@@ -560,7 +605,10 @@ function emptySheetStub_(name) {
     LogItems: typeof LOG_ITEM_HEADERS !== 'undefined' ? LOG_ITEM_HEADERS : [],
     LogEntries: typeof LOG_ENTRY_HEADERS !== 'undefined' ? LOG_ENTRY_HEADERS : [],
     LogAnswers: typeof LOG_ANSWER_HEADERS !== 'undefined' ? LOG_ANSWER_HEADERS : [],
-    LogDigests: typeof LOG_DIGEST_HEADERS !== 'undefined' ? LOG_DIGEST_HEADERS : []
+    LogDigests: typeof LOG_DIGEST_HEADERS !== 'undefined' ? LOG_DIGEST_HEADERS : [],
+    InventoryCatalog: INVENTORY_HEADERS_.InventoryCatalog,
+    InventorySessions: INVENTORY_HEADERS_.InventorySessions,
+    InventorySettings: INVENTORY_HEADERS_.InventorySettings
   }[name] || [];
   var values = [headers.slice()];
   return {
@@ -1298,14 +1346,14 @@ function normalizeEmailKey_(email) {
 var LEVEL_CAPABILITIES_ = {
   team: ['home', 'links', 'profile'],
   trainer: ['home', 'links', 'profile', 'certs', 'logs'],
-  manager: ['home', 'links', 'profile', 'certs', 'certs.override', 'certs.export', 'audits', 'todos', 'issues', 'logs', 'logs.report', 'sales'],
-  gm: ['home', 'links', 'profile', 'certs', 'certs.override', 'certs.export', 'audits', 'todos', 'issues', 'people', 'logs', 'logs.report', 'logs.edit', 'sales', 'bills']
+  manager: ['home', 'links', 'profile', 'certs', 'certs.override', 'certs.export', 'audits', 'todos', 'issues', 'logs', 'logs.report', 'sales', 'inventory'],
+  gm: ['home', 'links', 'profile', 'certs', 'certs.override', 'certs.export', 'audits', 'todos', 'issues', 'people', 'logs', 'logs.report', 'logs.edit', 'sales', 'bills', 'inventory']
 };
 var ADMIN_CAPABILITIES_ = [
   'home', 'links', 'profile', 'certs', 'certs.override', 'certs.export',
   'audits', 'todos', 'issues', 'people',
   'builder', 'pastdue', 'certs.edit',
-  'logs', 'logs.report', 'logs.edit', 'sales', 'bills'
+  'logs', 'logs.report', 'logs.edit', 'sales', 'bills', 'inventory'
 ];
 var CORE_CAPABILITIES_ = ['home', 'links', 'profile'];
 var ADMIN_ONLY_CAPABILITIES_ = ['builder', 'pastdue', 'certs.edit'];
@@ -1724,7 +1772,8 @@ function listUsers() {
   // Profile photos are large. Every sign-in check used to pull every photo
   // just to read a name and a password. The people screen asks for them.
   return cachedTableRows_('Users', function () {
-    return rowsToObjectsSkipping_(getSheet_('Users'), ['avatarDataUrl']);
+    // Password fields stay on the sheet. Sign-in reads them from there.
+    return rowsToObjectsSkipping_(getSheet_('Users'), ['avatarDataUrl'].concat(USER_CREDENTIAL_COLUMNS_));
   });
 }
 
@@ -2363,7 +2412,7 @@ function logout_(body) {
 }
 
 function anyPasswordSet_() {
-  var users = listUsers();
+  var users = rowsToObjectsSkipping_(getSheet_('Users'), ['avatarDataUrl']);
   for (var i = 0; i < users.length; i++) {
     if (String(users[i].passwordHash || '').trim()) return true;
   }
@@ -2529,6 +2578,219 @@ function bootstrapAdmin_(body) {
     homeLayoutConfig: readHomeLayoutConfig_(user),
     message: 'Admin account ready. Delete the BOOTSTRAP_SECRET script property when you are done.'
   };
+}
+
+// ---------- Self-service password reset ----------
+// "Forgot password?" on the sign-in screen. Both actions are public.
+// A reset record lives in Script Properties (not the sheet) and holds only
+// SHA-256 hashes of the 6-digit code and the link token, never the values
+// themselves. Records expire after 30 minutes and are removed on use.
+var RESET_TTL_MS = 30 * 60 * 1000;
+var RESET_MAX_ATTEMPTS = 5;
+var RESET_MIN_GAP_MS = 60 * 1000;
+var RESET_HOUR_MS = 60 * 60 * 1000;
+var RESET_MAX_PER_HOUR = 5;
+var RESET_RECORD_PREFIX = 'pwreset:';
+var RESET_RATE_PREFIX = 'pwreset-rate:';
+var RESET_NEUTRAL_MESSAGE = 'If an account exists for that email, we sent a reset link and 6-digit code.';
+var RESET_BAD_CODE_MESSAGE = 'That code or link is not valid or has expired. Request a new one.';
+
+function resetKeyFor_(prefix, email) {
+  return prefix + sha256Hex_(normalizeEmailKey_(email)).slice(0, 40);
+}
+
+function readResetJson_(key) {
+  try {
+    var raw = PropertiesService.getScriptProperties().getProperty(key);
+    if (!raw) return null;
+    var parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' ? parsed : null;
+  } catch (err) {
+    return null;
+  }
+}
+
+function writeResetJson_(key, value) {
+  PropertiesService.getScriptProperties().setProperty(key, JSON.stringify(value));
+}
+
+function deleteResetKey_(key) {
+  try { PropertiesService.getScriptProperties().deleteProperty(key); } catch (err) {}
+}
+
+// Drop expired reset records and old rate-limit counters so Script Properties
+// does not collect leftovers.
+function cleanupPasswordResets_(nowMs) {
+  try {
+    var props = PropertiesService.getScriptProperties();
+    var all = props.getProperties() || {};
+    Object.keys(all).forEach(function (key) {
+      var isRecord = key.indexOf(RESET_RECORD_PREFIX) === 0;
+      var isRate = key.indexOf(RESET_RATE_PREFIX) === 0;
+      if (!isRecord && !isRate) return;
+      var parsed = null;
+      try { parsed = JSON.parse(all[key]); } catch (err) { parsed = null; }
+      var stale = !parsed;
+      if (parsed && isRecord) stale = !(Number(parsed.expiresAt) > nowMs);
+      if (parsed && isRate) stale = !(Number(parsed.windowStart) + RESET_HOUR_MS > nowMs);
+      if (stale) props.deleteProperty(key);
+    });
+  } catch (err) {}
+}
+
+function randomSixDigitCode_() {
+  var out = '';
+  var guard = 0;
+  while (out.length < 6 && guard < 20) {
+    guard++;
+    var bytes = randomBytes_(12);
+    for (var i = 0; i < bytes.length && out.length < 6; i++) {
+      // 250 is the largest multiple of 10 under 256, so each digit is equally likely.
+      if (bytes[i] >= 250) continue;
+      out += String(bytes[i] % 10);
+    }
+  }
+  return out;
+}
+
+function randomResetToken_() {
+  return bytesToBase64_(randomBytes_(32)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+}
+
+function resetLinkBase_() {
+  var url = inviteAppUrl_();
+  return url.replace(/#.*$/, '');
+}
+
+function passwordResetEmail_(name, email, code, token) {
+  var base = resetLinkBase_();
+  if (base.charAt(base.length - 1) !== '/') base += '/';
+  var link = base + '#/reset-password?email=' + encodeURIComponent(email) + '&token=' + encodeURIComponent(token);
+  var who = String(name || '').trim();
+  var greeting = who ? ('Hi ' + who + ',') : 'Hi,';
+  var subject = 'Reset your B6 Management App password';
+  var body = greeting + '\n\n' +
+    'Someone asked to reset the password for your B6 Management App account.\n\n' +
+    'Your 6-digit code: ' + code + '\n\n' +
+    'Or open this link to set a new password:\n' + link + '\n\n' +
+    'The code and link expire in 30 minutes and can only be used once.\n\n' +
+    'If you did not ask for this, you can ignore this email. Your password will stay the same.\n\n' +
+    '— B6 Management App';
+  var htmlBody = '<div style="font-family:Arial,Helvetica,sans-serif;color:#2B2118;line-height:1.5;max-width:560px;">' +
+    '<div style="background:#451C1D;color:#F0E5D1;padding:16px 20px;border-radius:12px 12px 0 0;">' +
+    '<strong style="font-size:20px;">B6 Management App</strong></div>' +
+    '<div style="background:#FFFDF8;border:1px solid #E4D5BC;border-top:0;padding:20px;border-radius:0 0 12px 12px;">' +
+    '<p>' + escapeMailHtml_(greeting) + '</p>' +
+    '<p>Someone asked to reset the password for your B6 Management App account.</p>' +
+    '<p>Your 6-digit code:</p>' +
+    '<p style="font-size:32px;font-weight:700;letter-spacing:6px;margin:8px 0 16px;color:#451C1D;">' + escapeMailHtml_(code) + '</p>' +
+    '<p><a href="' + escapeMailHtml_(link) + '" style="display:inline-block;background:#451C1D;color:#F0E5D1;text-decoration:none;font-weight:700;padding:12px 18px;border-radius:10px;">Set a new password</a></p>' +
+    '<p>The code and link expire in 30 minutes and can only be used once.</p>' +
+    '<p>If you did not ask for this, you can ignore this email. Your password will stay the same.</p>' +
+    '<p>— B6 Management App</p>' +
+    '</div></div>';
+  return { subject: subject, body: body, htmlBody: htmlBody, link: link };
+}
+
+function requestPasswordReset_(body) {
+  var neutral = { ok: true, message: RESET_NEUTRAL_MESSAGE };
+  var email = normalizeEmailKey_(body && body.email);
+  if (!email || email.length > 200 || !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) return neutral;
+  var nowMs = now_().getTime();
+  cleanupPasswordResets_(nowMs);
+
+  var rateKey = resetKeyFor_(RESET_RATE_PREFIX, email);
+  var rate = readResetJson_(rateKey) || { windowStart: nowMs, count: 0, lastAt: 0 };
+  if (!(Number(rate.windowStart) + RESET_HOUR_MS > nowMs)) rate = { windowStart: nowMs, count: 0, lastAt: 0 };
+  if (Number(rate.lastAt) && nowMs - Number(rate.lastAt) < RESET_MIN_GAP_MS) return neutral;
+  if (Number(rate.count) >= RESET_MAX_PER_HOUR) return neutral;
+  rate.count = Number(rate.count) + 1;
+  rate.lastAt = nowMs;
+  writeResetJson_(rateKey, rate);
+
+  var user = findUserByEmail_(email);
+  if (!user || !isTruthyActive_(user.active) || isBotUser_(user)) return neutral;
+
+  var code = randomSixDigitCode_();
+  var token = randomResetToken_();
+  var salt = bytesToBase64_(randomBytes_(16));
+  writeResetJson_(resetKeyFor_(RESET_RECORD_PREFIX, email), {
+    userId: String(user.userId || ''),
+    salt: salt,
+    codeHash: sha256Hex_(salt + ':code:' + code),
+    tokenHash: sha256Hex_(salt + ':token:' + token),
+    createdAt: nowMs,
+    expiresAt: nowMs + RESET_TTL_MS,
+    attempts: 0
+  });
+  try {
+    var copy = passwordResetEmail_(user.name, String(user.email || email).trim(), code, token);
+    MailApp.sendEmail({ to: String(user.email || email).trim(), subject: copy.subject, body: copy.body, htmlBody: copy.htmlBody });
+  } catch (err) {
+    try { console.error('password-reset-mail: ' + inviteMailError_(err)); } catch (e2) {}
+  }
+  return neutral;
+}
+
+function completePasswordReset_(body) {
+  body = body || {};
+  var email = normalizeEmailKey_(body.email);
+  var code = String(body.code == null ? '' : body.code).replace(/\s+/g, '');
+  var token = String(body.token == null ? '' : body.token).trim();
+  // Check the new password first so a typo does not use up a guess.
+  var next = normalizeNewPassword_(body.newPassword);
+  if (body.passwordConfirm != null && String(body.passwordConfirm) !== next) {
+    throw fail_('The two passwords do not match.', 'bad-password');
+  }
+  if (!email || (!code && !token)) throw fail_(RESET_BAD_CODE_MESSAGE, 'bad-reset');
+
+  var nowMs = now_().getTime();
+  var key = resetKeyFor_(RESET_RECORD_PREFIX, email);
+  var record = readResetJson_(key);
+  if (!record) throw fail_(RESET_BAD_CODE_MESSAGE, 'bad-reset');
+  if (!(Number(record.expiresAt) > nowMs)) {
+    deleteResetKey_(key);
+    throw fail_(RESET_BAD_CODE_MESSAGE, 'bad-reset');
+  }
+  if (Number(record.attempts) >= RESET_MAX_ATTEMPTS) {
+    deleteResetKey_(key);
+    throw fail_(RESET_BAD_CODE_MESSAGE, 'bad-reset');
+  }
+  var salt = String(record.salt || '');
+  var matched = false;
+  if (token) matched = safeEqual_(sha256Hex_(salt + ':token:' + token), String(record.tokenHash || ''));
+  if (!matched && code) matched = /^\d{6}$/.test(code) && safeEqual_(sha256Hex_(salt + ':code:' + code), String(record.codeHash || ''));
+  if (!matched) {
+    record.attempts = (Number(record.attempts) || 0) + 1;
+    if (record.attempts >= RESET_MAX_ATTEMPTS) {
+      deleteResetKey_(key);
+      throw fail_('Too many wrong tries. Request a new reset code.', 'bad-reset');
+    }
+    writeResetJson_(key, record);
+    throw fail_(RESET_BAD_CODE_MESSAGE, 'bad-reset');
+  }
+
+  var user = findUserById_(record.userId);
+  if (!user || normalizeEmailKey_(user.email) !== email || !isTruthyActive_(user.active) || isBotUser_(user)) {
+    deleteResetKey_(key);
+    throw fail_(RESET_BAD_CODE_MESSAGE, 'bad-reset');
+  }
+  // One-time use: remove the record before changing the password.
+  deleteResetKey_(key);
+  ensureNamedColumns_('Users', USER_AUTH_COLUMNS);
+  var freshSalt = newSaltB64_();
+  setUserFields_(user.userId, {
+    salt: freshSalt,
+    passwordHash: hashPassword_(next, freshSalt, PASSWORD_ITERATIONS),
+    passwordIterations: PASSWORD_ITERATIONS,
+    mustChangePassword: false,
+    failedLoginCount: 0,
+    lockedUntil: ''
+  });
+  clearFailState_(user.email);
+  // Anyone signed in with the old password is signed out.
+  try { revokeSessionsForUser_(user.userId); } catch (err) {}
+  return { ok: true, email: String(user.email || email).trim(), message: 'Your password was updated. Sign in with your new password.' };
 }
 
 function changeOwnPassword_(body, user) {
@@ -10556,4 +10818,704 @@ function getSalesDashboard_(user) {
     stores: filteredStores,
     comments: comments
   };
+}
+
+
+// ---------------------------------------------------------------------------
+// Inventory / Order
+//
+// Three private tabs. InventoryCatalog holds each store's items, prices, and
+// pars (loaded by an Admin, never kept in the public repo).
+// InventorySessions holds one row per count or order. InventorySettings holds
+// the schedule notes for each store.
+//
+// One store has at most one count in progress. Saves send only what changed
+// and are merged here, so two people can count different areas at once.
+// The math below matches js/inventory-math.js (tests/inventory.test.js
+// compares the two).
+// ---------------------------------------------------------------------------
+
+function inventoryStores_(user) {
+  return PHYSICAL_STORE_CODES.filter(function (code) {
+    return userHasCapabilityAtStore_(user, code, 'inventory');
+  });
+}
+
+function requireInventoryStore_(user, store) {
+  var code = requireCapabilityAtStore_(user, store, 'inventory');
+  if (!INVENTORY_RANCH_STORES_[code]) {
+    throw fail_('Inventory and ordering for this store is coming soon.', 'coming-soon');
+  }
+  return code;
+}
+
+function inventoryNumber_(value) {
+  if (value === '' || value === null || value === undefined) return null;
+  var n = Number(value);
+  return isFinite(n) ? n : null;
+}
+
+// How many of the inner item are in one case. "24 / 250 CNT" is 24.
+// A pack size without a leading count is treated as one.
+function inventoryCaseCount_(packSize) {
+  var match = /^\s*(\d+)\s*\//.exec(String(packSize || ''));
+  var n = match ? Number(match[1]) : 1;
+  return n > 0 ? n : 1;
+}
+
+// Pars are written like "2.5 cs", "12 ea", or "20 lbs". No unit means cases.
+function inventoryPar_(text) {
+  var match = /^\s*(\d*\.?\d+)\s*([a-z]*)\.?\s*$/i.exec(String(text == null ? '' : text));
+  if (!match) return null;
+  var unit = match[2].toLowerCase();
+  if (!unit || unit === 'cs' || unit === 'case' || unit === 'cases') unit = 'cs';
+  else if (unit === 'ea' || unit === 'each') unit = 'ea';
+  else if (unit === 'lb' || unit === 'lbs') unit = 'lb';
+  else return null;
+  return { qty: Number(match[1]), unit: unit };
+}
+
+function inventoryRound_(value) {
+  return Math.round(value * 1000000) / 1000000;
+}
+
+function inventoryMartinItem_(itemNo) {
+  return String(itemNo || '').slice(2, 8);
+}
+
+function inventoryItemKey_(item) {
+  return item.area + '|' + item.itemNo;
+}
+
+function inventoryOrderable_(item) {
+  return /^\d{6}$/.test(inventoryMartinItem_(item.itemNo)) && !!inventoryPar_(item.par);
+}
+
+function inventoryEntered_(entry) {
+  return !!entry && (inventoryNumber_(entry.c) !== null || inventoryNumber_(entry.e) !== null);
+}
+
+// Rows that must be counted. A truck order needs only the items it can order.
+function inventoryRequiredItems_(items, mode) {
+  if (mode !== 'order') return items.slice();
+  var orderable = {};
+  items.forEach(function (item) { if (inventoryOrderable_(item)) orderable[item.itemNo] = true; });
+  return items.filter(function (item) { return !!orderable[item.itemNo]; });
+}
+
+function inventoryOrderLines_(items, counts, orders) {
+  var lines = [];
+  var byItem = {};
+  items.forEach(function (item) {
+    var line = byItem[item.itemNo];
+    if (!line) {
+      line = {
+        itemNo: item.itemNo, martinItem: inventoryMartinItem_(item.itemNo), description: item.description,
+        packSize: item.packSize, price: null, par: '', orderArea: '', firstArea: item.area, areas: [], onHand: 0
+      };
+      byItem[item.itemNo] = line;
+      lines.push(line);
+    }
+    if (line.price === null) line.price = inventoryNumber_(item.price);
+    if (!inventoryPar_(line.par) && inventoryPar_(item.par)) line.par = String(item.par).trim();
+    if (item.orderArea && !line.orderArea) line.orderArea = item.area;
+    line.areas.push(item.area);
+    var entry = (counts || {})[inventoryItemKey_(item)] || {};
+    line.onHand += (inventoryNumber_(entry.c) || 0) + (inventoryNumber_(entry.e) || 0) / inventoryCaseCount_(item.packSize);
+  });
+  return lines.filter(function (line) {
+    return /^\d{6}$/.test(line.martinItem) && !!inventoryPar_(line.par);
+  }).map(function (line) {
+    var par = inventoryPar_(line.par);
+    line.onHand = inventoryRound_(line.onHand);
+    line.orderArea = line.orderArea || line.firstArea;
+    delete line.firstArea;
+    // Pounds can't be turned into cases from the pack size, so those are typed in.
+    line.parCases = par.unit === 'lb' ? null : inventoryRound_(par.unit === 'ea' ? par.qty / inventoryCaseCount_(line.packSize) : par.qty);
+    line.suggested = line.parCases === null ? null : Math.max(0, Math.ceil(inventoryRound_(line.parCases - line.onHand)));
+    var typed = inventoryNumber_((orders || {})[line.itemNo]);
+    line.orderQty = typed === null ? line.suggested : typed;
+    line.adjusted = typed !== null && typed !== line.suggested;
+    line.lineTotal = line.price === null || line.orderQty === null ? null : Math.round(line.price * line.orderQty * 100) / 100;
+    return line;
+  });
+}
+
+function inventoryOrderTotal_(lines) {
+  var total = 0;
+  lines.forEach(function (line) { total += line.lineTotal || 0; });
+  return Math.round(total * 100) / 100;
+}
+
+// ---- tabs -----------------------------------------------------------------
+
+// A save makes the tab the first time it is needed. A read never does.
+function inventorySheet_(name) {
+  if (!SCHEMA_READONLY_ && !activeSpreadsheet_().getSheetByName(name)) ensureCertSheet_(name, INVENTORY_HEADERS_[name]);
+  return getSheet_(name);
+}
+
+function padInventoryCode_(value, length) {
+  var text = String(value == null ? '' : value).trim();
+  while (text && text.length < length && /^\d+$/.test(text)) text = '0' + text;
+  return text;
+}
+
+function readInventoryCatalog_(store) {
+  return rowsToObjects_(inventorySheet_(INVENTORY_CATALOG_SHEET)).filter(function (row) {
+    return String(row.store).trim().toUpperCase() === store;
+  }).map(function (row) {
+    return {
+      sort: Number(row.sort) || 0,
+      area: padInventoryCode_(row.area, 3),
+      areaName: String(row.areaName || '').trim(),
+      itemNo: padInventoryCode_(row.itemNo, 8),
+      description: String(row.description || '').trim(),
+      packSize: String(row.packSize || '').trim(),
+      price: inventoryNumber_(row.price),
+      par: String(row.par == null ? '' : row.par).trim(),
+      highlight: String(row.highlight).toLowerCase() === 'yes',
+      orderArea: String(row.orderArea).toLowerCase() === 'yes',
+      eachLabel: String(row.eachLabel == null ? '' : row.eachLabel).trim()
+    };
+  }).sort(function (a, b) { return a.sort - b.sort; });
+}
+
+// Page loads may use a copy up to two minutes old. Submitting always reads the tab.
+function cachedInventoryCatalog_(store) {
+  var key = INVENTORY_CACHE_PREFIX_ + store;
+  try {
+    var hit = authCache_().get(key);
+    if (hit) return JSON.parse(hit);
+  } catch (err) {}
+  var items = readInventoryCatalog_(store);
+  try {
+    var json = JSON.stringify(items);
+    if (json.length <= 90000) authCache_().put(key, json, 120);
+  } catch (err2) {}
+  return items;
+}
+
+function inventoryAreas_(items) {
+  var seen = {};
+  var areas = [];
+  items.forEach(function (item) {
+    if (seen[item.area]) return;
+    seen[item.area] = true;
+    areas.push({ code: item.area, name: item.areaName });
+  });
+  return areas;
+}
+
+function inventorySettings_(store) {
+  var saved = rowsToObjects_(inventorySheet_(INVENTORY_SETTINGS_SHEET)).filter(function (row) {
+    return String(row.store).trim().toUpperCase() === store;
+  })[0];
+  var base = INVENTORY_DEFAULT_NOTES_[store] || { inventoryNote: '', orderNote: '' };
+  return {
+    inventoryNote: saved ? String(saved.inventoryNote || '') : base.inventoryNote,
+    orderNote: saved ? String(saved.orderNote || '') : base.orderNote
+  };
+}
+
+function inventoryJson_(text) {
+  try {
+    var value = JSON.parse(String(text || '{}'));
+    return value && typeof value === 'object' ? value : {};
+  } catch (err) { return {}; }
+}
+
+function publicInventorySession_(row) {
+  return {
+    id: String(row.sessionId), store: String(row.store), mode: String(row.mode), status: String(row.status),
+    startedAt: String(row.startedAt || ''), startedByName: String(row.startedByName || ''),
+    updatedAt: String(row.updatedAt || ''), updatedByName: String(row.updatedByName || ''),
+    submittedAt: String(row.submittedAt || ''), submittedByName: String(row.submittedByName || ''),
+    portalSync: String(row.portalSync || ''), revision: Number(row.revision) || 0, lastArea: padInventoryCode_(row.lastArea, 3),
+    itemCount: Number(row.itemCount) || 0, orderCases: Number(row.orderCases) || 0, orderTotal: Number(row.orderTotal) || 0
+  };
+}
+
+// Past counts carry a long saved copy of their lines. Lists never read it.
+function inventorySessionRows_() {
+  return rowsToObjectsSkipping_(inventorySheet_(INVENTORY_SESSIONS_SHEET), INVENTORY_LONG_COLUMNS_);
+}
+
+// Reads one row, not the whole tab.
+function inventorySessionRecord_(match) {
+  var sheet = inventorySheet_(INVENTORY_SESSIONS_SHEET);
+  var matrix = readSheetMatrix_(sheet, INVENTORY_LONG_COLUMNS_);
+  var head = trimHeaders_(matrix[0] || []);
+  for (var r = matrix.length - 1; r >= 1; r--) {
+    var brief = {};
+    for (var c = 0; c < head.length; c++) brief[head[c]] = matrix[r][c];
+    if (!brief.sessionId || !match(brief)) continue;
+    var width = Math.max(sheet.getLastColumn(), 1);
+    var headers = trimHeaders_(sheet.getRange(1, 1, 1, width).getValues()[0]);
+    var values = sheet.getRange(r + 1, 1, 1, width).getValues()[0];
+    var row = {};
+    headers.forEach(function (name, i) { if (name) row[name] = serializeValue_(values[i]); });
+    return { sheet: sheet, rowNumber: r + 1, headers: headers, row: row };
+  }
+  return null;
+}
+
+function writeInventoryRecord_(record, fields) {
+  Object.keys(fields).forEach(function (name) { record.row[name] = fields[name]; });
+  record.sheet.getRange(record.rowNumber, 1, 1, record.headers.length).setValues([record.headers.map(function (name) {
+    var value = name ? record.row[name] : '';
+    return value === null || value === undefined ? '' : value;
+  })]);
+  forgetSheet_(INVENTORY_SESSIONS_SHEET);
+}
+
+function inventorySessionById_(user, id) {
+  var wanted = String(id || '').trim();
+  var record = wanted ? inventorySessionRecord_(function (row) { return String(row.sessionId) === wanted; }) : null;
+  if (!record) throw fail_('That count was not found.', 'not-found');
+  requireInventoryStore_(user, record.row.store);
+  return record;
+}
+
+// ---- reads ----------------------------------------------------------------
+
+function getInventoryHome_(body, user) {
+  var allowed = inventoryStores_(user);
+  var stores = allowed.map(function (code) {
+    return { code: code, label: PHYSICAL_STORE_LABELS[code] || code, ready: !!INVENTORY_RANCH_STORES_[code] };
+  });
+  var asked = String(body.store || '').trim().toUpperCase();
+  if (asked) requireCapabilityAtStore_(user, asked, 'inventory');
+  var store = asked || (allowed.length === 1 ? allowed[0] : '');
+  var result = { ok: true, stores: stores, store: store, canManage: isAdmin_(user) };
+  if (!store || !INVENTORY_RANCH_STORES_[store]) return result;
+  var items = cachedInventoryCatalog_(store);
+  result.settings = inventorySettings_(store);
+  result.itemCount = items.length;
+  result.areaCount = inventoryAreas_(items).length;
+  result.draft = null;
+  var draft = inventorySessionRecord_(function (row) { return String(row.store) === store && row.status === 'draft'; });
+  if (draft) {
+    var counts = inventoryJson_(draft.row.countsJson);
+    var required = inventoryRequiredItems_(items, String(draft.row.mode));
+    result.draft = publicInventorySession_(draft.row);
+    result.draft.required = required.length;
+    result.draft.counted = required.filter(function (item) { return inventoryEntered_(counts[inventoryItemKey_(item)]); }).length;
+  }
+  return result;
+}
+
+function getInventorySession_(body, user) {
+  var record = inventorySessionById_(user, body.sessionId);
+  var row = record.row;
+  var result = { ok: true, session: publicInventorySession_(row) };
+  if (row.status === 'submitted') {
+    var saved = inventoryJson_(INVENTORY_SNAPSHOT_COLUMNS_.map(function (name) { return String(row[name] || ''); }).join(''));
+    result.areas = saved.areas || [];
+    result.countRows = (saved.counts || []).map(function (r) {
+      return { area: r[0], itemNo: r[1], description: r[2], packSize: r[3], cases: r[4], each: r[5] };
+    });
+    result.orderLines = (saved.lines || []).map(function (r) {
+      return {
+        itemNo: r[0], martinItem: inventoryMartinItem_(r[0]), description: r[1], packSize: r[2], orderArea: r[3], onHand: r[4],
+        par: r[5], suggested: r[6], orderQty: r[7], price: r[8], lineTotal: r[9], adjusted: r[6] !== r[7]
+      };
+    });
+    return result;
+  }
+  if (row.status !== 'draft') throw fail_('That count was thrown away. Start a new one.', 'session-closed');
+  var items = cachedInventoryCatalog_(String(row.store));
+  result.areas = inventoryAreas_(items);
+  result.items = items;
+  result.counts = inventoryJson_(row.countsJson);
+  result.orders = inventoryJson_(row.ordersJson);
+  return result;
+}
+
+function listInventoryHistory_(body, user) {
+  var store = requireInventoryStore_(user, body.store);
+  var sessions = inventorySessionRows_().filter(function (row) {
+    return String(row.store) === store && row.status === 'submitted';
+  }).map(publicInventorySession_).sort(function (a, b) {
+    return a.submittedAt < b.submittedAt ? 1 : -1;
+  }).slice(0, 100);
+  return { ok: true, store: store, sessions: sessions };
+}
+
+// ---- writes ---------------------------------------------------------------
+
+function inventoryQty_(value, wholeOnly) {
+  if (value === '' || value === null || value === undefined) return null;
+  var n = Number(value);
+  if (!isFinite(n) || n < 0 || n > 9999) throw fail_('Enter a number from 0 to 9999.', 'bad-request');
+  if (wholeOnly && Math.floor(n) !== n) throw fail_('Order whole cases only.', 'bad-request');
+  return Math.round(n * 1000) / 1000;
+}
+
+function mergeInventoryCounts_(current, patch) {
+  var keys = Object.keys(patch || {});
+  if (keys.length > INVENTORY_MAX_ITEMS_) throw fail_('Too many items at once.', 'bad-request');
+  keys.forEach(function (key) {
+    if (!/^\d{3}\|\d{8}$/.test(key)) throw fail_('That item was not recognized.', 'bad-request');
+    var entry = patch[key] || {};
+    var c = inventoryQty_(entry.c);
+    var e = inventoryQty_(entry.e);
+    if (c === null && e === null) { delete current[key]; return; }
+    current[key] = { c: c, e: e };
+  });
+  return current;
+}
+
+function mergeInventoryOrders_(current, patch) {
+  var keys = Object.keys(patch || {});
+  if (keys.length > INVENTORY_MAX_ITEMS_) throw fail_('Too many items at once.', 'bad-request');
+  keys.forEach(function (key) {
+    if (!/^\d{8}$/.test(key)) throw fail_('That item was not recognized.', 'bad-request');
+    var qty = inventoryQty_(patch[key], true);
+    if (qty === null) delete current[key];
+    else current[key] = qty;
+  });
+  return current;
+}
+
+function startInventoryDraft_(body, user) {
+  var store = requireInventoryStore_(user, body.store);
+  var mode = String(body.mode || '').trim();
+  if (!INVENTORY_MODES_[mode]) throw fail_('Pick what you are doing today.', 'bad-request');
+  var open = inventorySessionRecord_(function (row) { return String(row.store) === store && row.status === 'draft'; });
+  if (open) return { ok: true, resumed: true, session: publicInventorySession_(open.row) };
+  if (!readInventoryCatalog_(store).length) throw fail_('This store does not have an item list yet. An Admin can add it.', 'no-items');
+  var stamp = now_().toISOString();
+  var row = {
+    sessionId: Utilities.getUuid(), store: store, mode: mode, status: 'draft',
+    startedAt: stamp, startedBy: String(user.email || ''), startedByName: String(user.name || ''),
+    updatedAt: stamp, updatedBy: String(user.email || ''), updatedByName: String(user.name || ''),
+    revision: 1, lastArea: '', countsJson: '{}', ordersJson: '{}'
+  };
+  appendRowByHeaders_(inventorySheet_(INVENTORY_SESSIONS_SHEET), row);
+  return { ok: true, resumed: false, session: publicInventorySession_(row) };
+}
+
+function requireInventoryDraft_(record) {
+  if (record.row.status === 'submitted') throw fail_('This count was already submitted.', 'already-submitted');
+  if (record.row.status !== 'draft') throw fail_('This count was thrown away. Start a new one.', 'session-closed');
+  return record;
+}
+
+function saveInventoryDraft_(body, user) {
+  if (!body.sessionId) return startInventoryDraft_(body, user);
+  var record = requireInventoryDraft_(inventorySessionById_(user, body.sessionId));
+  var row = record.row;
+  var fields = { updatedAt: now_().toISOString(), updatedBy: String(user.email || ''), updatedByName: String(user.name || '') };
+  if (body.discard === true) {
+    fields.status = 'discarded';
+    writeInventoryRecord_(record, fields);
+    return { ok: true, discarded: true };
+  }
+  var before = Number(row.revision) || 0;
+  var counts = mergeInventoryCounts_(inventoryJson_(row.countsJson), body.counts);
+  var orders = mergeInventoryOrders_(inventoryJson_(row.ordersJson), body.orders);
+  fields.countsJson = JSON.stringify(counts);
+  fields.ordersJson = JSON.stringify(orders);
+  if (fields.countsJson.length > INVENTORY_CELL_CHARS_ || fields.ordersJson.length > INVENTORY_CELL_CHARS_) {
+    throw fail_('This count is too large to save.', 'too-large');
+  }
+  if (/^\d{3}$/.test(String(body.lastArea || ''))) fields.lastArea = String(body.lastArea);
+  fields.revision = before + 1;
+  writeInventoryRecord_(record, fields);
+  var result = { ok: true, session: publicInventorySession_(record.row) };
+  // Someone else saved since this screen last heard back, so send everything.
+  if (Number(body.revision) !== before) {
+    result.counts = counts;
+    result.orders = orders;
+  }
+  return result;
+}
+
+function submitInventorySession_(body, user) {
+  var record = inventorySessionById_(user, body.sessionId);
+  var row = record.row;
+  // A second tap, or a retry after a dropped connection, gets the same answer.
+  if (row.status === 'submitted') return { ok: true, alreadySubmitted: true, session: publicInventorySession_(row) };
+  requireInventoryDraft_(record);
+  var items = readInventoryCatalog_(String(row.store));
+  var mode = String(row.mode);
+  var counts = mergeInventoryCounts_(inventoryJson_(row.countsJson), body.counts);
+  var orders = mergeInventoryOrders_(inventoryJson_(row.ordersJson), body.orders);
+  var required = inventoryRequiredItems_(items, mode);
+  if (!required.length) throw fail_('This store does not have an item list yet.', 'no-items');
+  var missing = required.filter(function (item) { return !inventoryEntered_(counts[inventoryItemKey_(item)]); });
+  if (missing.length) {
+    throw fail_(missing.length + (missing.length === 1 ? ' item still needs' : ' items still need') + ' a count. Enter 0 if there is none.', 'incomplete');
+  }
+  var lines = mode === 'inventory' ? [] : inventoryOrderLines_(items, counts, orders);
+  var unset = lines.filter(function (line) { return line.orderQty === null; });
+  if (unset.length) throw fail_('Enter an order quantity for ' + unset[0].description + '. Its par is in pounds.', 'order-needed');
+  var ordered = lines.filter(function (line) { return line.orderQty > 0; });
+  var snapshot = JSON.stringify({
+    areas: inventoryAreas_(required),
+    counts: required.map(function (item) {
+      var entry = counts[inventoryItemKey_(item)];
+      return [item.area, item.itemNo, item.description, item.packSize, inventoryNumber_(entry.c) || 0, inventoryNumber_(entry.e) || 0];
+    }),
+    lines: lines.map(function (line) {
+      return [line.itemNo, line.description, line.packSize, line.orderArea, line.onHand, line.par, line.suggested, line.orderQty, line.price, line.lineTotal];
+    })
+  });
+  if (snapshot.length > INVENTORY_CELL_CHARS_ * INVENTORY_SNAPSHOT_COLUMNS_.length) throw fail_('This count is too large to save.', 'too-large');
+  var stamp = now_().toISOString();
+  var fields = {
+    status: 'submitted', updatedAt: stamp, updatedBy: String(user.email || ''), updatedByName: String(user.name || ''),
+    submittedAt: stamp, submittedBy: String(user.email || ''), submittedByName: String(user.name || ''),
+    portalSync: 'pending_sync', revision: (Number(row.revision) || 0) + 1,
+    itemCount: required.length, orderCases: ordered.reduce(function (sum, line) { return sum + line.orderQty; }, 0),
+    orderTotal: inventoryOrderTotal_(lines), countsJson: JSON.stringify(counts), ordersJson: JSON.stringify(orders)
+  };
+  INVENTORY_SNAPSHOT_COLUMNS_.forEach(function (name, i) {
+    fields[name] = snapshot.slice(i * INVENTORY_CELL_CHARS_, (i + 1) * INVENTORY_CELL_CHARS_);
+  });
+  writeInventoryRecord_(record, fields);
+  return { ok: true, session: publicInventorySession_(record.row) };
+}
+
+function importInventoryCatalog_(body, user) {
+  var store = requireInventoryStore_(user, body.store);
+  var incoming = Object.prototype.toString.call(body.items) === '[object Array]' ? body.items : [];
+  if (!incoming.length) throw fail_('That file has no items.', 'bad-request');
+  if (incoming.length > INVENTORY_MAX_ITEMS_) throw fail_('That file has too many items.', 'bad-request');
+  var stamp = now_().toISOString();
+  var seen = {};
+  var fresh = incoming.map(function (item, i) {
+    var where = 'Row ' + (i + 1) + ': ';
+    var area = padInventoryCode_(item && item.area, 3);
+    var itemNo = padInventoryCode_(item && item.itemNo, 8);
+    if (!/^\d{3}$/.test(area)) throw fail_(where + 'the area must be 3 digits.', 'bad-request');
+    if (!/^\d{8}$/.test(itemNo)) throw fail_(where + 'the item number must be 8 digits.', 'bad-request');
+    if (seen[area + '|' + itemNo]) throw fail_(where + itemNo + ' is listed twice in area ' + area + '.', 'bad-request');
+    seen[area + '|' + itemNo] = true;
+    var description = clipText_(item.description, 200, 'A description');
+    if (!description) throw fail_(where + 'the description is missing.', 'bad-request');
+    var hasPrice = item.price !== null && item.price !== undefined && item.price !== '';
+    var price = inventoryNumber_(item.price);
+    if (hasPrice && (price === null || price < 0)) throw fail_(where + 'the price is not a number.', 'bad-request');
+    var par = clipText_(item.par, 20, 'A par');
+    if (par && !inventoryPar_(par)) throw fail_(where + 'the par "' + par + '" was not understood. Use a number with cs, ea, or lbs.', 'bad-request');
+    return {
+      store: store, sort: String(i + 1), area: area, areaName: clipText_(item.areaName, 60, 'An area name'), itemNo: itemNo,
+      description: description, packSize: clipText_(item.packSize, 40, 'A pack size'),
+      price: price === null ? '' : String(price), par: par,
+      highlight: item.highlight === true ? 'yes' : '', orderArea: item.orderArea === true ? 'yes' : '',
+      eachLabel: inventoryEachLabel_(item.eachLabel),
+      updatedAt: stamp, updatedBy: String(user.email || '')
+    };
+  });
+  var sheet = inventorySheet_(INVENTORY_CATALOG_SHEET);
+  var headers = INVENTORY_HEADERS_[INVENTORY_CATALOG_SHEET];
+  var others = rowsToObjects_(sheet).filter(function (row) { return String(row.store).trim().toUpperCase() !== store; });
+  var values = [headers].concat(others.concat(fresh).map(function (row) {
+    return headers.map(function (name) { return row[name] === null || row[name] === undefined ? '' : String(row[name]); });
+  }));
+  var oldLast = sheet.getLastRow();
+  if (sheet.getMaxRows && sheet.getMaxRows() < values.length) sheet.insertRowsAfter(sheet.getMaxRows(), values.length - sheet.getMaxRows());
+  // Plain text, so 00123456 keeps its zeros and "6 / 10" is not read as a date.
+  var range = sheet.getRange(1, 1, values.length, headers.length);
+  range.setNumberFormat('@');
+  range.setValues(values);
+  if (oldLast > values.length) sheet.getRange(values.length + 1, 1, oldLast - values.length, headers.length).clearContent();
+  forgetSheet_(INVENTORY_CATALOG_SHEET);
+  try { authCache_().remove(INVENTORY_CACHE_PREFIX_ + store); } catch (err) {}
+  return { ok: true, store: store, itemCount: fresh.length, areaCount: inventoryAreas_(fresh).length };
+}
+
+// --- Pars, what 1 Each means, and shelf order, for anyone with Inventory access ---
+
+// What 1 Each is, like "Sleeve" or "Bag". Letters, spaces, and hyphens only.
+function inventoryEachLabel_(value) {
+  var text = clipText_(value, 24, 'What 1 Each means');
+  if (text && !/^[A-Za-z][A-Za-z .\-\/]*$/.test(text)) throw fail_('What 1 Each means should be a short word, like Sleeve or Bag.', 'bad-request');
+  return text;
+}
+
+// The store's catalog rows with their sheet row numbers, in shelf order.
+function inventoryCatalogRows_(store) {
+  var sheet = inventorySheet_(INVENTORY_CATALOG_SHEET);
+  INVENTORY_HEADERS_[INVENTORY_CATALOG_SHEET].forEach(function (name) { ensureColumn_(sheet, name); });
+  forgetSheet_(INVENTORY_CATALOG_SHEET);
+  var info = sheetIndex_(sheet);
+  var rows = [];
+  for (var i = 1; i < info.data.length; i++) {
+    var get = function (name) { return info.map[name] == null ? '' : info.data[i][info.map[name]]; };
+    if (String(get('store')).trim().toUpperCase() !== store) continue;
+    rows.push({
+      rowNumber: i + 1,
+      sort: Number(get('sort')) || 0,
+      area: padInventoryCode_(get('area'), 3),
+      areaName: String(get('areaName') || '').trim(),
+      itemNo: padInventoryCode_(get('itemNo'), 8)
+    });
+  }
+  rows.sort(function (a, b) { return a.sort - b.sort; });
+  rows.info = info;
+  rows.sheet = sheet;
+  return rows;
+}
+
+function writeCatalogCell_(rows, row, name, value) {
+  var info = rows.info;
+  var col = info.map[name];
+  if (col == null) throw fail_('Missing column ' + name + ' on InventoryCatalog.', 'schema');
+  var cell = rows.sheet.getRange(row.rowNumber, col + 1);
+  cell.setNumberFormat('@');
+  cell.setValues([[value === null || value === undefined ? '' : String(value)]]);
+}
+
+function catalogDone_(store) {
+  forgetSheet_(INVENTORY_CATALOG_SHEET);
+  try { authCache_().remove(INVENTORY_CACHE_PREFIX_ + store); } catch (err) {}
+  var items = readInventoryCatalog_(store);
+  return { ok: true, store: store, items: items, areas: inventoryAreas_(items) };
+}
+
+// Change an item's Par, what 1 Each means, or both. Anyone with Inventory access at the store.
+// body: { store, area, itemNo, par?, eachLabel? }
+function updateInventoryItem_(body, user) {
+  var store = requireInventoryStore_(user, body.store);
+  var area = padInventoryCode_(body.area, 3);
+  var itemNo = padInventoryCode_(body.itemNo, 8);
+  var hasPar = Object.prototype.hasOwnProperty.call(body, 'par');
+  var hasEach = Object.prototype.hasOwnProperty.call(body, 'eachLabel');
+  if (!hasPar && !hasEach) throw fail_('Nothing to change.', 'bad-request');
+  var par = hasPar ? clipText_(body.par, 20, 'A par') : '';
+  if (par && !inventoryPar_(par)) throw fail_('The par "' + par + '" was not understood. Use a number with cs, ea, or lbs.', 'bad-request');
+  var eachLabel = hasEach ? inventoryEachLabel_(body.eachLabel) : '';
+  var rows = inventoryCatalogRows_(store);
+  var target = rows.filter(function (row) { return row.area === area && row.itemNo === itemNo; })[0];
+  if (!target) throw fail_('That item is not on this store\'s list.', 'not-found');
+  var stamp = now_().toISOString();
+  var who = String(user.email || '');
+  // The same item can sit in more than one area. Its Par and Each meaning are the same everywhere.
+  var same = rows.filter(function (row) { return row.itemNo === itemNo; });
+  same.forEach(function (row) {
+    var changedPar = false;
+    if (hasPar) {
+      var before = String(rows.info.data[row.rowNumber - 1][rows.info.map.par] == null ? '' : rows.info.data[row.rowNumber - 1][rows.info.map.par]).trim();
+      if (before !== par) { writeCatalogCell_(rows, row, 'par', par); writeCatalogCell_(rows, row, 'parSyncPending', 'yes'); changedPar = true; }
+    }
+    var changedEach = false;
+    if (hasEach) {
+      var col = rows.info.map.eachLabel;
+      var was = String(col == null || rows.info.data[row.rowNumber - 1][col] == null ? '' : rows.info.data[row.rowNumber - 1][col]).trim();
+      if (was !== eachLabel) { writeCatalogCell_(rows, row, 'eachLabel', eachLabel); changedEach = true; }
+    }
+    if (changedPar || changedEach) {
+      writeCatalogCell_(rows, row, 'updatedAt', stamp);
+      writeCatalogCell_(rows, row, 'updatedBy', who);
+    }
+  });
+  return catalogDone_(store);
+}
+
+// Move counts saved under the old area to the new one, in every open count for the store.
+function moveInventoryDraftCounts_(store, moves) {
+  if (!moves.length) return;
+  var sheet = inventorySheet_(INVENTORY_SESSIONS_SHEET);
+  rowsToObjects_(sheet).forEach(function (row) {
+    if (String(row.store) !== store || row.status !== 'draft') return;
+    var record = inventorySessionRecord_(function (brief) { return String(brief.sessionId) === String(row.sessionId); });
+    if (!record) return;
+    var counts = inventoryJson_(record.row.countsJson);
+    var changed = false;
+    moves.forEach(function (move) {
+      var from = move.from + '|' + move.itemNo;
+      var to = move.to + '|' + move.itemNo;
+      if (!Object.prototype.hasOwnProperty.call(counts, from)) return;
+      if (!Object.prototype.hasOwnProperty.call(counts, to)) counts[to] = counts[from];
+      delete counts[from];
+      changed = true;
+    });
+    if (!changed) return;
+    var fields = { countsJson: JSON.stringify(counts), revision: (Number(record.row.revision) || 0) + 1 };
+    writeInventoryRecord_(record, fields);
+  });
+}
+
+// Reorder one area's shelf order, and optionally move items to another area.
+// body: { store, area, order: [itemNo...], moves: [{ itemNo, toArea }] }
+// "order" lists the items that stay in the area, in their new order. Moved items go to the end of their new area.
+function saveInventoryShelfOrder_(body, user) {
+  var store = requireInventoryStore_(user, body.store);
+  var area = padInventoryCode_(body.area, 3);
+  var order = Object.prototype.toString.call(body.order) === '[object Array]' ? body.order.map(function (n) { return padInventoryCode_(n, 8); }) : [];
+  var moves = Object.prototype.toString.call(body.moves) === '[object Array]' ? body.moves : [];
+  var rows = inventoryCatalogRows_(store);
+  var here = rows.filter(function (row) { return row.area === area; });
+  if (!here.length) throw fail_('That area is not on this store\'s list.', 'not-found');
+  var byNo = {};
+  here.forEach(function (row) { byNo[row.itemNo] = row; });
+  var used = {};
+  var stay = order.map(function (itemNo) {
+    if (!byNo[itemNo] || used[itemNo]) throw fail_('The new order does not match this area\'s items.', 'bad-request');
+    used[itemNo] = true;
+    return byNo[itemNo];
+  });
+  var areaNames = {};
+  rows.forEach(function (row) { if (!areaNames[row.area]) areaNames[row.area] = row.areaName; });
+  var moved = moves.map(function (move) {
+    var itemNo = padInventoryCode_(move && move.itemNo, 8);
+    var to = padInventoryCode_(move && move.toArea, 3);
+    if (!byNo[itemNo] || used[itemNo]) throw fail_('The new order does not match this area\'s items.', 'bad-request');
+    if (to === area || !areaNames.hasOwnProperty(to)) throw fail_('Pick a different area on this store\'s list.', 'bad-request');
+    if (rows.some(function (row) { return row.area === to && row.itemNo === itemNo; })) {
+      throw fail_('That item is already in area ' + to + '.', 'bad-request');
+    }
+    used[itemNo] = true;
+    return { row: byNo[itemNo], itemNo: itemNo, from: area, to: to };
+  });
+  if (stay.length + moved.length !== here.length) throw fail_('The new order does not match this area\'s items.', 'bad-request');
+
+  // Rebuild the walk: areas keep their order, this area gets its new order, moved items go last in their new area.
+  var areaOrder = [];
+  var groups = {};
+  rows.forEach(function (row) {
+    if (!groups[row.area]) { groups[row.area] = []; areaOrder.push(row.area); }
+    groups[row.area].push(row);
+  });
+  groups[area] = stay;
+  moved.forEach(function (move) { groups[move.to].push(move.row); });
+  var stamp = now_().toISOString();
+  var who = String(user.email || '');
+  var sort = 0;
+  areaOrder.forEach(function (code) {
+    groups[code].forEach(function (row) {
+      sort += 1;
+      var move = moved.filter(function (m) { return m.row === row; })[0];
+      if (row.sort === sort && !move) return;
+      writeCatalogCell_(rows, row, 'sort', sort);
+      if (move) {
+        writeCatalogCell_(rows, row, 'area', move.to);
+        writeCatalogCell_(rows, row, 'areaName', areaNames[move.to]);
+      }
+      writeCatalogCell_(rows, row, 'orderSyncPending', 'yes');
+      writeCatalogCell_(rows, row, 'updatedAt', stamp);
+      writeCatalogCell_(rows, row, 'updatedBy', who);
+    });
+  });
+  moveInventoryDraftCounts_(store, moved);
+  return catalogDone_(store);
+}
+
+function saveInventorySettings_(body, user) {
+  var store = requireInventoryStore_(user, body.store);
+  var fields = {
+    inventoryNote: clipText_(body.inventoryNote, 200, 'The inventory note'),
+    orderNote: clipText_(body.orderNote, 200, 'The order note'),
+    updatedAt: now_().toISOString(), updatedBy: String(user.email || '')
+  };
+  inventorySheet_(INVENTORY_SETTINGS_SHEET);
+  if (findSheetRow_(INVENTORY_SETTINGS_SHEET, 'store', store)) writeSheetFields_(INVENTORY_SETTINGS_SHEET, 'store', store, fields);
+  else {
+    fields.store = store;
+    appendRowByHeaders_(inventorySheet_(INVENTORY_SETTINGS_SHEET), fields);
+  }
+  return { ok: true, store: store, settings: inventorySettings_(store) };
 }
