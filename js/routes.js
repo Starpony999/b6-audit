@@ -18,6 +18,9 @@ const BILLS_RECORD_VIEWS = ["bill", "approve"];
 // Pages inside Inventory / Order. The first page has no view in its address.
 const INVENTORY_VIEWS = ["count", "review", "history", "record"];
 
+// Tabs inside Drink Quiz. Take Quiz has no tab in its address.
+const QUIZ_TABS = ["history", "team"];
+
 export function canUseCerts(role) {
   const name = String(role || "").toLowerCase();
   return name === "admin" || name === "gm" || name === "manager" || name === "trainer";
@@ -64,6 +67,7 @@ export function routeFromHash(hash) {
     return { name: "settings", section: section };
   }
   if (head === "feedback") return { name: "feedback" };
+  if (head === "team-member-tuesday") return { name: "team-member-tuesday" };
   if (head === "audits") return { name: "templates", store: String(parts[1] || "").toUpperCase() };
   if (head === "audit" && parts[1]) {
     if ((parts[2] || "").toLowerCase() === "review") return { name: "todos", auditId: parts[1] };
@@ -124,6 +128,9 @@ export function routeFromHash(hash) {
       inventoryView: view,
       sessionId: query.session || "",
     };
+  }
+  if (head === "ziggis-quiz" || head === "drink-quiz") {
+    return { name: "ziggis-quiz", quizTab: QUIZ_TABS.indexOf(query.tab) !== -1 ? query.tab : "take" };
   }
   if (head === "reports" || head === "past-due" || head === "pastdue") return { name: "pastdue" };
   if (head === "schedules") return { name: "mytodos", tab: "recurring", legacySchedules: true };
@@ -208,6 +215,7 @@ export function hashForRoute(route) {
     return "#/settings";
   }
   if (name === "feedback") return "#/feedback";
+  if (name === "team-member-tuesday") return "#/team-member-tuesday";
   if (name === "templates") {
     const store = String(route.store || "").toUpperCase();
     return /^[A-Z0-9]+$/.test(store) ? "#/audits/" + store : "#/audits";
@@ -264,6 +272,9 @@ export function hashForRoute(route) {
     if (INVENTORY_VIEWS.indexOf(route.inventoryView) !== -1) params.push("view=" + route.inventoryView);
     if (route.sessionId) params.push("session=" + encodeURIComponent(route.sessionId));
     return "#/inventory" + (params.length ? "?" + params.join("&") : "");
+  }
+  if (name === "ziggis-quiz") {
+    return "#/ziggis-quiz" + (QUIZ_TABS.indexOf(route.quizTab) !== -1 ? "?tab=" + route.quizTab : "");
   }
   if (name === "pastdue") return "#/reports";
   if (name === "logs" || name === "logs-fill" || name === "logs-history" || name === "logs-open" || name === "logs-templates" || name === "logs-template") {

@@ -289,7 +289,25 @@ export function hasCapabilityAtStore(user, store, cap) {
   return false;
 }
 
+// Drink Quiz follows the store, not a permission. Keep these three in step with
+// quizAccess_ in apps-script/Code.gs.
+export function quizStoresFor(user) {
+  if (!user) return [];
+  const roles = user.storeRoles && typeof user.storeRoles === "object" ? user.storeRoles : {};
+  return STORE_CHOICES.filter((store) => store.brand === "ziggis" && (isAdmin(user) || roles[store.code])).map((store) => store.code);
+}
+
+export function canUseDrinkQuiz(user) {
+  return !!user && (isAdmin(user) || quizStoresFor(user).length > 0 || levelsHeld(user).indexOf("gm") !== -1);
+}
+
+// Team scores show only for Ziggi's stores where the person is Manager or higher.
+export function quizTeamStoresFor(user) {
+  return quizStoresFor(user).filter((code) => rankAtStore(user, code) >= ROLE_RANK.manager);
+}
+
 export function canOpenScreen(user, name) {
+  if (name === "ziggis-quiz") return canUseDrinkQuiz(user);
   const cap = SCREEN_CAPABILITIES[name];
   if (!cap) return true;
   return hasCapability(user, cap);

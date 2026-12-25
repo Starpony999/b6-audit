@@ -9,7 +9,6 @@ import { THEME_COLORS } from "./theme.js";
 // A store code such as "WPR", or a list such as "WPR,SPZ", works too.
 // homeQuickLink: true also shows that app in the signed-in slide-out menu.
 // The drawer uses homeQuickLinks(), which keeps the same store rules as this page.
-const FORM = "https://docs.google.com/forms/d/e/1FAIpQLSfTtLq1g46gHuJmjVOQACQf6borQ-U-Gmp5nxNovkAsyvf_iA/viewform?usp=sharing&ouid=105390389904437266502";
 const FUNZONE = "https://starpony999.github.io/funzone-inventory/";
 const OPUS = "https://auth.opus.so/login";
 
@@ -34,6 +33,13 @@ export const USEFUL_LINKS = [
   {
     label: "7shifts",
     href: "https://app.7shifts.com/",
+    stores: "RANCH",
+    homeQuickLink: true,
+  },
+  {
+    label: "When I Work",
+    href: "https://login.wheniwork.com/",
+    stores: "ZIGGIS",
     homeQuickLink: true,
   },
   {
@@ -55,14 +61,13 @@ export const USEFUL_LINKS = [
   },
   {
     label: "Team Member Tuesday Form",
-    href: FORM,
+    href: "#/team-member-tuesday",
     stores: "RANCH",
   },
   {
     label: "FunZone Inventory App",
     href: FUNZONE,
     stores: "RANCH",
-    homeQuickLink: true,
   },
   {
     label: "RanchNet",
@@ -154,6 +159,10 @@ const SHEETS_ICON = '<svg viewBox="0 0 24 24" width="28" height="28" aria-hidden
 
 // Opus Training mark: deep teal square with the circle-and-cup icon.
 const OPUS_ICON = '<svg viewBox="0 0 24 24" width="28" height="28" aria-hidden="true" focusable="false"><rect x="1.5" y="1.5" width="21" height="21" rx="4" fill="#004540"/><circle cx="12" cy="8.1" r="2.35" fill="#fff"/><path d="M7.4 12.1h9.2c0 3.3-2 5.5-4.6 5.5s-4.6-2.2-4.6-5.5z" fill="#fff"/></svg>';
+
+export function isInAppHref(href) {
+  return String(href || "").trim().charAt(0) === "#";
+}
 
 export function isAppNavClick(el) {
   if (!el || !el.dataset || !el.dataset.nav) return false;
@@ -297,11 +306,17 @@ export function visibleLinks(user, stores) {
 
 // Home shows these in a fixed order. Anything else flagged homeQuickLink
 // follows, still filtered by the same store rules as the Links page.
-const HOME_QUICK_LABELS = ["Payroll/HR", "7shifts", "WhatsApp", "PRU", "Opus", "FunZone Inventory App"];
+const HOME_QUICK_LABELS = ["Payroll/HR", "7shifts", "When I Work", "WhatsApp", "PRU", "Opus"];
 
 function homeQuickRank(label) {
   const index = HOME_QUICK_LABELS.indexOf(label);
   return index === -1 ? HOME_QUICK_LABELS.length : index;
+}
+
+// FunZone Inventory sits in the main menu, not the APPS list. Same store rule as its Links card.
+export function funZoneMenuLink(user, stores) {
+  const item = USEFUL_LINKS.find((link) => link.href === FUNZONE);
+  return item && linkVisible(item, accessForLinks(user, stores)) ? item : null;
 }
 
 export function homeQuickLinks(user, stores) {
@@ -466,8 +481,11 @@ export function renderUsefulLinks(root, context) {
         const link = doc.createElement("a");
         link.className = "link-card";
         link.href = item.href;
-        link.target = "_blank";
-        link.rel = "noopener";
+        // In-app screens (# addresses) open in the same tab.
+        if (!isInAppHref(item.href)) {
+          link.target = "_blank";
+          link.rel = "noopener";
+        }
         setCardContents(link, doc, item.label, createLinkMark(doc, item.label, item.href, brand));
         root.appendChild(link);
       });

@@ -76,7 +76,7 @@ import {
   bindHeaderChrome,
   closeHeaderChrome,
   markPrimaryNavCurrent,
-  paintHeaderApps,
+  paintFunZoneMenu, paintHeaderApps,
   syncPrimaryNavVisibility,
 } from "./header-chrome.js";
 import {
@@ -159,8 +159,10 @@ import {
 import { detectPhotoEnvironment, mountRequiredPhoto } from "./profile-photo.js";
 import { bindPhotoModal, renderSettings } from "./settings.js";
 import { renderFeedback } from "./feedback.js";
+import { canUseTeamMemberTuesday, renderTeamMemberTuesday } from "./team-member-tuesday.js";
 import { renderBillsPage, resetBillsPage } from "./bills-page.js";
 import { renderInventoryPage, resetInventoryPage } from "./inventory-page.js";
+import { renderZiggisQuizPage, resetZiggisQuizPage } from "./ziggis-quiz-page.js";
 import {
   clearScreenCaches,
   readMeCache,
@@ -188,7 +190,7 @@ import {
 } from "./login-submit.js";
 import { bindForgotPassword, isResetRoute, resetParamsFromHash } from "./forgot-password.js";
 
-const VIEWS = ["login", "password", "photo", "settings", "feedback", "home", "links", "templates", "users", "audit", "todos", "mytodos", "pastdue", "start", "builder", "builder-detail", "builder-checklists", "certs", "cert-builder", "logs", "bills", "inventory"];
+const VIEWS = ["login", "password", "photo", "settings", "feedback", "home", "links", "templates", "users", "audit", "todos", "mytodos", "pastdue", "start", "builder", "builder-detail", "builder-checklists", "certs", "cert-builder", "logs", "bills", "inventory", "ziggis-quiz", "team-member-tuesday"];
 
 let photoModal = { open() {}, close() {}, isOpen() { return false; } };
 let photoGate = null;
@@ -516,6 +518,7 @@ function applyRoute(route) {
   if (route.name === "photo") renderPhotoGate();
   if (route.name === "settings") renderSettingsPage(route);
   if (route.name === "feedback") renderFeedbackPage();
+  if (route.name === "team-member-tuesday") renderTeamMemberTuesdayPage();
   if (route.name === "templates") {
     fillStores();
     const select = document.getElementById("auditStore");
@@ -548,6 +551,9 @@ function applyRoute(route) {
   if (route.name === "bills") renderBillsPage(document.getElementById("billsRoot"), route, { viewingAs: state.viewingAs });
   if (route.name === "inventory") {
     renderInventoryPage(document.getElementById("inventoryRoot"), route, { user: state.user, viewingAs: state.viewingAs, go });
+  }
+  if (route.name === "ziggis-quiz") {
+    renderZiggisQuizPage(document.getElementById("ziggisQuizRoot"), route, { user: state.user, viewingAs: state.viewingAs, go });
   }
   if (route.name === "cert-builder") {
     if (!hasCapability(state.user, "certs.edit")) {
@@ -947,6 +953,19 @@ function renderFeedbackPage() {
   });
 }
 
+function renderTeamMemberTuesdayPage() {
+  const root = document.getElementById("teamMemberTuesdayRoot");
+  renderTeamMemberTuesday(root, {
+    user: state.user,
+    stores: state.user ? viewingStores() : [],
+    viewingAs: state.viewingAs,
+    api,
+    onAuthError: (err) => {
+      if (err && (err.code === "unauthorized" || err.code === "session-expired")) showView("login");
+    },
+  });
+}
+
 function paintViewAsBanner() {
   const banner = document.getElementById("viewAsBanner");
   const text = document.getElementById("viewAsBannerText");
@@ -1012,6 +1031,7 @@ function invalidateSignedInViews() {
   invalidateLogsView();
   resetBillsPage();
   resetInventoryPage();
+  resetZiggisQuizPage();
   myTodosRequest += 1;
   const todosBox = document.getElementById("myTodosList");
   const todosBar = document.getElementById("myTodosStore");
@@ -1076,6 +1096,14 @@ function paintHome() {
   });
   document.querySelectorAll('a[data-nav="mytodos"]').forEach((todosLink) => {
     todosLink.hidden = !state.user;
+  });
+  paintFunZoneMenu(state.user, state.user ? viewingStores() : []);
+  document.querySelectorAll('a[data-nav="ziggis-quiz"]').forEach((quizLink) => {
+    quizLink.hidden = !canOpenScreen(state.user, "ziggis-quiz");
+  });
+  // Team Member Tuesday sits in the top menu for Pizza Ranch users, Senior Management, and admins.
+  document.querySelectorAll('a[data-nav="team-member-tuesday"]').forEach((tuesdayLink) => {
+    tuesdayLink.hidden = !state.user || !canUseTeamMemberTuesday(state.user, state.stores || []);
   });
   syncPrimaryNavVisibility();
   paintMyTodosHeader(state.user);
@@ -3638,6 +3666,7 @@ async function logout() {
   clearScreenCaches();
   resetBillsPage();
   resetInventoryPage();
+  resetZiggisQuizPage();
   clearDraft(localStorage);
   clearDestination();
   if (photoGate) {
