@@ -11262,10 +11262,7 @@ function submitInventorySession_(body, user) {
   var orders = mergeInventoryOrders_(inventoryJson_(row.ordersJson), body.orders);
   var required = inventoryRequiredItems_(items, mode);
   if (!required.length) throw fail_('This store does not have an item list yet.', 'no-items');
-  var missing = required.filter(function (item) { return !inventoryEntered_(counts[inventoryItemKey_(item)]); });
-  if (missing.length) {
-    throw fail_(missing.length + (missing.length === 1 ? ' item still needs' : ' items still need') + ' a count. Enter 0 if there is none.', 'incomplete');
-  }
+  // Blank items and blank boxes are submitted as 0 (see the snapshot below).
   var lines = mode === 'inventory' ? [] : inventoryOrderLines_(items, counts, orders);
   var unset = lines.filter(function (line) { return line.orderQty === null; });
   if (unset.length) throw fail_('Enter an order quantity for ' + unset[0].description + '. Its par is in pounds.', 'order-needed');
@@ -11273,7 +11270,7 @@ function submitInventorySession_(body, user) {
   var snapshot = JSON.stringify({
     areas: inventoryAreas_(required),
     counts: required.map(function (item) {
-      var entry = counts[inventoryItemKey_(item)];
+      var entry = counts[inventoryItemKey_(item)] || {};
       return [item.area, item.itemNo, item.description, item.packSize, inventoryNumber_(entry.c) || 0, inventoryNumber_(entry.e) || 0];
     }),
     lines: lines.map(function (line) {
