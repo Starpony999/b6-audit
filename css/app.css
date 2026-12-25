@@ -621,6 +621,11 @@ form {
   margin: 0 auto;
   padding: 0 20px 28px;
   text-align: center;
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0 8px;
 }
 .site-footer a {
   display: inline-flex;
