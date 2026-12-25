@@ -84,9 +84,9 @@ const BOTH = [
   { code: "WPR", label: "Pizza Ranch Wentzville" },
   { code: "WZ", label: "Ziggi's Coffee Wentzville" },
 ];
-const RANCH_APPS = ["Payroll/HR", "7shifts", "WhatsApp", "PRU"];
+const RANCH_APPS = ["Payroll/HR", "7shifts", "WhatsApp", "PRU", "FunZone Inventory App"];
 const ZIGGIS_APPS = ["Payroll/HR", "7shifts", "WhatsApp", "Opus"];
-const B6_APPS = ["Payroll/HR", "7shifts", "WhatsApp", "PRU", "Opus"];
+const B6_APPS = ["Payroll/HR", "7shifts", "WhatsApp", "PRU", "Opus", "FunZone Inventory App"];
 const OPUS = "https://auth.opus.so/login";
 
 function assertAppButtons(root, expected, where) {

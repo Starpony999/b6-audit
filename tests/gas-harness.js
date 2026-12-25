@@ -73,11 +73,30 @@ export function createHarness() {
             while (line.length < c1) line.push('');
             line[c1 - 1] = value;
           },
+          setValues(values) {
+            if (values.length !== rCount || values.some((line) => line.length !== cCount)) {
+              throw new Error('setValues size does not match the range');
+            }
+            values.forEach((line, r) => {
+              ensureRow(rows, r1 + r);
+              const target = rows[r1 - 1 + r];
+              while (target.length < c1 - 1 + cCount) target.push('');
+              line.forEach((value, c) => { target[c1 - 1 + c] = value; });
+            });
+          },
+          clearContent() {
+            for (let r = 0; r < rCount; r += 1) {
+              const target = rows[r1 - 1 + r];
+              for (let c = 0; target && c < cCount; c += 1) target[c1 - 1 + c] = '';
+            }
+            while (rows.length && rows[rows.length - 1].every((cell) => cell === '' || cell == null)) rows.pop();
+          },
           setDataValidation() {},
           setNumberFormat() {},
         };
       },
       getMaxRows() { return Math.max(rows.length, 100); },
+      insertRowsAfter() {},
       getDataRange() {
         return sheet.getRange(1, 1, Math.max(rows.length, 1), lastCol(rows));
       },
@@ -227,6 +246,8 @@ export function createHarness() {
       getScriptProperties: () => ({
         getProperty: (key) => (Object.prototype.hasOwnProperty.call(props, key) ? props[key] : null),
         setProperty: (key, value) => { props[key] = String(value); },
+        deleteProperty: (key) => { delete props[key]; },
+        getProperties: () => Object.assign({}, props),
       }),
     },
     CacheService: {

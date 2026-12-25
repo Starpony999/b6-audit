@@ -27,6 +27,8 @@ test("templates and people are cached briefly, and a save shows up right away", 
 
   const users = h.call({ action: "listUsers", token: admin.token });
   assert.equal(users.ok, true, users.message);
+  // The people screen reads photos straight from the sheet. Other pages use the short copy.
+  h.context.listUsers();
   const cachedUsers = [...h.cache.keys()].filter((k) => k.indexOf("tbl:v1:Users:") === 0);
   assert.equal(cachedUsers.length >= 1, true, "people cached");
   cachedUsers.forEach((k) => assert.equal(h.cache.get(k).v.indexOf("avatarDataUrl"), -1, "photos not cached"));

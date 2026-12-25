@@ -99,6 +99,7 @@ test("the signed-in header puts the hamburger left of the logo and keeps Admin o
   assert.match(topNav, />Home</);
   assert.match(topNav, />Links</);
   assert.match(topNav, />To-Dos</);
+  assert.match(topNav, /<a href="faq\.html" data-nav="faq">FAQ<\/a>/);
   assert.doesNotMatch(topNav, />Issues</);
   assert.doesNotMatch(topNav, /data-nav="issues"/);
   assert.doesNotMatch(html, /id="view-issues"/);
@@ -206,7 +207,7 @@ test("the slide-out drawer lists brand-gated app links with icons below the page
   const ziggis = [{ code: "SPZ", label: "Ziggi's Coffee St. Peters" }];
   mountChrome();
   paintHeaderApps(person("manager", "WPR"), ranch);
-  assertDrawerApps(["Payroll/HR", "7shifts", "WhatsApp", "PRU"], "pizza ranch");
+  assertDrawerApps(["Payroll/HR", "7shifts", "WhatsApp", "PRU", "FunZone Inventory App"], "pizza ranch");
   assert.equal(document.getElementById("navDrawerApps").textContent.includes("Opus"), false);
 
   paintHeaderApps(person("manager", "SPZ"), ziggis);
@@ -214,7 +215,7 @@ test("the slide-out drawer lists brand-gated app links with icons below the page
   assert.equal(document.getElementById("navDrawerApps").textContent.includes("PRU"), false);
 
   paintHeaderApps(person("admin", "WPR"), ranch);
-  assertDrawerApps(["Payroll/HR", "7shifts", "WhatsApp", "PRU", "Opus"], "b6");
+  assertDrawerApps(["Payroll/HR", "7shifts", "WhatsApp", "PRU", "Opus", "FunZone Inventory App"], "b6");
   const pageLinks = document.querySelectorAll("#navDrawerNav a[data-nav]");
   const appLinks = document.querySelectorAll("#navDrawerAppsList a[data-app]");
   assert.ok(pageLinks.length > 0);

@@ -194,7 +194,7 @@ test("Payroll/HR replaces the IPS label on the Links page and stays with the oth
 
 test("home quick links use the same store rules and leave the other cards on Links only", () => {
   const flagged = USEFUL_LINKS.filter((item) => item.homeQuickLink).map((item) => item.label);
-  assert.deepEqual(flagged, ["Payroll/HR", "7shifts", "WhatsApp", "PRU", "Opus"]);
+  assert.deepEqual(flagged, ["Payroll/HR", "7shifts", "WhatsApp", "PRU", "Opus", "FunZone Inventory App"]);
   assert.equal(USEFUL_LINKS.find((item) => item.label === "Team Member Tuesday Form").homeQuickLink, undefined);
   assert.equal(USEFUL_LINKS.find((item) => item.label === "RanchNet").homeQuickLink, undefined);
   const ranch = { role: "team", store: "WPR", storeRoles: { WPR: "team" } };
@@ -203,15 +203,16 @@ test("home quick links use the same store rules and leave the other cards on Lin
   const both = { role: "gm", store: "ALL", storeRoles: { WPR: "gm", WZ: "gm" } };
   const preview = { userId: "view-as-role", role: "team", name: "Team Member", store: "WZ", storeRoles: { WZ: "team" } };
   const previewRanch = { userId: "view-as-user", role: "manager", name: "Ranch Manager", store: "CPR", storeRoles: { CPR: "manager" } };
-  assert.deepEqual(homeQuickLinks(ranch, [{ code: "WPR" }]).map((item) => item.label), ["Payroll/HR", "7shifts", "WhatsApp", "PRU"]);
+  assert.deepEqual(homeQuickLinks(ranch, [{ code: "WPR" }]).map((item) => item.label), ["Payroll/HR", "7shifts", "WhatsApp", "PRU", "FunZone Inventory App"]);
   assert.deepEqual(homeQuickLinks(ziggis, [{ code: "SPZ" }]).map((item) => item.label), ["Payroll/HR", "7shifts", "WhatsApp", "Opus"]);
-  assert.deepEqual(homeQuickLinks(admin, [{ code: "SPZ" }]).map((item) => item.label), ["Payroll/HR", "7shifts", "WhatsApp", "PRU", "Opus"]);
-  assert.deepEqual(homeQuickLinks(both).map((item) => item.label), ["Payroll/HR", "7shifts", "WhatsApp", "PRU", "Opus"]);
+  assert.deepEqual(homeQuickLinks(admin, [{ code: "SPZ" }]).map((item) => item.label), ["Payroll/HR", "7shifts", "WhatsApp", "PRU", "Opus", "FunZone Inventory App"]);
+  assert.deepEqual(homeQuickLinks(both).map((item) => item.label), ["Payroll/HR", "7shifts", "WhatsApp", "PRU", "Opus", "FunZone Inventory App"]);
   assert.deepEqual(homeQuickLinks(preview, [{ code: "WZ" }]).map((item) => item.label), ["Payroll/HR", "7shifts", "WhatsApp", "Opus"]);
   assert.equal(homeQuickLinks(preview, [{ code: "WZ" }]).some((item) => item.label === "PRU"), false);
   assert.equal(homeQuickLinks(previewRanch, [{ code: "CPR" }]).some((item) => item.label === "Opus"), false);
   assert.equal(homeQuickLinks(ranch, [{ code: "WPR" }]).some((item) => item.label === "Opus"), false);
   assert.equal(homeQuickLinks(null).some((item) => item.label === "PRU"), false);
+  assert.equal(homeQuickLinks(null).some((item) => item.label === "FunZone Inventory App"), false);
   assert.equal(homeQuickLinks(null).some((item) => item.label === "Opus"), false);
   assert.equal(homeQuickLinks(null).some((item) => item.label === "Payroll/HR"), true);
   assert.equal(homeQuickLinks(ranch, [{ code: "WPR" }]).every((item) => visibleLinks(ranch, [{ code: "WPR" }]).some((card) => card.href === item.href)), true);
@@ -567,4 +568,10 @@ test("store social URLs live in one list, and a person's stores are first", () =
   assert.equal(cprX.attrs["aria-label"], "Pizza Ranch Cottleville on X");
   assert.equal(cprX.target, "_blank");
   assert.match(cprX.innerHTML, /<svg/);
+});
+
+test("the FAQ menu link opens its own page instead of an in-app screen", () => {
+  const link = (href) => ({ dataset: { nav: "faq" }, getAttribute: (name) => (name === "href" ? href : null) });
+  assert.equal(isAppNavClick(link("faq.html")), false);
+  assert.equal(isAppNavClick(link("#/home")), true);
 });

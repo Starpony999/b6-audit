@@ -1223,9 +1223,9 @@ test("BYW is Buffet Your Way", () => {
   assert.ok(!Object.values(QUALTRICS_LABELS).some((l) => /best you/i.test(l)));
 });
 
-test("Day comparison averages the same weekday over the prior four weeks", () => {
+test("Day comparison averages the four most recent open days of the same weekday", () => {
   const s = store("WPR", [
-    day("2026-11-17", 99999, 9999, 999, 999), // five weeks back: ignored
+    day("2026-11-17", 99999, 9999, 999, 999), // five weeks back: not needed
     ...TUESDAYS,
     day("2026-12-21", 99999, 9999, 999, 999), // Monday: ignored
     day("2026-12-22", 1100, 180, 22, 50),
@@ -1242,7 +1242,8 @@ test("Day comparison averages the same weekday over the prior four weeks", () =>
     ["good", "good", "bad", "bad", "good"]
   );
 
-  const three = computeTrends([store("WPR", s.daily.filter((r) => r.date !== "2026-12-01"))], "daily", "2026-12-22");
+  // Without 11/17 to fall back on, a missing Tuesday leaves three.
+  const three = computeTrends([store("WPR", s.daily.filter((r) => r.date !== "2026-12-01" && r.date !== "2026-11-17"))], "daily", "2026-12-22");
   assert.equal(three.netSales.label, "vs. 3-Tue avg");
 });
 
@@ -1289,7 +1290,7 @@ test("Comparisons stay blank for pending labor, short history, and zero values",
   assert.ok(Object.values(computeTrends([], "daily", "")).every((v) => v === null));
 });
 
-test("Week comparison uses the four calendar weeks before the selected week", () => {
+test("Week comparison uses the four most recent open weeks before the selected week", () => {
   const weeks = [
     week("2026-11-08", 9999, 999, 99, 999), // five weeks back
     week("2026-11-15", 6000, 1000, 100, 300),
@@ -1307,8 +1308,11 @@ test("Week comparison uses the four calendar weeks before the selected week", ()
   near(t.avgTicket.pct, 10);
   assert.equal(t.netSales.label, "vs. prior 4-wk avg");
 
+  // A week that was closed or never reported is replaced by the week before it.
   weeks.splice(2, 1);
-  assert.equal(computeTrends([store("WPR", [], weeks)], "weekly", "2026-12-13").netSales.label, "vs. prior 3-wk avg");
+  const skipped = computeTrends([store("WPR", [], weeks)], "weekly", "2026-12-13");
+  assert.equal(skipped.netSales.label, "vs. prior 4-wk avg");
+  near(skipped.netSales.pct, (7700 / ((9999 + 6000 + 7000 + 7000) / 4) - 1) * 100);
 });
 
 test("A partial week is only compared with the same days of prior weeks", () => {
@@ -1624,4 +1628,51 @@ test("Reviewer names are cut to the first name on save, on read, and on screen",
   ctrl.destroy();
   assert.match(host.querySelector(".sales-comment-reviewer").textContent, /Jane/);
   assert.ok(!/Smith/.test(host.textContent));
+});
+
+test("A closed holiday is skipped and the week before it completes the 4-day average", () => {
+  const thursdays = (holiday) => [
+    day("2026-11-12", 9000, 900, 90, 900), // six weeks back, not needed
+    day("2026-11-19", 1400, 200, 20, 100),
+    ...(holiday ? [holiday] : []),
+    day("2026-12-03", 1000, 200, 20, 100),
+    day("2026-12-10", 1000, 200, 20, 100),
+    day("2026-12-17", 1000, 200, 20, 100),
+    day("2026-12-24", 1210, 200, 20, 100),
+  ];
+  const closed = [
+    null, // no row at all
+    day("2026-11-26", 0, 0, 0, 0),
+    day("2026-11-26", 0, 50, 5, 0), // closed, but someone clocked in
+  ];
+  closed.forEach((holiday) => {
+    const t = computeTrends([store("WPR", thursdays(holiday))], "daily", "2026-12-24");
+    ["netSales", "laborDollars", "laborHours", "tCount", "avgTicket"].forEach((f) => {
+      assert.equal(t[f].count, 4, f);
+      assert.equal(t[f].label, "vs. 4-Thu avg", f);
+    });
+    near(t.netSales.pct, 10);
+    near(t.laborDollars.pct, 0);
+  });
+
+  // An open holiday still counts, and nothing older is pulled in.
+  const open = computeTrends([store("WPR", thursdays(day("2026-11-26", 1000, 200, 20, 100)))], "daily", "2026-12-24");
+  assert.equal(open.netSales.count, 4);
+  near(open.netSales.pct, 21);
+});
+
+test("The look back for open days stops after ten weeks or when history runs out", () => {
+  const old = [11, 12, 13].map((k) => day(shiftIsoDate("2026-12-24", -7 * k), 1000, 200, 20, 100));
+  const recent = [1, 2].map((k) => day(shiftIsoDate("2026-12-24", -7 * k), 1000, 200, 20, 100));
+  const rows = [...old, ...recent, day("2026-12-24", 1100, 200, 20, 100)];
+  assert.equal(computeTrends([store("WPR", rows)], "daily", "2026-12-24").netSales.label, "vs. 2-Thu avg");
+});
+
+test("Combined stores skip a day when either store was closed", () => {
+  const dates = ["2026-11-19", "2026-11-26", "2026-12-03", "2026-12-10", "2026-12-17", "2026-12-24"];
+  const wpr = store("WPR", dates.map((d) => day(d, 1000, 200, 20, 100)));
+  const cpr = store("CPR", dates.map((d) => day(d, d === "2026-11-26" ? 0 : 500, 100, 10, 50)));
+  const t = computeTrends([wpr, cpr], "daily", "2026-12-24").netSales;
+  assert.equal(t.count, 4);
+  near(t.pct, 0);
 });
