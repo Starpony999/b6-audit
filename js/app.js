@@ -160,6 +160,7 @@ import { detectPhotoEnvironment, mountRequiredPhoto } from "./profile-photo.js";
 import { bindPhotoModal, renderSettings } from "./settings.js";
 import { renderFeedback } from "./feedback.js";
 import { renderBillsPage, resetBillsPage } from "./bills-page.js";
+import { renderInventoryPage, resetInventoryPage } from "./inventory-page.js";
 import {
   clearScreenCaches,
   readMeCache,
@@ -185,12 +186,14 @@ import {
   restoreLoginSubmitForLoginScreen,
   submitLogin,
 } from "./login-submit.js";
+import { bindForgotPassword, isResetRoute, resetParamsFromHash } from "./forgot-password.js";
 
-const VIEWS = ["login", "password", "photo", "settings", "feedback", "home", "links", "templates", "users", "audit", "todos", "mytodos", "pastdue", "start", "builder", "builder-detail", "builder-checklists", "certs", "cert-builder", "logs", "bills"];
+const VIEWS = ["login", "password", "photo", "settings", "feedback", "home", "links", "templates", "users", "audit", "todos", "mytodos", "pastdue", "start", "builder", "builder-detail", "builder-checklists", "certs", "cert-builder", "logs", "bills", "inventory"];
 
 let photoModal = { open() {}, close() {}, isOpen() { return false; } };
 let photoGate = null;
 
+let forgotPassword = { show() {}, hide() {} };
 const state = {
   user: null,
   stores: [],
@@ -413,6 +416,7 @@ function go(route, opts) {
 }
 
 function viewIdFor(name) {
+  if (name === "reset-password") return "login";
   if (String(name || "").indexOf("logs") === 0) return "logs";
   if (name === "builder-checklist") return "builder-checklists";
   return name;
@@ -447,6 +451,8 @@ function activate(name, route) {
     restoreLoginSubmitForLoginScreen(document, !!state.user);
     loadGuestTips(document, { api });
   }
+  if (name === "reset-password") forgotPassword.show(resetParamsFromHash(location.hash));
+  else if (viewName === "login") forgotPassword.hide();
   const keepTodoPlace = viewName === "mytodos" && route && (route.todoId || route.scheduleId);
   if (!keepTodoPlace) window.scrollTo(0, 0);
 }
@@ -540,6 +546,9 @@ function applyRoute(route) {
   }
   if (route.name === "certs") renderCerts(route, state.user);
   if (route.name === "bills") renderBillsPage(document.getElementById("billsRoot"), route, { viewingAs: state.viewingAs });
+  if (route.name === "inventory") {
+    renderInventoryPage(document.getElementById("inventoryRoot"), route, { user: state.user, viewingAs: state.viewingAs, go });
+  }
   if (route.name === "cert-builder") {
     if (!hasCapability(state.user, "certs.edit")) {
       const root = document.getElementById("certBuilderBox");
@@ -1002,6 +1011,7 @@ function invalidateSignedInViews() {
   clearCertViewCache();
   invalidateLogsView();
   resetBillsPage();
+  resetInventoryPage();
   myTodosRequest += 1;
   const todosBox = document.getElementById("myTodosList");
   const todosBar = document.getElementById("myTodosStore");
@@ -1059,7 +1069,7 @@ function paintHome() {
   paintLinks();
   paintAccount();
   paintHeaderApps(state.user, state.user ? viewingStores() : []);
-  const loggedOutHidden = { certs: true, people: true, builder: true, pastdue: true, "certs.edit": true, logs: true, "logs.edit": true, todos: true, bills: true };
+  const loggedOutHidden = { certs: true, people: true, builder: true, pastdue: true, "certs.edit": true, logs: true, "logs.edit": true, todos: true, bills: true, inventory: true };
   document.querySelectorAll("[data-cap]").forEach((el) => {
     const cap = el.dataset.cap;
     el.hidden = state.user ? !hasCapability(state.user, cap) : !!loggedOutHidden[cap];
@@ -3581,26 +3591,6 @@ async function onLogin(event) {
   });
 }
 
-async function onBootstrap(event) {
-  event.preventDefault();
-  setStatus("bootStatus", "Creating…");
-  try {
-    acceptSession(await api("bootstrapAdmin", {
-      name: document.getElementById("bootName").value.trim(),
-      email: document.getElementById("bootEmail").value.trim(),
-      password: document.getElementById("bootPassword").value,
-      passwordConfirm: document.getElementById("bootPassword2").value,
-      bootstrapSecret: document.getElementById("bootSecret").value,
-      store: "ALL",
-    }));
-    document.getElementById("bootPassword").value = "";
-    document.getElementById("bootPassword2").value = "";
-    document.getElementById("bootSecret").value = "";
-  } catch (err) {
-    setStatus("bootStatus", err.message, true);
-  }
-}
-
 async function onPassword(event) {
   event.preventDefault();
   setStatus("passwordStatus", "Saving…");
@@ -3647,6 +3637,7 @@ async function logout() {
   clearToken();
   clearScreenCaches();
   resetBillsPage();
+  resetInventoryPage();
   clearDraft(localStorage);
   clearDestination();
   if (photoGate) {
@@ -3762,7 +3753,25 @@ async function init() {
   });
   autosave.start();
   document.getElementById("loginForm").addEventListener("submit", onLogin);
-  document.getElementById("bootstrapForm").addEventListener("submit", onBootstrap);
+  forgotPassword = bindForgotPassword(document, {
+    api,
+    goLogin: (email, message) => {
+      // A reset signs out every device, so drop any saved sign-in on this one.
+      if (getToken()) {
+        clearToken();
+        clearScreenCaches();
+        state.user = null;
+      }
+      const emailInput = document.getElementById("loginEmail");
+      if (emailInput && email) emailInput.value = email;
+      const pw = document.getElementById("loginPassword");
+      if (pw) pw.value = "";
+      resetLoginSubmit(document);
+      go({ name: "login" }, { replace: true });
+      setStatus("loginStatus", message || "", false);
+      if (pw && pw.focus) pw.focus({ preventScroll: true });
+    },
+  });
   document.getElementById("passwordForm").addEventListener("submit", onPassword);
   bindTodoCreate();
   bindTodoDueDateConfirm();
@@ -3813,9 +3822,6 @@ async function init() {
     }
     logout();
   });
-  document.getElementById("showBootstrap").addEventListener("click", () => {
-    document.getElementById("bootstrapForm").hidden = false;
-  });
   const viewAsExit = document.getElementById("viewAsExit");
   if (viewAsExit) {
     viewAsExit.addEventListener("click", () => {
@@ -3851,6 +3857,11 @@ async function init() {
     const requested = routeFromHash(location.hash || "#/home");
     if (requested.name === "links") {
       go({ name: "links" }, { replace: true });
+      return;
+    }
+    if (requested.name === "reset-password") {
+      // Keep the email, code, and token from the reset link in the address.
+      applyRoute(requested);
       return;
     }
     if (requested.name !== "login" && requested.name !== "home") {
@@ -3950,12 +3961,20 @@ function enterSignedIn(me) {
   state.ready = true;
   if (shouldForceLoginSteps(me.user, me.viewingAs)) {
     const requested = routeFromHash(location.hash || "#/home");
+    if (requested.name === "reset-password") {
+      openCurrentRoute();
+      return;
+    }
     if (requested.name !== "password" && requested.name !== "login") rememberDestination(requested);
     go({ name: "password" }, { replace: true });
     return;
   }
   if (!me.viewingAs && needsProfilePhoto(me.user)) {
     const requested = routeFromHash(location.hash || "#/home");
+    if (requested.name === "reset-password") {
+      openCurrentRoute();
+      return;
+    }
     if (requested.name !== "photo" && requested.name !== "login" && requested.name !== "password") {
       rememberDestination(requested);
     }

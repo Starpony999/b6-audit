@@ -225,6 +225,8 @@ export function computeMetrics(row) {
 // ---------------------------------------------------------------------------
 
 const TREND_WEEKS = 4;
+// How far back to look for four open periods when some were closed or not reported.
+const TREND_LOOKBACK_WEEKS = 10;
 const TREND_MIN_POINTS = 2;
 const TREND_FLAT_PCT = 0.05;
 const ALL_WEEK_OFFSETS = [0, 1, 2, 3, 4, 5, 6];
@@ -311,8 +313,9 @@ function makeTrend(pct, count, lowerIsGood, labelFor) {
   };
 }
 
-// Compares one day with the same weekday, or one week with the weeks before it, over the prior
-// four weeks. Pass one store, or both stores of a combined view. A prior period only counts when
+// Compares one day with the same weekday, or one week with the weeks before it, over the four
+// most recent open periods. A closed holiday (no row, or no sales) is skipped and an earlier week takes
+// its place. Pass one store, or both stores of a combined view. A prior period only counts when
 // exactly the same stores (and, for weeks, the same days) reported.
 export function computeTrends(stores, view, periodKey) {
   const none = { netSales: null, laborDollars: null, laborHours: null, tCount: null, avgTicket: null };
@@ -327,10 +330,11 @@ export function computeTrends(stores, view, periodKey) {
   if (weekly && selected.some((row, i) => row && !offsets[i])) return none;
 
   const priors = [];
-  for (let k = 1; k <= TREND_WEEKS; k += 1) {
+  for (let k = 1; k <= TREND_LOOKBACK_WEEKS && priors.length < TREND_WEEKS; k += 1) {
     const priorKey = shiftIsoDate(key, -7 * k);
     const found = list.map((store) => findReported(store, view, priorKey));
     if (!found.every((row, i) => Boolean(row) === Boolean(selected[i]))) continue;
+    if (!found.every((row) => !row || row.netSales > 0)) continue;
     const matched = found.map((row, i) => {
       if (!row) return [];
       return weekly ? matchingWeekRows(list[i], row, offsets[i]) : [row];

@@ -31,15 +31,15 @@ export const ROLE_RANK = {
 export const LEVEL_CAPABILITIES = {
   team: ["home", "links", "profile"],
   trainer: ["home", "links", "profile", "certs", "logs"],
-  manager: ["home", "links", "profile", "certs", "certs.override", "certs.export", "audits", "todos", "logs", "logs.report", "sales"],
-  gm: ["home", "links", "profile", "certs", "certs.override", "certs.export", "audits", "todos", "people", "logs", "logs.report", "logs.edit", "sales", "bills"],
+  manager: ["home", "links", "profile", "certs", "certs.override", "certs.export", "audits", "todos", "logs", "logs.report", "sales", "inventory"],
+  gm: ["home", "links", "profile", "certs", "certs.override", "certs.export", "audits", "todos", "people", "logs", "logs.report", "logs.edit", "sales", "bills", "inventory"],
 };
 
 export const ADMIN_CAPABILITIES = [
   "home", "links", "profile", "certs", "certs.override", "certs.export",
   "audits", "todos", "people",
   "builder", "pastdue", "certs.edit",
-  "logs", "logs.report", "logs.edit", "sales", "bills",
+  "logs", "logs.report", "logs.edit", "sales", "bills", "inventory",
 ];
 
 // Always on. A custom permission cannot take these away.
@@ -66,6 +66,7 @@ export const CAPABILITY_COPY = {
   "certs.edit": { label: "Manage certifications", description: "Edit certification templates and reported questions." },
   sales: { label: "Sales & Labor", description: "See daily and weekly sales, labor, and guest sentiment for their stores." },
   bills: { label: "Bills", description: "Submit, approve, and track bills and reimbursements for their stores." },
+  inventory: { label: "Inventory / Order", description: "Count inventory and build truck orders for their stores." },
 };
 
 // Screens that need a capability. Home, Links, Settings, and password
@@ -90,6 +91,7 @@ export const SCREEN_CAPABILITIES = {
   pastdue: "pastdue",
   "cert-builder": "certs.edit",
   bills: "bills",
+  inventory: "inventory",
 };
 
 const ROLE_LABELS = { admin: "Admin" };

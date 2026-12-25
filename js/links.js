@@ -62,6 +62,7 @@ export const USEFUL_LINKS = [
     label: "FunZone Inventory App",
     href: FUNZONE,
     stores: "RANCH",
+    homeQuickLink: true,
   },
   {
     label: "RanchNet",
@@ -157,7 +158,8 @@ const OPUS_ICON = '<svg viewBox="0 0 24 24" width="28" height="28" aria-hidden="
 export function isAppNavClick(el) {
   if (!el || !el.dataset || !el.dataset.nav) return false;
   const href = typeof el.getAttribute === "function" ? String(el.getAttribute("href") || "") : "";
-  return !/^https?:\/\//i.test(href.trim());
+  // In-app screens use # addresses. faq.html and outside sites open as normal links.
+  return !href.trim() || href.trim().charAt(0) === "#";
 }
 
 export function fallbackLetter(label) {
@@ -295,7 +297,7 @@ export function visibleLinks(user, stores) {
 
 // Home shows these in a fixed order. Anything else flagged homeQuickLink
 // follows, still filtered by the same store rules as the Links page.
-const HOME_QUICK_LABELS = ["Payroll/HR", "7shifts", "WhatsApp", "PRU", "Opus"];
+const HOME_QUICK_LABELS = ["Payroll/HR", "7shifts", "WhatsApp", "PRU", "Opus", "FunZone Inventory App"];
 
 function homeQuickRank(label) {
   const index = HOME_QUICK_LABELS.indexOf(label);

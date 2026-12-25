@@ -15,6 +15,9 @@ const ADMIN_SCREENS = { users: true, builder: true, "builder-detail": true, past
 const BILLS_VIEWS = ["approvals", "new", "books", "alerts", "workflows"];
 const BILLS_RECORD_VIEWS = ["bill", "approve"];
 
+// Pages inside Inventory / Order. The first page has no view in its address.
+const INVENTORY_VIEWS = ["count", "review", "history", "record"];
+
 export function canUseCerts(role) {
   const name = String(role || "").toLowerCase();
   return name === "admin" || name === "gm" || name === "manager" || name === "trainer";
@@ -53,6 +56,7 @@ export function routeFromHash(hash) {
   if (head === "home") return { name: "home" };
   if (head === "links") return { name: "links" };
   if (head === "login") return { name: "login" };
+  if (head === "reset-password") return { name: "reset-password", query };
   if (head === "password") return { name: "password" };
   if (head === "photo") return { name: "photo" };
   if (head === "settings") {
@@ -111,6 +115,15 @@ export function routeFromHash(hash) {
     const view = String(parts[1] || "").toLowerCase();
     if (BILLS_RECORD_VIEWS.indexOf(view) !== -1 && parts[2]) return { name: "bills", billsView: view, billId: parts[2] };
     return { name: "bills", billsView: BILLS_VIEWS.indexOf(view) !== -1 ? view : "home", billId: "" };
+  }
+  if (head === "inventory") {
+    const view = INVENTORY_VIEWS.indexOf(query.view) !== -1 ? query.view : "home";
+    return {
+      name: "inventory",
+      store: /^[A-Za-z]{2,4}$/.test(query.store || "") ? query.store.toUpperCase() : "",
+      inventoryView: view,
+      sessionId: query.session || "",
+    };
   }
   if (head === "reports" || head === "past-due" || head === "pastdue") return { name: "pastdue" };
   if (head === "schedules") return { name: "mytodos", tab: "recurring", legacySchedules: true };
@@ -184,6 +197,7 @@ function hashForLog(route) {
 export function hashForRoute(route) {
   const name = route && route.name;
   if (name === "login") return "#/login";
+  if (name === "reset-password") return "#/reset-password";
   if (name === "links") return "#/links";
   if (name === "password") return "#/password";
   if (name === "photo") return "#/photo";
@@ -244,6 +258,13 @@ export function hashForRoute(route) {
     }
     return BILLS_VIEWS.indexOf(route.billsView) !== -1 ? "#/bills/" + route.billsView : "#/bills";
   }
+  if (name === "inventory") {
+    const params = [];
+    if (route.store) params.push("store=" + encodeURIComponent(route.store));
+    if (INVENTORY_VIEWS.indexOf(route.inventoryView) !== -1) params.push("view=" + route.inventoryView);
+    if (route.sessionId) params.push("session=" + encodeURIComponent(route.sessionId));
+    return "#/inventory" + (params.length ? "?" + params.join("&") : "");
+  }
   if (name === "pastdue") return "#/reports";
   if (name === "logs" || name === "logs-fill" || name === "logs-history" || name === "logs-open" || name === "logs-templates" || name === "logs-template") {
     return hashForLog(route);
@@ -292,9 +313,10 @@ export function forcedSessionRoute(user, route, viewing) {
     return null;
   }
   if (!user) {
-    if (name === "login" || name === "links") return null;
+    if (name === "login" || name === "links" || name === "reset-password") return null;
     return { name: "login", remember: true };
   }
+  if (name === "reset-password") return null;
   if (user.mustChangePassword) {
     if (name === "password") return null;
     return { name: "password", remember: name !== "login" };

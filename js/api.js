@@ -124,7 +124,9 @@ export async function api(action, payload, opts) {
     throw bad;
   }
   // Any save can change what a cached screen shows, so drop the screen caches.
-  if (data && data.ok !== false && !READ_ONLY_ACTIONS.has(action) && action !== "login") {
+  // A count saves every few seconds and shows on no other screen, so those don't.
+  const typing = action === "saveInventoryDraft" && payload && payload.sessionId && !payload.discard;
+  if (data && data.ok !== false && !READ_ONLY_ACTIONS.has(action) && action !== "login" && !typing) {
     try { clearScreenCaches(); } catch (cacheErr) {}
   }
   if (!data || data.ok === false) {

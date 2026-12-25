@@ -1,0 +1,1335 @@
+// Inventory / Order screens: pick a store, count area by area, review the
+// truck order, submit, and look back at past ones.
+
+import { api } from "./api.js";
+import { hasCapabilityAtStore, storeChoiceLabel, STORE_CHOICES } from "./roles.js";
+import { formatChicagoWhen } from "./dates.js";
+import { readScreenCache, writeScreenCache, skeletonHtml } from "./screen-cache.js";
+import {
+  INVENTORY_MODES, RANCH_INVENTORY_STORES, areaProgress, caseCount, countSheetCsv, csvName, isEntered, itemKey,
+  martinItem, martinOrderCsv, modeLabel, money, nextUncounted, orderLines, orderTotals, readCatalogFile,
+  readTypedQty, requiredItems, shortQty,
+} from "./inventory-math.js";
+import { createDraftSaver } from "./inventory-draft.js";
+import {
+  keypadPress, keypadValue, nextListStop, nextFocusStop, previousFocusStop, readCountLayout, writeCountLayout,
+} from "./inventory-count-mode.js";
+
+const STORE_KEY = "b6inventory.store";
+
+let host = null;
+let ctx = null;
+let route = null;
+let visit = 0;
+let current = null; // the open count: { session, areas, items, required, area, saver }
+let reviewShowAll = false;
+
+function el(tag, attrs, children) {
+  const node = document.createElement(tag);
+  Object.keys(attrs || {}).forEach((name) => {
+    const value = attrs[name];
+    if (value === null || value === undefined || value === false) return;
+    if (name === "text") node.textContent = value;
+    else if (name.slice(0, 2) === "on") node.addEventListener(name.slice(2), value);
+    else node.setAttribute(name, value === true ? "" : value);
+  });
+  (children || []).forEach((child) => { if (child) node.append(child); });
+  return node;
+}
+
+function button(label, onclick, className, attrs) {
+  return el("button", Object.assign({ type: "button", class: className || null, text: label, onclick }, attrs || {}));
+}
+
+function rememberedStore() {
+  try { return localStorage.getItem(STORE_KEY) || ""; } catch (err) { return ""; }
+}
+
+function rememberStore(code) {
+  try { localStorage.setItem(STORE_KEY, code); } catch (err) {}
+}
+
+function readOnly() {
+  return !!(ctx && ctx.viewingAs);
+}
+
+export function inventoryStoresFor(user) {
+  return STORE_CHOICES.filter((store) => hasCapabilityAtStore(user, store.code, "inventory"));
+}
+
+// One store opens straight away. With several, the address wins, then the last one used here.
+export function pickInventoryStore(user, asked, remembered) {
+  const codes = inventoryStoresFor(user).map((store) => store.code);
+  if (asked) return codes.indexOf(asked) !== -1 ? asked : "";
+  if (codes.length === 1) return codes[0];
+  return codes.indexOf(remembered) !== -1 ? remembered : "";
+}
+
+function go(view, extra, opts) {
+  ctx.go(Object.assign({ name: "inventory", store: route.store, inventoryView: view }, extra || {}), opts);
+}
+
+function notice(text, kind) {
+  return el("p", { class: "inv-notice" + (kind ? " inv-notice-" + kind : ""), role: kind === "error" ? "alert" : "status", text });
+}
+
+function pageTop(title, back) {
+  return el("div", { class: "inv-top" }, [
+    back ? button("← " + back.label, back.run, "secondary inv-back") : null,
+    el("h1", { text: title }),
+  ]);
+}
+
+function paint(nodes) {
+  host.textContent = "";
+  host.append(el("div", { class: "inv" }, nodes));
+}
+
+function paintError(title, err, back) {
+  paint([pageTop(title, back), notice(err && err.message ? err.message : "That did not load.", "error"),
+    button("Try again", () => renderInventory(host, route, ctx))]);
+}
+
+// ---- entry ----------------------------------------------------------------
+
+export function renderInventory(target, nextRoute, context) {
+  host = target;
+  ctx = context;
+  route = Object.assign({}, nextRoute);
+  visit += 1;
+  const mine = visit;
+  const stores = inventoryStoresFor(ctx.user);
+  if (!stores.length) {
+    paint([pageTop("Inventory / Order"), notice("Your account does not have Inventory / Order.", "error")]);
+    return;
+  }
+  const store = pickInventoryStore(ctx.user, route.store, rememberedStore());
+  route.store = store;
+  if (!store) {
+    paint([pageTop("Inventory / Order"), storePicker(stores, ""), notice("Pick a store to start.")]);
+    return;
+  }
+  rememberStore(store);
+  if (RANCH_INVENTORY_STORES.indexOf(store) === -1) {
+    paint([
+      pageTop("Inventory / Order"), storePicker(stores, store),
+      el("div", { class: "card inv-soon" }, [
+        el("strong", { text: "Ziggi's Inventory & Ordering is coming soon" }),
+        el("p", { class: "muted", text: "Pizza Ranch stores can use it now. Ziggi's stores will open here when theirs is ready." }),
+      ]),
+    ]);
+    return;
+  }
+  if (route.inventoryView === "count" || route.inventoryView === "review") openDraft(mine);
+  else if (route.inventoryView === "history") openHistory(mine);
+  else if (route.inventoryView === "record") openRecord(mine);
+  else openHome(mine, stores);
+}
+
+export function resetInventory() {
+  visit += 1;
+  if (current) current.saver.stop();
+  current = null;
+  ctx = null;
+  reviewShowAll = false;
+}
+
+function storePicker(stores, selected) {
+  if (stores.length < 2) return el("p", { class: "muted inv-store-name", text: storeChoiceLabel(selected) });
+  const select = el("select", { id: "invStore", onchange: () => {
+    if (select.value) { rememberStore(select.value); ctx.go({ name: "inventory", store: select.value }); }
+  } });
+  if (!selected) select.append(el("option", { value: "", text: "Pick a store" }));
+  stores.forEach((store) => select.append(el("option", { value: store.code, text: store.label })));
+  select.value = selected;
+  return el("div", { class: "inv-store" }, [el("label", { for: "invStore", text: "Store" }), select]);
+}
+
+function tabs(active) {
+  const tab = (id, label, view) => button(label, () => go(view), "inv-tab", { "aria-current": active === id ? "page" : null });
+  return el("div", { class: "inv-tabs" }, [tab("home", "Count & order", "home"), tab("history", "History", "history")]);
+}
+
+// ---- first page -----------------------------------------------------------
+
+async function openHome(mine, stores) {
+  const store = route.store;
+  const saved = readScreenCache(ctx.user, "inventory-home", store);
+  if (saved) paintHome(saved, stores);
+  else {
+    paint([pageTop("Inventory / Order"), storePicker(stores, store), tabs("home")]);
+    host.firstChild.insertAdjacentHTML("beforeend", skeletonHtml("Loading…", 3));
+  }
+  try {
+    if (current && current.session.store === store) await current.saver.flush();
+    const data = await api("getInventoryHome", { store });
+    writeScreenCache(ctx && ctx.user, "inventory-home", data, store);
+    if (mine === visit) paintHome(data, stores);
+  } catch (err) {
+    if (mine === visit) paintError("Inventory / Order", err);
+  }
+}
+
+function paintHome(data, stores) {
+  const store = route.store;
+  const status = el("div", { "aria-live": "polite" });
+  const parts = [pageTop("Inventory / Order"), storePicker(stores, store), tabs("home")];
+  const draft = data.draft;
+  const start = async (mode, node) => {
+    node.disabled = true;
+    status.textContent = "";
+    try {
+      const made = await api("saveInventoryDraft", { store, mode });
+      ctx.go({ name: "inventory", store, inventoryView: "count", sessionId: made.session.id });
+    } catch (err) {
+      node.disabled = false;
+      status.append(notice(err.message, "error"));
+    }
+  };
+  if (draft) {
+    const throwAway = button("Throw away", async () => {
+      if (!window.confirm("Throw away this count? Everything entered so far will be gone.")) return;
+      throwAway.disabled = true;
+      try {
+        await api("saveInventoryDraft", { sessionId: draft.id, discard: true });
+        createDraftSaver({ session: draft, user: ctx.user }).forget();
+        if (current && current.session.id === draft.id) { current.saver.stop(); current = null; }
+        renderInventory(host, route, ctx);
+      } catch (err) {
+        throwAway.disabled = false;
+        status.append(notice(err.message, "error"));
+      }
+    }, "secondary");
+    parts.push(el("div", { class: "card inv-resume" }, [
+      el("strong", { text: "In progress: " + modeLabel(draft.mode) }),
+      el("p", { text: draft.counted + " of " + draft.required + " items counted" }),
+      progressBar(draft.counted, draft.required),
+      el("p", { class: "muted", text: "Started by " + (draft.startedByName || "someone") + ", " + formatChicagoWhen(draft.startedAt) +
+        ". Last saved " + formatChicagoWhen(draft.updatedAt) + "." }),
+      el("div", { class: "inv-row" }, [
+        button("Resume", () => ctx.go({ name: "inventory", store, inventoryView: "count", sessionId: draft.id })),
+        throwAway,
+      ]),
+      el("p", { class: "muted", text: "Finish this one or throw it away before starting another." }),
+    ]));
+  } else if (!data.itemCount) {
+    parts.push(el("div", { class: "card" }, [
+      el("strong", { text: "No item list yet" }),
+      el("p", { class: "muted", text: data.canManage ? "Add this store's item list below to start counting." : "An Admin needs to add this store's item list before you can count." }),
+    ]));
+  } else {
+    parts.push(el("h2", { text: "What are you doing today?" }));
+    parts.push(el("div", { class: "inv-modes" }, INVENTORY_MODES.map((mode) => {
+      const node = el("button", { type: "button", class: "inv-mode", disabled: readOnly(), onclick: () => start(mode.id, node) }, [
+        el("span", { class: "inv-mode-name", text: mode.label }), el("span", { class: "inv-mode-detail", text: mode.detail }),
+      ]);
+      return node;
+    })));
+  }
+  parts.push(status);
+  const settings = data.settings || {};
+  const schedule = el("div", { class: "card" }, [el("strong", { text: "Schedule" }),
+    el("p", { class: "inv-note", text: "Inventory: " + (settings.inventoryNote || "Not set") }),
+    el("p", { class: "inv-note", text: "Truck order: " + (settings.orderNote || "Not set") })]);
+  parts.push(schedule);
+  if (data.canManage && !readOnly()) {
+    schedule.append(button("Edit schedule", () => editSchedule(schedule, settings), "secondary"));
+    parts.push(catalogCard(data));
+  }
+  paint(parts);
+}
+
+function editSchedule(card, settings) {
+  card.textContent = "";
+  const field = (id, label, value) => {
+    const input = el("input", { id, type: "text", maxlength: "200", value: value || "" });
+    return { input, node: el("div", { class: "field" }, [el("label", { for: id, text: label }), input]) };
+  };
+  const count = field("invNoteCount", "Inventory", settings.inventoryNote);
+  const order = field("invNoteOrder", "Truck order", settings.orderNote);
+  const save = button("Save", async () => {
+    save.disabled = true;
+    try {
+      await api("saveInventorySettings", { store: route.store, inventoryNote: count.input.value, orderNote: order.input.value });
+      renderInventory(host, route, ctx);
+    } catch (err) {
+      save.disabled = false;
+      card.append(notice(err.message, "error"));
+    }
+  });
+  card.append(el("strong", { text: "Schedule" }), count.node, order.node,
+    el("div", { class: "inv-row" }, [save, button("Cancel", () => renderInventory(host, route, ctx), "secondary")]));
+  count.input.focus();
+}
+
+function catalogCard(data) {
+  const status = el("div", { "aria-live": "polite" });
+  const input = el("input", { id: "invCatalogFile", type: "file", accept: ".json,application/json", onchange: async () => {
+    status.textContent = "";
+    const file = input.files && input.files[0];
+    if (!file) return;
+    try {
+      const found = readCatalogFile(await file.text(), route.store);
+      const load = button("Replace the item list", async () => {
+        load.disabled = true;
+        try {
+          const done = await api("importInventoryCatalog", { store: route.store, items: found.items });
+          status.textContent = "";
+          status.append(notice("Loaded " + done.itemCount + " items in " + done.areaCount + " areas.", "good"));
+          setTimeout(() => { if (ctx && route.inventoryView === "home") renderInventory(host, route, ctx); }, 1500);
+        } catch (err) {
+          load.disabled = false;
+          status.append(notice(err.message, "error"));
+        }
+      });
+      status.append(el("p", { text: file.name + ": " + found.items.length + " items in " + found.areas + " areas." }), load);
+    } catch (err) {
+      status.append(notice(err.message, "error"));
+    }
+  } });
+  return el("div", { class: "card" }, [
+    el("strong", { text: "Item list (Admin)" }),
+    el("p", { class: "muted", text: data.itemCount ? data.itemCount + " items in " + data.areaCount + " areas. Loading a new file replaces all of them." : "Choose this store's item list file." }),
+    el("label", { for: "invCatalogFile", text: "Item list file" }), input, status,
+  ]);
+}
+
+function progressBar(done, total) {
+  return el("progress", { class: "inv-progress", max: String(Math.max(total, 1)), value: String(done), "aria-label": done + " of " + total + " counted" });
+}
+
+// ---- open the count in progress -------------------------------------------
+
+async function openDraft(mine) {
+  const review = route.inventoryView === "review";
+  const title = review ? "Review" : "Count";
+  const back = { label: "Back", run: () => go("home") };
+  if (current && current.session.store === route.store && (!route.sessionId || current.session.id === route.sessionId)) {
+    paintDraft();
+    return;
+  }
+  if (current) { current.saver.flush(); current.saver.stop(); current = null; }
+  paint([pageTop(title, back)]);
+  host.firstChild.insertAdjacentHTML("beforeend", skeletonHtml("Loading…", 4));
+  try {
+    let id = route.sessionId;
+    if (!id) {
+      const home = await api("getInventoryHome", { store: route.store });
+      if (mine !== visit) return;
+      if (!home.draft) { go("home", null, { replace: true }); return; }
+      id = home.draft.id;
+    }
+    const data = await api("getInventorySession", { sessionId: id });
+    if (mine !== visit) return;
+    if (data.session.status === "submitted") { go("record", { sessionId: id }, { replace: true }); return; }
+    const saver = createDraftSaver({
+      session: data.session, user: ctx.user, counts: data.counts, orders: data.orders,
+      send: readOnly() ? null : (payload, opts) => api("saveInventoryDraft", payload, opts),
+      onStatus: paintSaveStatus, onRemote: showRemote,
+      onClosed: paintClosed,
+    });
+    const required = requiredItems(data.items, data.session.mode);
+    current = { session: data.session, items: data.items, required, saver, area: "" };
+    const codes = areaProgress(required, saver.counts).map((area) => area.code);
+    const last = saver.lastArea || data.session.lastArea;
+    const first = nextUncounted(required, saver.counts, "");
+    current.area = codes.indexOf(last) !== -1 ? last : (first ? first.area : codes[0]);
+    paintDraft();
+    saver.resume();
+  } catch (err) {
+    if (mine === visit) paintError(title, err, back);
+  }
+}
+
+function paintDraft() {
+  if (!current || !ctx) return;
+  if (current.edit && route.inventoryView === "count") { paintEdit(); return; }
+  if (route.inventoryView === "review") paintReview();
+  else if (route.inventoryView === "count") paintCount();
+}
+
+// Someone else counted something. Leave the box being typed in alone.
+function showRemote() {
+  if (!current || !ctx) return;
+  const active = document.activeElement;
+  if (!host.contains(active) || active.tagName !== "INPUT") { paintDraft(); return; }
+  if (route.inventoryView !== "count" || current.layout === "focus") return;
+  current.required.forEach((item) => {
+    const card = host.querySelector('[data-key="' + itemKey(item) + '"]');
+    if (card && !card.contains(active)) card.replaceWith(countCard(item));
+  });
+  updateProgress();
+}
+
+function paintClosed(err) {
+  const wasOpen = current && ctx && (route.inventoryView === "count" || route.inventoryView === "review");
+  const id = current && current.session.id;
+  if (current) current.saver.stop();
+  current = null;
+  if (!wasOpen) return;
+  const actions = [button("Back to Inventory / Order", () => go("home"))];
+  if (err.code === "already-submitted") actions.unshift(button("See what was submitted", () => go("record", { sessionId: id })));
+  paint([pageTop("Count"), notice(err.message, "error"), el("div", { class: "inv-row" }, actions)]);
+}
+
+function saveText(status) {
+  if (readOnly()) return "Preview only. Nothing you type is saved.";
+  if (status === "saving") return "Saving…";
+  if (status === "waiting") return "Kept on this device. Will save when the connection is back.";
+  return "Saved";
+}
+
+function paintSaveStatus(status) {
+  const node = document.getElementById("invSave");
+  if (!node) return;
+  node.textContent = saveText(status);
+  node.classList.toggle("is-waiting", status === "waiting");
+}
+
+function saveLine() {
+  return el("p", { id: "invSave", class: "inv-save" + (current.saver.status === "waiting" ? " is-waiting" : ""), role: "status", text: saveText(current.saver.status) });
+}
+
+// ---- count, one area at a time, in List or Focus --------------------------
+
+function splits(item) {
+  return caseCount(item.packSize) > 1;
+}
+
+function layout() {
+  return current.layout || "list";
+}
+
+function requiredIndex(key) {
+  return current.required.findIndex((item) => itemKey(item) === key);
+}
+
+function areaItems(code) {
+  return current.required.filter((item) => item.area === code);
+}
+
+// The item being counted. It stays the same when switching List and Focus.
+function activeItem() {
+  const items = current.required;
+  let at = requiredIndex(current.activeKey);
+  if (at === -1 || items[at].area !== current.area) {
+    const inArea = areaItems(current.area);
+    const open = inArea.find((item) => !isEntered(current.saver.counts[itemKey(item)]));
+    const pick = open || inArea[0];
+    current.activeKey = pick ? itemKey(pick) : "";
+    current.field = "c";
+    at = requiredIndex(current.activeKey);
+  }
+  return at === -1 ? null : items[at];
+}
+
+function setActive(key, field) {
+  current.activeKey = key;
+  const item = current.required[requiredIndex(key)];
+  current.field = field === "e" && item && splits(item) ? "e" : "c";
+  if (item) current.area = item.area;
+}
+
+function commitFocus() {
+  if (current && current.focusCommit) current.focusCommit();
+}
+
+function setArea(code, focusKey) {
+  commitFocus();
+  current.area = code;
+  current.activeKey = focusKey || "";
+  current.field = "c";
+  current.saver.setArea(code);
+  current.saver.flush();
+  paintCount(!!focusKey);
+  if (!focusKey) window.scrollTo(0, 0);
+}
+
+function switchLayout(next) {
+  if (layout() === next) return;
+  commitFocus();
+  const active = document.activeElement;
+  if (active && active.closest && active.closest("[data-key]") && active.dataset.field) {
+    setActive(active.closest("[data-key]").getAttribute("data-key"), active.dataset.field);
+  }
+  current.layout = writeCountLayout(ctx.user, next);
+  current.saver.flush();
+  paintCount(true);
+}
+
+function countHeader(area) {
+  const areas = areaProgress(current.required, current.saver.counts);
+  const here = areas.find((item) => item.code === area.code) || { counted: 0, total: 0 };
+  const select = el("select", { id: "invAreaPick", class: "inv-area-pick", "aria-label": "Storage area", onchange: () => setArea(select.value) });
+  areas.forEach((item) => select.append(el("option", { value: item.code, text: item.code + " " + item.name + " · " + item.counted + "/" + item.total })));
+  select.value = area.code;
+  const pick = (id, label) => el("button", {
+    type: "button", class: "inv-layout", "data-layout": id, "aria-pressed": String(layout() === id), text: label, onclick: () => switchLayout(id),
+  });
+  const progress = layout() === "focus"
+    ? "Item " + (areaItems(area.code).findIndex((item) => itemKey(item) === current.activeKey) + 1) + " of " + here.total
+    : here.counted + "/" + here.total;
+  return el("div", { class: "inv-count-head" }, [
+    el("div", { class: "inv-count-title" }, [
+      el("strong", { id: "invAreaTitle", text: area.code + " " + area.name }),
+      el("span", { id: "invAreaProgress", text: " · " + progress }),
+    ]),
+    el("div", { class: "inv-area-switch" }, [el("span", { class: "inv-area-switch-label", "aria-hidden": "true", text: "Areas ▾" }), select]),
+    el("div", { class: "inv-layouts", role: "group", "aria-label": "Counting layout" }, [pick("list", "List"), pick("focus", "Focus")]),
+    readOnly() ? null : el("button", { type: "button", class: "inv-edit-open", text: "Edit", "aria-label": "Edit shelf order, Pars, and Each meanings for this area", onclick: startEdit }),
+  ]);
+}
+
+function paintCount(focusActive) {
+  const { required, saver } = current;
+  if (!current.layout) current.layout = readCountLayout(ctx.user);
+  const item = activeItem();
+  const areas = areaProgress(required, saver.counts);
+  const area = areas.find((a) => a.code === current.area);
+  if (!area || !item) {
+    paint([pageTop("Count", { label: "Back", run: () => go("home") }), notice("This store's item list is empty.", "error")]);
+    return;
+  }
+  const focus = layout() === "focus";
+  paint([
+    el("div", { class: "inv-count-bar" }, [
+      button("← Back", () => { commitFocus(); go("home"); }, "secondary inv-back"),
+      countHeader(area),
+      saveLine(),
+    ]),
+    focus ? focusView(item) : listView(area),
+    focus ? null : listBar(),
+  ].filter(Boolean));
+  host.querySelector(".inv").classList.toggle("inv-counting", true);
+  host.querySelector(".inv").classList.toggle("inv-focus-mode", focus);
+  updateProgress();
+  if (focus) return;
+  const card = host.querySelector('[data-key="' + current.activeKey + '"]');
+  if (focusActive && card) {
+    const input = card.querySelector('input[data-field="' + current.field + '"]') || card.querySelector("input");
+    card.scrollIntoView({ block: "center" });
+    if (input) input.focus({ preventScroll: true });
+  }
+}
+
+// ---- List -----------------------------------------------------------------
+
+function listView(area) {
+  const items = areaItems(area.code);
+  const areas = areaProgress(current.required, current.saver.counts);
+  const next = areas[areas.findIndex((a) => a.code === area.code) + 1];
+  return el("div", { class: "inv-list" }, [
+    el("p", { class: "muted inv-hint", text: "Every item needs a number. Enter 0 if there is none. Next moves to the next box." }),
+    el("div", { class: "inv-items" }, items.map(countCard)),
+    next ? button("Next area: " + next.code + " " + next.name + " →", () => setArea(next.code), "inv-next-area secondary") : null,
+  ]);
+}
+
+function listBar() {
+  return el("div", { class: "inv-bar" }, [
+    el("div", { class: "inv-bar-text" }, [el("span", { id: "invLeft" }), el("div", { id: "invBarProgress" })]),
+    el("button", { type: "button", id: "invNext", class: "inv-bar-next", text: "Next →", onclick: listNext }),
+    el("button", { type: "button", id: "invJump", class: "secondary", onclick: barAction }),
+  ]);
+}
+
+function focusStop(stop) {
+  if (stop.area !== current.area) {
+    current.area = stop.area;
+    current.saver.setArea(stop.area);
+    current.saver.flush();
+  }
+  setActive(stop.key, stop.field);
+  paintCount(true);
+}
+
+// Next → moves Cases → Each → the next item's Cases, and on to the next area.
+function listNext() {
+  const active = document.activeElement;
+  let key = current.activeKey;
+  let field = current.field;
+  if (active && active.dataset && active.dataset.field && active.closest("[data-key]")) {
+    key = active.closest("[data-key]").getAttribute("data-key");
+    field = active.dataset.field;
+  }
+  const stop = nextListStop(current.required, splits, key, field);
+  if (!stop) {
+    current.saver.flush();
+    if (!nextUncounted(current.required, current.saver.counts, "")) { go("review", { sessionId: current.session.id }); return; }
+    barAction();
+    return;
+  }
+  focusStop(stop);
+}
+
+function barAction() {
+  const items = current.required;
+  const at = requiredIndex(current.activeKey);
+  const next = nextUncounted(items, current.saver.counts, at > 0 ? itemKey(items[at - 1]) : (at === 0 ? "" : ""));
+  if (!next) { current.saver.flush(); go("review", { sessionId: current.session.id }); return; }
+  setArea(next.area, itemKey(next));
+}
+
+function updateProgress() {
+  if (!current || !host) return;
+  const { required, saver, session } = current;
+  const areas = areaProgress(required, saver.counts);
+  let left = 0;
+  areas.forEach((area) => { left += area.total - area.counted; });
+  const here = areas.find((area) => area.code === current.area);
+  const progress = document.getElementById("invAreaProgress");
+  if (progress && here) {
+    progress.textContent = " · " + (layout() === "focus"
+      ? "Item " + (areaItems(here.code).findIndex((item) => itemKey(item) === current.activeKey) + 1) + " of " + here.total
+      : here.counted + "/" + here.total);
+  }
+  const pick = document.getElementById("invAreaPick");
+  if (pick) areas.forEach((area, i) => { if (pick.options[i]) pick.options[i].text = area.code + " " + area.name + " · " + area.counted + "/" + area.total; });
+  const text = document.getElementById("invLeft");
+  if (text) text.textContent = left ? left + (left === 1 ? " item left" : " items left") : "Everything is counted";
+  const bar = document.getElementById("invBarProgress");
+  if (bar) { bar.textContent = ""; bar.append(progressBar(required.length - left, required.length)); }
+  const jump = document.getElementById("invJump");
+  if (jump) jump.textContent = left ? "Jump to next uncounted" : (session.mode === "inventory" ? "Review & submit" : "Review order");
+}
+
+function countCard(item) {
+  const key = itemKey(item);
+  const entry = current.saver.counts[key] || {};
+  const card = el("article", { class: "inv-item inv-compact", "data-key": key });
+  const error = el("p", { class: "inv-item-error", role: "alert", hidden: true, text: "Enter a number from 0 to 9999." });
+  const make = (field, label) => {
+    const id = "inv-" + field + "-" + key.replace("|", "-");
+    const input = el("input", {
+      id, type: "text", inputmode: "decimal", autocomplete: "off", enterkeyhint: "next", maxlength: "7", disabled: readOnly(),
+      "data-field": field,
+      value: entry[field] === null || entry[field] === undefined ? "" : String(entry[field]),
+      oninput: changed,
+      onfocus: () => { setActive(key, field); markActiveRow(); input.select(); keepAboveKeyboard(card); },
+      onblur: () => current && current.saver.flushSoon(),
+      onkeydown: (event) => {
+        if (event.key !== "Enter") return;
+        event.preventDefault();
+        listNext();
+      },
+    });
+    return { input, node: el("div", { class: "inv-qty" }, [el("label", { for: id, text: label }), input]) };
+  };
+  const cases = make("c", "Cases");
+  const each = splits(item) ? make("e", "Each") : null;
+  function changed() {
+    const c = readTypedQty(cases.input.value);
+    const e = each ? readTypedQty(each.input.value) : null;
+    const bad = Number.isNaN(c) || Number.isNaN(e);
+    error.hidden = !bad;
+    cases.input.setAttribute("aria-invalid", String(Number.isNaN(c)));
+    if (each) each.input.setAttribute("aria-invalid", String(Number.isNaN(e)));
+    // A number we can't read leaves the item uncounted, so it can't slip through.
+    current.saver.setCount(key, bad ? { c: null, e: null } : { c, e });
+    card.classList.toggle("is-counted", isEntered(current.saver.counts[key]));
+    updateProgress();
+  }
+  card.classList.toggle("is-counted", isEntered(entry));
+  card.classList.toggle("is-active", key === current.activeKey);
+  card.append(
+    el("div", { class: "inv-compact-info" }, [
+      el("h3", {}, [el("span", { text: item.description }), item.highlight ? el("span", { class: "inv-badge", text: "Highlighted" }) : null]),
+      el("p", { class: "inv-item-meta" }, [el("span", { text: "Pack " + (item.packSize || "not listed") }), parTag(item), eachHint(item, false)]),
+    ]),
+    el("div", { class: "inv-entry" }, [cases.node,
+      each ? each.node : el("div", { class: "inv-qty inv-qty-na" }, [el("span", { class: "inv-qty-label", text: "Each" }), el("span", { class: "inv-na", text: "N/A" })])]),
+    error,
+  );
+  return card;
+}
+
+function markActiveRow() {
+  host.querySelectorAll(".inv-item.is-active").forEach((node) => node.classList.remove("is-active"));
+  const card = host.querySelector('.inv-item[data-key="' + current.activeKey + '"]');
+  if (card) card.classList.add("is-active");
+}
+
+// Keep the row being typed in above the phone keyboard.
+function keepAboveKeyboard(card) {
+  setTimeout(() => {
+    const view = window.visualViewport;
+    const box = card.getBoundingClientRect();
+    const bottom = view ? view.offsetTop + view.height : window.innerHeight;
+    if (box.bottom > bottom - 90 || box.top < 120) card.scrollIntoView({ block: "center" });
+  }, 250);
+}
+
+// ---- Focus ----------------------------------------------------------------
+
+// The item's par, next to its pack size. Items without a par show nothing.
+// Read-only while counting: Pars and shelf order change only in Edit mode.
+function parText(item) {
+  const par = String(item.par || "").trim();
+  return !par || par.charAt(0) === "#" ? "" : par;
+}
+
+function parTag(item) {
+  const par = parText(item);
+  return par ? el("span", { class: "inv-par", text: "Par " + par }) : null;
+}
+
+// What 1 Each is, like "Sleeve". The input labels always stay "Cases" and "Each".
+function eachLabel(item) {
+  return String(item.eachLabel || "").trim();
+}
+
+function eachHint(item, focus) {
+  const label = eachLabel(item);
+  if (!label || !splits(item)) return null;
+  return el("span", { class: "inv-each-hint", text: focus ? "1 Each = " + label : "Each = " + label });
+}
+
+function parParts(item) {
+  const match = /^(\d*\.?\d+)\s*([a-z]*)\.?$/i.exec(parText(item));
+  let unit = match ? match[2].toLowerCase() : "cs";
+  if (unit.startsWith("e")) unit = "ea";
+  else if (unit.startsWith("l")) unit = "lb";
+  else unit = "cs";
+  return { qty: match ? match[1] : "", unit };
+}
+
+function parFromParts(qty, unit) {
+  const typed = String(qty || "").trim();
+  return typed ? typed + " " + (unit === "lb" ? "lbs" : unit) : "";
+}
+
+// Take the saved item list. Counts follow an item that moved to another area.
+function applyCatalog(items) {
+  if (!current || !Array.isArray(items)) return;
+  const oldKeys = {};
+  current.items.forEach((item) => { (oldKeys[item.itemNo] = oldKeys[item.itemNo] || []).push(item.area); });
+  current.items = items;
+  current.required = requiredItems(items, current.session.mode);
+  const counts = current.saver.counts;
+  items.forEach((item) => {
+    const key = itemKey(item);
+    if (counts[key] !== undefined) return;
+    const from = (oldKeys[item.itemNo] || []).find((area) => area !== item.area && counts[area + "|" + item.itemNo] !== undefined
+      && !items.some((other) => other.itemNo === item.itemNo && other.area === area));
+    if (from) {
+      counts[key] = counts[from + "|" + item.itemNo];
+      delete counts[from + "|" + item.itemNo];
+    }
+  });
+  if (current.activeKey && !current.required.some((item) => itemKey(item) === current.activeKey)) {
+    const itemNo = current.activeKey.split("|")[1];
+    const moved = current.required.find((item) => item.itemNo === itemNo);
+    current.activeKey = moved ? itemKey(moved) : "";
+  }
+}
+
+function flashSaved(text) {
+  const line = document.getElementById("invSave");
+  if (!line) return;
+  line.textContent = text;
+  setTimeout(() => { if (current && line.isConnected) line.textContent = saveText(current.saver.status); }, 2000);
+}
+
+// ---- Edit: shelf order, area, Par, and what 1 Each means, for one area ------
+
+function startEdit() {
+  if (readOnly()) return;
+  commitFocus();
+  current.saver.flush();
+  const rows = current.items.filter((item) => item.area === current.area);
+  current.edit = {
+    area: current.area,
+    rows: rows.map((item) => {
+      const parts = parParts(item);
+      return { item, toArea: item.area, qty: parts.qty, unit: parts.unit, each: eachLabel(item) };
+    }),
+  };
+  paintEdit();
+  window.scrollTo(0, 0);
+}
+
+function leaveEdit() {
+  current.edit = null;
+  paintCount();
+}
+
+function moveEditRow(index, step) {
+  const rows = current.edit.rows;
+  const to = index + step;
+  if (to < 0 || to >= rows.length) return;
+  [rows[index], rows[to]] = [rows[to], rows[index]];
+  paintEdit();
+  const again = host.querySelector('[data-edit-index="' + to + '"] [data-move="' + (step < 0 ? "up" : "down") + '"]');
+  if (again && !again.disabled) again.focus({ preventScroll: true });
+}
+
+function paintEdit() {
+  const state = current.edit;
+  const areaName = (current.items.find((item) => item.area === state.area) || {}).areaName || "";
+  const areas = [];
+  current.items.forEach((item) => { if (!areas.some((a) => a.code === item.area)) areas.push({ code: item.area, name: item.areaName }); });
+  const status = el("p", { id: "invEditStatus", class: "inv-save", role: "status" });
+  const list = el("ol", { class: "inv-edit-list" });
+  state.rows.forEach((row, index) => {
+    const item = row.item;
+    const id = "inv-edit-" + index;
+    const handle = el("button", { type: "button", class: "inv-drag", "aria-label": "Drag to move " + item.description, text: "≡" });
+    const pick = el("select", { id: id + "-area", class: "inv-move-area", "aria-label": "Area for " + item.description, onchange: () => {
+      row.toArea = pick.value;
+      li.classList.toggle("is-moving", row.toArea !== state.area);
+    } });
+    areas.forEach((a) => pick.append(el("option", { value: a.code, text: a.code === state.area ? a.code + " " + a.name : "Move to " + a.code + " " + a.name })));
+    pick.value = row.toArea;
+    const qty = el("input", {
+      id: id + "-par", class: "inv-edit-par", type: "text", inputmode: "decimal", autocomplete: "off", maxlength: "7", value: row.qty,
+      "aria-label": "Par for " + item.description, oninput: () => { row.qty = qty.value; },
+    });
+    const unit = el("select", { class: "inv-edit-unit", "aria-label": "Par unit for " + item.description, onchange: () => { row.unit = unit.value; } },
+      [["cs", "cs"], ["ea", "ea"], ["lb", "lbs"]].map(([value, label]) => el("option", { value, text: label })));
+    unit.value = row.unit;
+    const each = el("input", {
+      id: id + "-each", class: "inv-edit-each", type: "text", autocomplete: "off", maxlength: "24", value: row.each,
+      placeholder: "Sleeve, Bag…", "aria-label": "What 1 Each means for " + item.description, oninput: () => { row.each = each.value; },
+    });
+    const li = el("li", { class: "inv-edit-row" + (row.toArea !== state.area ? " is-moving" : ""), "data-edit-index": String(index) }, [
+      handle,
+      el("div", { class: "inv-edit-info" }, [
+        el("strong", { text: item.description }),
+        el("p", { class: "inv-item-meta", text: "Pack " + (item.packSize || "not listed") }),
+        el("div", { class: "inv-edit-fields" }, [
+          el("label", { class: "inv-edit-field", for: id + "-area" }, [el("span", { text: "Area" }), pick]),
+          el("div", { class: "inv-edit-field" }, [el("label", { for: id + "-par", text: "Par" }), el("div", { class: "inv-edit-par-pair" }, [qty, unit])]),
+          splits(item) || row.each ? el("label", { class: "inv-edit-field", for: id + "-each" }, [el("span", { text: "Each means" }), each]) : null,
+        ]),
+      ]),
+      el("div", { class: "inv-edit-moves" }, [
+        el("button", { type: "button", class: "secondary inv-move", "data-move": "up", "aria-label": "Move " + item.description + " up", text: "▲", disabled: index === 0, onclick: () => moveEditRow(index, -1) }),
+        el("button", { type: "button", class: "secondary inv-move", "data-move": "down", "aria-label": "Move " + item.description + " down", text: "▼", disabled: index === state.rows.length - 1, onclick: () => moveEditRow(index, 1) }),
+      ]),
+    ]);
+    addDrag(handle, li, list);
+    list.append(li);
+  });
+  const save = button("Save", () => saveEdit(save, status), "inv-save-edit");
+  paint([
+    el("div", { class: "inv-count-bar" }, [
+      button("← Cancel", leaveEdit, "secondary inv-back"),
+      el("div", { class: "inv-count-head" }, [
+        el("div", { class: "inv-count-title" }, [el("strong", { text: "Edit · " + state.area + " " + areaName })]),
+      ]),
+    ]),
+    el("p", { class: "muted inv-hint", text: "Drag ≡ or use ▲ ▼ to change the shelf order. Change an item's area, Par, or what 1 Each means. Nothing changes until you tap Save." }),
+    list,
+    el("div", { class: "inv-bar inv-edit-bar" }, [status, button("Done", leaveEdit, "secondary"), save]),
+  ]);
+  host.querySelector(".inv").classList.add("inv-counting", "inv-editing");
+}
+
+// Drag a row by its handle with a finger, pen, or mouse.
+function addDrag(handle, li, list) {
+  handle.addEventListener("pointerdown", (event) => {
+    if (event.button !== undefined && event.button !== 0) return;
+    event.preventDefault();
+    handle.setPointerCapture(event.pointerId);
+    li.classList.add("is-dragging");
+    const move = (e) => {
+      const rows = [...list.children];
+      const over = rows.find((row) => {
+        const box = row.getBoundingClientRect();
+        return e.clientY >= box.top && e.clientY <= box.bottom;
+      });
+      if (!over || over === li) return;
+      const box = over.getBoundingClientRect();
+      list.insertBefore(li, e.clientY < box.top + box.height / 2 ? over : over.nextSibling);
+    };
+    const end = () => {
+      handle.removeEventListener("pointermove", move);
+      handle.removeEventListener("pointerup", end);
+      handle.removeEventListener("pointercancel", end);
+      li.classList.remove("is-dragging");
+      const order = [...list.children].map((row) => Number(row.getAttribute("data-edit-index")));
+      const rows = current.edit.rows;
+      current.edit.rows = order.map((i) => rows[i]);
+      paintEdit();
+    };
+    handle.addEventListener("pointermove", move);
+    handle.addEventListener("pointerup", end);
+    handle.addEventListener("pointercancel", end);
+  });
+}
+
+async function saveEdit(save, status) {
+  const state = current.edit;
+  for (const row of state.rows) {
+    if (row.qty.trim() && !/^\d*\.?\d+$/.test(row.qty.trim())) {
+      status.textContent = "The Par for " + row.item.description + " should be a number, or blank for no Par.";
+      status.classList.add("is-waiting");
+      return;
+    }
+    if (row.each.trim() && !/^[A-Za-z][A-Za-z .\-\/]*$/.test(row.each.trim())) {
+      status.textContent = "What 1 Each means for " + row.item.description + " should be a short word, like Sleeve or Bag.";
+      status.classList.add("is-waiting");
+      return;
+    }
+  }
+  const changed = state.rows.filter((row) => {
+    const parts = parParts(row.item);
+    return parFromParts(row.qty, row.unit) !== parFromParts(parts.qty, parts.unit) || row.each.trim() !== eachLabel(row.item);
+  });
+  const startOrder = current.items.filter((item) => item.area === state.area).map((item) => item.itemNo).join(",");
+  const orderChanged = state.rows.map((row) => row.item.itemNo).join(",") !== startOrder || state.rows.some((row) => row.toArea !== state.area);
+  save.disabled = true;
+  status.classList.remove("is-waiting");
+  status.textContent = "Saving…";
+  try {
+    const store = current.session.store;
+    for (const row of changed) {
+      const data = await api("updateInventoryItem", {
+        store, area: row.item.area, itemNo: row.item.itemNo,
+        par: parFromParts(row.qty, row.unit), eachLabel: row.each.trim(),
+      });
+      applyCatalog(data.items);
+    }
+    if (orderChanged) {
+      const data = await api("saveInventoryShelfOrder", {
+        store, area: state.area,
+        order: state.rows.filter((row) => row.toArea === state.area).map((row) => row.item.itemNo),
+        moves: state.rows.filter((row) => row.toArea !== state.area).map((row) => ({ itemNo: row.item.itemNo, toArea: row.toArea })),
+      });
+      applyCatalog(data.items);
+    }
+    current.edit = null;
+    if (!current.required.some((item) => item.area === current.area)) {
+      const first = current.required[0];
+      current.area = first ? first.area : current.area;
+    }
+    paintCount();
+    flashSaved(changed.length || orderChanged ? "Saved" : saveText(current.saver.status));
+  } catch (err) {
+    save.disabled = false;
+    status.textContent = err.message || "That did not save. Try again.";
+    status.classList.add("is-waiting");
+  }
+}
+
+// Slide the new card in from the side it came from.
+function slideIn(card, direction) {
+  if (!card || !direction) return;
+  card.classList.add(direction === "prev" ? "inv-slide-prev" : "inv-slide-next");
+}
+
+// A sideways swipe on the Focus card moves to the next or previous item.
+function addSwipe(card, onSwipe) {
+  let start = null;
+  card.addEventListener("touchstart", (event) => {
+    const t = event.touches[0];
+    start = t ? { x: t.clientX, y: t.clientY, at: Date.now() } : null;
+  }, { passive: true });
+  card.addEventListener("touchend", (event) => {
+    const t = event.changedTouches[0];
+    if (!start || !t) return;
+    const dx = t.clientX - start.x;
+    const dy = t.clientY - start.y;
+    const quick = Date.now() - start.at < 800;
+    start = null;
+    if (!quick || Math.abs(dx) < 50 || Math.abs(dx) < Math.abs(dy) * 1.5) return;
+    onSwipe(dx < 0 ? 1 : -1);
+  }, { passive: true });
+}
+
+function countText(item) {
+  const entry = current.saver.counts[itemKey(item)];
+  if (!isEntered(entry)) return "";
+  const c = entry.c === null || entry.c === undefined ? 0 : entry.c;
+  const e = entry.e === null || entry.e === undefined ? 0 : entry.e;
+  return c + " cs" + (splits(item) ? ", " + e + " ea" : "") + " ✓";
+}
+
+function strip(label, item, onclick, next) {
+  if (!item) return el("div", { class: "inv-strip inv-strip-empty", "aria-hidden": "true" });
+  const name = el("span", { class: "inv-strip-name", text: item.description });
+  const count = el("span", { class: "inv-strip-count", text: countText(item) || (item.area !== current.area ? item.area + " " + item.areaName : "") });
+  const word = el("span", { class: "inv-strip-label", text: label });
+  // The Next strip mirrors the Previous strip: name first, "Next ›" on the far right.
+  return el("button", { type: "button", class: "inv-strip" + (next ? " inv-strip-next" : ""), onclick },
+    next ? [name, count, word] : [word, name, count]);
+}
+
+// A sliver of the neighbouring card, to show the card can be swiped.
+function peekEdge(side, item, onclick) {
+  if (!item) return null;
+  return el("button", {
+    type: "button", class: "inv-edge inv-edge-" + side, tabindex: "-1", "aria-hidden": "true",
+    "data-peek": item.description, onclick,
+  });
+}
+
+function focusView(item) {
+  const items = current.required;
+  const at = requiredIndex(current.activeKey);
+  const key = current.activeKey;
+  const saved = current.saver.counts[key] || {};
+  const text = {
+    c: saved.c === null || saved.c === undefined ? "" : String(saved.c),
+    e: saved.e === null || saved.e === undefined ? "" : String(saved.e),
+  };
+  let replace = true;
+  const boxes = {};
+  const box = (field, label) => {
+    if (field === "e" && !splits(item)) {
+      return el("div", { class: "inv-focus-box is-na" }, [el("span", { class: "inv-focus-label", text: "Each" }), el("span", { class: "inv-focus-value", text: "N/A" })]);
+    }
+    const node = el("button", {
+      type: "button", class: "inv-focus-box", "data-field": field, "aria-pressed": String(current.field === field), disabled: readOnly(),
+      onclick: () => { current.field = field; replace = true; showBoxes(); },
+    }, [el("span", { class: "inv-focus-label", text: label }), el("span", { class: "inv-focus-value" })]);
+    boxes[field] = node;
+    return node;
+  };
+  function showBoxes() {
+    Object.keys(boxes).forEach((field) => {
+      boxes[field].querySelector(".inv-focus-value").textContent = text[field];
+      boxes[field].setAttribute("aria-pressed", String(current.field === field));
+      boxes[field].classList.toggle("is-on", current.field === field);
+    });
+  }
+  function save() {
+    if (readOnly()) return;
+    const c = keypadValue(text.c);
+    const e = splits(item) ? keypadValue(text.e) : null;
+    current.saver.setCount(key, { c, e });
+    updateProgress();
+  }
+  current.focusCommit = () => { if (text.c !== "" || text.e !== "") save(); current.focusCommit = null; };
+
+  const goTo = (index, direction) => {
+    if (index < 0 || index >= items.length) return;
+    commitFocus();
+    current.slide = direction || (index < at ? "prev" : "next");
+    setActive(itemKey(items[index]), "c");
+    current.saver.setArea(current.area);
+    paintCount();
+    window.scrollTo(0, 0);
+  };
+  // Next and Previous on the keypad move one box at a time.
+  const stepTo = (stop, direction) => {
+    commitFocus();
+    if (stop.key !== key) current.slide = direction;
+    setActive(stop.key, stop.field);
+    current.saver.setArea(current.area);
+    paintCount();
+    if (stop.key !== key) window.scrollTo(0, 0);
+  };
+  const nextStop = nextFocusStop(items, splits, key, current.field === "e" && splits(item) ? "e" : "c");
+  const prevStop = previousFocusStop(items, splits, key, current.field === "e" && splits(item) ? "e" : "c");
+  const advance = () => {
+    if (nextStop) { stepTo(nextStop, "next"); return; }
+    commitFocus();
+    current.saver.flush();
+    go("review", { sessionId: current.session.id });
+  };
+  const press = (k) => {
+    const field = current.field === "e" && splits(item) ? "e" : "c";
+    text[field] = keypadPress(text[field], k, replace && k !== "back");
+    replace = false;
+    showBoxes();
+    save();
+  };
+  // Previous goes back one item, into the previous area when this is the first item of an area.
+  const previous = () => { if (prevStop) stepTo(prevStop, "prev"); };
+
+  const keys = ["1", "2", "3", "4", "5", "6", "7", "8", "9", ".", "0", "back"];
+  const pad = el("div", { class: "inv-keypad", role: "group", "aria-label": "Number keypad" }, [
+    el("div", { class: "inv-keys" }, keys.map((k) => el("button", {
+      type: "button", class: "inv-key" + (k === "back" ? " inv-key-back" : ""), "data-key-press": k,
+      "aria-label": k === "back" ? "Delete" : k, text: k === "back" ? "⌫" : k, disabled: readOnly(),
+      // Keep focus where it is; these are not text boxes.
+      onmousedown: (event) => event.preventDefault(),
+      onclick: () => press(k),
+    }))),
+    el("div", { class: "inv-key-actions" }, [
+      el("button", { type: "button", class: "inv-prev-item", text: "← Previous", disabled: !prevStop, onclick: previous }),
+      el("button", { type: "button", class: "inv-next-item", text: nextStop ? "Next →" : (current.session.mode === "inventory" ? "Review & submit →" : "Review order →"), onclick: advance }),
+    ]),
+  ]);
+
+  const view = el("div", { class: "inv-focus" }, [
+    strip("‹ Previous", items[at - 1], () => goTo(at - 1, "prev")),
+    el("div", { class: "inv-carousel" }, [
+    peekEdge("prev", items[at - 1], () => goTo(at - 1, "prev")),
+    el("section", { class: "inv-focus-card", "data-key": key }, [
+      el("div", { class: "inv-item-head" }, [
+        el("h2", { text: item.description }),
+        item.highlight ? el("span", { class: "inv-badge", text: "Highlighted" }) : null,
+      ]),
+      el("p", { class: "inv-item-meta" }, [el("span", { text: "Item " + item.itemNo + "  ·  Pack " + (item.packSize || "not listed") }), parTag(item)]),
+      // The Each note sits in the right column, directly above the Each box.
+      el("div", { class: "inv-focus-boxes" }, [eachHint(item, true), box("c", "Cases"), box("e", "Each")]),
+    ]),
+    peekEdge("next", items[at + 1], () => goTo(at + 1, "next")),
+    ]),
+    strip("Next ›", items[at + 1], () => goTo(at + 1, "next"), true),
+    pad,
+  ]);
+  showBoxes();
+  const card = view.querySelector(".inv-focus-card");
+  addSwipe(card, (step) => goTo(at + step));
+  if (current.slide) { slideIn(card, current.slide); current.slide = ""; }
+  return view;
+}
+
+// ---- review and submit ----------------------------------------------------
+
+function paintReview() {
+  const { required, items, saver, session } = current;
+  const areas = areaProgress(required, saver.counts);
+  const left = areas.reduce((sum, area) => sum + area.total - area.counted, 0);
+  const ordering = session.mode !== "inventory";
+  const status = el("div", { "aria-live": "polite" });
+  const submit = button(ordering ? "Submit order" : "Submit inventory", async () => {
+    submit.disabled = true;
+    status.textContent = "";
+    try {
+      await saver.flush();
+      const batch = saver.pending();
+      await api("submitInventorySession", { sessionId: session.id, counts: batch.counts, orders: batch.orders });
+      saver.forget();
+      current = null;
+      go("record", { sessionId: session.id }, { replace: true });
+    } catch (err) {
+      if (err.code === "session-closed") { paintClosed(err); return; }
+      submit.disabled = false;
+      status.append(notice(err.message, "error"));
+    }
+  }, "inv-submit", { disabled: left > 0 || readOnly() });
+  const parts = [
+    pageTop(ordering ? "Review truck order" : "Review inventory", { label: "Back to count", run: () => go("count", { sessionId: session.id }) }),
+    el("p", { class: "muted inv-store-name", text: storeChoiceLabel(session.store) + " · " + modeLabel(session.mode) }),
+    saveLine(),
+  ];
+  if (left) {
+    parts.push(el("div", { class: "inv-notice inv-notice-warn", role: "status" }, [
+      el("p", { text: left + (left === 1 ? " item has" : " items have") + " no count yet." + (ordering ? " Those are treated as 0 on hand here, so the order may be too big." : "") + " Finish counting to submit." }),
+      button("Go to next uncounted", () => {
+        const next = nextUncounted(required, saver.counts, "");
+        if (next) { current.area = next.area; go("count", { sessionId: session.id }); }
+      }, "secondary"),
+    ]));
+  }
+  if (ordering) parts.push(...orderReview(items, saver, submit, left));
+  else {
+    parts.push(el("div", { class: "card" }, areas.map((area) => el("p", { class: "inv-area-row" }, [
+      el("span", { text: area.code + " " + area.name }),
+      el("strong", { text: (area.counted === area.total ? "✓ " : "") + area.counted + "/" + area.total }),
+    ]))));
+  }
+  parts.push(status, submit);
+  paint(parts);
+}
+
+function orderReview(items, saver, submit, left) {
+  const lines = () => orderLines(items, saver.counts, saver.orders);
+  const list = el("div", { class: "inv-lines" });
+  const tops = [0, 1].map(() => el("div", { class: "inv-total" }));
+  const search = el("input", { id: "invFind", type: "search", placeholder: "Find an item", "aria-label": "Find an item", oninput: () => fill() });
+  const blocked = el("p", { class: "inv-notice inv-notice-warn", role: "status", hidden: true });
+  const refresh = () => {
+    const now = lines();
+    const sum = orderTotals(now);
+    tops.forEach((node) => {
+      node.textContent = "";
+      node.append(
+        el("span", { text: "Estimated order total" }), el("strong", { text: money(sum.total) }),
+        el("span", { class: "inv-total-detail", text: sum.count + (sum.count === 1 ? " item, " : " items, ") + sum.cases + (sum.cases === 1 ? " case" : " cases") +
+          (sum.unpriced ? ". " + sum.unpriced + " without a price not included." : "") }),
+      );
+    });
+    const unset = now.filter((line) => line.orderQty === null);
+    blocked.hidden = !unset.length;
+    blocked.textContent = unset.length + (unset.length === 1 ? " item has its par in pounds, so it needs" : " items have their par in pounds, so they need") +
+      " an order quantity from you. Enter 0 to skip.";
+    submit.disabled = left > 0 || unset.length > 0 || readOnly();
+    return now;
+  };
+  const filter = (label, all) => button(label, () => { reviewShowAll = all; fill(); }, "inv-filter", { "data-all": String(all) });
+  const filters = el("div", { class: "inv-filters", role: "group", "aria-label": "Which items to show" }, [
+    filter("Ordering (> 0)", false), filter("All orderable items", true)]);
+  function fill() {
+    const words = search.value.trim().toLowerCase();
+    const now = refresh();
+    filters.querySelectorAll("button").forEach((node) => node.setAttribute("aria-pressed", String((node.dataset.all === "true") === reviewShowAll)));
+    const shown = now.filter((line) => (reviewShowAll || line.orderQty === null || line.orderQty > 0) &&
+      (!words || (line.description + " " + line.itemNo).toLowerCase().indexOf(words) !== -1));
+    list.textContent = "";
+    shown.forEach((line) => list.append(orderCard(line, saver, refresh)));
+    if (!shown.length) list.append(el("p", { class: "muted", text: words ? "No items match." : "Nothing to order. Every item is at par." }));
+  }
+  fill();
+  return [tops[0], blocked, filters, search, list, tops[1]];
+}
+
+function orderCard(line, saver, refresh) {
+  const id = "inv-order-" + line.itemNo;
+  const adjusted = el("span", { class: "inv-badge inv-badge-adjusted", text: "Adjusted" });
+  const undo = button("Use suggested", () => { set(null); input.value = line.suggested === null ? "" : String(line.suggested); }, "inv-undo");
+  const total = el("strong", {});
+  const error = el("p", { class: "inv-item-error", role: "alert", hidden: true, text: "Enter whole cases, 0 to 9999." });
+  const input = el("input", {
+    id, type: "text", inputmode: "numeric", autocomplete: "off", maxlength: "4", disabled: readOnly(),
+    value: line.orderQty === null ? "" : String(line.orderQty), onfocus: () => input.select(),
+    oninput: () => {
+      const qty = readTypedQty(input.value, true);
+      error.hidden = !Number.isNaN(qty);
+      input.setAttribute("aria-invalid", String(Number.isNaN(qty)));
+      if (!Number.isNaN(qty)) set(qty);
+    },
+    // A blank or unreadable box goes back to the number that will be ordered.
+    onblur: () => { error.hidden = true; input.setAttribute("aria-invalid", "false"); input.value = now.orderQty === null ? "" : String(now.orderQty); },
+  });
+  let now = line;
+  const show = () => {
+    adjusted.hidden = !now.adjusted;
+    undo.hidden = !now.adjusted || line.suggested === null || readOnly();
+    total.textContent = now.orderQty === null ? "–" : money(now.lineTotal);
+  };
+  function set(qty) {
+    saver.setOrder(line.itemNo, qty === line.suggested ? null : qty);
+    now = refresh().find((item) => item.itemNo === line.itemNo) || line;
+    show();
+  }
+  const step = (by) => () => {
+    const qty = Math.min(9999, Math.max(0, (now.orderQty || 0) + by));
+    input.value = String(qty);
+    set(qty);
+  };
+  show();
+  const fact = (label, value) => el("div", { class: "inv-fact" }, [el("span", { text: label }), el("strong", { text: value })]);
+  return el("article", { class: "inv-line" }, [
+    el("div", { class: "inv-item-head" }, [el("h3", { text: line.description }), adjusted]),
+    el("p", { class: "inv-item-meta", text: "Martin Bros " + martinItem(line.itemNo) + "  ·  Pack " + line.packSize +
+      (line.areas.length > 1 ? "  ·  Counted in " + line.areas.length + " areas" : "") }),
+    el("div", { class: "inv-facts" }, [fact("On hand", shortQty(line.onHand) + " cs"), fact("Par", line.par),
+      fact("Suggested", line.suggested === null ? "Enter it" : line.suggested + " cs")]),
+    el("div", { class: "inv-order" }, [
+      el("label", { for: id, text: "Order" }),
+      button("−", step(-1), "secondary inv-step", { "aria-label": "One less " + line.description, disabled: readOnly() }), input,
+      button("+", step(1), "secondary inv-step", { "aria-label": "One more " + line.description, disabled: readOnly() }),
+      el("div", { class: "inv-line-total" }, [el("span", { text: line.price === null ? "No price" : money(line.price) + " each case" }), total]),
+    ]),
+    error, undo,
+  ]);
+}
+
+// ---- history --------------------------------------------------------------
+
+function syncText(session) {
+  return session.portalSync === "synced" ? "Entered in the ordering sites" : "Not entered in the ordering sites yet";
+}
+
+async function openHistory(mine) {
+  const store = route.store;
+  const stores = inventoryStoresFor(ctx.user);
+  const top = () => [pageTop("Inventory / Order"), storePicker(stores, store), tabs("history")];
+  const show = (data) => paint(top().concat(data.sessions.length ? data.sessions.map(historyCard) :
+    [notice("Nothing submitted yet. Counts and orders show up here after you submit them.")]));
+  const saved = readScreenCache(ctx.user, "inventory-history", store);
+  if (saved) show(saved);
+  else {
+    paint(top());
+    host.firstChild.insertAdjacentHTML("beforeend", skeletonHtml("Loading…", 3));
+  }
+  try {
+    const data = await api("listInventoryHistory", { store });
+    writeScreenCache(ctx && ctx.user, "inventory-history", data, store);
+    if (mine === visit) show(data);
+  } catch (err) {
+    if (mine === visit) paintError("Inventory / Order", err);
+  }
+}
+
+function historyCard(session) {
+  const ordering = session.mode !== "inventory";
+  return el("article", { class: "card inv-past" }, [
+    el("strong", { text: formatChicagoWhen(session.submittedAt) + " · " + modeLabel(session.mode) }),
+    el("p", { text: "By " + (session.submittedByName || "someone") + ". " + session.itemCount + " items counted" +
+      (ordering ? ", " + session.orderCases + " cases ordered, " + money(session.orderTotal) : "") + "." }),
+    el("p", { class: "muted", text: syncText(session) }),
+    el("div", { class: "inv-row" }, [
+      button("Open", () => go("record", { sessionId: session.id }), "secondary"),
+      csvButton(session, null, "count"), ordering ? csvButton(session, null, "order") : null,
+    ]),
+  ]);
+}
+
+function downloadText(name, text) {
+  const url = URL.createObjectURL(new Blob(["\ufeff" + text], { type: "text/csv;charset=utf-8" }));
+  const link = el("a", { href: url, download: name });
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+function csvButton(session, record, kind) {
+  const label = kind === "order" ? "Martin Bros order CSV" : "Count sheet CSV";
+  const node = button(label, async () => {
+    node.disabled = true;
+    try {
+      const data = record || await api("getInventorySession", { sessionId: session.id });
+      downloadText(csvName(data.session, kind), kind === "order" ? martinOrderCsv(data) : countSheetCsv(data));
+      node.textContent = label;
+    } catch (err) {
+      node.textContent = "Did not download. Try again.";
+    }
+    node.disabled = false;
+  }, "secondary");
+  return node;
+}
+
+async function openRecord(mine) {
+  const back = { label: "History", run: () => go("history") };
+  paint([pageTop("Submitted", back)]);
+  host.firstChild.insertAdjacentHTML("beforeend", skeletonHtml("Loading…", 3));
+  try {
+    const data = await api("getInventorySession", { sessionId: route.sessionId });
+    if (mine !== visit) return;
+    if (data.session.status !== "submitted") { go("count", { sessionId: route.sessionId }, { replace: true }); return; }
+    paintRecord(data, back);
+  } catch (err) {
+    if (mine === visit) paintError("Submitted", err, back);
+  }
+}
+
+function paintRecord(data, back) {
+  const session = data.session;
+  const ordering = session.mode !== "inventory";
+  const parts = [
+    pageTop("Submitted", back),
+    el("p", { class: "muted inv-store-name", text: storeChoiceLabel(session.store) + " · " + modeLabel(session.mode) }),
+    notice("Submitted by " + (session.submittedByName || "someone") + ", " + formatChicagoWhen(session.submittedAt) + ".", "good"),
+  ];
+  if (session.portalSync !== "synced") {
+    parts.push(notice(ordering ? "This is saved in B6 only. It has not been sent to Martin Bros, so the order still has to be placed there."
+      : "This is saved in B6 only. It still has to be entered in the inventory site.", "warn"));
+  }
+  parts.push(el("div", { class: "inv-row" }, [csvButton(session, data, "count"), ordering ? csvButton(session, data, "order") : null]));
+  if (ordering) {
+    const lines = data.orderLines.filter((line) => line.orderQty > 0);
+    parts.push(el("div", { class: "inv-total" }, [el("span", { text: "Estimated order total" }), el("strong", { text: money(session.orderTotal) }),
+      el("span", { class: "inv-total-detail", text: lines.length + (lines.length === 1 ? " item, " : " items, ") + session.orderCases + " cases" })]));
+    parts.push(el("div", { class: "card" }, lines.length ? lines.map((line) => recordRow(line.description,
+      line.martinItem + " · " + line.packSize + (line.adjusted ? " · Adjusted" : ""), line.orderQty + " cs")) : [el("p", { class: "muted", text: "Nothing was ordered." })]));
+  }
+  data.areas.forEach((area) => {
+    const rows = data.countRows.filter((row) => row.area === area.code);
+    parts.push(el("details", { class: "card inv-past-area" }, [
+      el("summary", { text: area.code + " " + area.name + " (" + rows.length + ")" }),
+    ].concat(rows.map((row) => recordRow(row.description, row.itemNo + " · " + row.packSize,
+      shortQty(row.cases) + " cs" + (caseCount(row.packSize) > 1 ? ", " + shortQty(row.each) + " ea" : ""))))));
+  });
+  paint(parts);
+}
+
+function recordRow(name, meta, value) {
+  return el("div", { class: "inv-past-row" }, [el("div", {}, [el("span", { text: name }), el("span", { class: "inv-item-meta", text: meta })]), el("strong", { text: value })]);
+}

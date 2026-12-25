@@ -53,6 +53,9 @@ export const VIEW_AS_READ_ACTIONS = [
   "getSalesDashboard",
   "getGuestComments",
   "getHomeLayoutConfig",
+  "getInventoryHome",
+  "getInventorySession",
+  "listInventoryHistory",
 ];
 
 const OPEN_ACTIONS = { login: true, logout: true, bootstrapAdmin: true, ping: true, listHomeTips: true };
