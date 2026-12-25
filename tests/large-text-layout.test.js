@@ -51,10 +51,11 @@ test("buttons, pills, and header controls grow with text instead of clipping", (
   assert.match(guestInput[1], /min-height:\s*48px/);
   assert.match(guestInput[1], /height:\s*auto/);
 
-  const faqLogin = rule(faqCss, ".login-btn");
-  assert.match(faqLogin, /min-height:\s*38px/);
-  assert.match(faqLogin, /height:\s*auto/);
-  assert.doesNotMatch(faqLogin, /(?<!min-)height:\s*38px/);
+  const faqHome = rule(faqCss, ".home-btn");
+  assert.match(faqHome, /min-height:\s*38px/);
+  assert.match(faqHome, /height:\s*auto/);
+  assert.doesNotMatch(faqHome, /(?<!min-)height:\s*38px/);
+  assert.doesNotMatch(faqCss, /\.login-btn/);
 });
 
 test("header, todos, reports, home, and people rows wrap instead of colliding", () => {

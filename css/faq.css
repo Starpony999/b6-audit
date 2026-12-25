@@ -118,6 +118,7 @@ html[data-brand="b6"] {
 }
 
 html, body { margin: 0; }
+html.faq-checking body { visibility: hidden; }
 body {
   background: var(--cream);
   color: var(--ink);
@@ -149,7 +150,6 @@ body {
 }
 .logo { height: 48px; width: auto; display: block; }
 .top-acts { display: flex; align-items: center; gap: 8px; flex: none; }
-.home-btn, .login-btn { text-decoration: none; white-space: normal; max-width: 100%; }
 .home-btn {
   display: inline-flex;
   align-items: center;
@@ -161,21 +161,12 @@ body {
   border: 2px solid var(--brand-dark);
   border-radius: 999px;
   padding: 7px 13px;
-  box-shadow: 0 2px 0 var(--brand-dark);
-}
-.login-btn {
-  display: inline-flex;
-  align-items: center;
-  background: var(--brand);
-  color: var(--on-brand);
-  font-weight: 800;
-  font-size: 14px;
   min-height: 38px;
   height: auto;
-  padding: 0 18px;
-  border-radius: 999px;
-  box-shadow: 0 3px 0 var(--brand-dark);
-  text-shadow: var(--hero-shadow);
+  box-shadow: 0 2px 0 var(--brand-dark);
+  text-decoration: none;
+  white-space: normal;
+  max-width: 100%;
 }
 
 .hero-band {
@@ -569,7 +560,7 @@ footer p { font-size: 13px; line-height: 1.55; color: var(--foot-fg); }
 }
 .copy { margin-top: 2px; font-size: 12.5px; }
 
-.home-btn:focus-visible, .login-btn:focus-visible, .bp:focus-visible,
+.home-btn:focus-visible, .bp:focus-visible,
 .hub-card:focus-visible, .qa-q:focus-visible, .faq-reset:focus-visible,
 .chart-open:focus-visible, .faq-link:focus-visible, .chart-close:focus-visible {
   outline: 3px solid #ECA83A;
@@ -611,7 +602,6 @@ footer p { font-size: 13px; line-height: 1.55; color: var(--foot-fg); }
 @media (max-width: 380px) {
   .logo { height: 40px; }
   .home-btn { padding: 7px 10px; }
-  .login-btn { padding: 0 12px; }
   .hero-band h1 { font-size: 28px; }
 }
 

@@ -1,9 +1,12 @@
 // Pizza Ranch answers come from the December 15, 2026 docs in faq-data.js.
 // Ziggi's Coffee and B6 Management keep the F3 theme with no invented policy.
 
+import { api, clearToken, getToken } from "./api.js";
 import { PIZZA_RANCH_FAQS } from "./faq-data.js";
 
 export { PIZZA_RANCH_FAQS };
+
+export const FAQ_SIGN_IN_HREF = "index.html";
 
 export const COMING_SOON_NOTE = "Answer coming soon — check with your manager on shift in the meantime.";
 export const UNIFORM_CHART_SRC = "assets/faq/uniform-guide.webp";
@@ -501,11 +504,7 @@ function buildShell(doc, host) {
   const home = el(doc, "a", "home-btn");
   home.setAttribute("href", "index.html#/home");
   home.textContent = "← Home";
-  const login = el(doc, "a", "login-btn");
-  login.setAttribute("href", "index.html#/login");
-  login.textContent = "Login";
   acts.appendChild(home);
-  acts.appendChild(login);
   bar.appendChild(logo);
   bar.appendChild(acts);
   header.appendChild(bar);
@@ -830,5 +829,87 @@ export function mountFaq(doc) {
   return state;
 }
 
+function signInHref() {
+  return FAQ_SIGN_IN_HREF;
+}
+
+function goToSignIn(opts) {
+  const href = signInHref();
+  if (opts && typeof opts.replace === "function") {
+    opts.replace(href);
+    return;
+  }
+  try {
+    if (typeof location !== "undefined" && location && typeof location.replace === "function") {
+      location.replace(href);
+    }
+  } catch (err) {}
+}
+
+function sessionRejected(err) {
+  const code = err && err.code;
+  return code === "unauthorized" || code === "session-expired" || code === "not-configured";
+}
+
+function retryableSessionError(err) {
+  const code = err && err.code;
+  return code === "busy" || code === "offline" || code === "bad-response";
+}
+
+async function loadFaqSession() {
+  try {
+    return await api("me");
+  } catch (err) {
+    if (!retryableSessionError(err)) throw err;
+    await new Promise((resolve) => setTimeout(resolve, 700));
+    return api("me");
+  }
+}
+
+function revealFaq(doc) {
+  if (doc && doc.documentElement && doc.documentElement.classList) {
+    doc.documentElement.classList.remove("faq-checking");
+  }
+  const host = doc && doc.getElementById ? doc.getElementById("faqRoot") : null;
+  if (!host) return;
+  host.hidden = false;
+  if (host.removeAttribute) host.removeAttribute("hidden");
+}
+
+// A stored token is not enough: the same "me" check the app uses decides
+// whether this visitor still has a live session. FAQ markup stays unmounted
+// until that answer comes back.
+export async function ensureFaqSession(opts) {
+  const options = opts || {};
+  if (!getToken()) {
+    goToSignIn(options);
+    return false;
+  }
+  try {
+    const me = await loadFaqSession();
+    if (!me || !me.user) {
+      try { clearToken(); } catch (err) {}
+      goToSignIn(options);
+      return false;
+    }
+    return true;
+  } catch (err) {
+    if (sessionRejected(err)) {
+      try { clearToken(); } catch (clearErr) {}
+    }
+    goToSignIn(options);
+    return false;
+  }
+}
+
+export async function bootFaq(doc, opts) {
+  const host = doc && doc.getElementById ? doc.getElementById("faqRoot") : null;
+  if (!host) return null;
+  const allowed = await ensureFaqSession(opts);
+  if (!allowed) return null;
+  revealFaq(doc);
+  return mountFaq(doc);
+}
+
 const boot = typeof document !== "undefined" && document.getElementById && document.getElementById("faqRoot");
-if (boot) mountFaq(document);
+if (boot) bootFaq(document);
