@@ -196,8 +196,13 @@ function assertDrawerApps(expected, where) {
     assert.ok(word, where + " " + link.getAttribute("data-app") + " label");
     assert.equal(link.children[0], mark, where);
     assert.equal(word.textContent, link.getAttribute("data-app"), where);
-    assert.equal(link.getAttribute("target"), "_blank", where);
-    assert.equal(link.getAttribute("rel"), "noopener noreferrer", where);
+    if (String(link.getAttribute("href") || "").startsWith("#")) {
+      // In-app screens, like Team Member Tuesday, open in the same tab.
+      assert.equal(link.getAttribute("target"), null, where);
+    } else {
+      assert.equal(link.getAttribute("target"), "_blank", where);
+      assert.equal(link.getAttribute("rel"), "noopener noreferrer", where);
+    }
     assert.equal(link.getAttribute("data-nav"), null, where);
   });
 }
@@ -207,15 +212,15 @@ test("the slide-out drawer lists brand-gated app links with icons below the page
   const ziggis = [{ code: "SPZ", label: "Ziggi's Coffee St. Peters" }];
   mountChrome();
   paintHeaderApps(person("manager", "WPR"), ranch);
-  assertDrawerApps(["Payroll/HR", "7shifts", "WhatsApp", "PRU", "FunZone Inventory App"], "pizza ranch");
+  assertDrawerApps(["Payroll/HR", "7shifts", "WhatsApp", "PRU"], "pizza ranch");
   assert.equal(document.getElementById("navDrawerApps").textContent.includes("Opus"), false);
 
   paintHeaderApps(person("manager", "SPZ"), ziggis);
-  assertDrawerApps(["Payroll/HR", "7shifts", "WhatsApp", "Opus"], "ziggis");
+  assertDrawerApps(["Payroll/HR", "When I Work", "WhatsApp", "Opus"], "ziggis");
   assert.equal(document.getElementById("navDrawerApps").textContent.includes("PRU"), false);
 
   paintHeaderApps(person("admin", "WPR"), ranch);
-  assertDrawerApps(["Payroll/HR", "7shifts", "WhatsApp", "PRU", "Opus", "FunZone Inventory App"], "b6");
+  assertDrawerApps(["Payroll/HR", "7shifts", "When I Work", "WhatsApp", "PRU", "Opus"], "b6");
   const pageLinks = document.querySelectorAll("#navDrawerNav a[data-nav]");
   const appLinks = document.querySelectorAll("#navDrawerAppsList a[data-app]");
   assert.ok(pageLinks.length > 0);

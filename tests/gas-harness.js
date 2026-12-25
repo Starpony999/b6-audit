@@ -24,6 +24,7 @@ export function createHarness() {
   const emails = [];
   const docs = [];
   const spreadsheets = [];
+  const externalBooks = new Map();
   const driveFiles = new Map();
   let lockHeld = false;
   let uuidN = 0;
@@ -164,6 +165,11 @@ export function createHarness() {
     B6_TEST_NOW: null,
     SpreadsheetApp: {
       getActiveSpreadsheet: () => ss,
+      openById(id) {
+        const book = externalBooks.get(String(id));
+        if (!book) throw new Error('spreadsheet not found or no access: ' + id);
+        return book;
+      },
       newDataValidation() {
         const builder = {
           requireCheckbox() { return builder; },
@@ -450,6 +456,7 @@ export function createHarness() {
     mailError = null;
     docs.length = 0;
     spreadsheets.length = 0;
+    externalBooks.clear();
     driveFiles.clear();
     cache.clear();
     lockHeld = false;
@@ -462,6 +469,19 @@ export function createHarness() {
 
   return {
     context, sheets, props, emails, docs, spreadsheets, driveFiles, cache, seed, call, raw, resetSheets,
+    // A separate spreadsheet the script opens by id (for example a form's response sheet).
+    addExternalBook(id, tabs) {
+      const bookSheets = {};
+      Object.keys(tabs || {}).forEach((name) => { bookSheets[name] = makeSheet(name, tabs[name].map((row) => row.slice())); });
+      const book = {
+        timeZone: 'America/Chicago',
+        getId: () => String(id),
+        getSpreadsheetTimeZone() { return book.timeZone; },
+        getSheetByName(name) { return bookSheets[name] || null; },
+      };
+      externalBooks.set(String(id), book);
+      return bookSheets;
+    },
     failMail(message) { mailError = new Error(message || 'mailbox unavailable'); },
     clearMailFail() { mailError = null; },
   };

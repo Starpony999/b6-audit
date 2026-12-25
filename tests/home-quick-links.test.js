@@ -84,9 +84,9 @@ const BOTH = [
   { code: "WPR", label: "Pizza Ranch Wentzville" },
   { code: "WZ", label: "Ziggi's Coffee Wentzville" },
 ];
-const RANCH_APPS = ["Payroll/HR", "7shifts", "WhatsApp", "PRU", "FunZone Inventory App"];
-const ZIGGIS_APPS = ["Payroll/HR", "7shifts", "WhatsApp", "Opus"];
-const B6_APPS = ["Payroll/HR", "7shifts", "WhatsApp", "PRU", "Opus", "FunZone Inventory App"];
+const RANCH_APPS = ["Payroll/HR", "7shifts", "WhatsApp", "PRU"];
+const ZIGGIS_APPS = ["Payroll/HR", "When I Work", "WhatsApp", "Opus"];
+const B6_APPS = ["Payroll/HR", "7shifts", "When I Work", "WhatsApp", "PRU", "Opus"];
 const OPUS = "https://auth.opus.so/login";
 
 function assertAppButtons(root, expected, where) {
@@ -96,8 +96,9 @@ function assertAppButtons(root, expected, where) {
   assert.equal(links.length, expected.length, where);
   links.forEach((link) => {
     assert.equal(link.className, "nav-drawer-app");
-    assert.equal(link.getAttribute("target"), "_blank");
-    assert.equal(link.getAttribute("rel"), "noopener noreferrer");
+    if (String(link.getAttribute("href") || "").startsWith("#")) assert.equal(link.getAttribute("target"), null);
+    else assert.equal(link.getAttribute("target"), "_blank");
+    if (!String(link.getAttribute("href") || "").startsWith("#")) assert.equal(link.getAttribute("rel"), "noopener noreferrer");
     assert.equal(link.getAttribute("data-nav"), null);
     assert.equal(isAppNavClick(link), false);
     assert.ok(link.querySelector(".link-mark"));
@@ -131,7 +132,7 @@ test("signed-in drawer shows brand app links for every layout and role", () => {
   });
 });
 
-test("Payroll/HR, 7shifts, and WhatsApp show for Ziggi's, and PRU stays on Pizza Ranch and admin", () => {
+test("Payroll/HR, When I Work, and WhatsApp show for Ziggi's, and PRU stays on Pizza Ranch and admin", () => {
   const ziggis = paintApps(person("manager", "SPZ"), ZIGGIS);
   assert.deepEqual(labels(ziggis), ZIGGIS_APPS);
   assert.equal(ziggis.textContent.includes("IPS"), false);
