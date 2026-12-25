@@ -1,0 +1,67 @@
+/* Drink Quiz. Loaded the first time the page opens. */
+.dq h1 { margin: 8px 0 12px; }
+.dq h2 { margin: 0 0 8px; }
+.dq [hidden] { display: none !important; }
+.dq button { min-height: 48px; }
+.dq-tabs { display: flex; gap: 6px; margin: 0 0 16px; }
+.dq .dq-tab { flex: 1 1 auto; margin: 0; padding: 8px 6px; background: transparent; color: var(--brand-text); border: 1px solid var(--maroon); font-size: 0.95rem; }
+.dq .dq-tab[aria-current] { background: var(--maroon); color: var(--on-brand); }
+
+.dq-tiles { display: flex; gap: 8px; margin: 0 0 16px; }
+.dq-tile { flex: 1 1 0; min-width: 0; padding: 12px 6px; text-align: center; background: var(--card); border: 1px solid var(--line); border-radius: 10px; }
+.dq-tile strong { display: block; font-size: 1.4rem; color: var(--brand-text); }
+.dq-tile span { font-size: 0.9rem; }
+
+.dq-field { margin: 0 0 12px; min-width: 0; }
+.dq-field label { display: block; margin: 0 0 4px; font-weight: 700; }
+.dq-field select { width: 100%; min-height: 48px; margin: 0; font-size: 1rem; }
+.dq-filters { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; align-items: end; }
+.dq-one-store { margin: 0 0 24px; font-weight: 700; }
+
+.dq-modes { display: grid; gap: 10px; margin: 0 0 16px; }
+.dq .dq-mode { display: block; width: 100%; margin: 0; padding: 16px; text-align: left; background: var(--card); color: var(--ink); border: 2px solid var(--maroon); border-radius: 10px; font-weight: 400; }
+.dq-mode strong, .dq-mode span { display: block; }
+.dq-mode strong { margin-bottom: 4px; font-size: 1.15rem; color: var(--brand-text); }
+.dq-panel { margin: 0 0 16px; padding: 16px; background: var(--card); border: 1px solid var(--line); border-radius: 10px; }
+.dq .dq-wide { display: block; width: 100%; margin: 0 0 12px; }
+.dq-panel .dq-wide { margin-bottom: 0; }
+
+.dq-quiz-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.dq .dq-stop { flex: 0 0 auto; margin: 0; }
+.dq-count { margin: 0 0 6px; font-weight: 700; }
+.dq-progress { display: block; width: 100%; height: 10px; margin: 0 0 16px; border: 0; border-radius: 5px; overflow: hidden; background: var(--line); accent-color: var(--maroon); }
+.dq-progress::-webkit-progress-bar { background: var(--line); }
+.dq-progress::-webkit-progress-value { background: var(--maroon); }
+.dq-progress::-moz-progress-bar { background: var(--maroon); }
+.dq-topic { margin: 0 0 6px; font-size: 0.95rem; }
+.dq .dq-prompt { margin: 0 0 14px; font-size: 1.3rem; line-height: 1.3; }
+.dq-choices { display: grid; gap: 10px; }
+.dq .dq-choice { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 56px; margin: 0; padding: 10px 12px; text-align: left; background: var(--card); color: var(--ink); border: 2px solid var(--line); border-radius: 10px; font-weight: 400; font-size: 1.05rem; }
+.dq .dq-choice:disabled { opacity: 1; }
+.dq-letter { flex: 0 0 32px; height: 32px; line-height: 32px; text-align: center; border-radius: 50%; background: var(--cream); font-weight: 700; }
+.dq .dq-choice.is-right { border-color: #1b5e20; background: #E8F3E8; font-weight: 700; }
+.dq .dq-choice.is-wrong { border-color: #8f1020; background: #FBEAEA; }
+.dq-feedback:not(:empty) { margin: 14px 0; padding: 12px 14px; border-radius: 8px; }
+.dq-feedback p { margin: 4px 0 0; }
+
+.dq-good { background: #E8F3E8; color: #174D1B; }
+.dq-bad { background: #FBEAEA; color: #7A0E1B; }
+.dq-notice { margin: 0 0 16px; padding: 12px 14px; border: 1px solid var(--line); border-radius: 8px; }
+.dq-notice p { margin: 0 0 10px; }
+.dq-score { margin: 0 0 12px; padding: 20px 16px; text-align: center; border-radius: 10px; }
+.dq-score { background: var(--cream); color: var(--ink); }
+.dq-score strong { display: block; font-size: 2.6rem; line-height: 1.1; }
+.dq-first-try { margin: 0 0 12px; text-align: center; font-weight: 700; }
+
+.dq-row { padding: 12px 0; border-top: 1px solid var(--line); }
+.dq h2 + .dq-row { border-top: 0; padding-top: 4px; }
+.dq-row p { margin: 4px 0 0; }
+.dq-row-split { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.dq-row-split > :last-child { flex: 0 0 auto; }
+.dq-answer { font-weight: 700; color: #174D1B; }
+.dq-badge { padding: 4px 10px; border-radius: 6px; font-size: 0.9rem; font-weight: 700; }
+.dq-badge:not(.dq-good):not(.dq-bad) { background: var(--cream); color: var(--ink); }
+
+@media (min-width: 700px) {
+  .dq { max-width: 720px; }
+}

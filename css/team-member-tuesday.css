@@ -1,0 +1,176 @@
+/* Team Member Tuesday, styled like a warm Pizza Ranch form. */
+.tmt-page {
+  display: grid;
+  gap: 12px;
+  max-width: 720px;
+  margin: 0 auto;
+}
+.tmt-card {
+  position: relative;
+  padding: 18px 18px 16px;
+  border-radius: 12px;
+}
+.tmt-head {
+  overflow: hidden;
+  padding-top: 22px;
+}
+.tmt-band {
+  position: absolute;
+  inset: 0 0 auto 0;
+  height: 10px;
+  background: var(--maroon);
+}
+.tmt-title {
+  margin: 0 0 8px;
+  color: var(--brand-text);
+  font-family: var(--font-display);
+  font-size: 1.6rem;
+  line-height: 1.2;
+}
+.tmt-description {
+  margin: 0 0 10px;
+}
+.tmt-required-note,
+.tmt-required,
+.tmt-error {
+  color: var(--danger);
+}
+.tmt-required-note {
+  margin: 0;
+  font-size: 0.9rem;
+}
+.tmt-question {
+  display: block;
+  font-weight: 700;
+  margin: 0 0 10px;
+  line-height: 1.35;
+}
+.tmt-help {
+  margin: 6px 0 0;
+  font-size: 0.85rem;
+  opacity: 0.8;
+}
+.tmt-input,
+.tmt-field textarea,
+.tmt-date input {
+  width: 100%;
+  box-sizing: border-box;
+  font: inherit;
+  font-size: 16px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: #fff;
+  color: var(--ink);
+}
+.tmt-field textarea {
+  resize: vertical;
+  min-height: 110px;
+}
+.tmt-input:focus,
+.tmt-field textarea:focus,
+.tmt-date input:focus {
+  outline: 2px solid var(--accent);
+  border-color: var(--maroon);
+}
+.tmt-choices {
+  display: grid;
+  gap: 8px;
+}
+.tmt-choice {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  cursor: pointer;
+  font-weight: 400;
+}
+.tmt-choice:has(input:checked) {
+  border-color: var(--maroon);
+  background: color-mix(in srgb, var(--accent) 22%, #fff);
+}
+.tmt-choice input {
+  width: 20px;
+  height: 20px;
+  accent-color: var(--maroon);
+  margin: 0;
+}
+.tmt-date {
+  display: flex;
+  gap: 10px;
+}
+.tmt-date-part {
+  display: grid;
+  gap: 4px;
+  flex: 1 1 0;
+  font-weight: 400;
+  text-align: center;
+}
+.tmt-date-part:last-child {
+  flex: 1.4 1 0;
+}
+.tmt-date input {
+  text-align: center;
+}
+.tmt-date-label {
+  font-size: 0.8rem;
+  opacity: 0.8;
+}
+.tmt-invalid {
+  border-color: var(--danger);
+}
+.tmt-error {
+  margin: 8px 0 0;
+  font-size: 0.9rem;
+}
+.tmt-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 4px 2px;
+}
+.tmt-submit {
+  background: var(--maroon);
+  color: var(--on-brand);
+  border: 0;
+  border-radius: 8px;
+  padding: 12px 22px;
+  font: inherit;
+  font-weight: 700;
+  cursor: pointer;
+}
+.tmt-submit:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+.tmt-clear {
+  background: transparent;
+  border: 0;
+  color: var(--brand-text);
+  font: inherit;
+  text-decoration: underline;
+  cursor: pointer;
+}
+.tmt-status {
+  margin: 0 2px;
+}
+.tmt-success {
+  text-align: left;
+}
+.tmt-thanks {
+  font-size: 1.05rem;
+}
+.tmt-input.tmt-readonly {
+  background: color-mix(in srgb, var(--cream) 55%, #fff);
+  color: var(--ink);
+  cursor: default;
+}
+.tmt-choice-locked {
+  cursor: default;
+}
+.tmt-choice input:disabled {
+  opacity: 0.8;
+}
