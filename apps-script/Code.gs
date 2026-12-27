@@ -152,7 +152,10 @@ var VIEW_AS_READ_ACTIONS_ = [
   'listInventoryHistory',
   'getZiggisInventory',
   'getZiggisSession',
-  'getQuizData'
+  'getZiggisOrderJob',
+  'getQuizData',
+  'getDailyRecap',
+  'getDailyRecapStatus'
 ];
 
 var PROP_APP_URL = 'APP_URL';
@@ -276,11 +279,13 @@ function doPost(e) {
       SCHEMA_READONLY_ = true;
       return respond_(dispatch_(body || {}));
     }
+    ZIG_WEBHOOKS_ = [];
     var written = withLock_(function () { return dispatch_(body || {}); });
+    if (ZIG_WEBHOOKS_.length) zigFlushWebhooks_();
     // Any successful save changes what Home shows, so older cached Home
     // answers stop matching. Signing in or out does not change Home data.
     // Neither does a count being typed in, which saves every few seconds, or a quiz score.
-    if (action !== 'login' && action !== 'logout' && action !== 'saveInventoryDraft' && action !== 'saveZiggisDraft' && action !== 'refreshInventory' && action !== 'saveQuizAttempt' && (!written || written.ok !== false)) bumpHomeCacheRev_();
+    if (action !== 'login' && action !== 'logout' && action !== 'saveInventoryDraft' && action !== 'saveZiggisDraft' && action !== 'refreshInventory' && action !== 'saveQuizAttempt' && action !== 'saveDailyRecapNotes' && action !== 'saveDailyRecapVariance' && (!written || written.ok !== false)) bumpHomeCacheRev_();
     return respond_(written);
   } catch (err) {
     if (err && err.code) return respond_(publicError_(err));
@@ -350,7 +355,11 @@ var READ_ACTIONS_ = {
   listInventoryHistory: true,
   getZiggisInventory: true,
   getZiggisSession: true,
-  getQuizData: true
+  getZiggisOrderJob: true,
+  getZiggisWorkerCatalog: true,
+  getQuizData: true,
+  getDailyRecap: true,
+  getDailyRecapStatus: true
 };
 
 function isReadAction_(action) {
@@ -449,6 +458,7 @@ function dispatch_(body) {
     if (action === 'billsCarryMobile') return billsCarryMobile_(body);
     if (action === 'ingestSalesDashboard') return ingestSalesDashboard_(body);
     if (action === 'ingestGuestComments') return ingestGuestComments_(body);
+    if (body.workerKey !== undefined && /^(claimZiggisOrderJob|completeZiggisOrderJob|saveZiggisFeed|getZiggisWorkerCatalog)$/.test(action)) return zigWorkerDispatch_(action, body);
 
     var realUser = requireUser_(body);
     var viewAs = resolveViewAs_(body, realUser);
@@ -595,9 +605,18 @@ function dispatch_(body) {
     if (action === 'saveZiggisSettings') return saveZiggisSettings_(body, requireCapability_(user, 'inventory'));
     if (action === 'saveZiggisItems') return saveZiggisItems_(body, requireCapability_(user, 'inventory'));
     if (action === 'submitZiggisPortal') return submitZiggisPortal_(body, requireCapability_(user, 'inventory'));
+    if (action === 'getZiggisOrderJob') return getZiggisOrderJob_(body, requireCapability_(user, 'inventory'));
+    if (action === 'claimZiggisOrderJob') return claimZiggisOrderJob_(body, requireAdmin_(user));
+    if (action === 'completeZiggisOrderJob') return completeZiggisOrderJob_(body, requireAdmin_(user));
+    if (action === 'getZiggisWorkerCatalog') return getZiggisWorkerCatalog_(body, requireAdmin_(user));
     if (action === 'emailZiggisMonthly') return emailZiggisMonthly_(body, requireCapability_(user, 'inventory'));
     if (action === 'importZiggisCatalog') return importZiggisCatalog_(body, requireAdmin_(user));
     if (action === 'saveZiggisFeed') return saveZiggisFeed_(body, requireAdmin_(user));
+
+    if (action === 'getDailyRecap') return getDailyRecap_(body, user);
+    if (action === 'getDailyRecapStatus') return getDailyRecapStatus_(body, user);
+    if (action === 'saveDailyRecapNotes') return saveDailyRecapNotes_(body, user);
+    if (action === 'saveDailyRecapVariance') return saveDailyRecapVariance_(body, user);
 
     throw fail_('Unknown action.', 'unknown-action');
   } catch (err) {
@@ -621,7 +640,7 @@ var READONLY_OPTIONAL_TABS_ = {
   Schedules: 1, Issues: 1, Equipment: 1, HomeTips: 1, PausedAudits: 1, ReportViews: 1,
   LogTemplates: 1, LogItems: 1, LogEntries: 1, LogAnswers: 1, LogDigests: 1,
   CertTemplates: 1, CertQuestions: 1, CertSessions: 1, CertAnswers: 1, CertReports: 1,
-  InventoryCatalog: 1, InventorySessions: 1, InventorySettings: 1, ZiggisInventory: 1,
+  InventoryCatalog: 1, InventorySessions: 1, InventorySettings: 1, ZiggisInventory: 1, ZiggisOrderJobs: 1,
   QuizAttempts: 1
 };
 
@@ -642,6 +661,7 @@ function emptySheetStub_(name) {
     InventorySessions: INVENTORY_HEADERS_.InventorySessions,
     InventorySettings: INVENTORY_HEADERS_.InventorySettings,
     ZiggisInventory: ZIG_HEADERS_,
+    ZiggisOrderJobs: ZIG_JOB_HEADERS_,
     QuizAttempts: QUIZ_HEADERS_
   }[name] || [];
   var values = [headers.slice()];
@@ -11564,6 +11584,9 @@ function saveInventorySettings_(body, user) {
 //   ZIGGIS_MONTHLY_EMAIL_TO       recipients for the monthly workbook
 //   ZIGGIS_MONTHLY_EMAIL_CC       optional copy recipients
 //   ZIGGIS_WRITE_MONTHLY_TAB      "yes" to add the YYYY MM tab to that sheet
+//   ZIGGIS_PORTAL_WEBHOOK_URL     optional https address pinged when an order is queued
+//   ZIGGIS_PORTAL_WEBHOOK_SECRET  optional secret that signs that ping
+//   ZIGGIS_WORKER_KEY             key the order worker and feed scripts use
 //   INVENTORY_PRELOAD_SCHEDULE    {"WPR":{"days":[0,3],"hour":5}} for Pizza Ranch
 // ---------------------------------------------------------------------------
 
@@ -11598,7 +11621,7 @@ function inventoryStoreConfig_(code) {
 }
 
 function requireZigStore_(user, store) {
-  var code = requireCapabilityAtStore_(user, store, 'inventory');
+  var code = user && user.zigWorker === true ? assertPhysicalStore_(store) : requireCapabilityAtStore_(user, store, 'inventory');
   var config = inventoryStoreConfig_(code);
   if (!config || config.family !== 'ziggis') throw fail_('That store does not use Ziggi\'s inventory.', 'bad-request');
   return code;
@@ -11911,18 +11934,56 @@ function zigNameKey_(name) {
 
 // Locations, Pars, and daily usage. A location follows the item's name into
 // the other lists, so the monthly count walks the same shelves.
+// Milk and Pepsi items can also be added, renamed, and removed.
+var ZIG_VENDOR_LISTS_ = { milk: 'm', pepsi: 'p' };
+
+function zigVendorFields_(item, change) {
+  if (change.name !== undefined) {
+    var name = zigText_(change.name);
+    if (!name) throw fail_('Give the item a name.', 'bad-request');
+    item.name = name;
+  }
+  ['uom', 'productId'].forEach(function (k) {
+    if (change[k] === undefined) return;
+    var v = zigText_(change[k], 80);
+    if (v) item[k] = v; else delete item[k];
+  });
+  if (change.caseQty !== undefined) {
+    var cq = zigAmount_(change.caseQty, 'Case size');
+    if (cq === null || cq === 0) delete item.caseQty; else item.caseQty = cq;
+  }
+}
+
 function saveZiggisItems_(body, user) {
   var store = requireZigStore_(user, body.store);
   var changes = Array.isArray(body.changes) ? body.changes : [];
-  if (!changes.length) throw fail_('Nothing to save.', 'bad-request');
-  if (changes.length > INVENTORY_MAX_ITEMS_) throw fail_('Too many items at once.', 'bad-request');
+  var add = Array.isArray(body.add) ? body.add : [];
+  var remove = Array.isArray(body.remove) ? body.remove.map(String) : [];
+  if (!changes.length && !add.length && !remove.length) throw fail_('Nothing to save.', 'bad-request');
+  if (changes.length + add.length + remove.length > INVENTORY_MAX_ITEMS_) throw fail_('Too many items at once.', 'bad-request');
   var catalog = zigCatalog_(store);
   var byId = {};
-  ZIG_LISTS_.forEach(function (list) { catalog[list].forEach(function (item) { byId[item.id] = item; }); });
+  var listOf = {};
+  ZIG_LISTS_.forEach(function (list) { catalog[list].forEach(function (item) { byId[item.id] = item; listOf[item.id] = list; }); });
+  remove.forEach(function (id) {
+    if (!byId[id]) throw fail_('That item was not recognized.', 'bad-request');
+    var list = listOf[id];
+    if (!ZIG_VENDOR_LISTS_[list]) throw fail_('Only Milk and Pepsi items can be removed here.', 'bad-request');
+    catalog[list] = catalog[list].filter(function (item) { return item.id !== id; });
+    delete byId[id];
+  });
   var moved = {};
   changes.forEach(function (change) {
-    var item = byId[String(change && change.id)];
+    var id = String(change && change.id);
+    if (remove.indexOf(id) !== -1) return;
+    var item = byId[id];
     if (!item) throw fail_('That item was not recognized.', 'bad-request');
+    var vendorEdit = ['name', 'uom', 'productId', 'caseQty'].some(function (k) { return change[k] !== undefined; });
+    if (vendorEdit) {
+      if (!ZIG_VENDOR_LISTS_[listOf[id]]) throw fail_('Only Milk and Pepsi items can be changed that way here.', 'bad-request');
+      zigVendorFields_(item, change);
+      item.edited = true;
+    }
     if (change.location !== undefined) {
       item.location = zigLocation_(change.location);
       moved[zigNameKey_(item.name)] = item.location;
@@ -11934,6 +11995,36 @@ function saveZiggisItems_(body, user) {
       item.edited = true;
     });
   });
+  var added = [];
+  add.forEach(function (input, i) {
+    var list = String(input && input.list || '');
+    if (!ZIG_VENDOR_LISTS_[list]) throw fail_('Only Milk and Pepsi items can be added here.', 'bad-request');
+    if (catalog[list].length >= 200) throw fail_('That list is full.', 'bad-request');
+    var name = zigText_(input.name);
+    if (!name) throw fail_('Give the new item a name.', 'bad-request');
+    var base = zigId_(ZIG_VENDOR_LISTS_[list] + '_', name + '|' + now_().getTime() + '|' + i);
+    var id = base;
+    for (var n = 2; byId[id]; n++) id = base + '_' + n;
+    var item = { id: id, name: name, location: zigLocation_(input.location), edited: true };
+    zigVendorFields_(item, { uom: input.uom, productId: input.productId, caseQty: input.caseQty });
+    ['par', 'dailyUsage'].forEach(function (k) {
+      var v = zigAmount_(input[k], k === 'par' ? 'Par' : 'Daily usage');
+      if (v !== null) item[k] = v;
+    });
+    catalog[list].push(item);
+    byId[id] = item;
+    added.push(id);
+  });
+  Object.keys(ZIG_VENDOR_LISTS_).forEach(function (list) {
+    var touched = add.some(function (a) { return a.list === list; }) || changes.some(function (c) { return c && c.name !== undefined && listOf[String(c.id)] === list; });
+    if (!touched) return;
+    var names = {};
+    catalog[list].forEach(function (item) {
+      var key = zigNameKey_(item.name);
+      if (names[key]) throw fail_(item.name + ' is already on this list.', 'duplicate-item');
+      names[key] = true;
+    });
+  });
   ZIG_LISTS_.forEach(function (list) {
     catalog[list].forEach(function (item) {
       var key = zigNameKey_(item.name);
@@ -11941,7 +12032,7 @@ function saveZiggisItems_(body, user) {
     });
   });
   zigPut_(store, 'catalog', catalog, user);
-  return { ok: true, store: store, catalog: catalog };
+  return { ok: true, store: store, catalog: catalog, added: added };
 }
 
 function zigTab_(book, name) {
@@ -12049,17 +12140,128 @@ function zigSyncSource_(store, user) {
 
 // ---- outside feeds (Revel sales, invoice prices) --------------------------
 
+function zigMatchKey_(name) {
+  return String(name || '').toLowerCase().replace(/&/g, ' and ').replace(/[^a-z0-9]+/g, ' ').trim();
+}
+
+function zigDay_(value) {
+  var text = zigText_(value, 10);
+  return /^\d{4}-\d{2}-\d{2}$/.test(text) ? text : '';
+}
+
+// Groups dairy names from invoices and item lists.
+function zigDairyKind_(name) {
+  var k = ' ' + zigMatchKey_(name) + ' ';
+  if (/ shelf stable /.test(k)) return '';
+  if (/ egg ?nog /.test(k)) return 'eggnog';
+  if (/ (half and half|h and h|half half|hh) /.test(k)) return 'halfandhalf';
+  if (/ (heavy|uht|36|40) /.test(k) && / (whip|whipping|cream|crm) /.test(k)) return 'heavycream';
+  if (/ (whipped|aero|whip) /.test(k) && / (cream|crm|aero) /.test(k)) return 'whipped';
+  if (/ (choc|chocolate) /.test(k)) return 'chocolate';
+  if (/ (skim|fat free|nonfat|non fat) /.test(k)) return 'skim';
+  if (/ whole /.test(k)) return 'whole';
+  return '';
+}
+
+function zigRevelFeed_(store, input, stamp) {
+  var sold = {};
+  var unmatched = [];
+  Object.keys(input.sold || {}).slice(0, INVENTORY_MAX_ITEMS_).forEach(function (id) {
+    var v = zigAmount_(input.sold[id], 'Units sold');
+    if (v !== null && /^[A-Za-z0-9_-]+$/.test(id)) sold[id] = v;
+  });
+  if (Array.isArray(input.products)) {
+    var lookup = {};
+    zigCatalog_(store).frozen.forEach(function (item) {
+      [item.name].concat(item.revelNames || []).forEach(function (alias) {
+        var key = zigMatchKey_(alias);
+        if (key && !lookup[key]) lookup[key] = item.id;
+      });
+    });
+    var summed = {};
+    input.products.slice(0, INVENTORY_MAX_ITEMS_ * 2).forEach(function (p) {
+      var name = zigText_(p && p.name);
+      var qty = zigAmount_(p && p.qty, 'Units sold');
+      if (!name || qty === null) return;
+      var id = lookup[zigMatchKey_(name)];
+      if (!id) { if (unmatched.length < 50) unmatched.push(name); return; }
+      summed[id] = (summed[id] || 0) + qty;
+    });
+    Object.keys(summed).forEach(function (id) { if (sold[id] === undefined) sold[id] = summed[id]; });
+  }
+  var out = { sold: sold, days: zigRange_(input.days || 30, 1, 365, 'Days in Revel', true), at: stamp };
+  var from = zigDay_(input.from), to = zigDay_(input.to);
+  if (from && to) { out.from = from; out.to = to; }
+  return { feed: out, unmatched: unmatched };
+}
+
+// Invoice lines: [{ id?, code?, name?, price }]. Each price lands on the
+// matching milk order item and location-specific monthly item.
+function zigPrairieFeed_(store, input, feed, stamp) {
+  var items = Array.isArray(input.items) ? input.items.slice(0, 200) : [];
+  if (!items.length) throw fail_('That invoice has no items.', 'bad-request');
+  var date = zigDay_(input.invoiceDate);
+  if (input.invoiceDate && !date) throw fail_('Invoice date should look like 2026-01-31.', 'bad-request');
+  if (date && feed.prairie && feed.prairie.invoiceDate && date < feed.prairie.invoiceDate) {
+    throw fail_('A newer Prairie Farms invoice is already loaded.', 'stale-feed');
+  }
+  var catalog = zigCatalog_(store);
+  var number = zigText_(input.invoiceNumber, 40);
+  var matched = 0;
+  var unmatched = [];
+  feed.prices = feed.prices || {};
+  items.forEach(function (line) {
+    var price = zigAmount_(line && line.price, 'Price');
+    if (price === null || price <= 0) return;
+    var code = zigText_(line.code, 40);
+    var name = zigText_(line.name);
+    var kind = zigDairyKind_(name);
+    var hits = [];
+    if (line.id) {
+      ['local', 'milk'].forEach(function (list) {
+        catalog[list].forEach(function (item) { if (item.id === String(line.id)) hits.push(item); });
+      });
+      if (hits[0]) {
+        var same = zigNameKey_(hits[0].name);
+        ['local', 'milk'].forEach(function (list) {
+          catalog[list].forEach(function (item) { if (hits.indexOf(item) === -1 && zigNameKey_(item.name) === same) hits.push(item); });
+        });
+      }
+    } else {
+      ['local', 'milk'].forEach(function (list) {
+        var pool = catalog[list].filter(function (item) { return list === 'milk' || item.prairieFarms; });
+        var hit = code ? pool.filter(function (item) { return String(item.productId || '') === code; }) : [];
+        if (!hit.length && name) hit = pool.filter(function (item) { return zigMatchKey_(item.name) === zigMatchKey_(name); });
+        if (!hit.length && kind) {
+          hit = pool.filter(function (item) { return zigDairyKind_(item.name) === kind; });
+          if (hit.length > 1) hit = [];
+        }
+        hits = hits.concat(hit);
+      });
+    }
+    if (!hits.length) { unmatched.push(name || code || String(line.id || '')); return; }
+    hits.forEach(function (item) {
+      var entry = { price: price, at: stamp, source: 'prairie' };
+      if (date) entry.invoiceDate = date;
+      if (number) entry.invoiceNumber = number;
+      feed.prices[item.id] = entry;
+      matched++;
+    });
+  });
+  feed.prairie = { at: stamp, invoiceDate: date, invoiceNumber: number, matched: matched };
+  return { matched: matched, unmatched: unmatched };
+}
+
 function saveZiggisFeed_(body, user) {
   var store = requireZigStore_(user, body.store);
+  if (!body.revel && !body.prices && !body.prairie) throw fail_('Nothing to save.', 'bad-request');
   var feed = zigGet_(store, 'feed') || {};
   var stamp = now_().toISOString();
+  var result = { ok: true, store: store };
   if (body.revel) {
-    var sold = {};
-    Object.keys(body.revel.sold || {}).slice(0, INVENTORY_MAX_ITEMS_).forEach(function (id) {
-      var v = zigAmount_(body.revel.sold[id], 'Units sold');
-      if (v !== null && /^[A-Za-z0-9_-]+$/.test(id)) sold[id] = v;
-    });
-    feed.revel = { sold: sold, days: zigRange_(body.revel.days || 30, 1, 365, 'Days in Revel', true), at: stamp };
+    var revel = zigRevelFeed_(store, body.revel, stamp);
+    feed.revel = revel.feed;
+    if (revel.unmatched.length) result.unmatchedProducts = revel.unmatched;
   }
   if (body.prices) {
     feed.prices = feed.prices || {};
@@ -12068,8 +12270,14 @@ function saveZiggisFeed_(body, user) {
       if (v !== null && /^[A-Za-z0-9_-]+$/.test(id)) feed.prices[id] = { price: v, at: stamp };
     });
   }
+  if (body.prairie) {
+    var prairie = zigPrairieFeed_(store, body.prairie, feed, stamp);
+    result.matchedPrices = prairie.matched;
+    if (prairie.unmatched.length) result.unmatchedPrices = prairie.unmatched;
+  }
   zigPut_(store, 'feed', feed, user);
-  return { ok: true, store: store, feed: feed };
+  result.feed = feed;
+  return result;
 }
 
 // ---- sessions -------------------------------------------------------------
@@ -12133,7 +12341,9 @@ function getZiggisInventory_(body, user) {
 function getZiggisSession_(body, user) {
   var entry = zigSessionById_(user, body.sessionId);
   var data = zigData_(entry);
-  return { ok: true, session: zigPublicSession_(entry), counts: data.counts || {}, orders: data.orders || {}, snapshot: data.snapshot || null };
+  var out = { ok: true, session: zigPublicSession_(entry), counts: data.counts || {}, orders: data.orders || {}, snapshot: data.snapshot || null };
+  if (entry.status === 'submitted' && ZIG_WORKFLOWS_[entry.workflow]) out.job = zigPublicJob_(zigJobForSession_(entry.docId));
+  return out;
 }
 
 function zigMergeCounts_(current, patch) {
@@ -12328,6 +12538,7 @@ function zigSnapshot_(store, workflow, catalog, settings, feed, counts, orders, 
       var hand = onHand(item.id);
       var line = zigLine_(item, zigUp_((zigN_(item.par) + zigN_(item.dailyUsage) * cover - hand) / cq), orders[item.id]);
       line.onHand = hand;
+      if (item.uom) line.uom = item.uom;
       snap.counts[item.id] = hand;
       snap.lines.push(line);
     });
@@ -12414,28 +12625,312 @@ function zigWriteMonthlyTab_(store, snap) {
 
 // ---- vendor portals -------------------------------------------------------
 
-// Phase 2 returns { send: function (order) {...}, status: function (ref) {...} }
-// for each vendor. Until then nothing is sent anywhere.
-function zigPortalAdapter_(vendor) {
+// Each send is one row in ZiggisOrderJobs: queued -> processing -> confirmed
+// or failed. A worker claims the row, places the order on the vendor site,
+// and reports back while the page waits.
+
+var ZIG_JOB_SHEET_ = 'ZiggisOrderJobs';
+var ZIG_JOB_CHUNKS_ = ['d1', 'd2', 'd3', 'd4'];
+var ZIG_JOB_HEADERS_ = ['jobId', 'sessionId', 'store', 'workflow', 'vendor', 'status', 'createdAt', 'claimedAt', 'completedAt',
+  'requestedByName', 'workerId', 'claimToken', 'confirmation', 'error', 'receipt'].concat(ZIG_JOB_CHUNKS_);
+var ZIG_JOB_QUEUE_MINUTES_ = 10;
+var ZIG_JOB_WORK_MINUTES_ = 30;
+var ZIG_WEBHOOKS_ = [];
+
+var ZIG_PORTALS_ = {
+  goldseal: { name: 'Gold Seal', format: 'csv' },
+  prairie: { name: 'Prairie Farms', format: 'lines' },
+  pepsi: { name: 'Pepsi', format: 'lines' }
+};
+
+function zigJobSheet_() {
+  if (!SCHEMA_READONLY_ && !activeSpreadsheet_().getSheetByName(ZIG_JOB_SHEET_)) ensureCertSheet_(ZIG_JOB_SHEET_, ZIG_JOB_HEADERS_);
+  return getSheet_(ZIG_JOB_SHEET_);
+}
+
+function zigJobs_() {
+  var matrix = readSheetMatrix_(zigJobSheet_(), ZIG_JOB_CHUNKS_);
+  var head = trimHeaders_(matrix[0] || []);
+  var out = [];
+  for (var r = 1; r < matrix.length; r++) {
+    var row = {};
+    for (var c = 0; c < head.length; c++) row[head[c]] = matrix[r][c] === undefined || matrix[r][c] === null ? '' : String(matrix[r][c]);
+    if (!row.jobId) continue;
+    row.rowNumber = r + 1;
+    out.push(row);
+  }
+  return out;
+}
+
+function zigJobById_(id) {
+  var all = zigJobs_();
+  for (var i = all.length - 1; i >= 0; i--) if (all[i].jobId === String(id || '')) return all[i];
   return null;
+}
+
+function zigJobForSession_(sessionId) {
+  var all = zigJobs_();
+  for (var i = all.length - 1; i >= 0; i--) if (all[i].sessionId === String(sessionId)) return all[i];
+  return null;
+}
+
+function zigJobOrder_(job) {
+  var sheet = zigJobSheet_();
+  var values = sheet.getRange(job.rowNumber, ZIG_JOB_HEADERS_.length - ZIG_JOB_CHUNKS_.length + 1, 1, ZIG_JOB_CHUNKS_.length).getValues()[0];
+  return inventoryJson_(values.map(function (v) { return String(v || ''); }).join(''));
+}
+
+function zigJobWrite_(job, fields, order) {
+  var sheet = zigJobSheet_();
+  var row = {};
+  ZIG_JOB_HEADERS_.forEach(function (name) { row[name] = job && job[name] !== undefined ? job[name] : ''; });
+  Object.keys(fields).forEach(function (name) { row[name] = fields[name]; });
+  var width = ZIG_JOB_HEADERS_.length - ZIG_JOB_CHUNKS_.length;
+  if (order) {
+    var json = JSON.stringify(order);
+    if (json.length > INVENTORY_CELL_CHARS_ * ZIG_JOB_CHUNKS_.length) throw fail_('That order is too large to send.', 'too-large');
+    ZIG_JOB_CHUNKS_.forEach(function (name, i) { row[name] = json.slice(i * INVENTORY_CELL_CHARS_, (i + 1) * INVENTORY_CELL_CHARS_); });
+    width = ZIG_JOB_HEADERS_.length;
+  }
+  var at = job ? job.rowNumber : sheet.getLastRow() + 1;
+  if (!job && sheet.getMaxRows && sheet.getMaxRows() < at) sheet.insertRowsAfter(sheet.getMaxRows(), 50);
+  var range = sheet.getRange(at, 1, 1, width);
+  range.setNumberFormat('@');
+  range.setValues([ZIG_JOB_HEADERS_.slice(0, width).map(function (name) { return row[name] === null || row[name] === undefined ? '' : String(row[name]); })]);
+  forgetSheet_(ZIG_JOB_SHEET_);
+  return zigJobById_(row.jobId);
+}
+
+// A job nobody picked up, or one a worker dropped, counts as failed. Reads
+// report it that way and the next write stores it.
+function zigJobStale_(job) {
+  var t = now_().getTime();
+  if (job.status === 'queued' && t - Date.parse(job.createdAt) > ZIG_JOB_QUEUE_MINUTES_ * 60000) {
+    return 'The ordering service did not pick this order up. Nothing was sent.';
+  }
+  if (job.status === 'processing' && t - Date.parse(job.claimedAt) > ZIG_JOB_WORK_MINUTES_ * 60000) {
+    return 'No confirmation came back from the vendor site. Check the vendor site before sending this order again.';
+  }
+  return '';
+}
+
+function zigJobExpire_(job) {
+  var why = job && zigJobStale_(job);
+  if (!why) return job;
+  var done = zigJobWrite_(job, { status: 'failed', completedAt: now_().toISOString(), error: why });
+  zigJobMirror_(done);
+  return done;
+}
+
+function zigPublicJob_(job) {
+  if (!job) return null;
+  var stale = zigJobStale_(job);
+  var status = stale ? 'failed' : job.status;
+  var portal = ZIG_PORTALS_[job.vendor] || { name: job.vendor };
+  var message = status === 'failed' ? (stale || job.error || 'The order was not confirmed.')
+    : status === 'queued' ? 'Waiting for the ' + portal.name + ' connection…'
+    : status === 'processing' ? 'Sending to ' + portal.name + '… please wait for confirmation.'
+    : 'Confirmed by ' + portal.name + '.';
+  return {
+    id: job.jobId, sessionId: job.sessionId, store: job.store, workflow: job.workflow, vendor: job.vendor, status: status,
+    createdAt: job.createdAt, claimedAt: job.claimedAt, completedAt: job.completedAt, requestedByName: job.requestedByName,
+    confirmation: job.confirmation, error: status === 'failed' ? message : '', message: message,
+    receipt: status === 'confirmed' ? inventoryJson_(job.receipt) : null
+  };
+}
+
+function zigJobReply_(job) {
+  var pub = zigPublicJob_(job);
+  return { ok: true, status: pub.status, vendor: pub.vendor, confirmation: pub.confirmation, message: pub.message, job: pub };
+}
+
+function zigJobMirror_(job) {
+  var entry = zigFind_(job.sessionId);
+  if (!entry) return;
+  var summary = entry.summaryObj || {};
+  summary.portal = job.status;
+  summary.portalRef = job.jobId;
+  summary.confirmation = job.confirmation || '';
+  zigWrite_(entry, { summary: JSON.stringify(summary) }, zigData_(entry));
+}
+
+// Same CSV as goldSealCsv in js/ziggis-inventory-math.js.
+function zigGoldSealCsv_(lines) {
+  var order = [];
+  var totals = {};
+  lines.forEach(function (line) {
+    var id = String(line.productId || '');
+    if (!(line.orderQty > 0) || !/^\d+$/.test(id)) return;
+    if (!totals[id]) { totals[id] = 0; order.push(id); }
+    totals[id] += line.orderQty;
+  });
+  return ['Product ID,NumUnits'].concat(order.map(function (id) { return id + ',' + totals[id]; })).join('\r\n') + '\r\n';
+}
+
+function zigPortalAdapter_(vendor) {
+  var portal = ZIG_PORTALS_[vendor];
+  if (!portal) return null;
+  return {
+    vendor: vendor, name: portal.name,
+    build: function (entry, lines) {
+      var order = {
+        store: String(entry.store), workflow: String(entry.workflow), vendor: vendor,
+        lines: lines.map(function (l) { return { id: l.id, productId: l.productId || '', name: l.name, uom: l.uom || '', qty: l.orderQty }; }),
+        total: lines.reduce(function (sum, l) { return sum + l.orderQty; }, 0)
+      };
+      if (portal.format === 'csv') {
+        var missing = lines.filter(function (l) { return !/^\d+$/.test(String(l.productId || '')); }).map(function (l) { return l.name; });
+        if (missing.length) throw fail_('No Gold Seal product ID for ' + missing.slice(0, 5).join(', ') + (missing.length > 5 ? ' and more' : '') + '. Nothing was sent.', 'missing-product-id');
+        order.csv = zigGoldSealCsv_(lines);
+        order.csvName = entry.store + '-Gold-Seal-' + (entry.workflow === 'frozen' ? 'Frozen' : 'Dry') + '-' + Utilities.formatDate(now_(), 'America/Chicago', 'yyyy-MM-dd') + '.csv';
+      }
+      return order;
+    },
+    send: function (entry, lines, user) {
+      var order = this.build(entry, lines);
+      var job = zigJobWrite_(null, {
+        jobId: Utilities.getUuid(), sessionId: String(entry.docId), store: String(entry.store), workflow: String(entry.workflow),
+        vendor: vendor, status: 'queued', createdAt: now_().toISOString(), requestedByName: String(user.name || '')
+      }, order);
+      zigJobMirror_(job);
+      ZIG_WEBHOOKS_.push({ event: 'ziggis.order.queued', jobId: job.jobId, store: job.store, workflow: job.workflow, vendor: vendor, sentAt: job.createdAt });
+      return job;
+    }
+  };
+}
+
+// Runs after the script lock is released. The worker claims the job itself,
+// so the webhook only says that one is waiting.
+function zigFlushWebhooks_() {
+  var pending = ZIG_WEBHOOKS_;
+  ZIG_WEBHOOKS_ = [];
+  if (!pending.length) return;
+  var url = tuesdayProp_('ZIGGIS_PORTAL_WEBHOOK_URL');
+  if (!/^https:\/\//i.test(url)) return;
+  var secret = tuesdayProp_('ZIGGIS_PORTAL_WEBHOOK_SECRET');
+  pending.forEach(function (event) {
+    var payload = JSON.stringify(event);
+    var headers = { 'X-B6-Event': event.event };
+    if (secret) {
+      var stamp = String(Math.floor(now_().getTime() / 1000));
+      var hex = Utilities.computeHmacSha256Signature(stamp + '.' + payload, secret).map(function (b) {
+        var h = (b < 0 ? b + 256 : b).toString(16);
+        return h.length === 1 ? '0' + h : h;
+      }).join('');
+      headers['X-Hub-Signature-256'] = 't=' + stamp + ',v1=' + hex;
+      headers.Authorization = 'Bearer ' + secret;
+    }
+    try {
+      UrlFetchApp.fetch(url, { method: 'post', contentType: 'application/json', payload: payload, headers: headers, muteHttpExceptions: true });
+    } catch (err) {
+      try { console.error('Ziggi\'s order webhook failed: ' + err.message); } catch (e) {}
+    }
+  });
 }
 
 function submitZiggisPortal_(body, user) {
   var entry = zigSessionById_(user, body.sessionId);
   if (entry.status !== 'submitted') throw fail_('Save the order first.', 'bad-request');
   var vendor = ZIG_WORKFLOWS_[entry.workflow];
-  if (!vendor) throw fail_('This count is not an order.', 'bad-request');
+  var adapter = vendor ? zigPortalAdapter_(vendor) : null;
+  if (!adapter) throw fail_('This count is not an order.', 'bad-request');
+  var last = zigJobExpire_(zigJobForSession_(entry.docId));
+  if (last && last.status !== 'failed') return zigJobReply_(last);
   var summary = entry.summaryObj || {};
-  if (summary.portal === 'confirmed') return { ok: true, status: 'confirmed', confirmation: summary.confirmation || '' };
-  var adapter = zigPortalAdapter_(vendor);
-  if (!adapter) return { ok: true, status: 'not-connected', vendor: vendor, message: 'Live ordering for this vendor is not connected yet. Nothing was sent.' };
+  if (!last && summary.portal === 'confirmed') return { ok: true, status: 'confirmed', vendor: vendor, confirmation: summary.confirmation || '' };
   var data = zigData_(entry);
-  var reply = summary.portal === 'pending' && summary.portalRef ? adapter.status(summary.portalRef) : adapter.send({ store: entry.store, workflow: entry.workflow, lines: data.snapshot.lines });
-  summary.portal = reply.status;
-  summary.portalRef = reply.ref || summary.portalRef || '';
-  summary.confirmation = reply.confirmation || '';
-  zigWrite_(entry, { summary: JSON.stringify(summary) }, data);
-  return { ok: true, status: reply.status, confirmation: reply.confirmation || '', message: reply.message || '' };
+  var lines = ((data.snapshot && data.snapshot.lines) || []).filter(function (l) { return l.orderQty > 0; });
+  if (!lines.length) throw fail_('There is nothing to order.', 'bad-request');
+  return zigJobReply_(adapter.send(entry, lines, user));
+}
+
+function getZiggisOrderJob_(body, user) {
+  var job = null;
+  if (body.jobId) {
+    job = zigJobById_(body.jobId);
+    if (!job) throw fail_('That order send was not found.', 'not-found');
+    requireZigStore_(user, job.store);
+  } else {
+    var entry = zigSessionById_(user, body.sessionId);
+    job = zigJobForSession_(entry.docId);
+    if (!job) return { ok: true, status: 'none', job: null };
+  }
+  return zigJobReply_(job);
+}
+
+function claimZiggisOrderJob_(body, user) {
+  var vendor = String(body.vendor || '');
+  if (vendor && !ZIG_PORTALS_[vendor]) throw fail_('That vendor is not known.', 'bad-request');
+  var jobs = zigJobs_().map(function (job) { return zigJobStale_(job) ? zigJobExpire_(job) : job; });
+  var job = null;
+  if (body.jobId) {
+    job = jobs.filter(function (j) { return j.jobId === String(body.jobId); })[0] || null;
+    if (!job) throw fail_('That order send was not found.', 'not-found');
+    if (job.status !== 'queued') throw fail_('That order is already ' + job.status + '.', 'not-queued');
+  } else {
+    job = jobs.filter(function (j) { return j.status === 'queued' && (!vendor || j.vendor === vendor); })[0] || null;
+    if (!job) return { ok: true, job: null };
+  }
+  var token = Utilities.getUuid();
+  var claimed = zigJobWrite_(job, {
+    status: 'processing', claimedAt: now_().toISOString(), claimToken: token,
+    workerId: zigText_(body.workerId, 60) || String(user.name || 'worker')
+  });
+  zigJobMirror_(claimed);
+  return { ok: true, job: zigPublicJob_(claimed), claimToken: token, order: zigJobOrder_(claimed) };
+}
+
+function completeZiggisOrderJob_(body, user) {
+  var job = zigJobById_(body.jobId);
+  if (!job) throw fail_('That order send was not found.', 'not-found');
+  var status = String(body.status || '');
+  if (status !== 'confirmed' && status !== 'failed') throw fail_('Status should be confirmed or failed.', 'bad-request');
+  if (!job.claimToken || !constantTimeEqual_(String(body.claimToken || ''), job.claimToken)) throw fail_('That claim does not match this order.', 'bad-claim');
+  if (job.status === status && job.completedAt) return zigJobReply_(job);
+  // A late confirmation still counts when nothing was sent again since.
+  var late = job.status === 'failed' && status === 'confirmed' && job.error.indexOf('No confirmation came back') === 0 && zigJobForSession_(job.sessionId).jobId === job.jobId;
+  if (job.status !== 'processing' && !late) throw fail_('That order is already ' + job.status + '.', 'not-processing');
+  var confirmation = zigText_(body.confirmation, 120);
+  var error = zigText_(body.error, 500);
+  if (status === 'confirmed' && !confirmation) throw fail_('A confirmation number or note is needed.', 'bad-request');
+  if (status === 'failed' && !error) error = 'The vendor site did not accept the order.';
+  var receipt = {};
+  var given = body.receipt && typeof body.receipt === 'object' ? body.receipt : {};
+  ['deliveryDate', 'total', 'items', 'note', 'cartId'].forEach(function (k) {
+    var v = zigText_(given[k], 200);
+    if (v) receipt[k] = v;
+  });
+  var done = zigJobWrite_(job, {
+    status: status, completedAt: now_().toISOString(),
+    confirmation: status === 'confirmed' ? confirmation : '', error: status === 'failed' ? error : '',
+    receipt: JSON.stringify(receipt)
+  });
+  zigJobMirror_(done);
+  return zigJobReply_(done);
+}
+
+// The box worker signs in with ZIGGIS_WORKER_KEY instead of a person's login.
+function zigWorker_(body) {
+  var expected = tuesdayProp_('ZIGGIS_WORKER_KEY');
+  if (!expected) throw fail_('The Ziggi\'s worker key is not set up.', 'not-configured');
+  if (!constantTimeEqual_(String(body.workerKey || ''), expected)) throw fail_('Invalid worker key.', 'unauthorized');
+  return { email: 'ziggis-worker', name: 'Ziggi\'s worker', zigWorker: true };
+}
+
+function zigWorkerDispatch_(action, body) {
+  var worker = zigWorker_(body);
+  if (action === 'claimZiggisOrderJob') return claimZiggisOrderJob_(body, worker);
+  if (action === 'completeZiggisOrderJob') return completeZiggisOrderJob_(body, worker);
+  if (action === 'saveZiggisFeed') return saveZiggisFeed_(body, worker);
+  if (action === 'getZiggisWorkerCatalog') return getZiggisWorkerCatalog_(body, worker);
+  return null;
+}
+
+function getZiggisWorkerCatalog_(body, user) {
+  var store = requireZigStore_(user, body.store);
+  var catalog = zigCatalog_(store);
+  return { ok: true, store: store, catalog: { frozen: catalog.frozen, milk: catalog.milk, pepsi: catalog.pepsi, local: catalog.local },
+    settings: zigSettings_(store), feed: zigGet_(store, 'feed') || {} };
 }
 
 function emailZiggisMonthly_(body, user) {
@@ -12859,4 +13354,626 @@ function submitTeamMemberTuesday_(body, user) {
   var submittedBy = String(user && (user.email || user.username) || '').trim();
   var notify = tuesdayNotify_(answer, submittedBy, stamp);
   return { ok: true, submittedAt: stamp, notified: notify.sent, notifyStatus: notify.sent ? 'sent' : notify.reason };
+}
+
+// ---- Ziggi's Daily Recap ----------------------------------------------------
+// Script properties (never in the repo):
+//   ZIGGIS_RECAP_SHEET_WZ    Wentzville's Daily Recap sheet
+//   ZIGGIS_RECAP_SHEET_SPZ   St. Peters's Daily Recap sheet
+// Each weekly tab is named for its Sunday (12/6/26). Days run Sunday to
+// Saturday in columns C, F, I, L, O, R, U with labels one column to the left.
+// Only rows 17 and 18 are ever written.
+
+var RECAP_DAY_COLUMNS_ = [3, 6, 9, 12, 15, 18, 21];
+var RECAP_NOTES_ROW_ = 17;
+var RECAP_VARIANCE_ROW_ = 18;
+var RECAP_NOTES_LABEL_ = 'Manager Notes (Wins & Opportunities)';
+var RECAP_VARIANCE_LABEL_ = 'Deposit / Sales Variance & Explanation';
+var RECAP_TEXT_LIMIT_ = 2000;
+var RECAP_SCAN_ROWS_ = 30;
+var RECAP_METRIC_ROWS_ = {
+  spmhGoal: [4, /^spmh goal/],
+  spmh: [5, /^spmh actual/],
+  spmhHigh: [6, /^spmh high/],
+  spmhLow: [7, /^spmh low/],
+  greet: [9, /^greet/],
+  window: [10, /^window average/],
+  windowHigh: [11, /^window high/],
+  lane: [12, /^lane average/],
+  laneHigh: [13, /^longest lane/],
+  deposit: [14, /^total deposit/],
+  netSales: [15, /^net sales/]
+};
+var RECAP_TIMERS_ = { greet: true, window: true, windowHigh: true, lane: true, laneHigh: true };
+var RECAP_VARIANCE_KINDS_ = {
+  deposit: { title: 'Deposit', first: { id: 'counted', label: 'Bank / Counted Deposit' }, second: { id: 'revel', label: 'Revel Cash Total' } },
+  sales: { title: 'Sales', first: { id: 'recap', label: 'Daily Recap Net Sales' }, second: { id: 'compare', label: 'Sales Dashboard Net Sales' } }
+};
+
+function recapStores_(user) {
+  if (!user) return [];
+  if (isAdmin_(user)) return ZIGGIS_STORES.slice();
+  return ZIGGIS_STORES.filter(function (code) {
+    return STORE_LEVEL_RANK_[roleAtStore_(user, code)] >= STORE_LEVEL_RANK_.manager &&
+      userHasCapabilityAtStore_(user, code, 'sales');
+  });
+}
+
+function recapRequireStore_(user, store) {
+  var code = String(store || '').toUpperCase().trim();
+  var allowed = recapStores_(user);
+  if (!allowed.length) throw fail_("Daily Recap is for Ziggi's managers.", 'forbidden');
+  if (!code && allowed.length === 1) return allowed[0];
+  if (ZIGGIS_STORES.indexOf(code) === -1) throw fail_("Pick a Ziggi's store.", 'bad-request');
+  if (allowed.indexOf(code) === -1) throw fail_('Your account cannot open Daily Recap at ' + code + '.', 'forbidden');
+  return code;
+}
+
+function recapUtc_(key) {
+  var m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(key || ''));
+  if (!m) return null;
+  var date = new Date(Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3])));
+  return date.toISOString().slice(0, 10) === key ? date : null;
+}
+
+function recapShift_(key, days) {
+  var date = recapUtc_(key);
+  if (!date) return '';
+  date.setUTCDate(date.getUTCDate() + days);
+  return date.toISOString().slice(0, 10);
+}
+
+function recapWeekday_(key) {
+  var date = recapUtc_(key);
+  return date ? date.getUTCDay() : -1;
+}
+
+function recapColumn_(key) {
+  return RECAP_DAY_COLUMNS_[recapWeekday_(key)] || 0;
+}
+
+function recapWeekStart_(key) {
+  return recapShift_(key, -recapWeekday_(key));
+}
+
+function recapTabName_(key) {
+  var p = recapWeekStart_(key).split('-').map(Number);
+  var yy = p[0] % 100;
+  return p[1] + '/' + p[2] + '/' + (yy < 10 ? '0' : '') + yy;
+}
+
+function recapToday_() {
+  return Utilities.formatDate(now_(), 'America/Chicago', 'yyyy-MM-dd');
+}
+
+function recapRequireDate_(value) {
+  var key = String(value || '').trim();
+  if (!recapUtc_(key)) throw fail_('Pick a valid date.', 'bad-request');
+  if (key > recapToday_()) throw fail_('That day has not happened yet.', 'bad-request');
+  return key;
+}
+
+function recapBook_(store) {
+  var id = tuesdayProp_('ZIGGIS_RECAP_SHEET_' + store);
+  if (!id) throw fail_('Daily Recap is not connected to this store\'s sheet yet. Ask an admin to finish setup.', 'recap-not-configured');
+  var book;
+  try {
+    book = SpreadsheetApp.openById(id);
+  } catch (err) {
+    throw fail_('The app could not open this store\'s Daily Recap sheet. Ask an admin to share it with the app account as an Editor.', 'recap-sheet-access');
+  }
+  var tz = 'America/Chicago';
+  try { tz = book.getSpreadsheetTimeZone() || tz; } catch (err) {}
+  return { store: store, book: book, tz: tz, weeks: {}, dash: undefined, goals: undefined, recon: {} };
+}
+
+function recapLabel_(value) {
+  return String(value == null ? '' : value).replace(/\s+/g, ' ').replace(/:\s*$/, '').trim().toLowerCase();
+}
+
+function recapIsDate_(value) {
+  return Object.prototype.toString.call(value) === '[object Date]';
+}
+
+function recapNumber_(value) {
+  if (typeof value === 'number') return isFinite(value) ? value : null;
+  var text = String(value == null ? '' : value).trim().replace(/[$,\s]/g, '');
+  if (!/^-?\d+(\.\d+)?$|^-?\.\d+$/.test(text)) return null;
+  return Number(text);
+}
+
+function recapTimerText_(value) {
+  var m = /^(\d+):(\d{2})(?::(\d{2}))?$/.exec(String(value == null ? '' : value).trim());
+  if (!m) return null;
+  if (m[3] != null) return Number(m[1]) * 3600 + Number(m[2]) * 60 + Number(m[3]);
+  return Number(m[1]) * 60 + Number(m[2]);
+}
+
+// Weekly tabs hold m:ss typed as h:mm, so 1:31 is stored as 1 hour 31 minutes.
+function recapTimer_(value, shown, tz) {
+  if (shown != null && String(shown).trim() !== '') {
+    var fromShown = recapTimerText_(shown);
+    if (fromShown != null) return fromShown;
+  }
+  if (value === '' || value == null) return null;
+  if (recapIsDate_(value)) {
+    var p = Utilities.formatDate(value, tz, 'yyyy-MM-dd HH:mm:ss').slice(11).split(':').map(Number);
+    return p[0] * 60 + p[1];
+  }
+  if (typeof value === 'number') {
+    if (!isFinite(value) || value < 0) return null;
+    if (value < 1) return Math.round(value * 1440);
+    return Math.round(value);
+  }
+  var text = recapTimerText_(value);
+  if (text != null) return text;
+  var n = recapNumber_(value);
+  return n == null ? null : Math.round(n);
+}
+
+function recapDateCell_(value, tz) {
+  if (recapIsDate_(value)) return Utilities.formatDate(value, tz, 'yyyy-MM-dd');
+  if (typeof value === 'number' && value > 20000) {
+    return new Date(Date.UTC(1899, 11, 30) + Math.floor(value) * 86400000).toISOString().slice(0, 10);
+  }
+  var m = /^(\d{1,2})\/(\d{1,2})\/(\d{4})$/.exec(String(value || '').trim());
+  if (m) return m[3] + '-' + ('0' + m[1]).slice(-2) + '-' + ('0' + m[2]).slice(-2);
+  return '';
+}
+
+function recapWeek_(ctx, key) {
+  var start = recapWeekStart_(key);
+  if (ctx.weeks[start] !== undefined) return ctx.weeks[start];
+  var p = start.split('-');
+  var candidates = [recapTabName_(key), p[1] + '/' + p[2] + '/' + p[0].slice(2), Number(p[1]) + '/' + Number(p[2]) + '/' + p[0]];
+  var sheet = null;
+  for (var i = 0; i < candidates.length && !sheet; i++) sheet = ctx.book.getSheetByName(candidates[i]);
+  var week = null;
+  if (sheet) {
+    var rows = Math.min(RECAP_SCAN_ROWS_, Math.max(sheet.getLastRow(), RECAP_VARIANCE_ROW_));
+    var range = sheet.getRange(1, 1, rows, 21);
+    week = {
+      sheet: sheet,
+      tab: sheet.getName(),
+      values: range.getValues(),
+      shown: range.getDisplayValues ? range.getDisplayValues() : null
+    };
+  }
+  ctx.weeks[start] = week;
+  return week;
+}
+
+function recapRowFor_(week, col, pattern, from, to) {
+  for (var r = from; r <= to && r <= week.values.length; r++) {
+    if (pattern.test(recapLabel_(week.values[r - 1][col - 2]))) return r;
+  }
+  return 0;
+}
+
+function recapWritable_(week, col) {
+  if (!week || week.values.length < RECAP_VARIANCE_ROW_) return false;
+  return recapLabel_(week.values[RECAP_NOTES_ROW_ - 1][col - 2]) === recapLabel_(RECAP_NOTES_LABEL_) &&
+    recapLabel_(week.values[RECAP_VARIANCE_ROW_ - 1][col - 2]) === recapLabel_(RECAP_VARIANCE_LABEL_);
+}
+
+function recapText_(value) {
+  if (value == null) return '';
+  return String(value).replace(/\r\n/g, '\n').trim();
+}
+
+function recapDay_(ctx, key) {
+  var week = recapWeek_(ctx, key);
+  if (!week) return null;
+  var col = recapColumn_(key);
+  var at = function (row) { return week.values[row - 1][col - 1]; };
+  var metrics = {};
+  Object.keys(RECAP_METRIC_ROWS_).forEach(function (name) {
+    var spec = RECAP_METRIC_ROWS_[name];
+    var row = recapRowFor_(week, col, spec[1], 1, 15) || spec[0];
+    var raw = at(row);
+    metrics[name] = RECAP_TIMERS_[name]
+      ? recapTimer_(raw, week.shown ? week.shown[row - 1][col - 1] : null, ctx.tz)
+      : recapNumber_(raw);
+  });
+  var extra = function (pattern) {
+    var row = recapRowFor_(week, col, pattern, RECAP_VARIANCE_ROW_ + 1, RECAP_SCAN_ROWS_);
+    return row ? recapNumber_(at(row)) : null;
+  };
+  var writable = recapWritable_(week, col);
+  var legacy = recapText_(at(16));
+  var hasData = (metrics.netSales != null && metrics.netSales > 0) || (metrics.deposit != null && metrics.deposit > 0);
+  return {
+    date: key,
+    tab: week.tab,
+    column: col,
+    metrics: metrics,
+    hasData: hasData,
+    closed: !hasData && /^closed\b/i.test(legacy + '') ,
+    writable: writable,
+    notes: writable ? recapText_(at(RECAP_NOTES_ROW_)) : '',
+    varianceText: writable ? recapText_(at(RECAP_VARIANCE_ROW_)) : '',
+    extraRevel: extra(/^revel cash/),
+    extraCounted: extra(/^(bank|counted)/),
+    extraSales: extra(/^(reported|compare|comparison|alternate) (net )?sales/)
+  };
+}
+
+function recapDash_(ctx) {
+  if (ctx.dash !== undefined) return ctx.dash;
+  var map = {};
+  try {
+    var data = readSalesDashboardFile_();
+    var store = data && data.stores && data.stores[ctx.store];
+    ((store && store.daily) || []).forEach(function (d) {
+      var n = recapNumber_(d && d.netSales);
+      if (d && d.date && n != null && n > 0) map[d.date] = n;
+    });
+  } catch (err) { map = {}; }
+  ctx.dash = map;
+  return map;
+}
+
+// An optional "YYYY Recon" tab keeps bank deposits beside each month.
+function recapRecon_(ctx, key) {
+  var p = key.split('-').map(Number);
+  var year = p[0];
+  if (ctx.recon[year] === undefined) {
+    var sheet = ctx.book.getSheetByName(year + ' Recon');
+    ctx.recon[year] = sheet ? sheet.getRange(1, 1, 33, 25).getValues() : null;
+  }
+  var grid = ctx.recon[year];
+  if (!grid) return null;
+  var head = grid[1] || [];
+  for (var c = 1; c < head.length - 1; c++) {
+    if (recapNumber_(head[c]) === p[1] && /recon/i.test(String(head[c + 1]))) {
+      var row = grid[p[2] + 1];
+      if (!row || recapNumber_(row[0]) !== p[2]) return null;
+      var n = recapNumber_(row[c + 1]);
+      return n != null && n > 0 ? n : null;
+    }
+  }
+  return null;
+}
+
+function recapFigures_(ctx, day, countedInput) {
+  var m = day.metrics;
+  var revel = day.extraRevel != null ? day.extraRevel : m.deposit;
+  var counted = day.extraCounted;
+  var source = counted != null ? 'sheet' : '';
+  if (counted == null && day.extraRevel != null && m.deposit != null) { counted = m.deposit; source = 'sheet'; }
+  if (counted == null) { counted = recapRecon_(ctx, day.date); if (counted != null) source = 'recon'; }
+  if (counted == null && countedInput != null) { counted = countedInput; source = 'entered'; }
+  if (counted == null) {
+    recapParseVariance_(day.varianceText).forEach(function (saved) {
+      if (saved.kind === 'deposit' && counted == null) { counted = saved.first; source = 'saved'; }
+    });
+  }
+  var compare = day.extraSales;
+  var compareLabel = compare != null ? 'Reported Net Sales' : '';
+  if (compare == null) {
+    var dash = recapDash_(ctx)[day.date];
+    if (dash != null) { compare = dash; compareLabel = RECAP_VARIANCE_KINDS_.sales.second.label; }
+  }
+  return {
+    revelCash: revel,
+    countedDeposit: counted,
+    countedSource: source,
+    netSales: m.netSales,
+    compareSales: compare,
+    compareSalesLabel: compareLabel
+  };
+}
+
+function recapMoney_(value) {
+  var cents = Math.round(Math.abs(value) * 100);
+  var dollars = String(Math.floor(cents / 100)).replace(/\B(?=(\d{3})+(?!\d))/g, ',');
+  var rest = cents % 100;
+  return (value < 0 && cents ? '-$' : '$') + dollars + '.' + (rest < 10 ? '0' : '') + rest;
+}
+
+function recapMatch_(a, b) {
+  var left = Math.round(a * 100);
+  var right = Math.round(b * 100);
+  var gap = Math.abs(left - right);
+  if (gap <= 1) return true;
+  return (left % 100 === 0) !== (right % 100 === 0) && gap <= 50;
+}
+
+function recapVariance_(kind, first, second, secondLabel) {
+  if (typeof first !== 'number' || typeof second !== 'number' || !isFinite(first) || !isFinite(second)) return null;
+  if (recapMatch_(first, second)) return null;
+  var spec = RECAP_VARIANCE_KINDS_[kind];
+  return {
+    kind: kind,
+    title: spec.title,
+    difference: Math.round((first - second) * 100) / 100,
+    choices: [
+      { id: spec.first.id, label: spec.first.label, amount: first },
+      { id: spec.second.id, label: secondLabel || spec.second.label, amount: second },
+      { id: 'other', label: 'Other / Corrected Figure', amount: null }
+    ]
+  };
+}
+
+function recapDetect_(f) {
+  f = f || {};
+  return [
+    recapVariance_('deposit', f.countedDeposit, f.revelCash),
+    recapVariance_('sales', f.netSales, f.compareSales, f.compareSalesLabel)
+  ].filter(Boolean);
+}
+
+function recapFormatVariance_(found, answer, by, stamp) {
+  var a = answer || {};
+  var choice = null;
+  found.choices.forEach(function (item) { if (item.id === a.choice) choice = item; });
+  if (!choice) throw fail_('Choose which figure is correct.', 'bad-request');
+  var amount = choice.amount;
+  if (choice.id === 'other') {
+    amount = recapNumber_(a.corrected);
+    if (amount == null || amount < 0) throw fail_('Enter the corrected amount.', 'bad-request');
+  }
+  var explanation = recapText_(a.explanation);
+  if (!explanation) throw fail_('Write an explanation.', 'bad-request');
+  if (explanation.length > RECAP_TEXT_LIMIT_) throw fail_('Keep the explanation under ' + RECAP_TEXT_LIMIT_ + ' characters.', 'bad-request');
+  var first = found.choices[0];
+  var second = found.choices[1];
+  return [
+    found.title + ' variance: ' + recapMoney_(Math.abs(found.difference)) + ' (' + first.label + ' ' + recapMoney_(first.amount) + ' vs ' + second.label + ' ' + recapMoney_(second.amount) + ')',
+    'Correct figure: ' + choice.label + ' (' + recapMoney_(amount) + ')',
+    'Explanation: ' + explanation,
+    'Resolved by: ' + by + ' on ' + stamp
+  ].join('\n');
+}
+
+function recapParseVariance_(text) {
+  var raw = String(text || '');
+  var out = [];
+  var pattern = /(Deposit|Sales) variance: \S+ \((.+?) (-?\$[\d,]+\.\d{2}) vs (.+?) (-?\$[\d,]+\.\d{2})\)\nCorrect figure: (.+?) \((-?\$[\d,]+\.\d{2})\)\nExplanation: ([\s\S]*?)\nResolved by: ([^\n]*)/g;
+  var m;
+  while ((m = pattern.exec(raw))) {
+    out.push({ kind: m[1].toLowerCase(), first: recapNumber_(m[3]), second: recapNumber_(m[5]), block: m[0] });
+  }
+  return out;
+}
+
+function recapUnresolved_(found, savedText) {
+  var text = recapText_(savedText);
+  if (!text) return found.slice();
+  var saved = recapParseVariance_(text);
+  if (!saved.length) return [];
+  return found.filter(function (item) {
+    return !saved.some(function (s) {
+      return s.kind === item.kind &&
+        Math.round(s.first * 100) === Math.round(item.choices[0].amount * 100) &&
+        Math.round(s.second * 100) === Math.round(item.choices[1].amount * 100);
+    });
+  });
+}
+
+function recapNeedsReview_(ctx, day) {
+  if (!day || !day.hasData || !day.writable) return false;
+  if (!day.notes) return true;
+  return recapUnresolved_(recapDetect_(recapFigures_(ctx, day)), day.varianceText).length > 0;
+}
+
+function recapAverages_(ctx, key) {
+  var sums = {};
+  var counts = {};
+  var weeks = 0;
+  for (var w = 1; w <= 4; w++) {
+    var prior = recapDay_(ctx, recapShift_(key, -7 * w));
+    if (!prior || !prior.hasData) continue;
+    weeks++;
+    Object.keys(prior.metrics).forEach(function (name) {
+      var v = prior.metrics[name];
+      if (name === 'spmhGoal' || v == null || v <= 0 && !RECAP_TIMERS_[name]) return;
+      sums[name] = (sums[name] || 0) + v;
+      counts[name] = (counts[name] || 0) + 1;
+    });
+  }
+  var averages = {};
+  Object.keys(sums).forEach(function (name) { averages[name] = Math.round((sums[name] / counts[name]) * 100) / 100; });
+  return { averages: averages, weeks: weeks };
+}
+
+// Weekly sales goal and window goal from the WklySum tab, when present.
+function recapGoals_(ctx, key) {
+  var goals = { weeklySales: null, window: null };
+  try {
+    var sheet = ctx.book.getSheetByName('WklySum');
+    if (!sheet) return goals;
+    var last = sheet.getLastRow();
+    var head = sheet.getRange(1, 1, 1, 3).getValues()[0];
+    if (recapLabel_(head[2]) === 'goal' && last > 1) {
+      var start = recapWeekStart_(key);
+      var rows = sheet.getRange(2, 1, last - 1, 3).getValues();
+      for (var i = 0; i < rows.length; i++) {
+        if (recapDateCell_(rows[i][0], ctx.tz) === start) {
+          var g = recapNumber_(rows[i][2]);
+          if (g != null && g > 0) goals.weeklySales = g;
+          break;
+        }
+      }
+    }
+    if (sheet.getLastColumn() >= 34) {
+      var side = sheet.getRange(4, 34, 2, 1);
+      var vals = side.getValues();
+      if (recapLabel_(vals[0][0]) === 'window goal') {
+        var shown = side.getDisplayValues ? side.getDisplayValues()[1][0] : '';
+        var t = recapTimerText_(shown);
+        var raw = vals[1][0];
+        if (t == null && typeof raw === 'number' && raw > 0 && raw < 1) t = Math.round(raw * 86400);
+        else if (t == null && recapIsDate_(raw)) {
+          var p = Utilities.formatDate(raw, ctx.tz, 'yyyy-MM-dd HH:mm:ss').slice(11).split(':').map(Number);
+          t = p[0] * 3600 + p[1] * 60 + p[2];
+        } else if (t == null) t = recapTimerText_(raw);
+        if (t) goals.window = t;
+      }
+    }
+  } catch (err) {}
+  return goals;
+}
+
+function recapDefaultDate_(ctx) {
+  var yesterday = recapShift_(recapToday_(), -1);
+  for (var back = 0; back < 3; back++) {
+    var key = recapShift_(yesterday, -back);
+    var day = recapDay_(ctx, key);
+    if (day && day.hasData) return key;
+  }
+  return yesterday;
+}
+
+function getDailyRecap_(body, user) {
+  var store = recapRequireStore_(user, body.store);
+  var ctx = recapBook_(store);
+  var date = body.date ? recapRequireDate_(body.date) : recapDefaultDate_(ctx);
+  var day = recapDay_(ctx, date);
+  var base = { ok: true, store: store, stores: recapStores_(user), date: date, today: recapToday_() };
+  if (!day) {
+    base.found = false;
+    base.tab = recapTabName_(date);
+    return base;
+  }
+  var figures = recapFigures_(ctx, day);
+  var history = recapAverages_(ctx, date);
+  var goals = recapGoals_(ctx, date);
+  var weekToDate = 0;
+  var weekDays = 0;
+  var start = recapWeekStart_(date);
+  for (var i = 0; i <= recapWeekday_(date); i++) {
+    var d = recapDay_(ctx, recapShift_(start, i));
+    if (d && d.metrics.netSales > 0) { weekToDate += d.metrics.netSales; weekDays++; }
+  }
+  var metrics = {};
+  Object.keys(day.metrics).forEach(function (name) { if (name !== 'spmhGoal') metrics[name] = day.metrics[name]; });
+  base.found = true;
+  base.tab = day.tab;
+  base.hasData = day.hasData;
+  base.closed = day.closed || (!day.hasData && /^closed\b/i.test(day.notes));
+  base.writable = day.writable;
+  base.metrics = metrics;
+  base.averages = history.averages;
+  base.averageWeeks = history.weeks;
+  base.targets = { spmh: day.metrics.spmhGoal, weeklySales: goals.weeklySales, window: goals.window };
+  base.weekToDate = Math.round(weekToDate * 100) / 100;
+  base.weekDays = weekDays;
+  base.figures = figures;
+  base.variances = recapDetect_(figures);
+  base.notes = day.notes;
+  base.varianceText = day.varianceText;
+  base.needsReview = recapNeedsReview_(ctx, day);
+  return base;
+}
+
+function recapStatusKey_(store) {
+  return 'recap-status:' + store + ':' + recapToday_();
+}
+
+function recapForgetStatus_(store) {
+  try { CacheService.getScriptCache().remove(recapStatusKey_(store)); } catch (err) {}
+}
+
+function getDailyRecapStatus_(body, user) {
+  var stores = recapStores_(user);
+  if (!stores.length) throw fail_("Daily Recap is for Ziggi's managers.", 'forbidden');
+  var today = recapToday_();
+  var pending = [];
+  stores.forEach(function (store) {
+    var key = recapStatusKey_(store);
+    var dates = null;
+    try {
+      var hit = CacheService.getScriptCache().get(key);
+      if (hit) dates = JSON.parse(hit);
+    } catch (err) { dates = null; }
+    if (!dates) {
+      dates = [];
+      try {
+        var ctx = recapBook_(store);
+        [recapShift_(today, -1), today].forEach(function (date) {
+          if (recapNeedsReview_(ctx, recapDay_(ctx, date))) dates.push(date);
+        });
+        CacheService.getScriptCache().put(key, JSON.stringify(dates), 600);
+      } catch (err) { dates = []; }
+    }
+    dates.forEach(function (date) { pending.push({ store: store, date: date }); });
+  });
+  return { ok: true, needsReview: pending.length > 0, pending: pending };
+}
+
+function recapWriteTarget_(body, user) {
+  var store = recapRequireStore_(user, body.store);
+  var date = recapRequireDate_(body.date);
+  var ctx = recapBook_(store);
+  var day = recapDay_(ctx, date);
+  if (!day) throw fail_('There is no Daily Recap tab for that week yet.', 'recap-missing-tab');
+  if (!day.writable) throw fail_('That week\'s tab does not have the Manager Notes and Variance rows.', 'recap-layout');
+  var week = recapWeek_(ctx, date);
+  var stamp = recapDateCell_(week.values[2][day.column - 1], ctx.tz);
+  if (stamp && stamp !== date) throw fail_('That tab\'s dates do not match the day you picked.', 'recap-layout');
+  return { store: store, date: date, ctx: ctx, day: day, sheet: week.sheet };
+}
+
+function recapWriteCell_(target, row, text) {
+  if (row !== RECAP_NOTES_ROW_ && row !== RECAP_VARIANCE_ROW_) throw fail_('That row cannot be changed here.', 'forbidden');
+  try {
+    // The leading apostrophe keeps typed text as plain text.
+    target.sheet.getRange(row, target.day.column).setValue("'" + text);
+  } catch (err) {
+    throw fail_('The app could not save to the Daily Recap sheet. Ask an admin to share it with the app account as an Editor.', 'recap-sheet-access');
+  }
+  recapForgetStatus_(target.store);
+}
+
+function recapCheckPrevious_(body, current) {
+  if (body.previous != null && recapText_(body.previous) !== current) {
+    throw fail_('Someone else changed this entry. Reload the day to see their update.', 'recap-conflict');
+  }
+}
+
+function saveDailyRecapNotes_(body, user) {
+  var target = recapWriteTarget_(body, user);
+  var notes = recapText_(body.notes);
+  if (!notes) throw fail_('Write a note before saving.', 'bad-request');
+  if (notes.length > RECAP_TEXT_LIMIT_) throw fail_('Keep the note under ' + RECAP_TEXT_LIMIT_ + ' characters.', 'bad-request');
+  recapCheckPrevious_(body, target.day.notes);
+  recapWriteCell_(target, RECAP_NOTES_ROW_, notes);
+  return { ok: true, store: target.store, date: target.date, notes: notes, savedAt: now_().toISOString() };
+}
+
+function recapStamp_() {
+  var p = Utilities.formatDate(now_(), 'America/Chicago', 'yyyy-MM-dd HH:mm:ss').split(/[- :]/).map(Number);
+  var hour = p[3] % 12 || 12;
+  return p[1] + '/' + p[2] + '/' + p[0] + ' ' + hour + ':' + (p[4] < 10 ? '0' : '') + p[4] + ' ' + (p[3] >= 12 ? 'PM' : 'AM') + ' CT';
+}
+
+function saveDailyRecapVariance_(body, user) {
+  var target = recapWriteTarget_(body, user);
+  recapCheckPrevious_(body, target.day.varianceText);
+  var counted = null;
+  if (body.countedDeposit != null && body.countedDeposit !== '') {
+    counted = recapNumber_(body.countedDeposit);
+    if (counted == null || counted < 0) throw fail_('Enter a valid counted deposit.', 'bad-request');
+  }
+  var figures = recapFigures_(target.ctx, target.day, counted);
+  var found = recapDetect_(figures);
+  if (!found.length) throw fail_('These figures match, so there is no variance to resolve.', 'bad-request');
+  var answers = Array.isArray(body.resolutions) ? body.resolutions : [];
+  var by = String(user.name || user.username || user.email || 'Manager').replace(/\s+/g, ' ').trim();
+  var stamp = recapStamp_();
+  var saved = recapParseVariance_(target.day.varianceText);
+  var blocks = found.map(function (item) {
+    var answer = null;
+    answers.forEach(function (a) { if (a && a.kind === item.kind) answer = a; });
+    if (!answer) {
+      var kept = saved.filter(function (s) { return s.kind === item.kind; })[0];
+      if (kept && !recapUnresolved_([item], kept.block).length) return kept.block;
+      throw fail_('Choose which figure is correct.', 'bad-request');
+    }
+    return recapFormatVariance_(item, answer, by, stamp);
+  });
+  var text = blocks.join('\n\n');
+  recapWriteCell_(target, RECAP_VARIANCE_ROW_, text);
+  return { ok: true, store: target.store, date: target.date, varianceText: text, figures: figures, variances: found, savedAt: now_().toISOString() };
 }
