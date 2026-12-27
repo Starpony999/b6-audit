@@ -150,6 +150,8 @@ var VIEW_AS_READ_ACTIONS_ = [
   'getInventoryHome',
   'getInventorySession',
   'listInventoryHistory',
+  'getZiggisInventory',
+  'getZiggisSession',
   'getQuizData'
 ];
 
@@ -278,7 +280,7 @@ function doPost(e) {
     // Any successful save changes what Home shows, so older cached Home
     // answers stop matching. Signing in or out does not change Home data.
     // Neither does a count being typed in, which saves every few seconds, or a quiz score.
-    if (action !== 'login' && action !== 'logout' && action !== 'saveInventoryDraft' && action !== 'saveQuizAttempt' && (!written || written.ok !== false)) bumpHomeCacheRev_();
+    if (action !== 'login' && action !== 'logout' && action !== 'saveInventoryDraft' && action !== 'saveZiggisDraft' && action !== 'refreshInventory' && action !== 'saveQuizAttempt' && (!written || written.ok !== false)) bumpHomeCacheRev_();
     return respond_(written);
   } catch (err) {
     if (err && err.code) return respond_(publicError_(err));
@@ -346,6 +348,8 @@ var READ_ACTIONS_ = {
   getInventoryHome: true,
   getInventorySession: true,
   listInventoryHistory: true,
+  getZiggisInventory: true,
+  getZiggisSession: true,
   getQuizData: true
 };
 
@@ -583,6 +587,17 @@ function dispatch_(body) {
     if (action === 'updateInventoryItem') return updateInventoryItem_(body, requireCapability_(user, 'inventory'));
     if (action === 'saveInventoryShelfOrder') return saveInventoryShelfOrder_(body, requireCapability_(user, 'inventory'));
     if (action === 'saveInventorySettings') return saveInventorySettings_(body, requireAdmin_(user));
+    if (action === 'refreshInventory') return refreshInventory_(body, requireCapability_(user, 'inventory'));
+    if (action === 'getZiggisInventory') return getZiggisInventory_(body, requireCapability_(user, 'inventory'));
+    if (action === 'getZiggisSession') return getZiggisSession_(body, requireCapability_(user, 'inventory'));
+    if (action === 'saveZiggisDraft') return saveZiggisDraft_(body, requireCapability_(user, 'inventory'));
+    if (action === 'submitZiggisSession') return submitZiggisSession_(body, requireCapability_(user, 'inventory'));
+    if (action === 'saveZiggisSettings') return saveZiggisSettings_(body, requireCapability_(user, 'inventory'));
+    if (action === 'saveZiggisItems') return saveZiggisItems_(body, requireCapability_(user, 'inventory'));
+    if (action === 'submitZiggisPortal') return submitZiggisPortal_(body, requireCapability_(user, 'inventory'));
+    if (action === 'emailZiggisMonthly') return emailZiggisMonthly_(body, requireCapability_(user, 'inventory'));
+    if (action === 'importZiggisCatalog') return importZiggisCatalog_(body, requireAdmin_(user));
+    if (action === 'saveZiggisFeed') return saveZiggisFeed_(body, requireAdmin_(user));
 
     throw fail_('Unknown action.', 'unknown-action');
   } catch (err) {
@@ -606,7 +621,7 @@ var READONLY_OPTIONAL_TABS_ = {
   Schedules: 1, Issues: 1, Equipment: 1, HomeTips: 1, PausedAudits: 1, ReportViews: 1,
   LogTemplates: 1, LogItems: 1, LogEntries: 1, LogAnswers: 1, LogDigests: 1,
   CertTemplates: 1, CertQuestions: 1, CertSessions: 1, CertAnswers: 1, CertReports: 1,
-  InventoryCatalog: 1, InventorySessions: 1, InventorySettings: 1,
+  InventoryCatalog: 1, InventorySessions: 1, InventorySettings: 1, ZiggisInventory: 1,
   QuizAttempts: 1
 };
 
@@ -626,6 +641,7 @@ function emptySheetStub_(name) {
     InventoryCatalog: INVENTORY_HEADERS_.InventoryCatalog,
     InventorySessions: INVENTORY_HEADERS_.InventorySessions,
     InventorySettings: INVENTORY_HEADERS_.InventorySettings,
+    ZiggisInventory: ZIG_HEADERS_,
     QuizAttempts: QUIZ_HEADERS_
   }[name] || [];
   var values = [headers.slice()];
@@ -11100,7 +11116,8 @@ function inventorySessionById_(user, id) {
 function getInventoryHome_(body, user) {
   var allowed = inventoryStores_(user);
   var stores = allowed.map(function (code) {
-    return { code: code, label: PHYSICAL_STORE_LABELS[code] || code, ready: !!INVENTORY_RANCH_STORES_[code] };
+    var config = inventoryStoreConfig_(code);
+    return { code: code, label: PHYSICAL_STORE_LABELS[code] || code, ready: !!config, storeType: config ? config.type : '' };
   });
   var asked = String(body.store || '').trim().toUpperCase();
   if (asked) requireCapabilityAtStore_(user, asked, 'inventory');
@@ -11109,6 +11126,7 @@ function getInventoryHome_(body, user) {
   if (!store || !INVENTORY_RANCH_STORES_[store]) return result;
   var items = cachedInventoryCatalog_(store);
   result.settings = inventorySettings_(store);
+  result.loadedAt = inventoryLoadedAt_(store);
   result.itemCount = items.length;
   result.areaCount = inventoryAreas_(items).length;
   result.draft = null;
@@ -11533,6 +11551,920 @@ function saveInventorySettings_(body, user) {
     appendRowByHeaders_(inventorySheet_(INVENTORY_SETTINGS_SHEET), fields);
   }
   return { ok: true, store: store, settings: inventorySettings_(store) };
+}
+
+// ---------------------------------------------------------------------------
+// Ziggi's Inventory / Order
+//
+// One private tab, ZiggisInventory, holds each store's item list, settings,
+// outside feeds, and counts as JSON split across cells. Real items, prices,
+// and sheet ids never live in this repo.
+// Script properties:
+//   ZIGGIS_SOURCE_SHEET_<STORE>   the store's order and inventory sheet
+//   ZIGGIS_MONTHLY_EMAIL_TO       recipients for the monthly workbook
+//   ZIGGIS_MONTHLY_EMAIL_CC       optional copy recipients
+//   ZIGGIS_WRITE_MONTHLY_TAB      "yes" to add the YYYY MM tab to that sheet
+//   INVENTORY_PRELOAD_SCHEDULE    {"WPR":{"days":[0,3],"hour":5}} for Pizza Ranch
+// ---------------------------------------------------------------------------
+
+var ZIG_SHEET_ = 'ZiggisInventory';
+var ZIG_CHUNKS_ = ['d1', 'd2', 'd3', 'd4', 'd5', 'd6', 'd7', 'd8', 'd9', 'd10', 'd11', 'd12'];
+var ZIG_HEADERS_ = ['docId', 'store', 'kind', 'workflow', 'status', 'createdAt', 'updatedAt', 'updatedBy', 'updatedByName', 'revision', 'summary'].concat(ZIG_CHUNKS_);
+var ZIG_LISTS_ = ['dry', 'frozen', 'milk', 'pepsi', 'monthly', 'local'];
+var ZIG_WORKFLOWS_ = { dry: 'goldseal', frozen: 'goldseal', milk: 'prairie', pepsi: 'pepsi', monthly: '' };
+
+// Same as js/inventory-stores.js. tests/ziggis-inventory-gas.test.js compares them.
+var INVENTORY_STORE_TYPES_ = {
+  'pizza-ranch': { family: 'ranch' },
+  'ziggis-cafe': { family: 'ziggis', cafeItems: true, deliveredItems: false },
+  'ziggis-drivethru': { family: 'ziggis', cafeItems: false, deliveredItems: false },
+  'ziggis-foodtruck': { family: 'ziggis', cafeItems: false, deliveredItems: false }
+};
+var INVENTORY_STORES_ = {
+  WPR: { type: 'pizza-ranch' },
+  CPR: { type: 'pizza-ranch' },
+  WZ: { type: 'ziggis-cafe', frozenMin: 170, frozenMax: 190, daysToSecondDelivery: 11 },
+  SPZ: { type: 'ziggis-drivethru', frozenMin: 120, frozenMax: 140, daysToSecondDelivery: 17 }
+};
+
+function inventoryStoreConfig_(code) {
+  var store = INVENTORY_STORES_[code];
+  var type = store && INVENTORY_STORE_TYPES_[store.type];
+  if (!type) return null;
+  return {
+    code: code, type: store.type, family: type.family, cafeItems: !!type.cafeItems, deliveredItems: !!type.deliveredItems,
+    frozenMin: store.frozenMin || 120, frozenMax: store.frozenMax || 140, daysToSecondDelivery: store.daysToSecondDelivery || 14
+  };
+}
+
+function requireZigStore_(user, store) {
+  var code = requireCapabilityAtStore_(user, store, 'inventory');
+  var config = inventoryStoreConfig_(code);
+  if (!config || config.family !== 'ziggis') throw fail_('That store does not use Ziggi\'s inventory.', 'bad-request');
+  return code;
+}
+
+function zigSheet_() {
+  if (!SCHEMA_READONLY_ && !activeSpreadsheet_().getSheetByName(ZIG_SHEET_)) ensureCertSheet_(ZIG_SHEET_, ZIG_HEADERS_);
+  return getSheet_(ZIG_SHEET_);
+}
+
+function zigIndex_() {
+  var sheet = zigSheet_();
+  var matrix = readSheetMatrix_(sheet, ZIG_CHUNKS_);
+  var head = trimHeaders_(matrix[0] || []);
+  var out = [];
+  for (var r = 1; r < matrix.length; r++) {
+    var row = {};
+    for (var c = 0; c < head.length; c++) row[head[c]] = matrix[r][c];
+    if (!row.docId) continue;
+    row.rowNumber = r + 1;
+    row.summaryObj = inventoryJson_(row.summary);
+    out.push(row);
+  }
+  return out;
+}
+
+function zigFind_(docId) {
+  var all = zigIndex_();
+  for (var i = all.length - 1; i >= 0; i--) if (String(all[i].docId) === docId) return all[i];
+  return null;
+}
+
+function zigData_(entry) {
+  if (!entry) return null;
+  var sheet = zigSheet_();
+  var width = Math.max(sheet.getLastColumn(), 1);
+  var headers = trimHeaders_(sheet.getRange(1, 1, 1, width).getValues()[0]);
+  var values = sheet.getRange(entry.rowNumber, 1, 1, width).getValues()[0];
+  var text = ZIG_CHUNKS_.map(function (name) {
+    var at = headers.indexOf(name);
+    return at === -1 ? '' : String(values[at] || '');
+  }).join('');
+  return inventoryJson_(text);
+}
+
+function zigWrite_(entry, fields, data) {
+  var sheet = zigSheet_();
+  var json = JSON.stringify(data);
+  if (json.length > INVENTORY_CELL_CHARS_ * ZIG_CHUNKS_.length) throw fail_('That is too large to save.', 'too-large');
+  var row = {};
+  ZIG_HEADERS_.forEach(function (name) { row[name] = entry && entry[name] !== undefined ? entry[name] : ''; });
+  Object.keys(fields).forEach(function (name) { row[name] = fields[name]; });
+  ZIG_CHUNKS_.forEach(function (name, i) { row[name] = json.slice(i * INVENTORY_CELL_CHARS_, (i + 1) * INVENTORY_CELL_CHARS_); });
+  var values = [ZIG_HEADERS_.map(function (name) { return row[name] === null || row[name] === undefined ? '' : String(row[name]); })];
+  var at = entry ? entry.rowNumber : sheet.getLastRow() + 1;
+  if (!entry && sheet.getMaxRows && sheet.getMaxRows() < at) sheet.insertRowsAfter(sheet.getMaxRows(), 50);
+  var range = sheet.getRange(at, 1, 1, ZIG_HEADERS_.length);
+  range.setNumberFormat('@');
+  range.setValues(values);
+  forgetSheet_(ZIG_SHEET_);
+  return zigFind_(String(row.docId));
+}
+
+function zigPut_(store, kind, data, user, summary) {
+  var id = store + ':' + kind;
+  var entry = zigFind_(id);
+  var stamp = now_().toISOString();
+  return zigWrite_(entry, {
+    docId: id, store: store, kind: kind, workflow: '', status: 'saved', createdAt: entry ? entry.createdAt : stamp,
+    updatedAt: stamp, updatedBy: String((user && user.email) || 'system'), updatedByName: String((user && user.name) || ''),
+    revision: (entry ? Number(entry.revision) || 0 : 0) + 1, summary: JSON.stringify(summary || {})
+  }, data);
+}
+
+function zigGet_(store, kind) {
+  return zigData_(zigFind_(store + ':' + kind));
+}
+
+// ---- loading --------------------------------------------------------------
+
+function inventoryLoadedAt_(store) {
+  var entry = zigFind_(store + ':load');
+  if (entry && entry.updatedAt) return String(entry.updatedAt);
+  var key = 'inventoryLoaded:' + store;
+  try {
+    var hit = authCache_().get(key);
+    if (hit) return hit;
+    var stamp = now_().toISOString();
+    authCache_().put(key, stamp, 21600);
+    return stamp;
+  } catch (err) { return now_().toISOString(); }
+}
+
+function inventoryRefreshStore_(store, user) {
+  var config = inventoryStoreConfig_(store);
+  var note = '';
+  if (config.family === 'ranch') {
+    try { authCache_().remove(INVENTORY_CACHE_PREFIX_ + store); } catch (err) {}
+    var items = readInventoryCatalog_(store);
+    try {
+      var json = JSON.stringify(items);
+      if (json.length <= 90000) authCache_().put(INVENTORY_CACHE_PREFIX_ + store, json, 120);
+    } catch (err2) {}
+  } else {
+    note = zigSyncSource_(store, user);
+  }
+  zigPut_(store, 'load', { note: note }, user, { note: note });
+  return note;
+}
+
+function refreshInventory_(body, user) {
+  var store = requireCapabilityAtStore_(user, body.store, 'inventory');
+  var config = inventoryStoreConfig_(store);
+  if (!config) throw fail_('Inventory and ordering for this store is coming soon.', 'coming-soon');
+  var note = inventoryRefreshStore_(store, user);
+  var result = config.family === 'ranch' ? getInventoryHome_({ store: store }, user) : getZiggisInventory_({ store: store }, user);
+  result.loadNote = note;
+  return result;
+}
+
+// Runs every hour. Refreshes each store whose pre-load time has come.
+function inventoryPreloadTick() {
+  var lock = LockService.getScriptLock();
+  if (!lock.tryLock(20000)) return { skipped: true };
+  beginRequest_();
+  try {
+    var when = now_();
+    var day = Utilities.formatDate(when, 'America/Chicago', 'yyyy-MM-dd');
+    var hour = Number(Utilities.formatDate(when, 'America/Chicago', 'H|m').split('|')[0]);
+    var bits = day.split('-').map(Number);
+    var dow = new Date(Date.UTC(bits[0], bits[1] - 1, bits[2])).getUTCDay();
+    var ranch = inventoryJson_(tuesdayProp_('INVENTORY_PRELOAD_SCHEDULE'));
+    var done = [];
+    Object.keys(INVENTORY_STORES_).forEach(function (store) {
+      var config = inventoryStoreConfig_(store);
+      var plan = config.family === 'ziggis' ? zigSettings_(store).preload : ranch[store];
+      if (!plan || !plan.days || plan.days.indexOf(dow) === -1 || Number(plan.hour) !== hour) return;
+      try { inventoryRefreshStore_(store, null); done.push(store); } catch (err) { console.error('Inventory pre-load failed for ' + store + ': ' + err.message); }
+    });
+    return { refreshed: done };
+  } finally {
+    endRequest_();
+    lock.releaseLock();
+  }
+}
+
+function installInventoryPreloadTrigger() {
+  ScriptApp.getProjectTriggers().forEach(function (tr) {
+    if (tr.getHandlerFunction() === 'inventoryPreloadTick') ScriptApp.deleteTrigger(tr);
+  });
+  ScriptApp.newTrigger('inventoryPreloadTick').timeBased().everyHours(1).create();
+  return 'Hourly inventory pre-load trigger installed.';
+}
+
+// ---- settings -------------------------------------------------------------
+
+function zigRange_(value, min, max, label, whole) {
+  var n = inventoryNumber_(value);
+  if (n === null || n < min || n > max || (whole && Math.floor(n) !== n)) {
+    throw fail_(label + ' should be ' + (whole ? 'a whole number' : 'a number') + ' from ' + min + ' to ' + max + '.', 'bad-request');
+  }
+  return n;
+}
+
+function zigMonthDay_(text) {
+  var m = /^(\d{2})-(\d{2})$/.exec(String(text || ''));
+  if (!m) return false;
+  var max = [31, 29, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31][Number(m[1]) - 1];
+  return !!max && Number(m[2]) >= 1 && Number(m[2]) <= max;
+}
+
+function zigNormalizeSettings_(store, saved) {
+  var config = inventoryStoreConfig_(store);
+  var base = {
+    holiday: { rundown: '09-25', holiday: '10-12', regular: '12-15', override: '', rundownBufferPct: 0 },
+    frozenMin: config.frozenMin, frozenMax: config.frozenMax, targetWeeks: 6, revelDays: 30,
+    daysToSecondDelivery: config.daysToSecondDelivery, bufferPct: 10, milkDays: 3, pepsiDays: 7
+  };
+  var s = saved || {};
+  var h = {};
+  Object.keys(base.holiday).forEach(function (k) { h[k] = s.holiday && s.holiday[k] !== undefined ? s.holiday[k] : base.holiday[k]; });
+  ['rundown', 'holiday', 'regular'].forEach(function (k) {
+    if (!zigMonthDay_(h[k])) throw fail_('Holiday cup dates should be a month and day.', 'bad-request');
+  });
+  if (h.rundown === h.holiday || h.holiday === h.regular || h.rundown === h.regular) throw fail_('Each holiday cup stage needs its own date.', 'bad-request');
+  var pick = function (k) { return s[k] === undefined || s[k] === null || s[k] === '' ? base[k] : s[k]; };
+  var out = {
+    holiday: {
+      rundown: h.rundown, holiday: h.holiday, regular: h.regular,
+      override: ['regular', 'rundown', 'holiday'].indexOf(h.override) !== -1 ? h.override : '',
+      rundownBufferPct: zigRange_(h.rundownBufferPct, 0, 100, 'Run-down buffer')
+    },
+    frozenMin: zigRange_(pick('frozenMin'), 1, 1000, 'Frozen minimum cases', true),
+    frozenMax: zigRange_(pick('frozenMax'), 1, 1000, 'Frozen maximum cases', true),
+    targetWeeks: zigRange_(pick('targetWeeks'), 1, 26, 'Target weeks'),
+    revelDays: zigRange_(pick('revelDays'), 1, 365, 'Days in Revel', true),
+    daysToSecondDelivery: zigRange_(pick('daysToSecondDelivery'), 1, 60, 'Days to 2nd delivery'),
+    bufferPct: zigRange_(pick('bufferPct'), 0, 100, 'Buffer'),
+    milkDays: zigRange_(pick('milkDays'), 1, 30, 'Milk order days'),
+    pepsiDays: zigRange_(pick('pepsiDays'), 1, 60, 'Pepsi order days'),
+    includeFrozenInDry: s.includeFrozenInDry === true,
+    preload: { days: [], hour: 5 }
+  };
+  if (out.frozenMin > out.frozenMax) throw fail_('Frozen minimum cases can\'t be more than the maximum.', 'bad-request');
+  var pre = s.preload || {};
+  out.preload.days = (Array.isArray(pre.days) ? pre.days : []).map(Number).filter(function (d, i, all) {
+    return d >= 0 && d <= 6 && Math.floor(d) === d && all.indexOf(d) === i;
+  }).sort();
+  out.preload.hour = zigRange_(pre.hour === undefined ? 5 : pre.hour, 0, 23, 'Pre-load hour', true);
+  return out;
+}
+
+function zigSettings_(store) {
+  return zigNormalizeSettings_(store, zigGet_(store, 'settings'));
+}
+
+function saveZiggisSettings_(body, user) {
+  var store = requireZigStore_(user, body.store);
+  var settings = zigNormalizeSettings_(store, body.settings);
+  zigPut_(store, 'settings', settings, user);
+  return { ok: true, store: store, settings: settings };
+}
+
+// ---- catalog --------------------------------------------------------------
+
+function zigText_(value, max) {
+  return String(value === null || value === undefined ? '' : value).trim().slice(0, max || 200);
+}
+
+function zigLocation_(value) {
+  var text = zigText_(value, 10).replace(/\.0+$/, '');
+  if (!text || text === '99999') return '';
+  if (!/^\d{4,5}$/.test(text) || Number(text.slice(0, text.length - 3)) < 1) throw fail_('Location "' + text + '" should look like 1210 (unit, shelf, position).', 'bad-request');
+  return text;
+}
+
+function zigAmount_(value, label) {
+  var n = inventoryNumber_(value);
+  if (n === null) return null;
+  if (n < 0 || n > 1000000) throw fail_(label + ' is out of range.', 'bad-request');
+  return n;
+}
+
+function zigCleanItem_(list, item, i) {
+  var where = list + ' row ' + (i + 1) + ': ';
+  var id = zigText_(item && item.id, 40);
+  if (!/^[A-Za-z0-9_-]+$/.test(id)) throw fail_(where + 'the id is missing or has odd characters.', 'bad-request');
+  var name = zigText_(item.name);
+  if (!name) throw fail_(where + 'the name is missing.', 'bad-request');
+  var out = { id: id, name: name, location: zigLocation_(item.location) };
+  ['productId', 'category', 'type', 'uom', 'cupKey'].forEach(function (k) { var v = zigText_(item[k], 80); if (v) out[k] = v; });
+  ['caseQty', 'par', 'dailyUsage', 'price', 'unitsPerCase', 'cubicFeet'].forEach(function (k) {
+    var v = zigAmount_(item[k], where + k);
+    if (v !== null) out[k] = v;
+  });
+  ['cafeOnly', 'deliveredOnly', 'coldFoam', 'prairieFarms', 'edited'].forEach(function (k) { if (item[k] === true) out[k] = true; });
+  if (item.holidayCup === true || item.holidayCup === false) out.holidayCup = item.holidayCup;
+  if (Array.isArray(item.revelNames) && item.revelNames.length) out.revelNames = item.revelNames.slice(0, 10).map(function (n) { return zigText_(n); });
+  return out;
+}
+
+function zigCleanCatalog_(input) {
+  var catalog = {};
+  var seen = {};
+  var total = 0;
+  ZIG_LISTS_.forEach(function (list) {
+    var rows = input && Array.isArray(input[list]) ? input[list] : [];
+    if (rows.length > INVENTORY_MAX_ITEMS_) throw fail_('That file has too many ' + list + ' items.', 'bad-request');
+    catalog[list] = rows.map(function (item, i) {
+      var clean = zigCleanItem_(list, item, i);
+      if (seen[clean.id]) throw fail_(list + ' row ' + (i + 1) + ': id ' + clean.id + ' is used twice.', 'bad-request');
+      seen[clean.id] = true;
+      return clean;
+    });
+    total += rows.length;
+  });
+  if (!total) throw fail_('That file has no items.', 'bad-request');
+  return catalog;
+}
+
+function zigCatalog_(store) {
+  var saved = zigGet_(store, 'catalog') || {};
+  var out = {};
+  ZIG_LISTS_.forEach(function (list) { out[list] = Array.isArray(saved[list]) ? saved[list] : []; });
+  return out;
+}
+
+function importZiggisCatalog_(body, user) {
+  var store = requireZigStore_(user, body.store);
+  var input = body.catalog || {};
+  if (input.store && String(input.store).toUpperCase() !== store) throw fail_('That file is for ' + input.store + ', not ' + store + '.', 'bad-request');
+  var catalog = zigCleanCatalog_(input);
+  zigPut_(store, 'catalog', catalog, user);
+  if (Array.isArray(input.monthlyHistory) && input.monthlyHistory.length) {
+    zigPut_(store, 'history', { months: input.monthlyHistory.filter(function (m) { return /^\d{4} (0[1-9]|1[0-2])$/.test(String(m.period)); }).slice(0, 36).map(function (m) {
+      var t = m.totals || {};
+      var b = inventoryNumber_(t.beverage) || 0, f = inventoryNumber_(t.food) || 0, r = inventoryNumber_(t.retail) || 0;
+      return { period: String(m.period), totals: { beverage: b, food: f, retail: r, total: Math.round((b + f + r) * 100) / 100 } };
+    }) }, user);
+  }
+  zigPut_(store, 'load', { note: '' }, user);
+  var counts = {};
+  ZIG_LISTS_.forEach(function (list) { counts[list] = catalog[list].length; });
+  return { ok: true, store: store, counts: counts };
+}
+
+function zigNameKey_(name) {
+  return String(name || '').trim().toLowerCase();
+}
+
+// Locations, Pars, and daily usage. A location follows the item's name into
+// the other lists, so the monthly count walks the same shelves.
+function saveZiggisItems_(body, user) {
+  var store = requireZigStore_(user, body.store);
+  var changes = Array.isArray(body.changes) ? body.changes : [];
+  if (!changes.length) throw fail_('Nothing to save.', 'bad-request');
+  if (changes.length > INVENTORY_MAX_ITEMS_) throw fail_('Too many items at once.', 'bad-request');
+  var catalog = zigCatalog_(store);
+  var byId = {};
+  ZIG_LISTS_.forEach(function (list) { catalog[list].forEach(function (item) { byId[item.id] = item; }); });
+  var moved = {};
+  changes.forEach(function (change) {
+    var item = byId[String(change && change.id)];
+    if (!item) throw fail_('That item was not recognized.', 'bad-request');
+    if (change.location !== undefined) {
+      item.location = zigLocation_(change.location);
+      moved[zigNameKey_(item.name)] = item.location;
+    }
+    ['par', 'dailyUsage'].forEach(function (k) {
+      if (change[k] === undefined) return;
+      var v = zigAmount_(change[k], k === 'par' ? 'Par' : 'Daily usage');
+      if (v === null) delete item[k]; else item[k] = v;
+      item.edited = true;
+    });
+  });
+  ZIG_LISTS_.forEach(function (list) {
+    catalog[list].forEach(function (item) {
+      var key = zigNameKey_(item.name);
+      if (Object.prototype.hasOwnProperty.call(moved, key)) item.location = moved[key];
+    });
+  });
+  zigPut_(store, 'catalog', catalog, user);
+  return { ok: true, store: store, catalog: catalog };
+}
+
+function zigTab_(book, name) {
+  var sheet = book.getSheetByName(name);
+  if (!sheet) return null;
+  return sheet.getRange(1, 1, Math.max(sheet.getLastRow(), 1), Math.max(sheet.getLastColumn(), 1)).getValues();
+}
+
+function zigId_(prefix, text) {
+  var h = 5381;
+  var s = zigNameKey_(text);
+  for (var i = 0; i < s.length; i++) h = ((h * 33) ^ s.charCodeAt(i)) >>> 0;
+  return prefix + h.toString(36);
+}
+
+// Pulls fresh items and prices from the store's own sheet. Locations and any
+// Par or usage changed in the app are kept.
+function zigSyncSource_(store, user) {
+  var id = tuesdayProp_('ZIGGIS_SOURCE_SHEET_' + store);
+  if (!id) return '';
+  var book;
+  try { book = SpreadsheetApp.openById(id); } catch (err) { throw fail_('The app could not open this store\'s inventory sheet.', 'source-access'); }
+  var catalog = zigCatalog_(store);
+  var where = {};
+  ZIG_LISTS_.forEach(function (list) { catalog[list].forEach(function (item) { if (item.location) where[zigNameKey_(item.name)] = item.location; }); });
+  var locs = zigTab_(book, 'Locations');
+  if (locs && locs.length) {
+    var head = locs[0].map(function (v) { return String(v).trim().toLowerCase(); });
+    var col = head.indexOf('location#');
+    var nameCol = col === 8 ? 4 : 0;
+    if (col !== -1) locs.slice(1).forEach(function (r) {
+      var key = zigNameKey_(r[nameCol]);
+      var text = String(r[col] || '').trim();
+      if (key && !where[key] && /^\d{4,5}$/.test(text) && text !== '99999' && Number(text.slice(0, text.length - 3)) >= 1) where[key] = text;
+    });
+  }
+  var master = zigTab_(book, 'DT Inventory Master');
+  var prices = {};
+  if (master) {
+    var oldM = {};
+    catalog.monthly.forEach(function (item) { oldM[zigNameKey_(item.name)] = item; });
+    var monthly = [];
+    var seenM = {};
+    master.slice(6).forEach(function (r) {
+      var name = zigText_(r[5]);
+      var key = zigNameKey_(name);
+      if (!name || seenM[key]) return;
+      seenM[key] = true;
+      var prev = oldM[key];
+      var price = inventoryNumber_(r[9]);
+      var item = { id: prev ? prev.id : zigId_('i', name), name: name, type: zigText_(r[2], 4), category: zigText_(r[3], 80), uom: zigText_(r[8], 80), location: prev ? prev.location : (where[key] || '') };
+      if (price !== null && price >= 0) item.price = price;
+      prices[key] = item;
+      monthly.push(item);
+    });
+    if (monthly.length) catalog.monthly = monthly;
+  }
+  var pars = {};
+  var parTab = zigTab_(book, 'Par Sheet');
+  if (parTab) parTab.slice(1).forEach(function (r) {
+    var key = zigNameKey_(r[2]);
+    if (key) pars[key] = { type: zigText_(r[0], 4), par: inventoryNumber_(r[4]), dailyUsage: inventoryNumber_(r[5]) };
+  });
+  var guide = zigTab_(book, 'Gold Seal Order & Par Sheet');
+  if (guide) {
+    var oldD = {};
+    catalog.dry.forEach(function (item) { oldD[String(item.productId)] = item; });
+    var dry = [];
+    var seenD = {};
+    guide.slice(3).forEach(function (r) {
+      var pid = String(r[0] === null || r[0] === undefined ? '' : r[0]).trim();
+      var name = zigText_(r[4]);
+      if (!/^\d+$/.test(pid) || !name || seenD[pid]) return;
+      seenD[pid] = true;
+      var key = zigNameKey_(name);
+      var prev = oldD[pid];
+      var p = pars[key] || { par: inventoryNumber_(r[7]), dailyUsage: inventoryNumber_(r[8]) };
+      var item = prev ? JSON.parse(JSON.stringify(prev)) : { id: 'd' + pid, location: where[key] || '' };
+      item.productId = pid;
+      item.name = name;
+      item.category = zigText_(r[2], 80);
+      if (p.type) item.type = p.type;
+      var cq = inventoryNumber_(r[6]);
+      if (cq !== null && cq > 0) item.caseQty = cq;
+      if (!item.edited) {
+        ['par', 'dailyUsage'].forEach(function (k) {
+          if (p[k] !== null && p[k] !== undefined && p[k] >= 0) item[k] = p[k]; else delete item[k];
+        });
+      }
+      if (prices[key]) {
+        if (prices[key].price !== undefined) item.price = prices[key].price;
+        if (prices[key].uom) item.uom = prices[key].uom;
+      }
+      dry.push(item);
+    });
+    if (dry.length) catalog.dry = dry;
+  }
+  catalog.pepsi.forEach(function (item) {
+    var hit = prices[zigNameKey_(item.name)];
+    if (hit && hit.price !== undefined) item.price = hit.price;
+  });
+  zigPut_(store, 'catalog', catalog, user);
+  return 'Updated from the store sheet.';
+}
+
+// ---- outside feeds (Revel sales, invoice prices) --------------------------
+
+function saveZiggisFeed_(body, user) {
+  var store = requireZigStore_(user, body.store);
+  var feed = zigGet_(store, 'feed') || {};
+  var stamp = now_().toISOString();
+  if (body.revel) {
+    var sold = {};
+    Object.keys(body.revel.sold || {}).slice(0, INVENTORY_MAX_ITEMS_).forEach(function (id) {
+      var v = zigAmount_(body.revel.sold[id], 'Units sold');
+      if (v !== null && /^[A-Za-z0-9_-]+$/.test(id)) sold[id] = v;
+    });
+    feed.revel = { sold: sold, days: zigRange_(body.revel.days || 30, 1, 365, 'Days in Revel', true), at: stamp };
+  }
+  if (body.prices) {
+    feed.prices = feed.prices || {};
+    Object.keys(body.prices).slice(0, INVENTORY_MAX_ITEMS_).forEach(function (id) {
+      var v = zigAmount_(body.prices[id], 'Price');
+      if (v !== null && /^[A-Za-z0-9_-]+$/.test(id)) feed.prices[id] = { price: v, at: stamp };
+    });
+  }
+  zigPut_(store, 'feed', feed, user);
+  return { ok: true, store: store, feed: feed };
+}
+
+// ---- sessions -------------------------------------------------------------
+
+function zigPublicSession_(entry) {
+  var s = entry.summaryObj || {};
+  return {
+    id: String(entry.docId), store: String(entry.store), workflow: String(entry.workflow), status: String(entry.status),
+    createdAt: String(entry.createdAt || ''), updatedAt: String(entry.updatedAt || ''), updatedByName: String(entry.updatedByName || ''),
+    revision: Number(entry.revision) || 0, submittedAt: s.submittedAt || '', submittedByName: s.submittedByName || '',
+    period: s.period || '', cases: s.cases || 0, totals: s.totals || null, portal: s.portal || '', emailedAt: s.emailedAt || ''
+  };
+}
+
+function zigSessions_(store) {
+  return zigIndex_().filter(function (e) { return e.kind === 'session' && String(e.store) === store; });
+}
+
+function zigSessionById_(user, id) {
+  var entry = zigFind_(String(id || ''));
+  if (!entry || entry.kind !== 'session') throw fail_('That count was not found.', 'not-found');
+  requireZigStore_(user, String(entry.store));
+  return entry;
+}
+
+function getZiggisInventory_(body, user) {
+  var store = requireZigStore_(user, body.store);
+  var sessions = zigSessions_(store);
+  var drafts = {};
+  sessions.forEach(function (e) { if (e.status === 'draft') drafts[e.workflow] = zigPublicSession_(e); });
+  var done = sessions.filter(function (e) { return e.status === 'submitted'; }).sort(function (a, b) {
+    return String(a.summaryObj.submittedAt) < String(b.summaryObj.submittedAt) ? 1 : -1;
+  });
+  var dryCounts = done.filter(function (e) { return e.workflow === 'dry'; }).slice(0, 12).map(function (e) {
+    var d = zigData_(e);
+    return { id: String(e.docId), at: e.summaryObj.submittedAt, counts: (d.snapshot && d.snapshot.counts) || {}, received: (d.snapshot && d.snapshot.received) || {} };
+  });
+  var lastFrozenEntry = done.filter(function (e) { return e.workflow === 'frozen'; })[0];
+  var lastFrozen = null;
+  if (lastFrozenEntry) {
+    var fd = zigData_(lastFrozenEntry);
+    lastFrozen = { at: lastFrozenEntry.summaryObj.submittedAt, inputs: (fd.snapshot && fd.snapshot.inputs) || {}, revelDays: fd.snapshot && fd.snapshot.revelDays };
+  }
+  var seeded = (zigGet_(store, 'history') || {}).months || [];
+  var months = {};
+  seeded.forEach(function (m) { months[m.period] = m; });
+  done.filter(function (e) { return e.workflow === 'monthly'; }).reverse().forEach(function (e) {
+    months[e.summaryObj.period] = { period: e.summaryObj.period, totals: e.summaryObj.totals, id: String(e.docId) };
+  });
+  return {
+    ok: true, store: store, storeType: inventoryStoreConfig_(store).type, canManage: isAdmin_(user),
+    catalog: zigCatalog_(store), settings: zigSettings_(store), feed: zigGet_(store, 'feed') || {},
+    drafts: drafts, dryCounts: dryCounts, lastFrozen: lastFrozen,
+    monthlyHistory: Object.keys(months).sort().reverse().map(function (k) { return months[k]; }),
+    history: done.slice(0, 40).map(zigPublicSession_),
+    loadedAt: inventoryLoadedAt_(store),
+    emailReady: !!tuesdayProp_('ZIGGIS_MONTHLY_EMAIL_TO')
+  };
+}
+
+function getZiggisSession_(body, user) {
+  var entry = zigSessionById_(user, body.sessionId);
+  var data = zigData_(entry);
+  return { ok: true, session: zigPublicSession_(entry), counts: data.counts || {}, orders: data.orders || {}, snapshot: data.snapshot || null };
+}
+
+function zigMergeCounts_(current, patch) {
+  var keys = Object.keys(patch || {});
+  if (keys.length > INVENTORY_MAX_ITEMS_) throw fail_('Too many items at once.', 'bad-request');
+  keys.forEach(function (key) {
+    var id = key.indexOf('|') === -1 ? key : key.split('|')[1];
+    if (!/^[A-Za-z0-9_-]{1,40}$/.test(id)) throw fail_('That item was not recognized.', 'bad-request');
+    var entry = patch[key] || {};
+    var c = zigAmount_(entry.c, 'Count');
+    var e = zigAmount_(entry.e, 'Count');
+    if (c === null && e === null) { delete current[id]; return; }
+    current[id] = { c: c, e: e };
+  });
+  return current;
+}
+
+function zigMergeOrders_(current, patch) {
+  var keys = Object.keys(patch || {});
+  if (keys.length > INVENTORY_MAX_ITEMS_ * 2) throw fail_('Too many items at once.', 'bad-request');
+  keys.forEach(function (key) {
+    if (!/^((s|p):)?[A-Za-z0-9_-]{1,40}$/.test(key)) throw fail_('That item was not recognized.', 'bad-request');
+    var v = zigAmount_(patch[key], 'That number');
+    if (v === null) delete current[key]; else current[key] = v;
+  });
+  return current;
+}
+
+function zigPeriod_(when) {
+  return Utilities.formatDate(when, 'America/Chicago', 'yyyy-MM-dd').slice(0, 7).replace('-', ' ');
+}
+
+function saveZiggisDraft_(body, user) {
+  var stamp = now_().toISOString();
+  if (!body.sessionId) {
+    var store = requireZigStore_(user, body.store);
+    var workflow = String(body.workflow || '');
+    if (!Object.prototype.hasOwnProperty.call(ZIG_WORKFLOWS_, workflow)) throw fail_('Pick what you are doing.', 'bad-request');
+    var open = zigSessions_(store).filter(function (e) { return e.status === 'draft' && e.workflow === workflow; })[0];
+    if (open) return { ok: true, resumed: true, session: zigPublicSession_(open) };
+    if (!zigCatalog_(store)[workflow].length) throw fail_('This store has no items for that yet. An Admin can add them.', 'no-items');
+    var summary = {};
+    if (workflow === 'monthly') {
+      var period = body.period ? String(body.period) : zigPeriod_(now_());
+      if (!/^\d{4} (0[1-9]|1[0-2])$/.test(period)) throw fail_('Pick a month.', 'bad-request');
+      summary.period = period;
+    }
+    var made = zigWrite_(null, {
+      docId: Utilities.getUuid(), store: store, kind: 'session', workflow: workflow, status: 'draft', createdAt: stamp,
+      updatedAt: stamp, updatedBy: String(user.email || ''), updatedByName: String(user.name || ''), revision: 1, summary: JSON.stringify(summary)
+    }, { counts: {}, orders: {} });
+    return { ok: true, resumed: false, session: zigPublicSession_(made) };
+  }
+  var entry = zigSessionById_(user, body.sessionId);
+  if (entry.status === 'submitted') throw fail_('This count was already submitted.', 'already-submitted');
+  if (entry.status !== 'draft') throw fail_('This count was thrown away. Start a new one.', 'session-closed');
+  var data = zigData_(entry);
+  var fields = { updatedAt: stamp, updatedBy: String(user.email || ''), updatedByName: String(user.name || '') };
+  if (body.discard === true) {
+    fields.status = 'discarded';
+    zigWrite_(entry, fields, {});
+    return { ok: true, discarded: true };
+  }
+  var before = Number(entry.revision) || 0;
+  data.counts = zigMergeCounts_(data.counts || {}, body.counts);
+  data.orders = zigMergeOrders_(data.orders || {}, body.orders);
+  fields.revision = before + 1;
+  var saved = zigWrite_(entry, fields, data);
+  var result = { ok: true, session: zigPublicSession_(saved) };
+  if (Number(body.revision) !== before) { result.counts = data.counts; result.orders = data.orders; }
+  return result;
+}
+
+// ---- the same math as js/ziggis-inventory-math.js -------------------------
+
+function zigN_(v) { return inventoryNumber_(v) || 0; }
+function zigUp_(v) { return Math.max(0, Math.ceil(Math.round(v * 1000000) / 1000000)); }
+
+function zigHolidayStage_(settings, when) {
+  var h = settings.holiday;
+  if (h.override) return h.override;
+  var today = Utilities.formatDate(when, 'America/Chicago', 'yyyy-MM-dd').slice(5);
+  var marks = ['rundown', 'holiday', 'regular'].map(function (id) { return { id: id, at: h[id] }; }).sort(function (a, b) { return a.at < b.at ? -1 : 1; });
+  var stage = marks[marks.length - 1].id;
+  marks.forEach(function (m) { if (today >= m.at) stage = m.id; });
+  return stage;
+}
+
+function zigCupKey_(item) {
+  if (item.cupKey) return String(item.cupKey);
+  var name = String(item.name || '').toLowerCase();
+  if (/\blids?\b/.test(name)) return '';
+  if (/cup sleeve/.test(name)) return 'sleeve';
+  var m = /\b(cold|hot)\s*cup\s*-?\s*(\d+)\s*oz/.exec(name);
+  return m ? m[1] + '-' + m[2] : '';
+}
+
+function zigIsHolidayCup_(item) {
+  if (item.holidayCup === true || item.holidayCup === false) return item.holidayCup;
+  return /holiday/i.test(String(item.name || ''));
+}
+
+function zigDryItems_(catalog, settings, when) {
+  var frozen = {};
+  catalog.frozen.forEach(function (f) { if (f.productId) frozen[String(f.productId)] = true; });
+  var items = catalog.dry.filter(function (item) { return /^\d+$/.test(String(item.productId || '')) && (settings.includeFrozenInDry || !frozen[String(item.productId)]); });
+  var stage = zigHolidayStage_(settings, when);
+  var pairs = {};
+  items.forEach(function (item) {
+    var key = zigCupKey_(item);
+    if (!key) return;
+    pairs[key] = pairs[key] || {};
+    var side = zigIsHolidayCup_(item) ? 'holiday' : 'regular';
+    if (!pairs[key][side]) pairs[key][side] = item;
+  });
+  var out = [];
+  items.forEach(function (item) {
+    var pair = pairs[zigCupKey_(item)];
+    if (!pair || !pair.regular || !pair.holiday) { out.push(item); return; }
+    if (item === pair.holiday) return;
+    if (item !== pair.regular) { if (!zigIsHolidayCup_(item)) out.push(item); return; }
+    if (stage === 'holiday') {
+      var h = JSON.parse(JSON.stringify(pair.holiday));
+      h.location = item.location;
+      if (!inventoryNumber_(h.par)) h.par = item.par;
+      if (!inventoryNumber_(h.dailyUsage)) h.dailyUsage = item.dailyUsage;
+      out.push(h);
+      return;
+    }
+    if (stage === 'rundown') { var r = JSON.parse(JSON.stringify(item)); r.cupStage = 'rundown'; out.push(r); return; }
+    out.push(item);
+  });
+  return out;
+}
+
+function zigFrozenItems_(catalog, store) {
+  var config = inventoryStoreConfig_(store);
+  return catalog.frozen.filter(function (item) { return (!item.cafeOnly || config.cafeItems) && (!item.deliveredOnly || config.deliveredItems); });
+}
+
+function zigLine_(item, suggested, manual) {
+  var typed = inventoryNumber_(manual);
+  return { id: item.id, productId: item.productId || '', name: item.name, suggested: suggested, orderQty: typed === null ? suggested : zigUp_(typed) };
+}
+
+function zigCents_(v) { return Math.round(v * 100) / 100; }
+
+function zigSnapshot_(store, workflow, catalog, settings, feed, counts, orders, period) {
+  var onHand = function (id) { return zigN_((counts[id] || {}).c); };
+  var snap = { workflow: workflow, counts: {}, lines: [] };
+  if (workflow === 'dry') {
+    snap.received = {};
+    zigDryItems_(catalog, settings, now_()).forEach(function (item) {
+      var cq = inventoryNumber_(item.caseQty);
+      var buffer = item.cupStage === 'rundown' ? settings.holiday.rundownBufferPct : settings.bufferPct;
+      var hand = onHand(item.id);
+      var need = zigN_(item.par) + zigN_(item.dailyUsage) * settings.daysToSecondDelivery - hand;
+      var line = zigLine_(item, cq > 0 ? zigUp_((need / cq) * (1 + buffer / 100)) : 0, orders[item.id]);
+      line.onHand = hand;
+      snap.counts[item.id] = hand;
+      if (line.orderQty > 0 && cq > 0) snap.received[item.id] = line.orderQty * cq;
+      snap.lines.push(line);
+    });
+  } else if (workflow === 'frozen') {
+    var revel = feed.revel || {};
+    var days = inventoryNumber_(orders._days) || revel.days || settings.revelDays;
+    var target = inventoryNumber_(orders._weeks) || settings.targetWeeks;
+    snap.revelDays = days;
+    snap.targetWeeks = target;
+    snap.inputs = {};
+    snap.cubicFeet = 0;
+    zigFrozenItems_(catalog, store).forEach(function (item) {
+      var typedSold = inventoryNumber_(orders['s:' + item.id]);
+      var sold = typedSold === null ? zigN_((revel.sold || {})[item.id]) : typedSold;
+      var hand = onHand(item.id);
+      var perCase = inventoryNumber_(item.unitsPerCase);
+      var perWeek = perCase > 0 && days > 0 ? ((sold / perCase) / days) * 7 : 0;
+      var suggested = perWeek > 0 ? zigUp_((target - hand / perWeek) * perWeek) : 0;
+      var line = zigLine_(item, suggested, orders[item.id]);
+      line.onHand = hand;
+      line.unitsSold = sold;
+      snap.counts[item.id] = hand;
+      snap.inputs[item.id] = { unitsSold: sold, casesOnHand: hand, ordered: line.orderQty };
+      snap.cubicFeet += line.orderQty * zigN_(item.cubicFeet);
+      snap.lines.push(line);
+    });
+    snap.cubicFeet = zigCents_(snap.cubicFeet);
+  } else if (workflow === 'milk' || workflow === 'pepsi') {
+    var cover = workflow === 'milk' ? settings.milkDays : settings.pepsiDays;
+    catalog[workflow].forEach(function (item) {
+      var cq = inventoryNumber_(item.caseQty) > 0 ? inventoryNumber_(item.caseQty) : 1;
+      var hand = onHand(item.id);
+      var line = zigLine_(item, zigUp_((zigN_(item.par) + zigN_(item.dailyUsage) * cover - hand) / cq), orders[item.id]);
+      line.onHand = hand;
+      snap.counts[item.id] = hand;
+      snap.lines.push(line);
+    });
+  } else {
+    var totals = { beverage: 0, food: 0, retail: 0 };
+    var add = function (type, v) {
+      var k = { B: 'beverage', F: 'food', R: 'retail' }[type];
+      if (k) totals[k] += v;
+    };
+    snap.period = period;
+    snap.rows = catalog.monthly.map(function (item) {
+      var e = counts[item.id] || {};
+      var storage = zigN_(e.c), floor = zigN_(e.e), price = zigN_(item.price);
+      var qty = Math.round((storage + floor) * 1000000) / 1000000;
+      add(item.type, qty * price);
+      return { id: item.id, location: item.location || '', type: item.type || '', category: item.category || '', name: item.name, storage: storage, floor: floor, qty: qty, uom: item.uom || '', price: price, value: zigCents_(qty * price) };
+    });
+    snap.local = catalog.local.map(function (item) {
+      var e = counts[item.id] || {};
+      var qty = Math.round((zigN_(e.c) + zigN_(e.e)) * 1000000) / 1000000;
+      var typed = inventoryNumber_(orders['p:' + item.id]);
+      var fed = (feed.prices || {})[item.id];
+      var source = typed !== null ? 'manual' : fed ? 'invoice' : 'catalog';
+      var price = typed !== null ? typed : fed ? zigN_(fed.price) : zigN_(item.price);
+      add(item.type, qty * price);
+      return { id: item.id, type: item.type || '', name: item.name, qty: qty, uom: item.uom || '', price: price, source: source, value: zigCents_(qty * price) };
+    });
+    Object.keys(totals).forEach(function (k) { totals[k] = zigCents_(totals[k]); });
+    totals.total = zigCents_(totals.beverage + totals.food + totals.retail);
+    snap.totals = totals;
+  }
+  return snap;
+}
+
+function submitZiggisSession_(body, user) {
+  var entry = zigSessionById_(user, body.sessionId);
+  if (entry.status === 'submitted') return { ok: true, alreadySubmitted: true, session: zigPublicSession_(entry), snapshot: zigData_(entry).snapshot };
+  if (entry.status !== 'draft') throw fail_('This count was thrown away. Start a new one.', 'session-closed');
+  var store = String(entry.store);
+  var workflow = String(entry.workflow);
+  var data = zigData_(entry);
+  var counts = zigMergeCounts_(data.counts || {}, body.counts);
+  var orders = zigMergeOrders_(data.orders || {}, body.orders);
+  var summary = entry.summaryObj || {};
+  var snap = zigSnapshot_(store, workflow, zigCatalog_(store), zigSettings_(store), zigGet_(store, 'feed') || {}, counts, orders, summary.period);
+  var stamp = now_().toISOString();
+  summary.submittedAt = stamp;
+  summary.submittedByName = String(user.name || '');
+  summary.cases = snap.lines.reduce(function (sum, line) { return sum + line.orderQty; }, 0);
+  if (snap.totals) summary.totals = snap.totals;
+  snap.lines = snap.lines.filter(function (line) { return line.orderQty > 0; });
+  var saved = zigWrite_(entry, {
+    status: 'submitted', updatedAt: stamp, updatedBy: String(user.email || ''), updatedByName: String(user.name || ''),
+    revision: (Number(entry.revision) || 0) + 1, summary: JSON.stringify(summary)
+  }, { counts: counts, orders: orders, snapshot: snap });
+  var tabNote = workflow === 'monthly' ? zigWriteMonthlyTab_(store, snap) : '';
+  return { ok: true, session: zigPublicSession_(saved), snapshot: snap, tabNote: tabNote };
+}
+
+function zigWriteMonthlyTab_(store, snap) {
+  var id = tuesdayProp_('ZIGGIS_SOURCE_SHEET_' + store);
+  if (!id || tuesdayProp_('ZIGGIS_WRITE_MONTHLY_TAB') !== 'yes') return '';
+  try {
+    var book = SpreadsheetApp.openById(id);
+    if (book.getSheetByName(snap.period)) return 'The store sheet already has a ' + snap.period + ' tab, so it was left alone.';
+    var rows = [
+      ['MONTHLY INVENTORY FORM', '', '', '', '', '', '', '', 'This Month'],
+      ['Beverage Total', '', '', '', '', '', '', '', snap.totals.beverage],
+      ['Food and Snacks Total', '', '', '', '', '', '', '', snap.totals.food],
+      ['Retail Total', '', '', '', '', '', '', '', snap.totals.retail],
+      ['GRAND TOTAL', '', '', '', '', '', '', '', snap.totals.total],
+      ['Location #', 'Product Type', 'Category', 'Display Name', 'Storage', 'On Floor', 'Quantity', 'UOM', 'Cost', 'Total']
+    ];
+    snap.rows.forEach(function (r) { rows.push([r.location, r.type, r.category, r.name, r.storage, r.floor, r.qty, r.uom, r.price, r.value]); });
+    snap.local.forEach(function (r) { rows.push(['', r.type, 'Location Specific', r.name, r.qty, 0, r.qty, r.uom, r.price, r.value]); });
+    rows = rows.map(function (r) { while (r.length < 10) r.push(''); return r; });
+    var sheet = book.insertSheet(snap.period);
+    sheet.getRange(1, 1, rows.length, 10).setValues(rows);
+    return 'Added the ' + snap.period + ' tab to the store sheet.';
+  } catch (err) {
+    return 'Saved in the app, but the store sheet tab could not be added.';
+  }
+}
+
+// ---- vendor portals -------------------------------------------------------
+
+// Phase 2 returns { send: function (order) {...}, status: function (ref) {...} }
+// for each vendor. Until then nothing is sent anywhere.
+function zigPortalAdapter_(vendor) {
+  return null;
+}
+
+function submitZiggisPortal_(body, user) {
+  var entry = zigSessionById_(user, body.sessionId);
+  if (entry.status !== 'submitted') throw fail_('Save the order first.', 'bad-request');
+  var vendor = ZIG_WORKFLOWS_[entry.workflow];
+  if (!vendor) throw fail_('This count is not an order.', 'bad-request');
+  var summary = entry.summaryObj || {};
+  if (summary.portal === 'confirmed') return { ok: true, status: 'confirmed', confirmation: summary.confirmation || '' };
+  var adapter = zigPortalAdapter_(vendor);
+  if (!adapter) return { ok: true, status: 'not-connected', vendor: vendor, message: 'Live ordering for this vendor is not connected yet. Nothing was sent.' };
+  var data = zigData_(entry);
+  var reply = summary.portal === 'pending' && summary.portalRef ? adapter.status(summary.portalRef) : adapter.send({ store: entry.store, workflow: entry.workflow, lines: data.snapshot.lines });
+  summary.portal = reply.status;
+  summary.portalRef = reply.ref || summary.portalRef || '';
+  summary.confirmation = reply.confirmation || '';
+  zigWrite_(entry, { summary: JSON.stringify(summary) }, data);
+  return { ok: true, status: reply.status, confirmation: reply.confirmation || '', message: reply.message || '' };
+}
+
+function emailZiggisMonthly_(body, user) {
+  var entry = zigSessionById_(user, body.sessionId);
+  if (entry.workflow !== 'monthly' || entry.status !== 'submitted') throw fail_('Save the monthly inventory first.', 'bad-request');
+  if (body.confirmed !== true) throw fail_('Confirm before emailing.', 'confirm-needed');
+  var to = tuesdayProp_('ZIGGIS_MONTHLY_EMAIL_TO');
+  if (!to) throw fail_('Monthly inventory email recipients are not set up yet.', 'not-configured');
+  var b64 = String(body.xlsx || '');
+  if (!b64 || b64.length > 5000000) throw fail_('The workbook is missing or too large.', 'bad-request');
+  var bytes = Utilities.base64Decode(b64);
+  if (bytes[0] !== 80 || bytes[1] !== 75) throw fail_('That is not a workbook.', 'bad-request');
+  var summary = entry.summaryObj;
+  var label = PHYSICAL_STORE_LABELS[entry.store] || entry.store;
+  var name = entry.store + '-Monthly-Inventory-' + String(summary.period).replace(' ', '-') + '.xlsx';
+  var t = summary.totals || {};
+  var msg = {
+    to: to, subject: label + ' Monthly Inventory ' + summary.period,
+    body: label + ' monthly inventory for ' + summary.period + ' is attached.\n\nBeverage: $' + Number(t.beverage || 0).toFixed(2) +
+      '\nFood and Snacks: $' + Number(t.food || 0).toFixed(2) + '\nRetail: $' + Number(t.retail || 0).toFixed(2) +
+      '\nTotal: $' + Number(t.total || 0).toFixed(2) + '\n\nSent by ' + String(user.name || user.email || '') + '.',
+    attachments: [Utilities.newBlob(bytes, 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', name)]
+  };
+  var cc = tuesdayProp_('ZIGGIS_MONTHLY_EMAIL_CC');
+  if (cc) msg.cc = cc;
+  MailApp.sendEmail(msg);
+  summary.emailedAt = now_().toISOString();
+  zigWrite_(entry, { summary: JSON.stringify(summary) }, zigData_(entry));
+  return { ok: true, emailedAt: summary.emailedAt };
 }
 
 // ---------------------------------------------------------------------------
