@@ -668,7 +668,17 @@ export function renderPeople(box, data, reload, options) {
   const readFile = options && options.readFile;
   const viewingAs = !!(options && options.viewingAs);
   const editor = data.editor || { admin: false, stores: [] };
-  box.innerHTML = "";
+  const keptForm = box.querySelector("form.add-person-form");
+  const keepForm = !!(keptForm && keptForm.parentElement === box && addSomeoneFormInUse(keptForm));
+  if (keepForm) {
+    Array.prototype.slice.call(box.children).forEach((child) => {
+      if (child !== keptForm) box.removeChild(child);
+    });
+    (data.users || []).forEach((person) => paintPerson(box, person, editor, reload, request, readFile, viewingAs));
+    return;
+  } else {
+    box.innerHTML = "";
+  }
   const form = document.createElement("form");
   form.className = "card add-person-form";
   form.setAttribute("autocomplete", "off");
@@ -1146,6 +1156,37 @@ function openDeleteDialog(person, reload, request) {
   });
   document.body.appendChild(modal);
   title.focus();
+}
+
+// The Users screen paints the cached people list first, then repaints when the
+// fresh list arrives. If the admin is already filling in "Add someone", that
+// repaint must not rebuild the form: replacing it drops keyboard focus (so Tab
+// stops moving between fields) and wipes whatever was typed.
+function addSomeoneFormInUse(form) {
+  if (!form) return false;
+  const doc = form.ownerDocument;
+  const active = doc ? doc.activeElement : null;
+  if (active && active !== form && typeof form.contains === "function" && form.contains(active)) return true;
+  const filled = (selector) => {
+    const input = form.querySelector(selector);
+    return !!(input && String(input.value || "").trim());
+  };
+  if (filled("#newUserName") || filled("#newUserEmail") || filled("#newUserPassword")) return true;
+  const choose = form.querySelector('input[name="newUserPasswordMode"][value="choose"]');
+  if (choose && choose.checked) return true;
+  const bot = form.querySelector("#newUserBot");
+  if (bot && bot.checked) return true;
+  const admin = form.querySelector("#newUserAdmin");
+  if (admin && admin.checked) return true;
+  const must = form.querySelector("#newUserMustChange");
+  if (must && must.checked === false) return true;
+  const stores = form.querySelectorAll("select[data-store]");
+  for (let i = 0; i < stores.length; i += 1) if (stores[i].value) return true;
+  const details = form.querySelector(".custom-permissions");
+  if (details && details.open) return true;
+  const photo = form.querySelector(".user-photo-field img");
+  if (photo && !photo.hidden) return true;
+  return false;
 }
 
 export async function renderUsers(box, user, options) {
