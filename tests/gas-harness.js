@@ -284,7 +284,7 @@ export function createHarness() {
     MailApp: {
       sendEmail(msg) {
         if (mailError) throw mailError;
-        emails.push({ to: msg.to, subject: msg.subject, body: msg.body, htmlBody: msg.htmlBody || '' });
+        emails.push({ to: msg.to, subject: msg.subject, body: msg.body, htmlBody: msg.htmlBody || '', ...(msg.attachments ? { attachments: msg.attachments, cc: msg.cc || '' } : {}) });
       },
     },
     Session: { getScriptTimeZone: () => 'America/Chicago' },
@@ -389,6 +389,7 @@ export function createHarness() {
           atHour() { return chain; },
           nearMinute() { return chain; },
           everyDays() { return chain; },
+          everyHours() { return chain; },
           create() { return {}; },
         };
         return chain;
@@ -412,6 +413,7 @@ export function createHarness() {
       base64Encode(data) {
         return toBuf(data).toString('base64');
       },
+      newBlob(data, type, name) { return { data, type, name, getName: () => name, getContentType: () => type }; },
       base64Decode(text) {
         return Array.from(Buffer.from(String(text), 'base64'), (b) => (b > 127 ? b - 256 : b));
       },

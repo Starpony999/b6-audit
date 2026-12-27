@@ -117,11 +117,12 @@ test("one store opens straight away; several use the address, then the last one 
   assert.equal(pickInventoryStore(two, "SPZ", "CPR"), "", "no access");
 });
 
-test("Ziggi's stores answer as coming soon", () => {
+test("Ziggi's stores are ready with their own type and stay out of the Pizza Ranch counts", () => {
   const { admin, call } = setup();
   const home = call(admin, "getInventoryHome", { store: "WZ" });
   assert.equal(home.ok, true);
-  assert.equal(home.stores.find((s) => s.code === "WZ").ready, false);
+  assert.equal(home.stores.find((s) => s.code === "WZ").ready, true);
+  assert.equal(home.stores.find((s) => s.code === "WZ").storeType, "ziggis-cafe");
   assert.equal(home.itemCount, undefined);
   assert.equal(call(admin, "saveInventoryDraft", { store: "SPZ", mode: "both" }).error, "coming-soon");
 });
