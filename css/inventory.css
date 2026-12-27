@@ -277,3 +277,49 @@
   .inv-layout { padding: 4px 8px; font-size: 0.85rem; }
   .inv-edit-open, .inv-review-open { padding: 4px 8px; font-size: 0.85rem; }
 }
+
+/* Last loaded and Load now */
+.inv-load-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; margin: 4px 0 8px; }
+.inv-loaded { font-size: 0.95rem; color: #4a4036; }
+.inv-load-now { min-height: 44px; padding: 6px 14px; }
+.inv-focus-pad-bar { display: flex; justify-content: flex-end; margin-top: 4px; }
+.inv-focus-pad-bar .inv-pad-toggle { min-height: 36px; padding: 4px 12px; font-size: 0.9rem; }
+
+/* Ziggi's */
+.zig-countdown { margin: 10px 0; padding: 12px 14px; border-radius: 10px; border: 2px solid var(--line); font-weight: 700; }
+.zig-countdown-green { border-color: #1b5e20; background: #e8f5e9; color: #1b5e20; }
+.zig-countdown-amber { border-color: #8A5A12; background: #FFF6E0; color: #4A3208; }
+.zig-countdown-red { border-color: #8f1020; background: #fdecea; color: #8f1020; }
+.zig-countdown-none { font-weight: 400; background: var(--card); }
+.zig-stage { margin: 6px 0 10px; }
+.zig-count-title { margin: 8px 0 0; font-weight: 700; color: var(--brand-text); }
+.zig-count-banner .inv-notice, .zig-count-banner .zig-countdown { margin: 6px 0; padding: 8px 10px; font-size: 0.9rem; }
+.zig-item .inv-qty { width: 64px; }
+.zig-one-box { grid-template-columns: 1fr; }
+.zig-callout { margin: 4px 0 0; padding: 4px 8px; border-radius: 6px; background: #FFF6E0; color: #4A3208; font-size: 0.85rem; font-weight: 700; }
+.zig-field { display: flex; flex-direction: column; gap: 4px; margin: 8px 0; font-weight: 700; }
+.zig-field input, .zig-field select { width: 100%; box-sizing: border-box; min-height: 44px; margin: 0; }
+.zig-field input[aria-invalid="true"] { border-color: #8f1020; }
+.zig-field small { font-weight: 400; }
+.zig-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 0 14px; }
+.zig-check { display: flex; align-items: center; gap: 8px; min-height: 40px; }
+.zig-check input { width: 20px; height: 20px; margin: 0; }
+.zig-days { display: flex; flex-wrap: wrap; gap: 4px 14px; }
+.zig-h2, .zig-cat { font-size: 1.1rem; margin: 0 0 6px; }
+.zig-cat { margin-top: 18px; }
+.zig-order-label { font-weight: 700; }
+.zig-low { border-left-color: #8f1020; }
+.zig-pallet p { margin: 8px 0 4px; }
+.zig-pallet-in-range { border-color: #1b5e20; }
+.zig-meter-track { height: 12px; border-radius: 6px; background: var(--line); overflow: hidden; }
+.zig-meter-fill { height: 100%; background: var(--maroon); }
+.zig-pallet-in-range .zig-meter-fill { background: #1b5e20; }
+.zig-meter-fill.is-over { background: #8A5A12; }
+.zig-scroll { overflow-x: auto; }
+.zig-table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+.zig-table th, .zig-table td { padding: 6px 8px; border-bottom: 1px solid var(--line); text-align: right; }
+.zig-table th:first-child, .zig-table td:first-child { text-align: left; }
+.zig-portal-card .inv-row { margin-top: 0; }
+.zig-portal-card progress { margin-top: 10px; }
+.zig-discard { margin-top: 12px; }
+.zig-edit-unit, .zig-edit-shelf { width: 56px; }
