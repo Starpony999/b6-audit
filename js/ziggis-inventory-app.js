@@ -281,20 +281,25 @@ function customFor(session) {
 
 // ---- edit locations -------------------------------------------------------
 
+const VENDOR_FIELDS = ["name", "uom", "productId", "caseQty"];
+const amountText = (v) => (Z.num(v) === null ? "" : String(Math.round(v * 100) / 100));
+
+function editRow(src) {
+  const loc = Z.parseLocation(src.location);
+  const row = {
+    id: src.replaces || src.id, item: src, name: src.name,
+    unit: loc ? String(loc.unit) : "", shelf: loc ? String(loc.shelf) : "",
+    par: amountText(src.par), usage: amountText(src.dailyUsage),
+    uom: src.uom || "", productId: src.productId || "", caseQty: amountText(src.caseQty),
+  };
+  row.start = { unit: row.unit, shelf: row.shelf, par: row.par, usage: row.usage, name: row.name, uom: row.uom, productId: row.productId, caseQty: row.caseQty };
+  return row;
+}
+
 function startEdit(session, area) {
   const open = B.count();
-  const rows = open.items.filter((item) => item.area === area).map((item) => {
-    const src = item.source;
-    const loc = Z.parseLocation(src.location);
-    return {
-      id: src.replaces || src.id, item: src, name: src.name,
-      unit: loc ? String(loc.unit) : "", shelf: loc ? String(loc.shelf) : "",
-      par: Z.num(src.par) === null ? "" : String(Math.round(src.par * 100) / 100),
-      usage: Z.num(src.dailyUsage) === null ? "" : String(Math.round(src.dailyUsage * 100) / 100),
-    };
-  });
-  rows.forEach((r) => { r.start = { unit: r.unit, shelf: r.shelf, par: r.par, usage: r.usage }; });
-  return { area, rows, order: rows.map((r) => r.id).join(",") };
+  const rows = open.items.filter((item) => item.area === area).map((item) => editRow(item.source));
+  return { area, rows, order: rows.map((r) => r.id).join(","), removed: [], added: 0 };
 }
 
 // Works out what an Edit save changes. Exported for tests.
@@ -331,11 +336,36 @@ export function editChanges(rows, startOrder, others) {
   return Object.values(changes);
 }
 
+// Splits a Milk or Pepsi Edit into changes, new items, and removals.
+export function vendorEditPayload(list, state, others) {
+  const changes = editChanges(state.rows, state.order, others);
+  const byId = {};
+  changes.forEach((c) => { byId[c.id] = c; });
+  const add = [];
+  state.rows.forEach((r) => {
+    if (r.isNew) {
+      const c = byId[r.id] || {};
+      delete byId[r.id];
+      add.push({
+        list, name: r.name.trim(), uom: r.uom.trim(), productId: r.productId.trim(), location: c.location || "",
+        caseQty: r.caseQty === "" ? null : Number(r.caseQty), par: r.par === "" ? null : Number(r.par), dailyUsage: r.usage === "" ? null : Number(r.usage),
+      });
+      return;
+    }
+    VENDOR_FIELDS.forEach((k) => {
+      if (r[k] === r.start[k]) return;
+      (byId[r.id] = byId[r.id] || { id: r.id })[k] = k === "caseQty" ? (r[k] === "" ? null : Number(r[k])) : r[k].trim();
+    });
+  });
+  return { changes: Object.values(byId), add, remove: (state.removed || []).slice() };
+}
+
 function paintEdit(session, state) {
   const { el, button } = B;
   const status = el("p", { id: "invEditStatus", class: "inv-save", role: "status" });
   const list = el("ol", { class: "inv-edit-list" });
   const hasPar = session.workflow !== "monthly" && session.workflow !== "frozen";
+  const vendor = Z.isVendorList(session.workflow);
   const preview = () => {
     try {
       const others = otherItems(session, state);
@@ -351,42 +381,76 @@ function paintEdit(session, state) {
   };
   state.rows.forEach((row, index) => {
     const handle = el("button", { type: "button", class: "inv-drag", "aria-label": "Drag to move " + row.name, text: "≡" });
-    const box = (key, label, max) => {
-      const input = el("input", { type: "text", inputmode: key === "unit" || key === "shelf" ? "numeric" : "decimal", maxlength: String(max), value: row[key],
-        class: "inv-edit-par zig-edit-" + key, "aria-label": label + " for " + row.name, oninput: () => { row[key] = input.value.trim(); preview(); } });
-      return el("label", { class: "inv-edit-field" }, [el("span", { text: label }), input]);
+    const label = row.name || "new item";
+    const box = (key, text, max, mode) => {
+      const input = el("input", { type: "text", inputmode: mode || (key === "unit" || key === "shelf" ? "numeric" : "decimal"), maxlength: String(max), value: row[key],
+        class: (mode === "text" ? "zig-edit-text" : "inv-edit-par") + " zig-edit-" + key, "aria-label": text + " for " + label,
+        oninput: () => { row[key] = mode === "text" ? input.value : input.value.trim(); preview(); } });
+      return el("label", { class: "inv-edit-field" }, [el("span", { text }), input]);
     };
     const li = el("li", { class: "inv-edit-row", "data-edit-index": String(index) }, [
       handle,
       el("div", { class: "inv-edit-info" }, [
-        el("strong", { text: row.name }),
+        vendor ? box("name", "Item name", 120, "text") : el("strong", { text: row.name }),
         el("p", { class: "inv-item-meta", "data-loc": String(index), text: "Location " + (row.item.location || "none") }),
+        vendor ? el("div", { class: "inv-edit-fields" }, [box("uom", "Unit of measure", 40, "text"), box("productId", "Vendor item #", 40, "text"), box("caseQty", "Per case", 6)]) : null,
         el("div", { class: "inv-edit-fields" }, [
           box("unit", "Unit", 2), box("shelf", "Shelf", 1),
           hasPar ? box("par", "Par / safety floor", 8) : null,
           hasPar ? box("usage", "Daily usage", 8) : null,
         ]),
+        vendor ? el("div", { class: "inv-row zig-edit-tools" }, [
+          button("Par from usage", () => {
+            const par = Z.suggestedPar(row.usage);
+            if (par === null) { status.textContent = "Enter daily usage for " + label + " first."; return; }
+            row.par = String(par);
+            li.querySelector(".zig-edit-par").value = row.par;
+            status.textContent = "Par set to " + Z.PAR_DAYS + " days of usage.";
+          }, "secondary zig-par-help"),
+          button("Remove", () => {
+            if (state.rows.length === 1 && !otherItems(session, state).length) { status.textContent = "Keep at least one item on this list."; return; }
+            if (!window.confirm("Remove " + label + " from this list?")) return;
+            if (!row.isNew) state.removed.push(row.id);
+            state.rows.splice(index, 1);
+            paintEdit(session, state);
+          }, "secondary zig-remove-item"),
+        ]) : null,
       ]),
       el("div", { class: "inv-edit-moves" }, [
-        el("button", { type: "button", class: "secondary inv-move", "data-move": "up", "aria-label": "Move " + row.name + " up", text: "▲", disabled: index === 0, onclick: () => B.moveEditRow(index, -1) }),
-        el("button", { type: "button", class: "secondary inv-move", "data-move": "down", "aria-label": "Move " + row.name + " down", text: "▼", disabled: index === state.rows.length - 1, onclick: () => B.moveEditRow(index, 1) }),
+        el("button", { type: "button", class: "secondary inv-move", "data-move": "up", "aria-label": "Move " + label + " up", text: "▲", disabled: index === 0, onclick: () => B.moveEditRow(index, -1) }),
+        el("button", { type: "button", class: "secondary inv-move", "data-move": "down", "aria-label": "Move " + label + " down", text: "▼", disabled: index === state.rows.length - 1, onclick: () => B.moveEditRow(index, 1) }),
       ]),
     ]);
     B.addDrag(handle, li, list);
     list.append(li);
   });
+  const addItem = vendor ? button("+ Add " + (session.workflow === "milk" ? "Milk" : "Pepsi") + " item", () => {
+    state.added += 1;
+    const last = state.rows[state.rows.length - 1];
+    const row = editRow({ id: "new_" + state.added, name: "", location: "" });
+    row.isNew = true;
+    if (last && last.unit !== "") { row.unit = last.unit; row.shelf = last.shelf; }
+    state.rows.push(row);
+    paintEdit(session, state);
+    const input = B.host.querySelector('[data-edit-index="' + (state.rows.length - 1) + '"] .zig-edit-name');
+    if (input) input.focus();
+  }, "secondary zig-add-item") : null;
   const save = button("Save", async () => {
     for (const r of state.rows) {
+      if (vendor && !r.name.trim()) { status.textContent = "Give each item a name."; return; }
       if (r.unit !== "" && (!/^\d{1,2}$/.test(r.unit) || Number(r.unit) < 1 || !/^\d?$/.test(r.shelf))) { status.textContent = "Unit for " + r.name + " should be 1–99 and shelf 0–9."; return; }
-      for (const k of ["par", "usage"]) if (r[k] !== "" && !/^(\d+\.?\d*|\.\d+)$/.test(r[k])) { status.textContent = "Check the numbers for " + r.name + "."; return; }
+      for (const k of ["par", "usage", "caseQty"]) if (r[k] !== "" && !/^(\d+\.?\d*|\.\d+)$/.test(r[k])) { status.textContent = "Check the numbers for " + r.name + "."; return; }
     }
-    let changes;
-    try { changes = editChanges(state.rows, state.order, otherItems(session, state)); } catch (err) { status.textContent = err.message; return; }
-    if (!changes.length) { B.leaveEdit(); return; }
+    let payload;
+    try {
+      const others = otherItems(session, state);
+      payload = vendor ? vendorEditPayload(session.workflow, state, others) : { changes: editChanges(state.rows, state.order, others) };
+    } catch (err) { status.textContent = err.message; return; }
+    if (!payload.changes.length && !(payload.add || []).length && !(payload.remove || []).length) { B.leaveEdit(); return; }
     save.disabled = true;
     status.textContent = "Saving…";
     try {
-      const reply = await api("saveZiggisItems", { store: store(), changes });
+      const reply = await api("saveZiggisItems", Object.assign({ store: store() }, payload));
       remember({ catalog: reply.catalog });
       const open = B.count();
       const items = countItems(session.workflow, sourceItems(session.workflow));
@@ -403,9 +467,10 @@ function paintEdit(session, state) {
   }, "inv-save-edit");
   B.paint([
     el("div", { class: "inv-count-bar" }, [button("← Cancel", B.leaveEdit, "secondary inv-back"),
-      el("div", { class: "inv-count-head" }, [el("div", { class: "inv-count-title" }, [el("strong", { text: "Edit locations" })])])]),
-    el("p", { class: "muted inv-hint", text: "Locations are Unit, Shelf (1 = top), then position 10, 20, 30… Reorder or change the unit and shelf; positions renumber on Save." }),
+      el("div", { class: "inv-count-head" }, [el("div", { class: "inv-count-title" }, [el("strong", { text: vendor ? "Edit " + workflowOf(session.workflow).label + " items" : "Edit locations" })])])]),
+    el("p", { class: "muted inv-hint", text: vendor ? "Add, rename, or remove items and set each Par. \"Par from usage\" fills in " + Z.PAR_DAYS + " days of daily usage." : "Locations are Unit, Shelf (1 = top), then position 10, 20, 30… Reorder or change the unit and shelf; positions renumber on Save." }),
     list,
+    addItem,
     el("div", { class: "inv-bar inv-edit-bar" }, [status, button("Cancel", B.leaveEdit, "secondary"), save]),
   ]);
   B.host.querySelector(".inv").classList.add("inv-counting", "inv-editing");
@@ -413,7 +478,7 @@ function paintEdit(session, state) {
 }
 
 function otherItems(session, state) {
-  const here = new Set(state.rows.map((r) => r.id));
+  const here = new Set(state.rows.map((r) => r.id).concat(state.removed || []));
   const names = new Set(state.rows.map((r) => r.item.name.toLowerCase()));
   const list = session.workflow === "dry" ? data.catalog.dry : data.catalog[session.workflow] || [];
   return Z.sortByLocation(list.filter((item) => !here.has(item.id) && !names.has(item.name.toLowerCase())));
@@ -550,6 +615,8 @@ function paintReview(session, blank) {
 }
 
 function simpleReview(session, saver) {
+  const fed = (data.feed && data.feed.prices) || {};
+  const invoice = session.workflow === "milk" && data.feed && data.feed.prairie ? data.feed.prairie : null;
   const { el, button } = B;
   const s = settings();
   const top = el("div", { class: "inv-total" });
@@ -582,14 +649,15 @@ function simpleReview(session, saver) {
         el("div", { class: "inv-item-head" }, [el("h3", { text: l.name }), ctl.badge]),
         l.callout ? el("p", { class: "zig-callout", text: l.callout + " (buffer " + l.bufferPct + "%)" }) : null,
         el("div", { class: "inv-facts" }, [fact("On hand", shortQty(l.onHand)), fact("Par", shortQty(l.par)), fact("Suggested", String(l.suggested))]),
-        el("p", { class: "inv-item-meta", text: "Daily usage " + shortQty(l.dailyUsage) + (l.caseQty ? " · " + l.caseQty + " per case" : "") + (l.uom ? " · " + l.uom : "") }),
+        el("p", { class: "inv-item-meta", text: "Daily usage " + shortQty(l.dailyUsage) + (l.caseQty ? " · " + l.caseQty + " per case" : "") + (l.uom ? " · " + l.uom : "") + (invoice && fed[l.id] ? " · " + money(fed[l.id].price) + " each" : "") }),
         ctl.node,
       ]));
     });
     if (!shown.length) list.append(el("p", { class: "muted", text: "Nothing to order." }));
   }
   fill();
-  const extra = session.workflow === "dry" ? button("Daily Usage / Par Calculator", () => B.go("usage"), "secondary") : null;
+  const extra = session.workflow === "dry" ? button("Daily Usage / Par Calculator", () => B.go("usage"), "secondary")
+    : invoice ? el("p", { class: "muted zig-invoice", text: "Prairie Farms prices from the " + formatFriendlyDate(invoice.invoiceDate || invoice.at) + " invoice." }) : null;
   return [top, extra, filters, search, list];
 }
 
@@ -673,7 +741,7 @@ function frozenReview(session, saver) {
   ]);
   const sales = el("div", { class: "card" }, [
     el("strong", { text: "Units Sold" }),
-    el("p", { class: "muted", text: revel ? "Loaded from Revel " + formatChicagoWhen(revel.at) + " CT. Change any item that ran out early." : "Enter Units Sold from the Revel Product Mix report, or import its CSV." }),
+    el("p", { class: "muted", text: revel ? "Loaded from Revel " + formatChicagoWhen(revel.at) + " CT" + (revel.from && revel.to ? " (" + formatFriendlyDate(revel.from) + " – " + formatFriendlyDate(revel.to) + ")" : "") + ". Change any item that ran out early." : "Enter Units Sold from the Revel Product Mix report, or import its CSV." }),
     el("label", { for: "zigRevelFile", text: "Import Revel Product Mix CSV" }), file, importStatus,
   ]);
   return [bannerBox, controls, meterBox, sales, list];
@@ -718,39 +786,110 @@ function totalsTable(totals, last) {
 
 // ---- portals and CSV ------------------------------------------------------
 
-function portalPanel(w, sessionId, lines) {
+function portalPanel(w, sessionId, lines, existing) {
   const { el, button } = B;
+  const bridge = B;
   const portal = Z.PORTALS[w.vendor];
   const status = el("div", { "aria-live": "polite", class: "zig-portal-status" });
   const progress = el("progress", { class: "inv-progress", hidden: true, "aria-label": "Sending to " + portal.name });
+  const steps = el("ol", { class: "zig-steps", hidden: true, "aria-label": portal.name + " progress" },
+    [["queued", "Queued"], ["processing", "Sending"], ["confirmed", "Confirmed"]].map(([id, label]) => el("li", { "data-step": id, text: label })));
+  let job = existing || null;
+  const saveCsv = () => {
+    const now = lines();
+    const file = Z.orderCsv(store(), w.id, now, new Date());
+    download(file.name, new Blob([file.text], { type: "text/csv;charset=utf-8" }));
+    const missing = Z.isVendorList(w.id) ? [] : Z.missingProductIds(now);
+    if (missing.length) status.append(B.notice("Left out, no Gold Seal product ID: " + missing.join(", "), "warn"));
+  };
   const send = button(portal.action, () => {
+    if (job && (job.status === "queued" || job.status === "processing")) { watch(); return; }
     if (!lines().some((l) => l.orderQty > 0)) { status.textContent = ""; status.append(B.notice("There is nothing to order.", "warn")); return; }
     if (!window.confirm(portal.action + "? Wait here until it confirms.")) return;
     run();
   }, "zig-portal", { disabled: B.readOnly() });
-  async function run() {
+
+  function show(st) {
+    if (st.job) job = st.job;
+    status.textContent = "";
+    card.setAttribute("data-phase", st.phase);
+    const at = st.phase === "confirmed" ? 2 : st.step === "processing" ? 1 : 0;
+    steps.hidden = !(st.phase === "waiting" || st.phase === "confirmed");
+    Array.from(steps.children).forEach((li, i) => {
+      li.classList.toggle("is-done", i < at || st.phase === "confirmed");
+      li.classList.toggle("is-now", i === at && st.phase === "waiting");
+    });
+    if (st.phase === "waiting") {
+      status.append(el("p", { class: "inv-notice zig-waiting", role: "status" }, [el("span", { class: "zig-spinner", "aria-hidden": "true" }), el("span", { text: st.text })]));
+    } else if (st.phase === "confirmed") {
+      const j = st.job || {};
+      const r = j.receipt || {};
+      const rows = [fact("Confirmation", j.confirmation || st.text.replace(/^Confirmed\. /, ""))];
+      if (j.completedAt) rows.push(fact("Confirmed at", formatChicagoWhen(j.completedAt) + " CT"));
+      if (r.deliveryDate) rows.push(fact("Delivery", r.deliveryDate));
+      if (r.items) rows.push(fact("Items", r.items));
+      if (r.total) rows.push(fact("Total", r.total));
+      status.append(el("div", { class: "inv-notice inv-notice-good zig-receipt", role: "status" }, [
+        el("strong", { text: portal.name + " confirmed this order." }),
+        el("div", { class: "inv-facts" }, rows),
+        r.note ? el("p", { text: r.note }) : null,
+      ]));
+    } else if (st.timedOut) {
+      status.append(B.notice(st.text, "warn"));
+    } else {
+      status.append(el("div", { class: "inv-notice inv-notice-error zig-portal-failed", role: "alert" }, [
+        el("p", { text: portal.name + " did not confirm this order. " + st.text }),
+        el("p", { text: "You can download the order as a CSV and enter it on the " + portal.name + " site." }),
+        button("Download CSV", saveCsv, "secondary zig-csv-fallback"),
+      ]));
+    }
+  }
+
+  async function follow(start) {
     send.disabled = true;
     progress.hidden = false;
-    status.textContent = "";
-    status.append(B.notice("Sending to " + portal.name + "… please wait for confirmation."));
+    show({ phase: "waiting", step: job && job.status === "processing" ? "processing" : "queued", text: "Sending to " + portal.name + "… please wait for confirmation." });
     try {
-      const id = await sessionId();
-      if (!id) return;
-      const end = await Z.waitForPortal(() => api("submitZiggisPortal", { sessionId: id }), () => api("submitZiggisPortal", { sessionId: id }), {
-        onState: (st) => { status.textContent = ""; status.append(B.notice(st.text + (st.phase === "unavailable" && w.vendor === "goldseal" ? " Use Download CSV for now." : ""), st.ok ? "good" : st.done ? "warn" : "")); },
+      const end = await Z.waitForPortal(start, (prev) => api("getZiggisOrderJob", { jobId: prev.job.id }), {
+        onState: show, alive: () => bridge.alive() && card.isConnected,
       });
-      if (!end.ok) send.disabled = false;
-    } catch (err) { send.disabled = false; status.textContent = ""; status.append(B.notice(err.message, "error")); }
+      if (end.phase === "left") return;
+      if (end.timedOut) { send.textContent = "Check status"; send.disabled = false; }
+      else if (!end.ok) { send.textContent = "Try again"; send.disabled = B.readOnly(); }
+      else send.hidden = true;
+    } catch (err) {
+      send.disabled = B.readOnly();
+      const open = job && (job.status === "queued" || job.status === "processing");
+      if (open) send.textContent = "Check status";
+      show({ phase: "failed", text: err.message, timedOut: open });
+    }
     progress.hidden = true;
   }
-  const csv = w.vendor === "goldseal" ? button("Download CSV", () => {
-    const now = lines();
-    download(Z.goldSealCsvName(store(), w.id, new Date()), new Blob([Z.goldSealCsv(now)], { type: "text/csv;charset=utf-8" }));
-    const missing = Z.missingProductIds(now);
-    if (missing.length) { status.textContent = ""; status.append(B.notice("Left out, no Gold Seal product ID: " + missing.join(", "), "warn")); }
-  }, "secondary zig-csv") : null;
-  const card = el("div", { class: "card zig-portal-card" }, [el("div", { class: "inv-row" }, [send, csv]), progress, status]);
+  async function run() {
+    send.disabled = true;
+    let id;
+    try { id = await sessionId(); } catch (err) { send.disabled = false; status.textContent = ""; status.append(B.notice(err.message, "error")); return; }
+    if (!id) return;
+    job = null;
+    await follow(() => api("submitZiggisPortal", { sessionId: id }));
+  }
+  function watch() {
+    const id = job.id;
+    return follow(() => api("getZiggisOrderJob", { jobId: id }));
+  }
+  const csv = w.vendor === "goldseal" ? button("Download CSV", saveCsv, "secondary zig-csv") : null;
+  const card = el("div", { class: "card zig-portal-card" }, [el("div", { class: "inv-row" }, [send, csv]), steps, progress, status]);
   card.runNow = () => run();
+  if (existing) {
+    const st = Z.portalState(Z.portalReply(existing));
+    if (st.done) {
+      show(st);
+      if (st.ok) send.hidden = true; else send.textContent = "Try again";
+    } else {
+      send.disabled = true;
+      setTimeout(() => { if (bridge.alive()) watch(); }, 0);
+    }
+  }
   return card;
 }
 
@@ -760,7 +899,7 @@ function paintHistory() {
   const { el } = B;
   const rows = (data.history || []).map((h) => el("button", { type: "button", class: "inv-mode", onclick: () => B.go("record", { sessionId: h.id }) }, [
     el("span", { class: "inv-mode-name", text: workflowOf(h.workflow).label + (h.period ? " " + h.period : "") }),
-    el("span", { class: "inv-mode-detail", text: formatChicagoWhen(h.submittedAt) + " CT · " + (h.submittedByName || "") + " · " + (h.totals ? money(h.totals.total) : h.cases + " ordered") }),
+    el("span", { class: "inv-mode-detail", text: formatChicagoWhen(h.submittedAt) + " CT · " + (h.submittedByName || "") + " · " + (h.totals ? money(h.totals.total) : h.cases + " ordered") + (h.portal ? " · " + ({ queued: "Queued", processing: "Sending", confirmed: "Confirmed", failed: "Not sent" }[h.portal] || h.portal) : "") }),
   ]));
   B.paint([B.pageTop("History", back()), rows.length ? el("div", { class: "inv-modes" }, rows) : B.notice("Nothing saved yet.")]);
 }
@@ -804,7 +943,7 @@ async function openRecord(id) {
     parts.push(el("div", { class: "inv-total" }, [el("span", { text: "Ordered" }), el("strong", { text: String(s.cases) }),
       el("span", { class: "inv-total-detail", text: lines.length + " items" + (snap.cubicFeet !== undefined ? " · " + snap.cubicFeet + " cu ft" : "") })]));
     if (w.vendor) {
-      const panel = portalPanel(w, async () => s.id, () => lines);
+      const panel = portalPanel(w, async () => s.id, () => lines, reply.job);
       parts.push(panel);
       if (autoSend === s.id) { autoSend = ""; setTimeout(() => panel.runNow(), 0); }
     }
@@ -920,6 +1059,7 @@ function paintSettings() {
       el("label", { class: "zig-check" }, [inc, el("span", { text: "Also show frozen items on the Dry Order" })]),
     ]),
     section("Milk and Pepsi", [numField("Milk order covers (days)", "milkDays"), numField("Pepsi order covers (days)", "pepsiDays")]),
+    vendorListCard(),
     el("section", { class: "card" }, [el("h2", { class: "zig-h2", text: "Pre-load schedule" }),
       el("p", { class: "muted", text: "Fresh items and prices load before these count or order days." }),
       el("div", { class: "zig-days" }, days), field("Time", hour)]),
@@ -927,6 +1067,37 @@ function paintSettings() {
   ];
   if (data.canManage && !B.readOnly()) parts.push(importCard());
   B.paint(parts);
+}
+
+function vendorListCard() {
+  const { el, button } = B;
+  const status = el("div", { "aria-live": "polite" });
+  const which = el("select", { id: "zigVendorList", disabled: B.readOnly() }, [el("option", { value: "milk", text: "Milk (Prairie Farms)" }), el("option", { value: "pepsi", text: "Pepsi" })]);
+  const name = el("input", { type: "text", id: "zigVendorName", maxlength: "120", disabled: B.readOnly() });
+  const uom = el("input", { type: "text", id: "zigVendorUom", maxlength: "40", disabled: B.readOnly() });
+  const vals = { par: null, dailyUsage: null };
+  const par = numberInput("", (v) => { vals.par = v; }, { id: "zigVendorPar" });
+  const usage = numberInput("", (v) => { vals.dailyUsage = v; }, { id: "zigVendorUsage" });
+  const summary = el("p", { class: "muted" });
+  const describe = () => { summary.textContent = (data.catalog.milk || []).length + " Milk items · " + (data.catalog.pepsi || []).length + " Pepsi items. Open a Milk or Pepsi order and tap Edit to change items and Pars."; };
+  describe();
+  const add = button("Add item", async () => {
+    status.textContent = "";
+    if (!name.value.trim()) { status.append(B.notice("Give the item a name.", "warn")); return; }
+    add.disabled = true;
+    try {
+      const reply = await api("saveZiggisItems", { store: store(), add: [{ list: which.value, name: name.value.trim(), uom: uom.value.trim(), par: vals.par, dailyUsage: vals.dailyUsage }] });
+      remember({ catalog: reply.catalog });
+      status.append(B.notice("Added " + name.value.trim() + ".", "good"));
+      [name, uom, par, usage].forEach((i) => { i.value = ""; });
+      vals.par = null; vals.dailyUsage = null;
+      describe();
+    } catch (err) { status.append(B.notice(err.message, "error")); }
+    add.disabled = false;
+  }, "secondary zig-vendor-add", { disabled: B.readOnly() });
+  return el("section", { class: "card" }, [el("h2", { class: "zig-h2", text: "Milk and Pepsi items" }), summary,
+    el("div", { class: "zig-grid" }, [field("List", which), field("Item name", name), field("Unit of measure", uom), field("Par", par), field("Daily usage", usage)]),
+    add, status]);
 }
 
 function importCard() {

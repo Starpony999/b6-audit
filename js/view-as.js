@@ -58,7 +58,10 @@ export const VIEW_AS_READ_ACTIONS = [
   "listInventoryHistory",
   "getZiggisInventory",
   "getZiggisSession",
+  "getZiggisOrderJob",
   "getQuizData",
+  "getDailyRecap",
+  "getDailyRecapStatus",
 ];
 
 const OPEN_ACTIONS = { login: true, logout: true, bootstrapAdmin: true, ping: true, listHomeTips: true };

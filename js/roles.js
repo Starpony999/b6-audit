@@ -306,7 +306,16 @@ export function quizTeamStoresFor(user) {
   return quizStoresFor(user).filter((code) => rankAtStore(user, code) >= ROLE_RANK.manager);
 }
 
+// Daily Recap is for Manager and up at a Ziggi's store, and Admins.
+// Keep in step with recapStores_ in apps-script/Code.gs.
+export function dailyRecapStoresFor(user) {
+  if (!user) return [];
+  return STORE_CHOICES.filter((store) => store.brand === "ziggis" && (isAdmin(user) ||
+    (rankAtStore(user, store.code) >= ROLE_RANK.manager && hasCapabilityAtStore(user, store.code, "sales")))).map((store) => store.code);
+}
+
 export function canOpenScreen(user, name) {
+  if (name === "daily-recap") return dailyRecapStoresFor(user).length > 0;
   if (name === "ziggis-quiz") return canUseDrinkQuiz(user);
   const cap = SCREEN_CAPABILITIES[name];
   if (!cap) return true;

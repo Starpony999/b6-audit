@@ -68,6 +68,13 @@ export function routeFromHash(hash) {
   }
   if (head === "feedback") return { name: "feedback" };
   if (head === "team-member-tuesday") return { name: "team-member-tuesday" };
+  if (head === "daily-recap") {
+    return {
+      name: "daily-recap",
+      store: /^[A-Za-z]{2,4}$/.test(query.store || "") ? query.store.toUpperCase() : "",
+      date: /^\d{4}-\d{2}-\d{2}$/.test(query.date || "") ? query.date : "",
+    };
+  }
   if (head === "audits") return { name: "templates", store: String(parts[1] || "").toUpperCase() };
   if (head === "audit" && parts[1]) {
     if ((parts[2] || "").toLowerCase() === "review") return { name: "todos", auditId: parts[1] };
@@ -216,6 +223,12 @@ export function hashForRoute(route) {
   }
   if (name === "feedback") return "#/feedback";
   if (name === "team-member-tuesday") return "#/team-member-tuesday";
+  if (name === "daily-recap") {
+    const params = [];
+    if (route.store) params.push("store=" + encodeURIComponent(route.store));
+    if (route.date) params.push("date=" + encodeURIComponent(route.date));
+    return "#/daily-recap" + (params.length ? "?" + params.join("&") : "");
+  }
   if (name === "templates") {
     const store = String(route.store || "").toUpperCase();
     return /^[A-Z0-9]+$/.test(store) ? "#/audits/" + store : "#/audits";

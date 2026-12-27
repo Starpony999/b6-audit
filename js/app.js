@@ -163,6 +163,7 @@ import { canUseTeamMemberTuesday, renderTeamMemberTuesday } from "./team-member-
 import { renderBillsPage, resetBillsPage } from "./bills-page.js";
 import { renderInventoryPage, resetInventoryPage } from "./inventory-page.js";
 import { renderZiggisQuizPage, resetZiggisQuizPage } from "./ziggis-quiz-page.js";
+import { renderDailyRecapPage, resetDailyRecapPage, refreshRecapIndicator } from "./daily-recap.js";
 import {
   clearScreenCaches,
   readMeCache,
@@ -190,7 +191,7 @@ import {
 } from "./login-submit.js";
 import { bindForgotPassword, isResetRoute, resetParamsFromHash } from "./forgot-password.js";
 
-const VIEWS = ["login", "password", "photo", "settings", "feedback", "home", "links", "templates", "users", "audit", "todos", "mytodos", "pastdue", "start", "builder", "builder-detail", "builder-checklists", "certs", "cert-builder", "logs", "bills", "inventory", "ziggis-quiz", "team-member-tuesday"];
+const VIEWS = ["login", "password", "photo", "settings", "feedback", "home", "links", "templates", "users", "audit", "todos", "mytodos", "pastdue", "start", "builder", "builder-detail", "builder-checklists", "certs", "cert-builder", "logs", "bills", "inventory", "ziggis-quiz", "daily-recap", "team-member-tuesday"];
 
 let photoModal = { open() {}, close() {}, isOpen() { return false; } };
 let photoGate = null;
@@ -551,6 +552,17 @@ function applyRoute(route) {
   if (route.name === "bills") renderBillsPage(document.getElementById("billsRoot"), route, { viewingAs: state.viewingAs });
   if (route.name === "inventory") {
     renderInventoryPage(document.getElementById("inventoryRoot"), route, { user: state.user, viewingAs: state.viewingAs, go });
+  }
+  if (route.name === "daily-recap") {
+    renderDailyRecapPage(document.getElementById("dailyRecapRoot"), route, {
+      user: state.user,
+      viewingAs: state.viewingAs,
+      go,
+      api,
+      onAuthError: (err) => {
+        if (err && (err.code === "unauthorized" || err.code === "session-expired")) showView("login");
+      },
+    });
   }
   if (route.name === "ziggis-quiz") {
     renderZiggisQuizPage(document.getElementById("ziggisQuizRoot"), route, { user: state.user, viewingAs: state.viewingAs, go });
@@ -1032,6 +1044,7 @@ function invalidateSignedInViews() {
   resetBillsPage();
   resetInventoryPage();
   resetZiggisQuizPage();
+  resetDailyRecapPage();
   myTodosRequest += 1;
   const todosBox = document.getElementById("myTodosList");
   const todosBar = document.getElementById("myTodosStore");
@@ -1105,6 +1118,10 @@ function paintHome() {
   document.querySelectorAll('a[data-nav="team-member-tuesday"]').forEach((tuesdayLink) => {
     tuesdayLink.hidden = !state.user || !canUseTeamMemberTuesday(state.user, state.stores || []);
   });
+  document.querySelectorAll('a[data-nav="daily-recap"]').forEach((recapLink) => {
+    recapLink.hidden = !canOpenScreen(state.user, "daily-recap");
+  });
+  refreshRecapIndicator(state.user && !state.user.mustChangePassword && (state.viewingAs || !needsProfilePhoto(state.user)) ? state.user : null, api);
   syncPrimaryNavVisibility();
   paintMyTodosHeader(state.user);
   paintReportsHeader(state.user);
@@ -3667,6 +3684,7 @@ async function logout() {
   resetBillsPage();
   resetInventoryPage();
   resetZiggisQuizPage();
+  resetDailyRecapPage();
   clearDraft(localStorage);
   clearDestination();
   if (photoGate) {

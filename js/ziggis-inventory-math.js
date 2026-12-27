@@ -546,7 +546,7 @@ export function localPrice(item, feed, override) {
   if (typed !== null) return { price: typed, source: "manual" };
   const fed = feed && feed[item.id];
   const fedPrice = fed ? num(fed.price) : null;
-  if (fedPrice !== null) return { price: fedPrice, source: "invoice", at: fed.at || "" };
+  if (fedPrice !== null) return { price: fedPrice, source: "invoice", at: fed.invoiceDate || fed.at || "" };
   return { price: num(item.price), source: "catalog" };
 }
 
@@ -612,30 +612,80 @@ export const PORTALS = {
 };
 
 export function portalState(reply) {
-  const status = reply && reply.status;
-  if (status === "confirmed") return { phase: "confirmed", done: true, ok: true, text: "Confirmed. " + (reply.confirmation || "The order is in.") };
-  if (status === "pending" || status === "sending") return { phase: "waiting", done: false, ok: false, text: "Sending… please wait for confirmation." };
-  if (status === "not-connected") return { phase: "unavailable", done: true, ok: false, text: reply.message || "Live ordering isn't connected yet." };
-  return { phase: "failed", done: true, ok: false, text: (reply && reply.message) || "The order was not confirmed." };
+  const r = reply || {};
+  const status = r.status;
+  const job = r.job || null;
+  if (status === "confirmed") return { phase: "confirmed", done: true, ok: true, job, text: "Confirmed. " + (r.confirmation || "The order is in.") };
+  if (status === "queued") return { phase: "waiting", step: "queued", done: false, ok: false, job, text: r.message || "Queued. Please wait for confirmation." };
+  if (status === "processing" || status === "pending" || status === "sending") return { phase: "waiting", step: "processing", done: false, ok: false, job, text: (status === "processing" && r.message) || "Sending… please wait for confirmation." };
+  if (status === "not-connected") return { phase: "unavailable", done: true, ok: false, job, text: r.message || "Live ordering isn't connected yet." };
+  return { phase: "failed", done: true, ok: false, job, text: r.message || "The order was not confirmed." };
 }
 
-// Waits until the portal gives a final answer.
+export function portalReply(job) {
+  return job ? { status: job.status, confirmation: job.confirmation, message: job.message, job } : { status: "none" };
+}
+
+// Waits until the portal gives a final answer. A dropped poll is retried.
 export async function waitForPortal(start, poll, opts) {
   const o = opts || {};
   const sleep = o.sleep || ((ms) => new Promise((r) => setTimeout(r, ms)));
-  const tries = o.tries || 60;
+  const tries = o.tries || 100;
   let reply = await start();
   let state = portalState(reply);
   if (o.onState) o.onState(state);
+  let misses = 0;
   for (let i = 0; !state.done && i < tries; i += 1) {
     await sleep(o.intervalMs === undefined ? 3000 : o.intervalMs);
-    reply = await poll(reply);
+    if (o.alive && !o.alive()) return Object.assign({}, state, { phase: "left", done: true });
+    try {
+      reply = await poll(reply);
+      misses = 0;
+    } catch (err) {
+      misses += 1;
+      if (misses >= 4) throw err;
+      continue;
+    }
     state = portalState(reply);
     if (o.onState) o.onState(state);
   }
   if (!state.done) {
-    state = { phase: "failed", done: true, ok: false, text: "No confirmation came back. Check the order before sending it again." };
+    state = { phase: "failed", done: true, ok: false, timedOut: true, job: state.job, text: "No confirmation came back yet. Check the status before sending it again." };
     if (o.onState) o.onState(state);
   }
   return state;
+}
+
+// ---- milk and pepsi items -------------------------------------------------
+
+export function isVendorList(workflow) {
+  return workflow === "milk" || workflow === "pepsi";
+}
+
+export function suggestedPar(dailyUsage, days) {
+  const usage = num(dailyUsage);
+  if (usage === null || usage <= 0) return null;
+  return Math.round(usage * (num(days) || PAR_DAYS) * 100) / 100;
+}
+
+const csvCell = (v) => {
+  let s = String(v === null || v === undefined ? "" : v);
+  if (/^[=+\-@]/.test(s)) s = "'" + s;
+  return /[",\r\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
+};
+
+// A plain order list for Milk and Pepsi, used when the vendor send fails.
+export function vendorCsv(lines) {
+  const rows = [["Product ID", "Item", "Unit", "Quantity"]];
+  lines.filter((l) => l.orderQty > 0).forEach((l) => rows.push([l.productId || "", l.name, l.uom || "", l.orderQty]));
+  return rows.map((r) => r.map(csvCell).join(",")).join("\r\n") + "\r\n";
+}
+
+export function vendorCsvName(store, workflow, when) {
+  return store + "-" + (workflow === "pepsi" ? "Pepsi" : "Milk") + "-Order-" + calendarDayKey(when || new Date()) + ".csv";
+}
+
+export function orderCsv(store, workflow, lines, when) {
+  if (isVendorList(workflow)) return { name: vendorCsvName(store, workflow, when), text: vendorCsv(lines) };
+  return { name: goldSealCsvName(store, workflow, when), text: goldSealCsv(lines) };
 }
