@@ -146,3 +146,58 @@ test("Tab and Shift+Tab move through every Add someone field, even when the peop
     p.close();
   }
 });
+
+// iPadOS WebKit ignores Tab from a hardware keyboard unless Full Keyboard Access
+// is on, so the keydown reaches the page but focus never moves by itself.
+// A script-dispatched Tab keydown behaves the same way in desktop Chrome (it has
+// no default action), so it stands in for the iPad: only the form's own handler
+// can move focus.
+const syntheticTab = (shift) => "(() => {\n  const a = document.activeElement;\n  const e = new KeyboardEvent('keydown', { key: 'Tab', code: 'Tab', keyCode: 9, bubbles: true, cancelable: true, shiftKey: " + (shift ? "true" : "false") + " });\n  a.dispatchEvent(e);\n  return e.defaultPrevented;\n})()";
+
+const labelExpr = "(()=>{const a=document.activeElement;if(!a)return '';if(a.dataset&&a.dataset.store)return 'store-'+a.dataset.store;if(a.id)return a.id;if(a.type==='radio')return 'radio-'+a.value;if(a.tagName==='SUMMARY')return a.textContent.trim();if(a.tagName==='BUTTON')return a.textContent.trim();return a.tagName;})()";
+
+test("iPad-style Tab (keydown with no native focus move) walks the Add someone form forward and back, skipping hidden fields", { skip: !chromePath && "Chrome is not installed" }, async () => {
+  const p = await startApp();
+  try {
+    await p.cdp("Page.navigate", { url: p.base + "/__setup.html" });
+    await p.until("!!document.querySelector('#newUserName')", "users screen");
+    await p.nap(800);
+    const here = () => p.ev(labelExpr);
+    const order = ["newUserEmail", "radio-generate", "newUserBot", "Choose a photo", "newUserAdmin", "store-WPR", "store-CPR", "store-WZ", "store-SPZ", "Custom permissions", "newUserMustChange", "Add person"];
+
+    await p.ev("document.querySelector('#newUserName').focus()");
+    const seen = [];
+    for (let i = 0; i < order.length; i++) {
+      assert.equal(await p.ev(syntheticTab(false)), true, "form handles Tab at step " + i);
+      seen.push(await here());
+    }
+    assert.deepEqual(seen, order);
+    assert.equal(await p.ev(syntheticTab(false)), false, "Tab on the last control is left to the browser");
+
+    const back = [];
+    for (let i = 0; i < order.length; i++) {
+      assert.equal(await p.ev(syntheticTab(true)), true, "form handles Shift+Tab at step " + i);
+      back.push(await here());
+    }
+    assert.deepEqual(back, order.slice(0, -1).reverse().concat(["newUserName"]));
+    assert.equal(await p.ev(syntheticTab(true)), false, "Shift+Tab on Name is left to the browser");
+
+    // Typing still works after the handler moves focus.
+    await p.ev(syntheticTab(false));
+    assert.equal(await here(), "newUserEmail");
+    await p.cdp("Input.insertText", { text: "pat@example.com" });
+    assert.equal(await p.ev("document.querySelector('#newUserEmail').value"), "pat@example.com");
+
+    // "This is a bot" hides Email, password, photo, Admin, and must-change.
+    await p.ev("document.querySelector('#newUserBot').click()");
+    assert.equal(await p.ev("document.querySelector('#newUserBot').checked"), true);
+    await p.ev("document.querySelector('#newUserName').focus()");
+    const botSeen = [];
+    for (let i = 0; i < 7; i++) { await p.ev(syntheticTab(false)); botSeen.push(await here()); }
+    assert.deepEqual(botSeen, ["newUserBot", "store-WPR", "store-CPR", "store-WZ", "store-SPZ", "Custom permissions", "Add bot"]);
+    for (let i = 0; i < 7; i++) await p.ev(syntheticTab(true));
+    assert.equal(await here(), "newUserName");
+  } finally {
+    p.close();
+  }
+});
