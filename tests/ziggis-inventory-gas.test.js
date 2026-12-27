@@ -149,18 +149,6 @@ test("monthly email needs confirmation and configured recipients", () => {
   assert.equal(mail.attachments[0].name, "WZ-Monthly-Inventory-2026-04.xlsx");
 });
 
-test("portal submission reports not connected until Phase 2", () => {
-  const s = setup();
-  for (const w of ["dry", "frozen", "milk", "pepsi"]) {
-    const done = s.order(w, {}, {});
-    assert.equal(s.call(s.mgr, "submitZiggisPortal", { sessionId: done.session.id }).status, "not-connected", w);
-  }
-  s.h.context.zigPortalAdapter_ = () => ({ send: () => ({ status: "pending", ref: "r1" }), status: () => ({ status: "confirmed", confirmation: "ok" }) });
-  const done = s.order("milk", {}, {});
-  assert.equal(s.call(s.mgr, "submitZiggisPortal", { sessionId: done.session.id }).status, "pending");
-  assert.equal(s.call(s.mgr, "submitZiggisPortal", { sessionId: done.session.id }).status, "confirmed");
-});
-
 test("location edits follow the item into the monthly list", () => {
   const s = setup();
   const r = s.call(s.mgr, "saveZiggisItems", { store: "WZ", changes: [{ id: "d1", location: "2210", par: 10 }] });

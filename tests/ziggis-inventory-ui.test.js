@@ -63,7 +63,7 @@ async function startApp() {
     throw new Error("timed out waiting for " + label);
   };
   const page = {
-    h, ev, nap, cdp,
+    h, ev, nap, cdp, admin: admin.token,
     click: async (sel) => { const ok = await ev("(()=>{const n=document.querySelector(" + JSON.stringify(sel) + ");if(!n)return false;n.click();return true})()"); assert.equal(ok, true, "missing " + sel); await nap(180); },
     tapText: async (text) => { const ok = await ev("(()=>{const b=[...document.querySelectorAll('#inventoryRoot button')].find(x=>x.innerText.trim().startsWith(" + JSON.stringify(text) + "));if(!b)return false;b.click();return true})()"); assert.equal(ok, true, "missing button " + text); await nap(250); },
     press: (k) => page.click('#invListPad [data-key-press="' + k + '"]'),
@@ -129,7 +129,15 @@ test("Ziggi's hub, counting, edit, orders, monthly, and settings work in the bro
     await p.until("!!document.querySelector('.zig-csv')", "dry review");
     assert.match(await p.text(), /left blank will be submitted as 0/);
     await p.click(".zig-portal");
-    await p.until("document.querySelector('#inventoryRoot').innerText.includes('not connected yet')", "portal answer");
+    await p.until("!!document.querySelector('.zig-waiting')", "portal waiting");
+    let claim = null;
+    for (let i = 0; i < 40 && !(claim && claim.job); i++) { claim = p.h.call({ action: "claimZiggisOrderJob", token: p.admin }); if (!claim.job) await p.nap(100); }
+    assert.equal(claim.job.vendor, "goldseal");
+    await p.until("!!document.querySelector('.zig-steps [data-step=processing].is-now')", "processing");
+    p.h.call({ action: "completeZiggisOrderJob", token: p.admin, jobId: claim.job.id, claimToken: claim.claimToken, status: "confirmed", confirmation: "SAMPLE-CART-1" });
+    await p.until("!!document.querySelector('.zig-receipt')", "receipt");
+    assert.match(await p.ev("document.querySelector('.zig-receipt').innerText"), /SAMPLE-CART-1/);
+    assert.equal(await p.ev("document.querySelector('.zig-portal').hidden"), true);
     await p.tapText("← Back");
 
     await p.until("!!document.querySelector('[data-workflow=frozen]')", "hub");
@@ -151,11 +159,32 @@ test("Ziggi's hub, counting, edit, orders, monthly, and settings work in the bro
       await p.until("!!document.querySelector('[data-workflow=" + w + "]')", "hub");
       await p.click("[data-workflow=" + w + "]");
       await p.until("!!document.querySelector('.inv-list')", w);
+      if (w === "milk") {
+        await p.click(".inv-edit-open");
+        await p.until("!!document.querySelector('.zig-add-item')", "milk edit");
+        await p.click(".zig-par-help");
+        assert.equal(await p.ev("document.querySelector('.zig-edit-par').value"), "20");
+        await p.click(".zig-add-item");
+        await p.ev("(()=>{const i=document.querySelector('[data-edit-index=\"1\"] .zig-edit-name');i.value='Sample Cream';i.dispatchEvent(new Event('input'));})()");
+        await p.click(".inv-save-edit");
+        await p.until("!!document.querySelector('.inv-list')", "after milk edit");
+        assert.match(await p.text(), /Sample Cream/);
+      }
       await p.click(".inv-review-open");
       await p.until("!!document.querySelector('.zig-portal')", w + " review");
       assert.equal(await p.ev("document.querySelector('.zig-portal').innerText"), label);
       await p.click(".inv-submit");
       await p.until("document.querySelector('#inventoryRoot').innerText.includes('Saved ')", w + " saved");
+      if (w === "pepsi") {
+        await p.click(".zig-portal");
+        await p.until("!!document.querySelector('.zig-waiting')", "pepsi waiting");
+        let c = null;
+        for (let i = 0; i < 40 && !(c && c.job); i++) { c = p.h.call({ action: "claimZiggisOrderJob", token: p.admin }); if (!c.job) await p.nap(100); }
+        p.h.call({ action: "completeZiggisOrderJob", token: p.admin, jobId: c.job.id, claimToken: c.claimToken, status: "failed", error: "Sample outage." });
+        await p.until("!!document.querySelector('.zig-csv-fallback')", "fallback");
+        assert.match(await p.ev("document.querySelector('.zig-portal-failed').innerText"), /Sample outage/);
+        assert.equal(await p.ev("document.querySelector('.zig-portal').innerText"), "Try again");
+      }
       await p.tapText("← Back");
     }
 
