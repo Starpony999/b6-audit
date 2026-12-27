@@ -663,6 +663,74 @@ function passwordModeField() {
   };
 }
 
+// iPadOS (Safari and Chrome, both WebKit) does not move focus on Tab from a
+// hardware keyboard unless Settings > Accessibility > Keyboards > Full Keyboard
+// Access is on, so Tab in the Name field appears to do nothing. Move focus
+// ourselves through the form's visible, enabled controls. Desktop browsers get
+// the same order, and Tab still leaves the form from its first/last control.
+const TAB_CONTROL_TAGS = { INPUT: true, SELECT: true, TEXTAREA: true, BUTTON: true, SUMMARY: true, A: true };
+
+function tabControlHidden(el, form) {
+  for (let node = el; node; node = node.parentElement) {
+    if (node.hidden) return true;
+    if (node.getAttribute && node.getAttribute("aria-hidden") === "true") return true;
+    // Contents of a closed <details> are not shown; its <summary> still is.
+    if (node !== el && node.tagName === "DETAILS" && !node.open && !(el.tagName === "SUMMARY" && el.parentElement === node)) return true;
+    if (node === form) break;
+  }
+  // offsetParent is null for display:none elements (and for position:fixed, which the form does not use).
+  if (el.offsetParent === null && el.tagName !== "BODY") return true;
+  return false;
+}
+
+export function addFormTabControls(form) {
+  if (!form || !form.querySelectorAll) return [];
+  const all = [];
+  (function collect(node) {
+    Array.prototype.slice.call(node.children || []).forEach((child) => {
+      if (TAB_CONTROL_TAGS[child.tagName]) all.push(child);
+      collect(child);
+    });
+  })(form);
+  const usable = all.filter((el) => {
+    if (!TAB_CONTROL_TAGS[el.tagName]) return false;
+    if (el.disabled) return false;
+    if (el.tagName === "INPUT" && String(el.type || "").toLowerCase() === "hidden") return false;
+    if (el.tagName === "A" && !el.getAttribute("href")) return false;
+    const tabindex = el.getAttribute ? el.getAttribute("tabindex") : null;
+    if (tabindex != null && Number(tabindex) < 0) return false;
+    if (typeof el.tabIndex === "number" && el.tabIndex < 0) return false;
+    return !tabControlHidden(el, form);
+  });
+  // A radio group is one Tab stop: the checked radio, or the first one if none is checked.
+  return usable.filter((el) => {
+    if (el.tagName !== "INPUT" || String(el.type || "").toLowerCase() !== "radio" || !el.name) return true;
+    const group = usable.filter((other) => other.tagName === "INPUT" && String(other.type || "").toLowerCase() === "radio" && other.name === el.name);
+    const checked = group.find((other) => other.checked);
+    return el === (checked || group[0]);
+  });
+}
+
+export function handleAddFormTab(event, form) {
+  if (!event || event.key !== "Tab" || event.ctrlKey || event.metaKey || event.altKey || event.defaultPrevented) return false;
+  const doc = form.ownerDocument || document;
+  const active = doc.activeElement;
+  if (!active || !form.contains(active)) return false;
+  const controls = addFormTabControls(form);
+  let index = controls.indexOf(active);
+  if (index < 0 && active.tagName === "INPUT" && String(active.type || "").toLowerCase() === "radio" && active.name) {
+    index = controls.findIndex((el) => el.tagName === "INPUT" && el.name === active.name && String(el.type || "").toLowerCase() === "radio");
+  }
+  if (index < 0) return false;
+  const next = event.shiftKey ? index - 1 : index + 1;
+  // First control + Shift+Tab, or last control + Tab: let the browser leave the form.
+  if (next < 0 || next >= controls.length) return false;
+  event.preventDefault();
+  const target = controls[next];
+  target.focus();
+  return true;
+}
+
 export function renderPeople(box, data, reload, options) {
   const request = (options && options.request) || api;
   const readFile = options && options.readFile;
@@ -683,6 +751,7 @@ export function renderPeople(box, data, reload, options) {
   form.className = "card add-person-form";
   form.setAttribute("autocomplete", "off");
   form.autocomplete = "off";
+  form.addEventListener("keydown", (event) => handleAddFormTab(event, form));
   const title = document.createElement("strong");
   title.textContent = "Add someone";
   const intro = document.createElement("p");
