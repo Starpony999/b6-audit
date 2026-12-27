@@ -56,6 +56,8 @@ export const VIEW_AS_READ_ACTIONS = [
   "getInventoryHome",
   "getInventorySession",
   "listInventoryHistory",
+  "getZiggisInventory",
+  "getZiggisSession",
   "getQuizData",
 ];
 

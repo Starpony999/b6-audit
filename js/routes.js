@@ -16,7 +16,7 @@ const BILLS_VIEWS = ["approvals", "new", "books", "alerts", "workflows"];
 const BILLS_RECORD_VIEWS = ["bill", "approve"];
 
 // Pages inside Inventory / Order. The first page has no view in its address.
-const INVENTORY_VIEWS = ["count", "review", "history", "record"];
+const INVENTORY_VIEWS = ["count", "review", "history", "record", "settings", "usage"];
 
 // Tabs inside Drink Quiz. Take Quiz has no tab in its address.
 const QUIZ_TABS = ["history", "team"];

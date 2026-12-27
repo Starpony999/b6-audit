@@ -62,6 +62,12 @@ export function renderInventoryPage(host, route, context) {
 
 export function resetInventoryPage() {
   pending = null;
+  try {
+    for (let i = localStorage.length - 1; i >= 0; i -= 1) {
+      const key = localStorage.key(i);
+      if (key && key.indexOf("b6inventory.load.v1:") === 0) localStorage.removeItem(key);
+    }
+  } catch (err) {}
   if (app) app.resetInventory();
   const host = document.getElementById("inventoryRoot");
   if (host) host.textContent = "";

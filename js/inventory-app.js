@@ -11,6 +11,9 @@ import {
   readTypedQty, requiredItems, shortQty,
 } from "./inventory-math.js";
 import { createDraftSaver } from "./inventory-draft.js";
+import { inventoryStoreConfig } from "./inventory-stores.js";
+import { createInventoryLoader, lastLoadedText } from "./inventory-load.js";
+import { renderZiggisInventory, resetZiggisInventory } from "./ziggis-inventory-app.js";
 import {
   keypadPress, keypadValue, nextListStop, nextFocusStop, previousFocusStop, readCountLayout, writeCountLayout,
 } from "./inventory-count-mode.js";
@@ -110,6 +113,13 @@ export function renderInventory(target, nextRoute, context) {
     return;
   }
   rememberStore(store);
+  const config = inventoryStoreConfig(store);
+  if (config && config.family === "ziggis") {
+    if (current && !current.custom) { current.saver.flush(); current.saver.stop(); current = null; }
+    renderZiggisInventory(ziggisBridge(stores, mine));
+    return;
+  }
+  if (current && current.custom) { current.saver.flush(); current.saver.stop(); current = null; }
   if (RANCH_INVENTORY_STORES.indexOf(store) === -1) {
     paint([
       pageTop("Inventory / Order"), storePicker(stores, store),
@@ -126,8 +136,62 @@ export function renderInventory(target, nextRoute, context) {
   else openHome(mine, stores);
 }
 
+// What the Ziggi's screens borrow from the shared counting screen.
+function ziggisBridge(stores, mine) {
+  return {
+    host, ctx, route, stores, el, button, notice, pageTop, paint, paintError, go, readOnly, storePicker,
+    alive: () => mine === visit,
+    loadBar: (loader) => loadBar(loader),
+    openCount(spec) {
+      if (current && current.session.id !== spec.session.id) { current.saver.flush(); current.saver.stop(); current = null; }
+      if (!current) {
+        current = { session: spec.session, items: spec.items, required: spec.items, saver: spec.saver, area: "", custom: spec.custom };
+        const codes = areaProgress(spec.items, spec.saver.counts).map((area) => area.code);
+        const first = nextUncounted(spec.items, spec.saver.counts, "");
+        current.area = codes.indexOf(spec.saver.lastArea) !== -1 ? spec.saver.lastArea : (first ? first.area : codes[0]);
+        spec.saver.resume();
+      } else {
+        current.custom = spec.custom;
+      }
+      paintDraft();
+      return current;
+    },
+    count: () => current,
+    closeCount(forget) {
+      if (!current) return;
+      if (forget) current.saver.forget(); else { current.saver.flush(); current.saver.stop(); }
+      current = null;
+      unbindListKeys();
+    },
+    setItems(items) {
+      if (!current) return;
+      current.items = items;
+      current.required = items;
+      current.listDraft = null;
+      if (!items.some((item) => item.area === current.area)) current.area = items[0] ? items[0].area : "";
+    },
+    saveLine, paintSaveStatus, showRemote, blankSummary, addDrag, moveEditRow, leaveEdit, paintCount, flashSaved,
+  };
+}
+
+function loadBar(loader) {
+  const stamp = el("span", { class: "inv-loaded", role: "status", text: lastLoadedText(loader.state.data && loader.state.data.loadedAt) });
+  const refresh = button("Load now", async () => {
+    refresh.disabled = true;
+    refresh.textContent = "Loading…";
+    try { await loader.loadNow(); }
+    catch (err) {
+      refresh.disabled = false;
+      refresh.textContent = "Load now";
+      stamp.textContent = err.message || "That did not load.";
+    }
+  }, "secondary inv-load-now", { disabled: readOnly() });
+  return el("div", { class: "inv-load-bar" }, [stamp, refresh]);
+}
+
 export function resetInventory() {
   visit += 1;
+  resetZiggisInventory();
   unbindListKeys();
   if (current) current.saver.stop();
   current = null;
@@ -155,26 +219,39 @@ function tabs(active) {
 
 async function openHome(mine, stores) {
   const store = route.store;
-  const saved = readScreenCache(ctx.user, "inventory-home", store);
-  if (saved) paintHome(saved, stores);
-  else {
+  const user = ctx.user;
+  const loader = createInventoryLoader({
+    user, store, persist: !readOnly(),
+    fetchData: async (code) => {
+      if (current && current.session.store === code) await current.saver.flush();
+      const data = await api("getInventoryHome", { store: code });
+      writeScreenCache(user, "inventory-home", data, code);
+      return data;
+    },
+    refreshData: async (code) => {
+      const data = await api("refreshInventory", { store: code });
+      writeScreenCache(user, "inventory-home", data, code);
+      return data;
+    },
+    onData: (data) => { if (mine === visit) paintHome(data, stores, loader); },
+  });
+  const saved = readScreenCache(user, "inventory-home", store);
+  if (saved) loader.state.data = saved;
+  if (!loader.state.data) {
     paint([pageTop("Inventory / Order"), storePicker(stores, store), tabs("home")]);
     host.firstChild.insertAdjacentHTML("beforeend", skeletonHtml("Loading…", 3));
   }
   try {
-    if (current && current.session.store === store) await current.saver.flush();
-    const data = await api("getInventoryHome", { store });
-    writeScreenCache(ctx && ctx.user, "inventory-home", data, store);
-    if (mine === visit) paintHome(data, stores);
+    await loader.open();
   } catch (err) {
     if (mine === visit) paintError("Inventory / Order", err);
   }
 }
 
-function paintHome(data, stores) {
+function paintHome(data, stores, loader) {
   const store = route.store;
   const status = el("div", { "aria-live": "polite" });
-  const parts = [pageTop("Inventory / Order"), storePicker(stores, store), tabs("home")];
+  const parts = [pageTop("Inventory / Order"), storePicker(stores, store), loader ? loadBar(loader) : null, tabs("home")];
   const draft = data.draft;
   const start = async (mode, node) => {
     node.disabled = true;
@@ -398,6 +475,7 @@ function saveLine() {
 // ---- count, one area at a time, in List or Focus --------------------------
 
 function splits(item) {
+  if (item.fields) return item.fields.length > 1;
   return caseCount(item.packSize) > 1;
 }
 
@@ -463,6 +541,7 @@ function switchLayout(next) {
 }
 
 function reviewLabel() {
+  if (current.custom) return "Review " + current.custom.title;
   return current.session.mode === "inventory" ? "Review and submit inventory" : "Review and submit the order";
 }
 
@@ -473,11 +552,15 @@ function openReview() {
   go("review", { sessionId: current.session.id });
 }
 
+function areaTitle(area) {
+  return current && current.custom ? area.name : area.code + " " + area.name;
+}
+
 function countHeader(area) {
   const areas = areaProgress(current.required, current.saver.counts);
   const here = areas.find((item) => item.code === area.code) || { counted: 0, total: 0 };
   const select = el("select", { id: "invAreaPick", class: "inv-area-pick", "aria-label": "Storage area", onchange: () => setArea(select.value) });
-  areas.forEach((item) => select.append(el("option", { value: item.code, text: item.code + " " + item.name + " · " + item.counted + "/" + item.total })));
+  areas.forEach((item) => select.append(el("option", { value: item.code, text: areaTitle(item) + " · " + item.counted + "/" + item.total })));
   select.value = area.code;
   const pick = (id, label) => el("button", {
     type: "button", class: "inv-layout", "data-layout": id, "aria-pressed": String(layout() === id), text: label, onclick: () => switchLayout(id),
@@ -487,12 +570,12 @@ function countHeader(area) {
     : here.counted + "/" + here.total;
   return el("div", { class: "inv-count-head" }, [
     el("div", { class: "inv-count-title" }, [
-      el("strong", { id: "invAreaTitle", text: area.code + " " + area.name }),
+      el("strong", { id: "invAreaTitle", text: areaTitle(area) }),
       el("span", { id: "invAreaProgress", text: " · " + progress }),
     ]),
     el("div", { class: "inv-area-switch" }, [el("span", { class: "inv-area-switch-label", "aria-hidden": "true", text: "Areas ▾" }), select]),
     el("div", { class: "inv-layouts", role: "group", "aria-label": "Counting layout" }, [pick("list", "List"), pick("focus", "Focus")]),
-    readOnly() ? null : el("button", { type: "button", class: "inv-edit-open", text: "Edit", "aria-label": "Edit shelf order, Pars, and Each meanings for this area", onclick: startEdit }),
+    readOnly() ? null : el("button", { type: "button", class: "inv-edit-open", text: "Edit", "aria-label": current.custom ? "Edit locations and Pars for this unit" : "Edit shelf order, Pars, and Each meanings for this area", onclick: startEdit }),
     el("button", { type: "button", class: "inv-review-open", text: "Review", "aria-label": reviewLabel(), onclick: openReview }),
   ]);
 }
@@ -514,6 +597,7 @@ function paintCount(focusActive) {
       countHeader(area),
       saveLine(),
     ]),
+    current.custom && current.custom.banner ? current.custom.banner() : null,
     focus ? focusView(item) : listView(area),
     focus ? null : listBar(),
   ].filter(Boolean));
@@ -523,7 +607,7 @@ function paintCount(focusActive) {
   root.classList.toggle("inv-list-mode", !focus);
   root.classList.toggle("inv-list-pad-hidden", !focus && !!current.listPadHidden);
   updateProgress();
-  if (focus) { unbindListKeys(); return; }
+  if (focus) { bindListKeys(); return; }
   bindListKeys();
   markActiveRow();
   if (focusActive) scrollListActive(false);
@@ -544,7 +628,7 @@ function listView(area) {
   return el("div", { class: "inv-list" }, [
     el("p", { class: "muted inv-hint", text: "Leave blank for 0. Next moves to the next box." }),
     el("div", { class: "inv-items" }, items.map(countCard)),
-    next ? button("Next area: " + next.code + " " + next.name + " →", () => setArea(next.code), "inv-next-area secondary") : null,
+    next ? button("Next area: " + areaTitle(next) + " →", () => setArea(next.code), "inv-next-area secondary") : null,
   ]);
 }
 
@@ -708,7 +792,8 @@ function openModal() {
 
 function onListKey(event) {
   if (!current || !ctx || !host || !route) return;
-  if (route.inventoryView !== "count" || current.edit || layout() === "focus") return;
+  if (route.inventoryView !== "count" || current.edit) return;
+  if (layout() === "focus") { onFocusKey(event); return; }
   if (!host.querySelector(".inv-list")) return;
   if (event.defaultPrevented || event.ctrlKey || event.metaKey || event.altKey) return;
   const target = event.target;
@@ -781,10 +866,22 @@ function countCard(item) {
     }, [el("span", { class: "inv-qty-value", text: draft ? draft[field] : saved })]);
     return { box, node: el("div", { class: "inv-qty" }, [el("span", { class: "inv-qty-label", text: label }), box]) };
   };
-  const cases = make("c", "Cases");
-  const each = splits(item) ? make("e", "Each") : null;
+  const cases = make("c", item.fields ? item.fields[0] : "Cases");
+  const each = splits(item) ? make("e", item.fields ? item.fields[1] : "Each") : null;
   card.classList.toggle("is-counted", isEntered(entry));
   card.classList.toggle("is-active", key === current.activeKey);
+  if (item.fields) {
+    card.classList.add("zig-item");
+    card.append(
+      el("div", { class: "inv-compact-info" }, [
+        el("h3", {}, [el("span", { text: item.description })]),
+        el("p", { class: "inv-item-meta" }, [el("span", { text: item.meta || "" }), parTag(item)]),
+        item.callout ? el("p", { class: "zig-callout", text: item.callout }) : null,
+      ].filter(Boolean)),
+      el("div", { class: "inv-entry" }, [cases.node, each ? each.node : null]),
+    );
+    return card;
+  }
   card.append(
     el("div", { class: "inv-compact-info" }, [
       el("h3", {}, [el("span", { text: item.description }), item.highlight ? el("span", { class: "inv-badge", text: "Highlighted" }) : null]),
@@ -888,6 +985,12 @@ function startEdit() {
   if (readOnly()) return;
   commitFocus();
   current.saver.flush();
+  if (current.custom) {
+    current.edit = current.custom.startEdit(current.area);
+    paintEdit();
+    window.scrollTo(0, 0);
+    return;
+  }
   const rows = current.items.filter((item) => item.area === current.area);
   current.edit = {
     area: current.area,
@@ -917,6 +1020,7 @@ function moveEditRow(index, step) {
 
 function paintEdit() {
   const state = current.edit;
+  if (current.custom) { current.custom.paintEdit(state); return; }
   const areaName = (current.items.find((item) => item.area === state.area) || {}).areaName || "";
   const areas = [];
   current.items.forEach((item) => { if (!areas.some((a) => a.code === item.area)) areas.push({ code: item.area, name: item.areaName }); });
@@ -1094,6 +1198,7 @@ function countText(item) {
   if (!isEntered(entry)) return "";
   const c = entry.c === null || entry.c === undefined ? 0 : entry.c;
   const e = entry.e === null || entry.e === undefined ? 0 : entry.e;
+  if (item.fields) return c + (splits(item) ? " + " + e : "") + " ✓";
   return c + " cs" + (splits(item) ? ", " + e + " ea" : "") + " ✓";
 }
 
@@ -1191,7 +1296,7 @@ function focusView(item) {
   const previous = () => { if (prevStop) stepTo(prevStop, "prev"); };
 
   const keys = ["1", "2", "3", "4", "5", "6", "7", "8", "9", ".", "0", "back"];
-  const pad = el("div", { class: "inv-keypad", role: "group", "aria-label": "Number keypad" }, [
+  const pad = el("div", { class: "inv-keypad", id: "invFocusPad", role: "group", "aria-label": "Number keypad", hidden: current.focusPadHidden || null }, [
     el("div", { class: "inv-keys" }, keys.map((k) => el("button", {
       type: "button", class: "inv-key" + (k === "back" ? " inv-key-back" : ""), "data-key-press": k,
       "aria-label": k === "back" ? "Delete" : k, text: k === "back" ? "⌫" : k, disabled: readOnly(),
@@ -1214,15 +1319,24 @@ function focusView(item) {
         el("h2", { text: item.description }),
         item.highlight ? el("span", { class: "inv-badge", text: "Highlighted" }) : null,
       ]),
-      el("p", { class: "inv-item-meta" }, [el("span", { text: "Item " + item.itemNo + "  ·  Pack " + (item.packSize || "not listed") }), parTag(item)]),
+      item.fields ? el("p", { class: "inv-item-meta" }, [el("span", { text: item.meta || "" }), parTag(item)])
+        : el("p", { class: "inv-item-meta" }, [el("span", { text: "Item " + item.itemNo + "  ·  Pack " + (item.packSize || "not listed") }), parTag(item)]),
+      item.callout ? el("p", { class: "zig-callout", text: item.callout }) : null,
       // The Each note sits in the right column, directly above the Each box.
-      el("div", { class: "inv-focus-boxes" }, [eachHint(item, true), box("c", "Cases"), box("e", "Each")]),
+      item.fields ? el("div", { class: "inv-focus-boxes" + (splits(item) ? "" : " zig-one-box") }, [box("c", item.fields[0]), splits(item) ? box("e", item.fields[1]) : null])
+        : el("div", { class: "inv-focus-boxes" }, [eachHint(item, true), box("c", "Cases"), box("e", "Each")]),
     ]),
     peekEdge("next", items[at + 1], () => goTo(at + 1, "next")),
     ]),
     strip("Next ›", items[at + 1], () => goTo(at + 1, "next"), true),
+    el("div", { class: "inv-focus-pad-bar" }, [
+      el("button", { type: "button", id: "invFocusPadToggle", class: "secondary inv-pad-toggle", "aria-controls": "invFocusPad",
+        "aria-expanded": String(!current.focusPadHidden), text: current.focusPadHidden ? "Show keypad" : "Hide keypad",
+        onclick: () => setFocusPadHidden(!current.focusPadHidden) }),
+    ]),
     pad,
   ]);
+  current.focusKeys = { press, advance, previous };
   showBoxes();
   const card = view.querySelector(".inv-focus-card");
   addSwipe(card, (step) => goTo(at + step));
@@ -1232,7 +1346,50 @@ function focusView(item) {
 
 // ---- review and submit ----------------------------------------------------
 
+function setFocusPadHidden(hidden) {
+  if (!current) return;
+  current.focusPadHidden = !!hidden;
+  const pad = document.getElementById("invFocusPad");
+  if (pad) pad.hidden = current.focusPadHidden;
+  const toggle = document.getElementById("invFocusPadToggle");
+  if (toggle) {
+    toggle.textContent = current.focusPadHidden ? "Show keypad" : "Hide keypad";
+    toggle.setAttribute("aria-expanded", String(!current.focusPadHidden));
+  }
+}
+
+// A hardware keyboard types into the active Focus box and hides the keypad.
+function onFocusKey(event) {
+  const keys = current.focusKeys;
+  if (!keys || !host.querySelector(".inv-focus")) return;
+  if (event.defaultPrevented || event.ctrlKey || event.metaKey || event.altKey) return;
+  const target = event.target;
+  const tag = target && target.tagName;
+  if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || (target && target.isContentEditable)) return;
+  if (openModal()) return;
+  const key = event.key;
+  const digit = /^[0-9]$/.test(key) || key === "." || key === "Decimal";
+  const previous = key === "ArrowUp" || key === "ArrowLeft" || (key === "Tab" && event.shiftKey);
+  if (!digit && key !== "Backspace" && key !== "Enter" && !previous) return;
+  if (key === "Enter" && tag === "BUTTON" && !target.classList.contains("inv-focus-box")) return;
+  event.preventDefault();
+  if (!previous) setFocusPadHidden(true);
+  if (digit) { if (!readOnly()) keys.press(key === "Decimal" ? "." : key); }
+  else if (key === "Backspace") { if (!readOnly()) keys.press("back"); }
+  else if (key === "Enter") keys.advance();
+  else keys.previous();
+}
+
 function paintReview() {
+  if (current.custom) {
+    unbindListKeys();
+    const blank = current.required.filter((item) => {
+      const e = current.saver.counts[itemKey(item)] || {};
+      return e.c === null || e.c === undefined || (splits(item) && (e.e === null || e.e === undefined));
+    });
+    current.custom.paintReview(blank.length ? blankSummary(blank) : null);
+    return;
+  }
   const { required, items, saver, session } = current;
   const areas = areaProgress(required, saver.counts);
   const left = areas.reduce((sum, area) => sum + area.total - area.counted, 0);
@@ -1290,7 +1447,7 @@ function blankSummary(blank) {
     el("ul", { class: "inv-blank-list" }, blank.map((item) => el("li", {}, [
       el("button", { type: "button", class: "inv-blank-item", onclick: () => jump(item) }, [
         el("span", { text: item.description }),
-        el("span", { class: "inv-item-meta", text: item.area + " " + (item.areaName || "") + "  ·  Pack " + (item.packSize || "not listed") }),
+        el("span", { class: "inv-item-meta", text: item.fields ? (item.areaName || "") + "  ·  " + (item.meta || "") : item.area + " " + (item.areaName || "") + "  ·  Pack " + (item.packSize || "not listed") }),
       ]),
     ]))),
   ]);
