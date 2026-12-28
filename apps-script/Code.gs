@@ -157,7 +157,8 @@ var VIEW_AS_READ_ACTIONS_ = [
   'getDailyRecap',
   'getDailyRecapStatus',
   'getSnapshotForm',
-  'getSnapshotResults'
+  'getSnapshotResults',
+  'batch'
 ];
 
 var PROP_APP_URL = 'APP_URL';
@@ -307,6 +308,37 @@ function respond_(obj) {
     .setMimeType(ContentService.MimeType.JSON);
 }
 
+// Several page reads in one request. Each item goes through the same
+// permission checks as a single call, and password fields stay off the answer.
+function batchReads_(body) {
+  var reads = body && body.reads;
+  if (!reads || Object.prototype.toString.call(reads) !== '[object Array]' || !reads.length) {
+    throw fail_('Pick at least one read.', 'bad-request');
+  }
+  if (reads.length > 8) throw fail_('That batch is too large.', 'bad-request');
+  var results = [];
+  for (var i = 0; i < reads.length; i++) {
+    var item = reads[i] || {};
+    var sub = String(item.action || '').trim();
+    if (!sub || sub === 'batch' || !isReadAction_(sub)) {
+      results.push({ ok: false, error: 'bad-request', message: 'A batch can only run reads.' });
+      continue;
+    }
+    var subBody = {};
+    Object.keys(body || {}).forEach(function (key) {
+      if (key !== 'reads' && key !== 'action') subBody[key] = body[key];
+    });
+    Object.keys(item).forEach(function (key) {
+      if (key !== 'token' && key !== 'viewAs') subBody[key] = item[key];
+    });
+    subBody.action = sub;
+    subBody.token = body.token;
+    if (body.viewAs) subBody.viewAs = body.viewAs;
+    results.push(dispatch_(subBody));
+  }
+  return { ok: true, results: results };
+}
+
 function publicError_(err) {
   var message = (err && err.message) ? String(err.message) : 'Something went wrong.';
   var code = (err && err.code) ? String(err.code) : 'error';
@@ -363,7 +395,8 @@ var READ_ACTIONS_ = {
   getDailyRecap: true,
   getDailyRecapStatus: true,
   getSnapshotForm: true,
-  getSnapshotResults: true
+  getSnapshotResults: true,
+  batch: true
 };
 
 function isReadAction_(action) {
@@ -406,6 +439,7 @@ function beginRequest_() {
   SS_CACHE_ = null;
   ROW_CACHE_ = {};
   TABLE_MEMO_ = null;
+  DIRTY_TABLES_ = {};
   SESSION_MEMO_ = null;
   CERT_READY_ = false;
   VIEW_AS_ACTIVE_ = false;
@@ -415,6 +449,9 @@ function beginRequest_() {
 function endRequest_() {
   SS_CACHE_ = null;
   ROW_CACHE_ = null;
+  TABLE_MEMO_ = null;
+  DIRTY_TABLES_ = null;
+  SESSION_MEMO_ = null;
   CERT_READY_ = false;
   VIEW_AS_ACTIVE_ = false;
   SCHEMA_READONLY_ = false;
@@ -428,6 +465,11 @@ function activeSpreadsheet_() {
 }
 
 function forgetSheet_(name) {
+  if (name) {
+    if (!DIRTY_TABLES_) DIRTY_TABLES_ = {};
+    DIRTY_TABLES_[name] = true;
+    if (TABLE_MEMO_) delete TABLE_MEMO_[name];
+  }
   if (!ROW_CACHE_) return;
   var prefix = String(name || '') + '|';
   Object.keys(ROW_CACHE_).forEach(function (key) {
@@ -471,6 +513,7 @@ function dispatch_(body) {
     }
     var user = viewAs ? viewAs.user : realUser;
     VIEW_AS_ACTIVE_ = !!viewAs;
+    if (action === 'batch') return batchReads_(body);
     if (action === 'me') return meFor_(realUser, user, viewAs);
     if (action === 'getHome') return getHome_(user);
     if (action === 'getHomeLayoutConfig') return getHomeLayoutConfig_(realUser);
@@ -830,9 +873,18 @@ function readSheetMatrix_(sheet, skipHeaders) {
   var mode = Object.keys(skip).sort().join(',');
   var cacheKey = sheet.getName() + '|' + mode;
   if (ROW_CACHE_ && ROW_CACHE_[cacheKey]) return ROW_CACHE_[cacheKey];
-  var lastRow = Math.max(sheet.getLastRow(), 1);
-  var lastCol = Math.max(sheet.getLastColumn(), 1);
-  var headerRow = trimHeaders_(sheet.getRange(1, 1, 1, lastCol).getValues()[0]);
+  // One getValues() for the whole tab. Header names come from the first row
+  // of that same read, so a skipped column (photos, password fields) does not
+  // cost a second trip to the spreadsheet.
+  var full;
+  if (sheet.getDataRange) full = sheet.getDataRange().getValues();
+  else {
+    var lastRow = Math.max(sheet.getLastRow(), 1);
+    var lastCol = Math.max(sheet.getLastColumn(), 1);
+    full = sheet.getRange(1, 1, lastRow, lastCol).getValues();
+  }
+  if (!full || !full.length) full = [[]];
+  var headerRow = trimHeaders_(full[0] || []);
   var keep = [];
   for (var c = 0; c < headerRow.length; c++) {
     if (headerRow[c] && skip[headerRow[c]]) continue;
@@ -842,24 +894,14 @@ function readSheetMatrix_(sheet, skipHeaders) {
   if (!keep.length) {
     matrix = [[]];
   } else if (keep.length === headerRow.length) {
-    matrix = sheet.getRange(1, 1, lastRow, lastCol).getValues();
-    if (!matrix.length) matrix = [headerRow];
+    matrix = full;
   } else {
     matrix = [];
-    for (var r = 0; r < lastRow; r++) matrix.push([]);
-    var i = 0;
-    while (i < keep.length) {
-      var start = keep[i];
-      var end = start;
-      while (i + 1 < keep.length && keep[i + 1] === end + 1) {
-        i += 1;
-        end = keep[i];
-      }
-      var block = sheet.getRange(1, start + 1, lastRow, end - start + 1).getValues();
-      for (var rr = 0; rr < block.length; rr++) {
-        for (var cc = 0; cc < block[rr].length; cc++) matrix[rr].push(block[rr][cc]);
-      }
-      i += 1;
+    for (var r = 0; r < full.length; r++) {
+      var line = [];
+      var src = full[r] || [];
+      for (var k = 0; k < keep.length; k++) line.push(src[keep[k]] != null ? src[keep[k]] : '');
+      matrix.push(line);
     }
   }
   if (ROW_CACHE_) ROW_CACHE_[cacheKey] = matrix;
@@ -3457,6 +3499,7 @@ function listTemplates() {
 var TABLE_CACHE_TTL_SEC = 60;
 var TABLE_CACHE_MAX_CHARS = 90000;
 var TABLE_MEMO_ = null;
+var DIRTY_TABLES_ = null;
 
 function tableCacheRev_() {
   try {
@@ -3468,7 +3511,8 @@ function tableCacheRev_() {
 
 function cachedTableRows_(name, loader) {
   if (TABLE_MEMO_ && TABLE_MEMO_[name]) return TABLE_MEMO_[name];
-  var rev = tableCacheRev_();
+  var dirty = !!(DIRTY_TABLES_ && DIRTY_TABLES_[name]);
+  var rev = dirty ? '' : tableCacheRev_();
   var key = rev ? 'tbl:v1:' + name + ':' + rev : '';
   if (key) {
     try {
@@ -3484,7 +3528,7 @@ function cachedTableRows_(name, loader) {
     } catch (err) {}
   }
   var rows = loader();
-  if (key) {
+  if (key && !dirty) {
     try {
       var json = JSON.stringify(rows);
       if (json.length <= TABLE_CACHE_MAX_CHARS) authCache_().put(key, json, TABLE_CACHE_TTL_SEC);
@@ -3521,8 +3565,14 @@ function toPlainTemplate_(t) {
   };
 }
 
+function listQuestions_() {
+  return cachedTableRows_('Questions', function () {
+    return rowsToObjects_(getSheet_('Questions'));
+  });
+}
+
 function getQuestionsForTemplate(templateId) {
-  var questions = rowsToObjects_(getSheet_('Questions')).filter(function (q) {
+  var questions = listQuestions_().filter(function (q) {
     return String(q.templateId) === String(templateId);
   });
   questions.sort(function (a, b) { return Number(a.order) - Number(b.order); });
@@ -6631,11 +6681,15 @@ function readLegacyCertNames_() {
 
 function certTemplates_() {
   ensureCertSheets_();
-  return rowsToObjects_(getSheet_('CertTemplates'));
+  return cachedTableRows_('CertTemplates', function () {
+    return rowsToObjects_(getSheet_('CertTemplates'));
+  });
 }
 
 function certQuestions_(certId) {
-  return rowsToObjects_(getSheet_('CertQuestions')).filter(function (row) {
+  return cachedTableRows_('CertQuestions', function () {
+    return rowsToObjects_(getSheet_('CertQuestions'));
+  }).filter(function (row) {
     return String(row.cert_id) === String(certId);
   }).sort(function (a, b) {
     var order = (Number(a.sort_order) || 0) - (Number(b.sort_order) || 0);
@@ -9029,7 +9083,9 @@ function logTemplateTouches_(user, template) {
 }
 
 function logTemplates_() {
-  return rowsToObjects_(getSheet_('LogTemplates'));
+  return cachedTableRows_('LogTemplates', function () {
+    return rowsToObjects_(getSheet_('LogTemplates'));
+  });
 }
 
 function findLogTemplate_(id) {
@@ -9043,7 +9099,9 @@ function findLogTemplate_(id) {
 }
 
 function logItemsFor_(templateId) {
-  var rows = rowsToObjects_(getSheet_('LogItems')).filter(function (row) {
+  var rows = cachedTableRows_('LogItems', function () {
+    return rowsToObjects_(getSheet_('LogItems'));
+  }).filter(function (row) {
     return String(row.templateId) === String(templateId) && logRowActive_(row.active);
   });
   rows.sort(function (a, b) {
@@ -9444,11 +9502,34 @@ function logTodayPayload_(body, user) {
   };
 }
 
+var CHECKLIST_REMINDER_KEY_ = 'log:remind:v1';
+var CHECKLIST_REMINDER_GAP_MS_ = 60 * 1000;
+
+function checklistReminderStampKey_() {
+  return CHECKLIST_REMINDER_KEY_ + ':' + (incompleteChecklistEmailsOn_() ? '1' : '0');
+}
+
+function shouldRunChecklistReminders_() {
+  var last = 0;
+  try { last = Number(CacheService.getScriptCache().get(checklistReminderStampKey_()) || 0) || 0; } catch (err) { last = 0; }
+  var now = now_().getTime();
+  if (last && now >= last && (now - last) < CHECKLIST_REMINDER_GAP_MS_) return false;
+  return true;
+}
+
+function markChecklistRemindersRan_() {
+  try { CacheService.getScriptCache().put(checklistReminderStampKey_(), String(now_().getTime()), 21600); } catch (err) {}
+}
+
 function listLogsToday_(body, user) {
   ensureLogSheets_();
   // Follow-up temperature emails still go out when the incomplete-checklist
-  // switch is off. The sheet cache keeps this to one read of each tab.
-  try { checklistReminders_({ summary: false }); } catch (err) {}
+  // switch is off. A short pause keeps a second Checklists open from repeating
+  // the same reminder pass. The daily 8:15am job still runs the full summary.
+  if (shouldRunChecklistReminders_()) {
+    try { checklistReminders_({ summary: false }); } catch (err) {}
+    markChecklistRemindersRan_();
+  }
   return logTodayPayload_(body || {}, user);
 }
 

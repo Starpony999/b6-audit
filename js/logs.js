@@ -121,7 +121,7 @@ export async function renderLogs(route, user, extras) {
   if (!root) return;
   const token = ++renderToken;
   const name = route && route.name;
-  root.innerHTML = skeletonHtml("Loading checklists…", 3);
+  if (name && name !== "logs") root.innerHTML = skeletonHtml("Loading checklists…", 3);
   try {
     if (name === "logs-open") await openFromQr(root, route, user, extras, token);
     else if (name === "logs-fill") await paintFill(root, route, user, token);
@@ -766,8 +766,16 @@ function appendTemplateChrome(root, route, user) {
 }
 
 async function paintTemplateList(root, route, user, extras, token) {
+  const cached = readScreenCache(user, "logTemplates");
+  if (cached && Array.isArray(cached.templates)) {
+    const cachedExtras = Object.assign({}, extras || {}, {
+      incompleteChecklistEmails: cached.incompleteChecklistEmails === true,
+    });
+    drawLogTemplateList(root, cached.templates, user, cachedExtras, route || { name: "logs-templates" });
+  }
   const data = await api("listLogTemplates");
   if (token !== renderToken) return;
+  writeScreenCache(user, "logTemplates", data);
   const nextExtras = Object.assign({}, extras || {}, {
     incompleteChecklistEmails: data.incompleteChecklistEmails === true,
   });

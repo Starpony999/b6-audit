@@ -64,6 +64,7 @@ export const VIEW_AS_READ_ACTIONS = [
   "getDailyRecapStatus",
   "getSnapshotForm",
   "getSnapshotResults",
+  "batch",
 ];
 
 const OPEN_ACTIONS = { login: true, logout: true, bootstrapAdmin: true, ping: true, listHomeTips: true };

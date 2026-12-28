@@ -1000,30 +1000,44 @@ export async function renderCertBuilder(route, user) {
   const epoch = ++certBuilderEpoch;
   const requested = String((route && route.certId) || "");
   const questionId = String((route && route.questionId) || "");
-  if (!(lastCertBuilder && lastCertBuilder.templates)) {
-    root.innerHTML = "<h1>Manage certifications</h1><p class=\"muted\">Loading…</p>";
+  const cachedBuilder = readScreenCache(user, "certBuilder");
+  let painted = false;
+  if (cachedBuilder && Array.isArray(cachedBuilder.templates)) {
+    lastCertBuilder = cachedBuilder;
+    paintCertBuilderHome(root, cachedBuilder, requested, questionId, user);
+    painted = true;
+  } else if (lastCertBuilder && lastCertBuilder.templates) {
+    paintCertBuilderHome(root, lastCertBuilder, requested, questionId, user);
+    painted = true;
+  } else {
+    root.innerHTML = "<h1>Manage certifications</h1>" + skeletonHtml("Loading…", 3);
   }
   try {
     const data = await api("listCertBuilder");
     if (epoch !== certBuilderEpoch) return;
     lastCertBuilder = data;
-    const templates = data.templates || [];
-    const remembered = requested ? "" : readRememberedCert();
-    const selected = resolveCertEditorId(templates, requested, remembered);
-    const missing = !!(requested && requested !== "new" && !selected);
-    if (!requested && remembered && !selected) writeRememberedCert("");
-    if (!requested && selected) {
-      const hash = certBuilderLink(selected, questionId);
-      try {
-        if (currentHash() !== hash) history.replaceState(null, "", hash);
-      } catch (err) {}
-    }
-    if (selected && selected !== "new") writeRememberedCert(selected);
-    drawCertBuilder(root, templates, { certId: selected, questionId, missing, user });
+    writeScreenCache(user, "certBuilder", data);
+    paintCertBuilderHome(root, data, requested, questionId, user);
   } catch (err) {
-    if (epoch !== certBuilderEpoch) return;
+    if (epoch !== certBuilderEpoch || painted) return;
     root.innerHTML = "<h1>Manage certifications</h1><p class=\"error\">" + escapeHtml(err.message) + "</p>";
   }
+}
+
+function paintCertBuilderHome(root, data, requested, questionId, user) {
+  const templates = (data && data.templates) || [];
+  const remembered = requested ? "" : readRememberedCert();
+  const selected = resolveCertEditorId(templates, requested, remembered);
+  const missing = !!(requested && requested !== "new" && !selected);
+  if (!requested && remembered && !selected) writeRememberedCert("");
+  if (!requested && selected) {
+    const hash = certBuilderLink(selected, questionId);
+    try {
+      if (currentHash() !== hash) history.replaceState(null, "", hash);
+    } catch (err) {}
+  }
+  if (selected && selected !== "new") writeRememberedCert(selected);
+  drawCertBuilder(root, templates, { certId: selected, questionId, missing, user });
 }
 
 export function drawCertBuilder(root, templates, focus) {
