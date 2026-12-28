@@ -116,6 +116,22 @@ test("any signed-in person gets the full FAQ dataset", () => {
   assert.equal(VIEW_AS_READ_ACTIONS.includes("getFaqData"), true);
 });
 
+test("clasp uploads every Apps Script .gs file, including FaqData.gs", () => {
+  const ignore = fs.readFileSync(new URL("../.claspignore", import.meta.url), "utf8");
+  const allowed = new Set(
+    ignore.split(/\n/).map((line) => line.trim()).filter((line) => line.startsWith("!")).map((line) => line.slice(1)),
+  );
+  assert.equal(ignore.split(/\n/).some((line) => line.trim() === "*"), true);
+  assert.equal(allowed.has("FaqData.gs"), true);
+  const scriptDir = new URL("../apps-script/", import.meta.url);
+  const gsFiles = fs.readdirSync(scriptDir).filter((name) => name.endsWith(".gs")).sort();
+  assert.ok(gsFiles.includes("Code.gs"));
+  assert.ok(gsFiles.includes("FaqData.gs"));
+  gsFiles.forEach((name) => {
+    assert.equal(allowed.has(name) || allowed.has("*.gs"), true, name + " is ignored by .claspignore");
+  });
+});
+
 test("View as can still read the same FAQ copy", () => {
   const h = createHarness();
   const admin = boot(h);
