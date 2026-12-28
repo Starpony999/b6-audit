@@ -210,7 +210,9 @@ function memoPanelApi(ctx, action) {
   const key = panelMemoKey(ctx, action);
   return function memoApi(name, payload) {
     if (name !== action) return base(name, payload);
-    const hit = panelMemo.get(key);
+    // Refresh now must reach the server; its fresh answer replaces the memo.
+    const force = Boolean(payload && payload.forceRefresh);
+    const hit = force ? null : panelMemo.get(key);
     if (hit) return hit.promise;
     const entry = { promise: null, data: undefined, settled: false };
     entry.promise = Promise.resolve()

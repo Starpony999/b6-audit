@@ -1555,7 +1555,124 @@ export function renderSalesDashboard(host, options) {
     commentIndex: 0,
     commentsPaused: prefersReducedMotion(),
     commentsHoverPaused: false,
+    // Refresh now: keep showing the current numbers while fresh ones load.
+    refreshing: false,
+    refreshNote: "",
+    refreshError: "",
+    // Until someone steps or picks a day/week, the panel follows the newest one.
+    dailyPinned: false,
+    weeklyPinned: false,
+    dailyPinnedKey: "",
+    weeklyPinnedKey: "",
   };
+
+  function pinnedRowKey(row, weekly) {
+    if (!row) return "";
+    return String((weekly ? row.weekStart : row.date) || "");
+  }
+
+  function pinPeriod(weekly, row) {
+    if (weekly) {
+      state.weeklyPinned = true;
+      state.weeklyPinnedKey = pinnedRowKey(row, true);
+    } else {
+      state.dailyPinned = true;
+      state.dailyPinnedKey = pinnedRowKey(row, false);
+    }
+  }
+
+  function unpinPeriods() {
+    state.dailyPinned = false;
+    state.weeklyPinned = false;
+    state.dailyPinnedKey = "";
+    state.weeklyPinnedKey = "";
+  }
+
+  // After fresh data arrives: a day/week the user picked stays selected (found
+  // again by its date, in case rows moved); otherwise jump to the newest one.
+  function settlePeriodAfterRefresh(weekly, rows) {
+    const pinned = weekly ? state.weeklyPinned : state.dailyPinned;
+    const key = weekly ? state.weeklyPinnedKey : state.dailyPinnedKey;
+    let next = -1;
+    if (pinned && key) {
+      next = rows.findIndex((row) => pinnedRowKey(row, weekly) === key);
+    }
+    if (weekly) state.weeklyIndex = next;
+    else state.dailyIndex = next;
+  }
+
+  function rowsForSelection(weekly) {
+    const d = state.data || {};
+    const combined = COMBINED_META[state.storeCode] ? combinedStore(state.storeCode) : null;
+    const store = combined || (d.stores && d.stores[state.storeCode]) || null;
+    if (!store) return [];
+    const rows = weekly ? store.weekly : store.daily;
+    return Array.isArray(rows) ? rows : [];
+  }
+
+  async function refreshNow() {
+    if (state.refreshing || destroyed) return;
+    if (typeof opts.api !== "function") return;
+    state.refreshing = true;
+    state.refreshNote = "";
+    state.refreshError = "";
+    paint();
+    const seq = ++loadSeq;
+    try {
+      const res = await opts.api("getSalesDashboard", { forceRefresh: true });
+      if (destroyed || seq !== loadSeq) return;
+      state.data = res;
+      state.error = "";
+      writePanelCache("getSalesDashboard", res);
+      settlePeriodAfterRefresh(false, rowsForSelection(false));
+      settlePeriodAfterRefresh(true, rowsForSelection(true));
+      const label = res && res.updatedAt ? formatUpdatedAtCT(res.updatedAt) : "";
+      state.refreshNote = label ? "Checked just now · latest published " + label : "Checked just now";
+    } catch (err) {
+      if (destroyed || seq !== loadSeq) return;
+      if (err && (err.code === "forbidden" || err.code === "unauthorized")) {
+        state.refreshing = false;
+        state.forbidden = err.code === "forbidden";
+        if (!state.forbidden) {
+          state.error = (err && err.message) || "Unable to load " + panelTitle + ".";
+        }
+        paint();
+        return;
+      }
+      state.refreshError = isTransientError(err)
+        ? "Couldn't refresh right now. Check your connection and tap Refresh now again."
+        : (err && err.message) || "Couldn't refresh Sales & Labor right now.";
+    } finally {
+      if (!destroyed && seq === loadSeq) {
+        state.refreshing = false;
+        paint();
+      }
+    }
+  }
+
+  function buildFreshnessRow(updatedLabel) {
+    const row = el("div", "sales-dash-freshness-row");
+    row.appendChild(el("p", "sales-dash-freshness", updatedLabel));
+    if (typeof opts.api === "function") {
+      const btn = el("button", "secondary sales-dash-refresh", state.refreshing ? "Refreshing..." : "Refresh now");
+      btn.type = "button";
+      btn.disabled = state.refreshing;
+      btn.setAttribute("aria-label", "Refresh Sales & Labor now");
+      if (state.refreshing) btn.setAttribute("aria-busy", "true");
+      btn.addEventListener("click", () => { refreshNow(); });
+      row.appendChild(btn);
+    }
+    if (state.refreshError) {
+      const note = el("p", "sales-dash-refresh-note is-error", state.refreshError);
+      note.setAttribute("role", "alert");
+      row.appendChild(note);
+    } else if (state.refreshNote && !state.refreshing) {
+      const note = el("p", "sales-dash-refresh-note", state.refreshNote);
+      note.setAttribute("role", "status");
+      row.appendChild(note);
+    }
+    return row;
+  }
 
   function orderedStoreCodes() {
     const d = state.data;
@@ -1641,7 +1758,7 @@ export function renderSalesDashboard(host, options) {
     const updatedLabel = d.updatedAt
       ? "Last updated " + formatUpdatedAtCT(d.updatedAt)
       : "Waiting for first daily refresh";
-    titleWrap.appendChild(el("p", "sales-dash-freshness", updatedLabel));
+    titleWrap.appendChild(buildFreshnessRow(updatedLabel));
     head.appendChild(titleWrap);
 
     if (d.configured === false || !codes.length || !d.stores || !Object.keys(d.stores).length) {
@@ -1696,6 +1813,7 @@ export function renderSalesDashboard(host, options) {
           state.storeCode = code;
           state.dailyIndex = -1;
           state.weeklyIndex = -1;
+          unpinPeriods();
           state.qMode = "";
           state.qModes = {};
           state.commentScope = "auto";
@@ -1728,8 +1846,11 @@ export function renderSalesDashboard(host, options) {
       prevBtn.setAttribute("aria-label", state.view === "weekly" ? "Previous week" : "Previous day");
       prevBtn.disabled = idx <= 0;
       prevBtn.addEventListener("click", () => {
-        if (state.view === "weekly") state.weeklyIndex = Math.max(0, idx - 1);
-        else state.dailyIndex = Math.max(0, idx - 1);
+        const weekly = state.view === "weekly";
+        const next = Math.max(0, idx - 1);
+        if (weekly) state.weeklyIndex = next;
+        else state.dailyIndex = next;
+        pinPeriod(weekly, rows[next]);
         state.commentScope = "auto";
         state.commentIndex = 0;
         paint();
@@ -1751,8 +1872,10 @@ export function renderSalesDashboard(host, options) {
       select.value = String(idx);
       select.addEventListener("change", () => {
         const next = Number(select.value);
-        if (state.view === "weekly") state.weeklyIndex = next;
+        const weekly = state.view === "weekly";
+        if (weekly) state.weeklyIndex = next;
         else state.dailyIndex = next;
+        pinPeriod(weekly, rows[next]);
         state.commentScope = "auto";
         state.commentIndex = 0;
         paint();
@@ -1763,8 +1886,11 @@ export function renderSalesDashboard(host, options) {
       nextBtn.setAttribute("aria-label", state.view === "weekly" ? "Next week" : "Next day");
       nextBtn.disabled = idx >= rows.length - 1;
       nextBtn.addEventListener("click", () => {
-        if (state.view === "weekly") state.weeklyIndex = Math.min(rows.length - 1, idx + 1);
-        else state.dailyIndex = Math.min(rows.length - 1, idx + 1);
+        const weekly = state.view === "weekly";
+        const next = Math.min(rows.length - 1, idx + 1);
+        if (weekly) state.weeklyIndex = next;
+        else state.dailyIndex = next;
+        pinPeriod(weekly, rows[next]);
         state.commentScope = "auto";
         state.commentIndex = 0;
         paint();
@@ -1999,5 +2125,5 @@ export function renderSalesDashboard(host, options) {
   }
 
   load();
-  return { reload: load, paint, destroy };
+  return { reload: load, refreshNow, paint, destroy };
 }
