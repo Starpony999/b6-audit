@@ -104,3 +104,101 @@ test("changing a password bumps the auth revision", () => {
   assert.equal(changed.ok, true, changed.message);
   assert.notEqual(JSON.stringify(h.cache.get("auth:rev:v1")), before);
 });
+
+function countRangeReads(h) {
+  const counter = { n: 0 };
+  Object.values(h.sheets).forEach((sheet) => {
+    ["getRange", "getDataRange"].forEach((method) => {
+      const original = sheet[method].bind(sheet);
+      sheet[method] = (...args) => { counter.n += 1; return original(...args); };
+    });
+  });
+  return counter;
+}
+
+test("batch runs several reads in one request and never returns password fields", () => {
+  const h = createHarness();
+  const admin = bootAdmin(h);
+  addPerson(h, admin.token, "pat@example.com");
+  const batched = h.call({
+    action: "batch",
+    token: admin.token,
+    reads: [
+      { action: "me" },
+      { action: "listMyTodos" },
+      { action: "listUsers" },
+      { action: "getBuilderHome" },
+    ],
+  });
+  assert.equal(batched.ok, true, batched.message);
+  assert.equal(batched.results.length, 4);
+  batched.results.forEach((result) => assert.equal(result.ok, true, result.message));
+  const text = JSON.stringify(batched);
+  ["passwordHash", "passwordIterations", "\"salt\""].forEach((field) => {
+    assert.equal(text.includes(field), false, field + " stayed off the batch");
+  });
+  const blocked = h.call({
+    action: "batch",
+    token: admin.token,
+    reads: [{ action: "createStandaloneTodo", title: "Nope", store: "WPR" }],
+  });
+  assert.equal(blocked.ok, true);
+  assert.equal(blocked.results[0].ok, false);
+  assert.equal(h.context.isReadAction_("batch"), true);
+});
+
+test("a second read of the same tab in one request does not open the sheet again", () => {
+  const h = createHarness();
+  const admin = bootAdmin(h);
+  h.call({ action: "getBuilderHome", token: admin.token });
+  const warmReads = countRangeReads(h);
+  const warm = h.call({ action: "getBuilderHome", token: admin.token });
+  assert.equal(warm.ok, true, warm.message);
+  const warmCount = warmReads.n;
+  Array.from(h.cache.keys()).filter((key) => key.indexOf("tbl:v1:") === 0).forEach((key) => h.cache.delete(key));
+  const coldReads = countRangeReads(h);
+  h.call({ action: "getBuilderHome", token: admin.token });
+  assert.ok(warmCount < coldReads.n, "cached reference tabs skip sheet reads (" + warmCount + " vs " + coldReads.n + ")");
+
+  const batched = h.call({
+    action: "batch",
+    token: admin.token,
+    reads: [{ action: "getBuilderHome" }, { action: "listTemplatesForStore", store: "WPR" }],
+  });
+  assert.equal(batched.ok, true, batched.message);
+  assert.equal(batched.results[0].ok, true, batched.results[0].message);
+  assert.equal(batched.results[1].ok, true, batched.results[1].message);
+});
+
+test("Questions and people caches never store password columns", () => {
+  const h = createHarness();
+  const admin = bootAdmin(h);
+  h.call({ action: "createTemplate", token: admin.token, name: "Opening walk", description: "", appliesTo: "ALL" });
+  h.call({ action: "getBuilderHome", token: admin.token });
+  h.context.listUsers();
+  const cached = [...h.cache.keys()].filter((key) => key.indexOf("tbl:v1:Users:") === 0);
+  assert.equal(cached.length >= 1, true);
+  cached.forEach((key) => {
+    const text = String(h.cache.get(key).v || "");
+    assert.equal(text.includes("passwordHash"), false);
+    assert.equal(text.includes("passwordIterations"), false);
+  });
+});
+
+test("View as batch answers as the previewed person, not the admin", () => {
+  const h = createHarness();
+  const admin = bootAdmin(h);
+  addPerson(h, admin.token, "pat@example.com", "manager");
+  const listed = h.call({ action: "listUsers", token: admin.token });
+  const pat = listed.users.find((user) => user.email === "pat@example.com");
+  const preview = h.call({
+    action: "batch",
+    token: admin.token,
+    viewAs: { userId: pat.userId },
+    reads: [{ action: "me" }, { action: "listMyTodos" }],
+  });
+  assert.equal(preview.ok, true, preview.message);
+  assert.equal(preview.results[0].user.email, "pat@example.com");
+  assert.equal(preview.results[0].viewingAs.userId, pat.userId);
+  assert.equal(preview.results[1].ok, true, preview.results[1].message);
+});

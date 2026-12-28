@@ -1,5 +1,6 @@
 import { api } from "./api.js";
 import { readScreenCache, writeScreenCache, skeletonHtml } from "./screen-cache.js";
+import { focusedControl, sameJson } from "./refresh-guard.js";
 import { calendarDayKey, formatChicagoWhen } from "./dates.js";
 import { fillBuilderAreaNav } from "./builder.js";
 import { openChecklistPoster } from "./checklist-qr.js";
@@ -121,7 +122,7 @@ export async function renderLogs(route, user, extras) {
   if (!root) return;
   const token = ++renderToken;
   const name = route && route.name;
-  root.innerHTML = skeletonHtml("Loading checklists…", 3);
+  if (name && name !== "logs") root.innerHTML = skeletonHtml("Loading checklists…", 3);
   try {
     if (name === "logs-open") await openFromQr(root, route, user, extras, token);
     else if (name === "logs-fill") await paintFill(root, route, user, token);
@@ -141,8 +142,10 @@ export async function renderBuilderChecklists(route, user, extras) {
   if (!root) return;
   const token = ++renderToken;
   const name = route && route.name;
-  root.innerHTML = "";
-  root.appendChild(el("p", "muted", "Loading checklists…"));
+  if (name === "builder-checklist" || !readScreenCache(user, "logTemplates")) {
+    root.innerHTML = "";
+    root.appendChild(el("p", "muted", "Loading checklists…"));
+  }
   try {
     if (name === "builder-checklist") await paintEditor(root, route, user, extras, token);
     else await paintTemplateList(root, route, user, extras, token);
@@ -203,6 +206,7 @@ async function paintToday(root, route, user, extras, token) {
   if (token !== renderToken) return;
   lastLogsToday = data;
   writeScreenCache(user, "logsToday", data, store);
+  if (painted && (focusedControl(root) || sameJson(cached, data))) return;
   drawToday(root, data, user, extras, store);
 }
 
@@ -766,8 +770,19 @@ function appendTemplateChrome(root, route, user) {
 }
 
 async function paintTemplateList(root, route, user, extras, token) {
+  const cached = readScreenCache(user, "logTemplates");
+  let painted = false;
+  if (cached && Array.isArray(cached.templates)) {
+    const cachedExtras = Object.assign({}, extras || {}, {
+      incompleteChecklistEmails: cached.incompleteChecklistEmails === true,
+    });
+    drawLogTemplateList(root, cached.templates, user, cachedExtras, route || { name: "logs-templates" });
+    painted = true;
+  }
   const data = await api("listLogTemplates");
   if (token !== renderToken) return;
+  writeScreenCache(user, "logTemplates", data);
+  if (painted && (focusedControl(root) || sameJson(cached, data))) return;
   const nextExtras = Object.assign({}, extras || {}, {
     incompleteChecklistEmails: data.incompleteChecklistEmails === true,
   });

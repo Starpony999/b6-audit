@@ -1,4 +1,5 @@
-import { api, clearToken, getToken, scriptConfigured, sendKeepalive, setToken } from "./api.js";
+import { api, apiBatch, batchResult, clearToken, getToken, scriptConfigured, sendKeepalive, setToken } from "./api.js";
+import { captureValuesById, focusedControl, restoreValuesById, sameJson } from "./refresh-guard.js";
 import { dateInputValue, formatCalendarDay, formatChicagoWhen } from "./dates.js";
 import {
   auditQuestionHtml,
@@ -843,25 +844,10 @@ function showHome() {
   });
 }
 
-async function renderSettingsPage(route) {
+function paintSettingsPage(route, people, peopleError) {
   const root = document.getElementById("settingsRoot");
-  const canViewAs = state.actorAdmin && !state.viewingAs;
-  let people = [];
-  let peopleError = "";
-  // The people list and the saved layout load together.
-  const peopleLoad = canViewAs ? api("listViewAsTargets").then((listed) => {
-    const selfId = state.user && state.user.userId;
-    people = (listed.users || []).filter((person) => !selfId || String(person.userId) !== String(selfId));
-  }).catch((err) => {
-    peopleError = err.message || "People could not be loaded.";
-  }) : Promise.resolve();
-  const layoutLoad = (state.user && !state.viewingAs) ? api("getHomeLayoutConfig").then((config) => {
-    rememberHomeLayoutConfig(config);
-  }).catch(() => {
-    // Keep the layouts already on this account or device if the refresh fails.
-  }) : Promise.resolve();
-  await Promise.all([peopleLoad, layoutLoad]);
   if (!root || routeFromHash(location.hash || "").name !== "settings") return;
+  const canViewAs = state.actorAdmin && !state.viewingAs;
   renderSettings(root, {
     user: state.user,
     stores: accountStores(),
@@ -891,6 +877,50 @@ async function renderSettingsPage(route) {
     },
   });
   markAdminNavCurrent("settings");
+}
+
+async function renderSettingsPage(route) {
+  const canViewAs = state.actorAdmin && !state.viewingAs;
+  const cachedPeople = canViewAs ? readScreenCache(state.user, "viewAsTargets") : null;
+  let people = [];
+  let peopleError = "";
+  if (cachedPeople && Array.isArray(cachedPeople.users)) {
+    const selfId = state.user && state.user.userId;
+    people = cachedPeople.users.filter((person) => !selfId || String(person.userId) !== String(selfId));
+  }
+  // Paint Settings from the signed-in account right away. People and layout
+  // refresh in the same trip and redraw when they arrive.
+  paintSettingsPage(route, people, peopleError);
+  const reads = [];
+  if (canViewAs) reads.push({ action: "listViewAsTargets" });
+  if (state.user && !state.viewingAs) reads.push({ action: "getHomeLayoutConfig" });
+  if (!reads.length) return;
+  const beforePeople = JSON.stringify(people);
+  const beforeLayout = JSON.stringify((state.user && state.user.homeLayoutConfig) || null);
+  try {
+    const results = await apiBatch(reads);
+    let index = 0;
+    if (canViewAs) {
+      const listed = results[index++];
+      if (listed && listed.ok !== false) {
+        const selfId = state.user && state.user.userId;
+        people = (listed.users || []).filter((person) => !selfId || String(person.userId) !== String(selfId));
+        writeScreenCache(state.user, "viewAsTargets", { users: listed.users || [] });
+        peopleError = "";
+      } else {
+        peopleError = (listed && listed.message) || "People could not be loaded.";
+      }
+    }
+    if (state.user && !state.viewingAs) {
+      const config = results[index];
+      if (config && config.ok !== false) rememberHomeLayoutConfig(config);
+    }
+  } catch (err) {
+    if (canViewAs && !people.length) peopleError = err.message || "People could not be loaded.";
+  }
+  const afterLayout = JSON.stringify((state.user && state.user.homeLayoutConfig) || null);
+  if (JSON.stringify(people) === beforePeople && afterLayout === beforeLayout && !peopleError) return;
+  paintSettingsPage(route, people, peopleError);
 }
 
 function setCompany(companyId) {
@@ -1193,6 +1223,19 @@ function fillStores() {
   else if (stores.length === 1) select.value = stores[0].code;
 }
 
+function drawSavedAudits(host, audits) {
+  if (!host) return;
+  const draw = (rows) => {
+    host.innerHTML = "";
+    host.appendChild(savedAuditList(rows, state.user, (result) => {
+      const id = result && result.auditId;
+      if (!id) return;
+      draw((rows || []).filter((row) => row.auditId !== id));
+    }));
+  };
+  draw(audits || []);
+}
+
 async function loadSavedAudits(store) {
   const host = document.getElementById("savedAudits");
   if (!host) return;
@@ -1200,15 +1243,7 @@ async function loadSavedAudits(store) {
   if (!store || !isAdmin(state.user)) return;
   try {
     const data = await api("listSavedAudits", { store });
-    const draw = (audits) => {
-      host.innerHTML = "";
-      host.appendChild(savedAuditList(audits, state.user, (result) => {
-        const id = result && result.auditId;
-        if (!id) return;
-        draw((audits || []).filter((row) => row.auditId !== id));
-      }));
-    };
-    draw(data.audits || []);
+    drawSavedAudits(host, data.audits || []);
   } catch (err) {
     host.textContent = err.message;
   }
@@ -1240,28 +1275,51 @@ async function loadTemplates() {
   }
   const pausedBox = document.getElementById("pausedForStore");
   if (pausedBox) pausedBox.innerHTML = "";
-  // Paused audits, checklists, and saved audits load together instead of one
-  // after another.
-  const savedAudits = loadSavedAudits(store);
-  const pausedLoad = api("listPausedAudits", { store }).then((paused) => {
-    if (pausedBox) renderPausedList(pausedBox, paused.paused || [], "");
-  }).catch((err) => {
-    if (pausedBox) pausedBox.textContent = err.message;
-  });
+  const savedBox = document.getElementById("savedAudits");
+  if (savedBox) savedBox.innerHTML = "";
+  const cachedPaused = readScreenCache(state.user, "pausedAudits", store);
+  if (cachedPaused && Array.isArray(cachedPaused.paused) && pausedBox) {
+    renderPausedList(pausedBox, cachedPaused.paused, "");
+  }
+  const cachedSaved = isAdmin(state.user) ? readScreenCache(state.user, "savedAudits", store) : null;
+  if (cachedSaved && Array.isArray(cachedSaved.audits) && savedBox) {
+    drawSavedAudits(savedBox, cachedSaved.audits);
+  }
+  // Templates, paused audits, and saved audits share one Apps Script trip.
+  const reads = [
+    { action: "listTemplatesForStore", store },
+    { action: "listPausedAudits", store },
+  ];
+  if (isAdmin(state.user)) reads.push({ action: "listSavedAudits", store });
   try {
-    const data = await api("listTemplatesForStore", { store });
+    const results = await apiBatch(reads);
+    const data = batchResult(results[0]);
     writeScreenCache(state.user, "templates", { templates: data.templates || [] }, store);
     const templates = data.templates || [];
     if (!templates.length) {
       box.textContent = "No checklists apply to " + store + ". Ask an admin to set Applies to.";
-      await Promise.all([savedAudits, pausedLoad]);
-      return;
+    } else {
+      drawTemplateCards(box, templates);
     }
-    drawTemplateCards(box, templates);
+    try {
+      const paused = batchResult(results[1]);
+      writeScreenCache(state.user, "pausedAudits", { paused: paused.paused || [] }, store);
+      if (pausedBox) renderPausedList(pausedBox, paused.paused || [], "");
+    } catch (pausedErr) {
+      if (pausedBox) pausedBox.textContent = pausedErr.message;
+    }
+    if (isAdmin(state.user) && savedBox) {
+      try {
+        const saved = batchResult(results[2]);
+        writeScreenCache(state.user, "savedAudits", { audits: saved.audits || [] }, store);
+        drawSavedAudits(savedBox, saved.audits || []);
+      } catch (savedErr) {
+        savedBox.textContent = savedErr.message;
+      }
+    }
   } catch (err) {
     if (!templatesPainted) box.textContent = err.message;
   }
-  await Promise.all([savedAudits, pausedLoad]);
 }
 
 function drawTemplateCards(box, templates) {
@@ -1922,20 +1980,41 @@ async function loadMyTodos(route) {
     // My to-dos and the recurring count load together.
     // On the Recurring tab the recurring list loads the schedules itself.
     const wantsRecurring = canSeeRecurringTodos(state.user) && myTodosTab !== "recurring";
-    const schedulesLoad = wantsRecurring ? api("listSchedules").catch(() => null) : Promise.resolve(null);
-    const data = await api("listMyTodos");
+    const reads = [{ action: "listMyTodos" }];
+    if (wantsRecurring) reads.push({ action: "listSchedules" });
+    const results = await apiBatch(reads);
     if (request !== myTodosRequest) return;
+    const data = batchResult(results[0]);
     myTodosCache = data.todos || [];
     writeScreenCache(state.user, "myTodos", { todos: myTodosCache });
-    renderMyTodos(myTodosCache);
+    const todoModal = document.getElementById("todoCreateModal");
+    const todoBusy = !!(todoModal && !todoModal.hidden) || !!focusedControl(box);
+    const todoUnchanged = !!(todosPainted && cachedTodos && sameJson(cachedTodos.todos, myTodosCache));
+    const redrawTodos = () => {
+      const todoDrafts = {};
+      if (box) {
+        Array.from(box.querySelectorAll("textarea")).forEach((field) => {
+          if (field.id) todoDrafts[field.id] = field.value;
+        });
+      }
+      const todoFocus = focusedControl(box);
+      const todoFocusId = todoFocus && todoFocus.id;
+      renderMyTodos(myTodosCache);
+      restoreValuesById(box, todoDrafts);
+      if (todoFocusId) {
+        const again = box.querySelector("#" + todoFocusId);
+        if (again && again.focus) again.focus();
+      }
+    };
+    if (!(todosPainted && (todoBusy || todoUnchanged))) redrawTodos();
     if (!wantsRecurring) {
       myRecurringCount = 0;
     } else {
-      const listed = await schedulesLoad;
-      if (request !== myTodosRequest) return;
+      const listed = results[1] && results[1].ok !== false ? results[1] : null;
+      if (listed) writeScreenCache(state.user, "schedules", listed);
       myRecurringCount = listed ? (listed.schedules || []).length : 0;
       // The recurring tab already lists schedules itself; only refresh the tab count here.
-      if (myTodosTab !== "recurring" && tabs && tabs.isConnected !== false) renderMyTodos(myTodosCache);
+      if (myTodosTab !== "recurring" && tabs && tabs.isConnected !== false && !todoBusy) redrawTodos();
     }
   } catch (err) {
     if (request !== myTodosRequest || todosPainted) return;
@@ -2999,15 +3078,6 @@ function blockPastDueViewAsWrite() {
   return true;
 }
 
-async function loadPastDueViews() {
-  try {
-    const listed = await api("listReportViews");
-    pastDueViews = Array.isArray(listed.views) ? listed.views : [];
-  } catch (err) {
-    pastDueViews = [];
-  }
-}
-
 async function loadPastDue() {
   paintReportsHeader(state.user);
   // Repeat visits draw the last report right away and refresh quietly.
@@ -3030,13 +3100,20 @@ async function loadPastDue() {
   const filters = document.getElementById("pastDueFilters");
   if (filters) filters.innerHTML = "";
   try {
-    const viewsLoad = loadPastDueViews();
-    pastDueReport = await api("getPastDueReport");
+    const results = await apiBatch([
+      { action: "getPastDueReport" },
+      { action: "listReportViews" },
+    ]);
+    pastDueReport = batchResult(results[0]);
+    const listed = results[1];
+    pastDueViews = listed && listed.ok !== false && Array.isArray(listed.views) ? listed.views : [];
     pastDueFilters = loadPastDueFilters(localStorage, state.user && state.user.email);
     pastDueUndos = [];
-    await viewsLoad;
     writeScreenCache(state.user, "pastDue", { report: pastDueReport, views: pastDueViews });
-    renderPastDuePage();
+    const reportRoot = document.getElementById("view-pastdue");
+    if (!(pastDuePainted && (focusedControl(reportRoot) || (cachedReport && sameJson(cachedReport.report, pastDueReport) && sameJson(cachedReport.views, pastDueViews))))) {
+      renderPastDuePage();
+    }
   } catch (err) {
     if (pastDuePainted) return;
     setStatus("pastDueAuth", err.message, true);

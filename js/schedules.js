@@ -3,6 +3,8 @@
 // creates due work from that tab.
 
 import { api } from "./api.js";
+import { readScreenCache, writeScreenCache } from "./screen-cache.js";
+import { focusedControl, sameJson } from "./refresh-guard.js";
 import { escapeHtml } from "./audit-ui.js";
 import { hasCapability } from "./roles.js";
 import { storesForScheduleEdit } from "./profile.js";
@@ -43,16 +45,31 @@ export async function renderRecurringTodos(root, user, spec) {
     scheduleRoot.innerHTML = "<p class=\"muted\">Only a manager, Senior Management, or admin can manage repeating work.</p>";
     return;
   }
-  scheduleRoot.innerHTML = "<p class=\"muted\">Loading…</p>";
+  const cached = readScreenCache(user, "schedules");
+  let painted = false;
+  if (cached && Array.isArray(cached.schedules)) {
+    scheduleUser = user || null;
+    paint(scheduleRoot, cached, info.editing || null);
+    painted = true;
+  } else {
+    scheduleRoot.innerHTML = "<p class=\"muted\">Loading…</p>";
+  }
   try {
     scheduleUser = user || null;
     const data = await api("listSchedules");
+    writeScreenCache(user, "schedules", data);
     if (info.notice) data.notice = info.notice;
+    const editingOpen = !!(scheduleRoot.querySelector && scheduleRoot.querySelector("form.schedule-form"));
+    if (painted && (editingOpen || focusedControl(scheduleRoot) || sameJson(cached, data))) {
+      if (scheduleOnChange) scheduleOnChange(data);
+      return data;
+    }
     paint(scheduleRoot, data, info.editing || null);
     if (scheduleOnChange) scheduleOnChange(data);
     focusSchedule(info.scheduleId);
     return data;
   } catch (err) {
+    if (painted) return cached;
     scheduleRoot.innerHTML = "<p class=\"error\">" + escapeHtml(err.message) + "</p>";
     return null;
   }

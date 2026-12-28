@@ -1,3 +1,5 @@
+import { clearApiReadCache } from "./api-cache.js";
+
 // Per-user screen cache (sessionStorage, stale-while-revalidate).
 // Repeat visits to a screen paint the last answer right away while the fresh
 // answer loads in the background. Entries belong to one signed-in person and
@@ -75,6 +77,7 @@ export function writeScreenCache(user, name, data, extra) {
 }
 
 export function clearScreenCaches() {
+  try { clearApiReadCache(); } catch (cacheErr) {}
   const s = store();
   if (!s) return;
   try {
@@ -139,5 +142,6 @@ export const READ_ONLY_ACTIONS = new Set([
   "listCertHome", "getCertSession", "listCertBuilder", "listSchedules", "listIssues",
   "listEquipment", "getEquipment", "getLogForm", "openLog", "listLogReport", "listLogTemplates",
   "getSalesDashboard", "getGuestComments", "getHomeLayoutConfig", "listPausedAudits", "listLogsToday",
+  "batch",
   "listTodoReassignChoices", "billsDirectory", "getInventoryHome", "getInventorySession", "listInventoryHistory", "getZiggisInventory", "getZiggisSession", "getZiggisOrderJob", "getQuizData", "getDailyRecap", "getDailyRecapStatus", "getSnapshotForm", "getSnapshotResults",
 ]);

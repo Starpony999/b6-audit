@@ -20,6 +20,7 @@ import {
 } from "./profile.js";
 import { renderAdminSettingsCard } from "./admin-nav.js";
 import { VIEW_AS_BLOCKED_MESSAGE, renderViewAsCard } from "./view-as.js";
+import { captureFieldState, restoreFieldState } from "./refresh-guard.js";
 
 function clear(node) {
   while (node.firstChild) node.removeChild(node.firstChild);
@@ -72,6 +73,7 @@ export function renderSettings(root, ctx) {
     next: (root.querySelector("#settingsNewPassword") || {}).value || "",
     confirm: (root.querySelector("#settingsNewPassword2") || {}).value || "",
   };
+  const draft = captureFieldState(root);
   clear(root);
   const user = ctx.user;
   const stores = ctx.stores || [];
@@ -103,6 +105,11 @@ export function renderSettings(root, ctx) {
   logout.addEventListener("click", () => { if (ctx.onLogout) ctx.onLogout(); });
   root.appendChild(logout);
 
+  restoreFieldState(root, draft);
+  const search = root.querySelector("#viewAsSearch");
+  if (search && search.value) search.dispatchEvent({ type: "input" });
+
+  if (draft.focusId || draft.focusName) return;
   if (ctx.section === "password") {
     const card = root.querySelector("#settings-password");
     const field = root.querySelector("#settingsCurrentPassword");

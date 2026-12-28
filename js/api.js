@@ -9,6 +9,15 @@ import {
   viewAsPayload,
 } from "./view-as.js";
 import { clearScreenCaches, READ_ONLY_ACTIONS } from "./screen-cache.js";
+import {
+  apiCacheGeneration,
+  clearInflight,
+  peekReadCache,
+  readInflight,
+  readRequestKey,
+  writeInflight,
+  writeReadCache,
+} from "./api-cache.js";
 
 const TOKEN_KEY = "b6audit.token";
 
@@ -87,13 +96,23 @@ export function sendKeepalive(action, payload) {
   }
 }
 
-export async function api(action, payload, opts) {
-  if (activeViewAsPayload() && viewAsBlocks(action)) {
-    noteViewAsBlocked();
-    const blocked = new Error(VIEW_AS_BLOCKED_MESSAGE);
-    blocked.code = "view-as-readonly";
-    throw blocked;
-  }
+function readScope() {
+  const token = getToken();
+  let viewAs = "";
+  try { viewAs = JSON.stringify(activeViewAsPayload() || ""); } catch (err) { viewAs = ""; }
+  return token + "|" + viewAs;
+}
+
+function isReadCall(action) {
+  return READ_ONLY_ACTIONS.has(String(action || ""));
+}
+
+export function peekApiRead(action, payload) {
+  if (!isReadCall(action)) return null;
+  return peekReadCache(readRequestKey(readScope(), action, payload));
+}
+
+async function sendApi(action, payload, opts) {
   const url = activeScriptUrl();
   if (!url) {
     const err = new Error("This copy of the app does not have its Apps Script link yet. Add it in js/config.js.");
@@ -135,6 +154,7 @@ export async function api(action, payload, opts) {
     if (err.code === "unauthorized" || err.code === "session-expired") {
       clearToken();
       clearViewAs(sessionStore());
+      try { clearScreenCaches(); } catch (cacheErr) {}
     }
     if (err.code === "needs-profile-photo" && typeof window !== "undefined" && typeof window.dispatchEvent === "function") {
       try { window.dispatchEvent(new CustomEvent("b6-needs-photo")); } catch (eventErr) {}
@@ -142,4 +162,71 @@ export async function api(action, payload, opts) {
     throw err;
   }
   return data;
+}
+
+export async function api(action, payload, opts) {
+  if (activeViewAsPayload() && viewAsBlocks(action)) {
+    noteViewAsBlocked();
+    const blocked = new Error(VIEW_AS_BLOCKED_MESSAGE);
+    blocked.code = "view-as-readonly";
+    throw blocked;
+  }
+  const read = isReadCall(action) && !(opts && opts.fresh);
+  const key = read ? readRequestKey(readScope(), action, payload) : "";
+  if (read) {
+    const pending = readInflight(key);
+    if (pending) return pending;
+    if (opts && opts.cached) {
+      const hit = peekReadCache(key);
+      if (hit) return hit;
+    }
+  }
+  const startedAt = read ? apiCacheGeneration() : 0;
+  const pending = sendApi(action, payload, opts).then((data) => {
+    if (read) writeReadCache(key, data, startedAt);
+    return data;
+  }).finally(() => {
+    if (read) clearInflight(key);
+  });
+  if (read) writeInflight(key, pending);
+  return pending;
+}
+
+function batchItemPayload(item) {
+  const copy = Object.assign({}, item || {});
+  delete copy.action;
+  return copy;
+}
+
+async function fallbackBatch(reads) {
+  return Promise.all(reads.map(async (item) => {
+    try {
+      return await api(item.action, batchItemPayload(item));
+    } catch (err) {
+      return { ok: false, error: err.code || "error", message: err.message };
+    }
+  }));
+}
+
+// One Apps Script round-trip for several reads. Older deployments that do not
+// know "batch" fall back to the same reads in parallel.
+export async function apiBatch(reads) {
+  const list = Array.isArray(reads) ? reads.filter((item) => item && item.action) : [];
+  if (!list.length) return [];
+  try {
+    const data = await api("batch", { reads: list });
+    if (data && Array.isArray(data.results) && data.results.length === list.length) return data.results;
+  } catch (err) {
+    if (err && (err.code === "view-as-readonly" || err.code === "unauthorized" || err.code === "session-expired")) throw err;
+  }
+  return fallbackBatch(list);
+}
+
+export function batchResult(result) {
+  if (!result || result.ok === false) {
+    const err = new Error((result && result.message) || "The request was not accepted.");
+    err.code = (result && result.error) || "error";
+    throw err;
+  }
+  return result;
 }
