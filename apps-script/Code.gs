@@ -12159,7 +12159,7 @@ function zigCleanItem_(list, item, i) {
   if (!name) throw fail_(where + 'the name is missing.', 'bad-request');
   var out = { id: id, name: name, location: zigLocation_(item.location) };
   ['productId', 'category', 'type', 'uom', 'cupKey'].forEach(function (k) { var v = zigText_(item[k], 80); if (v) out[k] = v; });
-  ['caseQty', 'par', 'dailyUsage', 'price', 'unitsPerCase', 'cubicFeet'].forEach(function (k) {
+  ['caseQty', 'par', 'dailyUsage', 'price', 'unitsPerCase', 'cubicFeet'].concat(list === 'milk' ? ['parWed', 'parFri'] : []).forEach(function (k) {
     var v = zigAmount_(item[k], where + k);
     if (v !== null) out[k] = v;
   });
@@ -12240,6 +12240,36 @@ function zigVendorFields_(item, change) {
   }
 }
 
+// Milk has two Pars: parWed for the Wednesday order (Friday delivery) and
+// parFri for the Friday order (Tuesday delivery). A milk item without them
+// uses its single Par for both.
+var ZIG_MILK_PAR_LABELS_ = { parWed: 'Wed (Fri del.) Par', parFri: 'Fri (Tue del.) Par' };
+
+function zigMilkPars_(item, input) {
+  ['parWed', 'parFri'].forEach(function (k) {
+    if (input[k] === undefined) return;
+    var v = zigAmount_(input[k], ZIG_MILK_PAR_LABELS_[k]);
+    if (v === null) delete item[k]; else item[k] = v;
+    item.edited = true;
+  });
+}
+
+function zigMilkPar_(item, window) {
+  var own = inventoryNumber_(window === 'fri' ? item.parFri : item.parWed);
+  return own !== null ? own : zigN_(item.par);
+}
+
+// The milk order window saved with the draft (1 = Wednesday, 2 = Friday), or
+// the next upcoming order day in Central time: Sat-Wed -> Wednesday, Thu-Fri -> Friday.
+function zigMilkWindow_(orders, when) {
+  var saved = inventoryNumber_(orders && orders._milkWindow);
+  if (saved === 1) return 'wed';
+  if (saved === 2) return 'fri';
+  var parts = Utilities.formatDate(when || now_(), 'America/Chicago', 'yyyy-MM-dd').split('-').map(Number);
+  var day = new Date(Date.UTC(parts[0], parts[1] - 1, parts[2])).getUTCDay(); // 0 = Sunday
+  return day === 4 || day === 5 ? 'fri' : 'wed';
+}
+
 function saveZiggisItems_(body, user) {
   var store = requireZigStore_(user, body.store);
   var changes = Array.isArray(body.changes) ? body.changes : [];
@@ -12280,6 +12310,7 @@ function saveZiggisItems_(body, user) {
       if (v === null) delete item[k]; else item[k] = v;
       item.edited = true;
     });
+    if (listOf[id] === 'milk') zigMilkPars_(item, change);
   });
   var added = [];
   add.forEach(function (input, i) {
@@ -12297,6 +12328,7 @@ function saveZiggisItems_(body, user) {
       var v = zigAmount_(input[k], k === 'par' ? 'Par' : 'Daily usage');
       if (v !== null) item[k] = v;
     });
+    if (list === 'milk') zigMilkPars_(item, input);
     catalog[list].push(item);
     byId[id] = item;
     added.push(id);
@@ -12923,10 +12955,13 @@ function zigSnapshot_(store, workflow, catalog, settings, feed, counts, orders, 
     snap.cubicFeet = zigCents_(snap.cubicFeet);
   } else if (workflow === 'milk' || workflow === 'pepsi') {
     var cover = workflow === 'milk' ? settings.milkDays : settings.pepsiDays;
+    var milkWindow = workflow === 'milk' ? zigMilkWindow_(orders, now_()) : '';
+    if (milkWindow) snap.milkWindow = milkWindow;
     catalog[workflow].forEach(function (item) {
       var cq = inventoryNumber_(item.caseQty) > 0 ? inventoryNumber_(item.caseQty) : 1;
       var hand = onHand(item.id);
-      var line = zigLine_(item, zigUp_((zigN_(item.par) + zigN_(item.dailyUsage) * cover - hand) / cq), orders[item.id]);
+      var par = milkWindow ? zigMilkPar_(item, milkWindow) : zigN_(item.par);
+      var line = zigLine_(item, zigUp_((par + zigN_(item.dailyUsage) * cover - hand) / cq), orders[item.id]);
       line.onHand = hand;
       if (item.uom) line.uom = item.uom;
       snap.counts[item.id] = hand;
