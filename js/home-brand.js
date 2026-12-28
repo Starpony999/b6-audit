@@ -140,3 +140,61 @@ export function rememberUserHomeBrand(user, stores, doc, storage, primaryStore) 
   applyHomeBrand(doc, brand);
   return brand;
 }
+
+// iPhone Safari picks the home-screen icon from the static <link> in the raw
+// HTML of the page in the address bar, not from an icon swapped in later.
+// /pr/ and /ziggis/ serve the same app with their own static brand icon, so a
+// single-brand person who opened / is moved to their brand page after sign-in.
+export function brandEntryPath(brand) {
+  const id = normalizeHomeBrand(brand);
+  if (id === "pr") return "/pr/";
+  if (id === "ziggis") return "/ziggis/";
+  return null;
+}
+
+function isStandaloneWindow(win) {
+  try {
+    if (win.navigator && win.navigator.standalone) return true;
+  } catch (err) {}
+  try {
+    if (typeof win.matchMedia === "function" && win.matchMedia("(display-mode: standalone)").matches) return true;
+  } catch (err) {}
+  return false;
+}
+
+// Address of this person's brand page, or null when the browser should stay put.
+// options.viewingAs: an admin previewing someone else is never moved.
+export function brandEntryUrl(brand, loc, win, options) {
+  const target = brandEntryPath(brand);
+  if (!target || !loc) return null;
+  if (options && options.viewingAs) return null;
+  if (win && isStandaloneWindow(win)) return null;
+  const protocol = String(loc.protocol || "").toLowerCase();
+  if (protocol !== "http:" && protocol !== "https:") return null;
+  const pathname = String(loc.pathname || "");
+  if (pathname !== "/" && !/^\/index\.html$/i.test(pathname)) return null;
+  let params;
+  try {
+    params = new URLSearchParams(String(loc.search || ""));
+  } catch (err) {
+    params = new URLSearchParams();
+  }
+  if (normalizeHomeBrand(params.get("brand")) === "b6") return null;
+  params.delete("brand");
+  const query = params.toString();
+  return target + (query ? "?" + query : "") + String(loc.hash || "");
+}
+
+// Moves the browser to the brand page (replacing this history entry, so Back
+// does not bounce to /). Returns true when a move started.
+export function redirectToBrandEntry(brand, win, options) {
+  if (!win || !win.location || typeof win.location.replace !== "function") return false;
+  const url = brandEntryUrl(brand, win.location, win, options);
+  if (!url) return false;
+  try {
+    win.location.replace(url);
+  } catch (err) {
+    return false;
+  }
+  return true;
+}

@@ -180,7 +180,7 @@ function sourceItems(workflow) {
   return Z.sortByLocation(cat[workflow] || []);
 }
 
-export function countItems(workflow, items) {
+export function countItems(workflow, items, milkWindow) {
   const out = items.map((item) => {
     let area = Z.locationArea(item.location);
     let fields = ["On hand"];
@@ -204,11 +204,57 @@ export function countItems(workflow, items) {
     }
     return {
       area: area.code, areaName: area.name, itemNo: item.id, description: item.name, fields, meta: meta.join(" · "),
-      par: workflow !== "monthly" && workflow !== "frozen" && Z.num(item.par) !== null ? shortQty(item.par) : "",
+      par: workflow !== "monthly" && workflow !== "frozen" && Z.num(shownPar(workflow, item, milkWindow)) !== null ? shortQty(shownPar(workflow, item, milkWindow)) : "",
       callout: item.callout || (item.coldFoam ? Z.COLD_FOAM_REMINDER : ""), source: item,
     };
   });
   return out;
+}
+
+// Milk shows the Par for the order window picked on that Milk Order.
+function shownPar(workflow, item, milkWindow) {
+  return workflow === "milk" ? Z.milkPar(item, milkWindow || Z.nextMilkWindow(new Date())) : item.par;
+}
+
+// The milk order window for the open count: the one saved with the draft, or
+// the next upcoming order day.
+function milkWindowNow() {
+  const open = B && B.count();
+  return Z.milkWindowFromOrders(open && open.saver ? open.saver.orders : null, new Date());
+}
+
+function milkItems(session) {
+  return countItems(session.workflow, sourceItems(session.workflow), session.workflow === "milk" ? milkWindowNow() : undefined);
+}
+
+function milkWindowPicker(session, onPick) {
+  const { el } = B;
+  const active = milkWindowNow();
+  const group = el("div", { class: "zig-milk-window", role: "group", "aria-label": "Milk order day" });
+  Z.MILK_WINDOWS.forEach((w) => {
+    group.append(el("button", {
+      type: "button", class: "zig-milk-window-btn", "data-milk-window": w.id, "aria-pressed": String(w.id === active), text: w.label,
+      disabled: B.readOnly(),
+      onclick: () => (onPick ? onPick(w.id) : pickMilkWindow(session, w.id)),
+    }));
+  });
+  return el("div", { class: "zig-milk-window-box" }, [
+    group,
+    el("p", { class: "muted zig-milk-window-copy", text: Z.milkWindow(active).copy + "." }),
+  ]);
+}
+
+function pickMilkWindow(session, id) {
+  const open = B.count();
+  if (!open || !open.saver || session.workflow !== "milk") return;
+  if (milkWindowNow() === id && Z.num(open.saver.orders[Z.MILK_WINDOW_KEY]) !== null) return;
+  open.saver.setOrder(Z.MILK_WINDOW_KEY, Z.milkWindow(id).code);
+  const items = milkItems(session);
+  const activeId = String(open.activeKey || "").split("|")[1];
+  open.saver.map = keyMap(items);
+  B.setItems(items);
+  if (activeId && open.saver.map[activeId]) open.activeKey = open.saver.map[activeId];
+  B.paintCount();
 }
 
 function keyMap(items) {
@@ -237,7 +283,7 @@ async function openSession(id) {
   if (reply.session.status === "submitted") { B.go("record", { sessionId: id }, { replace: true }); return; }
   if (reply.session.status !== "draft") { B.go("home", null, { replace: true }); return; }
   const session = Object.assign({}, reply.session, { mode: reply.session.workflow === "monthly" ? "inventory" : "order" });
-  const items = countItems(session.workflow, sourceItems(session.workflow));
+  let items = countItems(session.workflow, sourceItems(session.workflow));
   const saver = createDraftSaver({
     session, user: B.ctx.user, counts: toScreen(reply.counts, keyMap(items)), orders: reply.orders,
     send: B.readOnly() ? null : async (payload, opts) => {
@@ -248,6 +294,7 @@ async function openSession(id) {
     onStatus: B.paintSaveStatus, onRemote: B.showRemote,
     onClosed: (err) => { if (B) { B.closeCount(true); B.paintError("Count", err, back()); } },
   });
+  if (session.workflow === "milk") items = countItems("milk", sourceItems("milk"), Z.milkWindowFromOrders(saver.orders, new Date()));
   saver.map = keyMap(items);
   // Unsent numbers saved on this device may carry an old unit.
   const fixed = {};
@@ -271,6 +318,7 @@ function customFor(session) {
         nodes.push(B.notice(Z.COLD_FOAM_REMINDER + ".", "warn"));
       }
       if (session.workflow === "dry" && Z.holidayStage(settings(), new Date()) === "rundown") nodes.push(B.notice(Z.RUNDOWN_CALLOUT + ".", "warn"));
+      if (session.workflow === "milk") nodes.push(milkWindowPicker(session));
       return B.el("div", { class: "zig-count-banner" }, nodes);
     },
     startEdit: (area) => startEdit(session, area),
@@ -292,7 +340,10 @@ function editRow(src) {
     par: amountText(src.par), usage: amountText(src.dailyUsage),
     uom: src.uom || "", productId: src.productId || "", caseQty: amountText(src.caseQty),
   };
-  row.start = { unit: row.unit, shelf: row.shelf, par: row.par, usage: row.usage, name: row.name, uom: row.uom, productId: row.productId, caseQty: row.caseQty };
+  const milk = Z.milkPars(src);
+  row.parWed = amountText(milk.wed);
+  row.parFri = amountText(milk.fri);
+  row.start = { unit: row.unit, shelf: row.shelf, par: row.par, parWed: row.parWed, parFri: row.parFri, usage: row.usage, name: row.name, uom: row.uom, productId: row.productId, caseQty: row.caseQty };
   return row;
 }
 
@@ -336,21 +387,37 @@ export function editChanges(rows, startOrder, others) {
   return Object.values(changes);
 }
 
+const amountOrNull = (v) => (v === "" || v === undefined ? null : Number(v));
+
 // Splits a Milk or Pepsi Edit into changes, new items, and removals.
 export function vendorEditPayload(list, state, others) {
   const changes = editChanges(state.rows, state.order, others);
   const byId = {};
   changes.forEach((c) => { byId[c.id] = c; });
+  const milk = list === "milk";
   const add = [];
   state.rows.forEach((r) => {
     if (r.isNew) {
       const c = byId[r.id] || {};
       delete byId[r.id];
-      add.push({
+      const item = {
         list, name: r.name.trim(), uom: r.uom.trim(), productId: r.productId.trim(), location: c.location || "",
         caseQty: r.caseQty === "" ? null : Number(r.caseQty), par: r.par === "" ? null : Number(r.par), dailyUsage: r.usage === "" ? null : Number(r.usage),
-      });
+      };
+      if (milk) {
+        item.parWed = amountOrNull(r.parWed);
+        item.parFri = amountOrNull(r.parFri);
+        // Keep the older single Par filled in for anything that still reads it.
+        if (item.par === null) item.par = item.parWed !== null ? item.parWed : item.parFri;
+      }
+      add.push(item);
       return;
+    }
+    if (milk) {
+      ["parWed", "parFri"].forEach((k) => {
+        if (r[k] === undefined || r[k] === r.start[k]) return;
+        (byId[r.id] = byId[r.id] || { id: r.id })[k] = amountOrNull(r[k]);
+      });
     }
     VENDOR_FIELDS.forEach((k) => {
       if (r[k] === r.start[k]) return;
@@ -382,6 +449,7 @@ function paintEdit(session, state) {
   state.rows.forEach((row, index) => {
     const handle = el("button", { type: "button", class: "inv-drag", "aria-label": "Drag to move " + row.name, text: "≡" });
     const label = row.name || "new item";
+    const isMilk = session.workflow === "milk";
     const box = (key, text, max, mode) => {
       const input = el("input", { type: "text", inputmode: mode || (key === "unit" || key === "shelf" ? "numeric" : "decimal"), maxlength: String(max), value: row[key],
         class: (mode === "text" ? "zig-edit-text" : "inv-edit-par") + " zig-edit-" + key, "aria-label": text + " for " + label,
@@ -396,7 +464,9 @@ function paintEdit(session, state) {
         vendor ? el("div", { class: "inv-edit-fields" }, [box("uom", "Unit of measure", 40, "text"), box("productId", "Vendor item #", 40, "text"), box("caseQty", "Per case", 6)]) : null,
         el("div", { class: "inv-edit-fields" }, [
           box("unit", "Unit", 2), box("shelf", "Shelf", 1),
-          hasPar ? box("par", "Par / safety floor", 8) : null,
+          hasPar && !isMilk ? box("par", "Par / safety floor", 8) : null,
+          isMilk ? box("parWed", Z.milkWindow("wed").parLabel, 8) : null,
+          isMilk ? box("parFri", Z.milkWindow("fri").parLabel, 8) : null,
           hasPar ? box("usage", "Daily usage", 8) : null,
         ]),
         vendor ? el("div", { class: "inv-row zig-edit-tools" }, [
@@ -404,7 +474,14 @@ function paintEdit(session, state) {
             const par = Z.suggestedPar(row.usage);
             if (par === null) { status.textContent = "Enter daily usage for " + label + " first."; return; }
             row.par = String(par);
-            li.querySelector(".zig-edit-par").value = row.par;
+            const parInput = li.querySelector(".zig-edit-par");
+            if (parInput) parInput.value = row.par;
+            if (isMilk) {
+              row.parWed = String(par);
+              row.parFri = String(par);
+              li.querySelector(".zig-edit-parWed").value = row.parWed;
+              li.querySelector(".zig-edit-parFri").value = row.parFri;
+            }
             status.textContent = "Par set to " + Z.PAR_DAYS + " days of usage.";
           }, "secondary zig-par-help"),
           button("Remove", () => {
@@ -439,7 +516,7 @@ function paintEdit(session, state) {
     for (const r of state.rows) {
       if (vendor && !r.name.trim()) { status.textContent = "Give each item a name."; return; }
       if (r.unit !== "" && (!/^\d{1,2}$/.test(r.unit) || Number(r.unit) < 1 || !/^\d?$/.test(r.shelf))) { status.textContent = "Unit for " + r.name + " should be 1–99 and shelf 0–9."; return; }
-      for (const k of ["par", "usage", "caseQty"]) if (r[k] !== "" && !/^(\d+\.?\d*|\.\d+)$/.test(r[k])) { status.textContent = "Check the numbers for " + r.name + "."; return; }
+      for (const k of ["par", "parWed", "parFri", "usage", "caseQty"]) if (r[k] !== "" && !/^(\d+\.?\d*|\.\d+)$/.test(r[k])) { status.textContent = "Check the numbers for " + r.name + "."; return; }
     }
     let payload;
     try {
@@ -453,7 +530,7 @@ function paintEdit(session, state) {
       const reply = await api("saveZiggisItems", Object.assign({ store: store() }, payload));
       remember({ catalog: reply.catalog });
       const open = B.count();
-      const items = countItems(session.workflow, sourceItems(session.workflow));
+      const items = milkItems(session);
       const before = byId(open.saver.counts);
       await open.saver.flush();
       open.saver.map = keyMap(items);
@@ -468,7 +545,7 @@ function paintEdit(session, state) {
   B.paint([
     el("div", { class: "inv-count-bar" }, [button("← Cancel", B.leaveEdit, "secondary inv-back"),
       el("div", { class: "inv-count-head" }, [el("div", { class: "inv-count-title" }, [el("strong", { text: vendor ? "Edit " + workflowOf(session.workflow).label + " items" : "Edit locations" })])])]),
-    el("p", { class: "muted inv-hint", text: vendor ? "Add, rename, or remove items and set each Par. \"Par from usage\" fills in " + Z.PAR_DAYS + " days of daily usage." : "Locations are Unit, Shelf (1 = top), then position 10, 20, 30… Reorder or change the unit and shelf; positions renumber on Save." }),
+    el("p", { class: "muted inv-hint", text: session.workflow === "milk" ? "Add, rename, or remove items and set each Par for the Wednesday order (Friday delivery) and the Friday order (Tuesday delivery). \"Par from usage\" fills in " + Z.PAR_DAYS + " days of daily usage for both." : vendor ? "Add, rename, or remove items and set each Par. \"Par from usage\" fills in " + Z.PAR_DAYS + " days of daily usage." : "Locations are Unit, Shelf (1 = top), then position 10, 20, 30… Reorder or change the unit and shelf; positions renumber on Save." }),
     list,
     addItem,
     el("div", { class: "inv-bar inv-edit-bar" }, [status, button("Cancel", B.leaveEdit, "secondary"), save]),
@@ -529,7 +606,11 @@ function linesFor(session) {
   items.forEach((i) => { hand[i.id] = Z.num((counts[i.id] || {}).c) || 0; });
   if (session.workflow === "dry") return Z.dryOrder(items, hand, orders, s);
   if (session.workflow === "frozen") return Z.frozenOrder(items, frozenInputs(items, counts, orders), frozenOpts(orders));
-  return Z.vendorOrder(items, hand, orders, session.workflow === "milk" ? s.milkDays : s.pepsiDays);
+  if (session.workflow === "milk") {
+    const win = Z.milkWindowFromOrders(orders, new Date());
+    return Z.vendorOrder(items.map((i) => Z.milkItemForWindow(i, win)), hand, orders, s.milkDays);
+  }
+  return Z.vendorOrder(items, hand, orders, s.pepsiDays);
 }
 
 function orderControl(line, saver, refresh) {
@@ -656,9 +737,22 @@ function simpleReview(session, saver) {
     if (!shown.length) list.append(el("p", { class: "muted", text: "Nothing to order." }));
   }
   fill();
+  const pickOnReview = (id) => {
+    if (B.readOnly()) return;
+    saver.setOrder(Z.MILK_WINDOW_KEY, Z.milkWindow(id).code);
+    const win = milkWindowNow();
+    milkTop.querySelectorAll("[data-milk-window]").forEach((o) => o.setAttribute("aria-pressed", String(o.dataset.milkWindow === win)));
+    milkTop.querySelector(".zig-milk-window-copy").textContent = Z.milkWindow(win).copy + ".";
+    const open = B.count();
+    const items = milkItems(session);
+    open.saver.map = keyMap(items);
+    B.setItems(items);
+    fill();
+  };
+  const milkTop = session.workflow === "milk" ? milkWindowPicker(session, pickOnReview) : null;
   const extra = session.workflow === "dry" ? button("Daily Usage / Par Calculator", () => B.go("usage"), "secondary")
     : invoice ? el("p", { class: "muted zig-invoice", text: "Prairie Farms prices from the " + formatFriendlyDate(invoice.invoiceDate || invoice.at) + " invoice." }) : null;
-  return [top, extra, filters, search, list];
+  return [milkTop, top, extra, filters, search, list];
 }
 
 function palletNode(lines) {
@@ -914,6 +1008,7 @@ async function openRecord(id) {
   const w = workflowOf(s.workflow);
   const parts = [B.pageTop(w.label + (s.period ? " " + s.period : ""), back()),
     el("p", { class: "muted", text: "Saved " + formatChicagoWhen(s.submittedAt) + " CT by " + (s.submittedByName || "someone") })];
+  if (s.workflow === "milk" && (snap.milkWindow === "wed" || snap.milkWindow === "fri")) parts.push(el("p", { class: "muted zig-milk-window-copy", text: Z.milkWindow(snap.milkWindow).copy + "." }));
   if (s.workflow === "monthly") {
     const last = Z.lastMonthTotals(data.monthlyHistory, s.period);
     snap.rows = Z.sortByLocation(snap.rows || []);

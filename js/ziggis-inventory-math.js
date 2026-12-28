@@ -537,6 +537,52 @@ export function readRevelCsv(text, items) {
 
 // ---- milk and pepsi -------------------------------------------------------
 
+// Milk is ordered twice a week: Wednesday for a Friday delivery, and Friday
+// for a Tuesday delivery. Each milk item can have its own Par for each order.
+// An item that only has the older single Par uses it for both orders.
+export const MILK_WINDOWS = [
+  { id: "wed", label: "Wed order (Fri delivery)", copy: "Order Wednesday for Friday delivery", parLabel: "Wed (Fri del.) Par", code: 1 },
+  { id: "fri", label: "Fri order (Tue delivery)", copy: "Order Friday for Tuesday delivery", parLabel: "Fri (Tue del.) Par", code: 2 },
+];
+export const MILK_WINDOW_KEY = "_milkWindow";
+
+export function milkWindow(id) {
+  return MILK_WINDOWS.find((w) => w.id === id) || MILK_WINDOWS[0];
+}
+
+// The next upcoming milk order day: Sat, Sun, Mon, Tue, Wed -> Wednesday;
+// Thu, Fri -> Friday. Uses the device's local day of the week.
+export function nextMilkWindow(when) {
+  const day = (when instanceof Date ? when : new Date()).getDay();
+  return day === 4 || day === 5 ? "fri" : "wed";
+}
+
+// The window saved with a draft (1 = Wed, 2 = Fri), or the next one today.
+export function milkWindowFromOrders(orders, when) {
+  const saved = num((orders || {})[MILK_WINDOW_KEY]);
+  const hit = MILK_WINDOWS.find((w) => w.code === saved);
+  return hit ? hit.id : nextMilkWindow(when);
+}
+
+export function milkPars(item) {
+  const legacy = num(item && item.par);
+  const wed = num(item && item.parWed);
+  const fri = num(item && item.parFri);
+  return { wed: wed !== null ? wed : legacy, fri: fri !== null ? fri : legacy };
+}
+
+export function milkPar(item, window) {
+  return milkPars(item)[window === "fri" ? "fri" : "wed"];
+}
+
+// A copy of a milk item whose Par is the one for this order window.
+export function milkItemForWindow(item, window) {
+  const par = milkPar(item, window);
+  const out = Object.assign({}, item);
+  if (par === null) delete out.par; else out.par = par;
+  return out;
+}
+
 export function vendorOrderLine(item, onHand, entered, coverDays) {
   const caseQty = num(item.caseQty) > 0 ? num(item.caseQty) : 1;
   const par = n0(item.par);

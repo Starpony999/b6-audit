@@ -63,7 +63,7 @@ import { buildAuditReport, renderAuditReportHtml } from "./audit-report.js";
 import { printAuditReport } from "./audit-report-print.js";
 import { openChecklistLink } from "./start-audit.js";
 import { startInstallOffer } from "./install.js";
-import { rememberUserHomeBrand } from "./home-brand.js";
+import { rememberUserHomeBrand, redirectToBrandEntry } from "./home-brand.js";
 import { loadGuestTips } from "./home-tips.js";
 import {
   applyBrandTheme,
@@ -1123,7 +1123,12 @@ function applyMe(data) {
   state.user = data.user;
   state.stores = data.stores || [];
   // Home-screen icon follows this person's company (Pizza Ranch, Ziggi's, or B6).
-  try { rememberUserHomeBrand(data.user, state.stores, document, localStorage); } catch (err) {}
+  try {
+    const homeBrand = rememberUserHomeBrand(data.user, state.stores, document, localStorage);
+    // iPhone Safari reads the icon from the address bar's page, so move a
+    // single-brand person from / to /pr/ or /ziggis/ (not while viewing as someone).
+    redirectToBrandEntry(homeBrand, window, { viewingAs: !!data.viewingAs });
+  } catch (err) {}
   state.viewingAs = data.viewingAs || null;
   state.actorAdmin = !!(data.actorAdmin || (isAdmin(data.user) && !data.viewingAs));
   rememberHomeLayoutConfig(data);
