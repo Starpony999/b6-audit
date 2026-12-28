@@ -490,7 +490,7 @@ function dispatch_(body) {
     if (action === 'saveHomeLayoutConfig') return saveHomeLayoutConfig_(body, realUser);
     if (action === 'submitFeedback') return submitFeedback_(body, user);
     if (action === 'submitTeamMemberTuesday') return submitTeamMemberTuesday_(body, user);
-    if (action === 'getSalesDashboard') return getSalesDashboard_(user);
+    if (action === 'getSalesDashboard') return getSalesDashboard_(user, body);
     if (action === 'getGuestComments') return getGuestComments_(user);
 
     if (action === 'listTemplatesForStore') return listTemplatesForStore_(body, requireCapability_(user, 'audits'));
@@ -10399,8 +10399,10 @@ function salesDashboardFileId_() {
   return fileId;
 }
 
-function readSalesDashboardFile_() {
-  var cached = getCachedSalesDashboardJson_();
+// forceRefresh skips the script cache and reads the Drive snapshot directly,
+// then stores what it read so later loads see the same copy.
+function readSalesDashboardFile_(forceRefresh) {
+  var cached = forceRefresh ? null : getCachedSalesDashboardJson_();
   if (cached) {
     try {
       return JSON.parse(cached);
@@ -10704,9 +10706,9 @@ function ingestGuestComments_(body) {
 // Raw GuestComments rows (every store) are cached briefly as JSON. Dates become
 // ISO strings, which the row reader below already understands. Callers still
 // scope the rows to the viewer's allowed stores after this returns.
-function readGuestCommentRows_() {
+function readGuestCommentRows_(forceRefresh) {
   try {
-    var hit = CacheService.getScriptCache().get(GUEST_COMMENTS_CACHE_KEY);
+    var hit = forceRefresh ? null : CacheService.getScriptCache().get(GUEST_COMMENTS_CACHE_KEY);
     if (hit) {
       var parsed = JSON.parse(hit);
       if (Array.isArray(parsed)) return parsed;
@@ -10732,9 +10734,9 @@ function readGuestCommentRows_() {
   return values;
 }
 
-function readGuestCommentsForStores_(allowedStores) {
+function readGuestCommentsForStores_(allowedStores, forceRefresh) {
   if (!allowedStores || !allowedStores.length) return [];
-  var values = readGuestCommentRows_();
+  var values = readGuestCommentRows_(forceRefresh);
   if (!values || values.length < 2) return [];
 
   var headers = values[0].map(function (h) { return String(h || '').trim(); });
@@ -10823,7 +10825,15 @@ function getGuestComments_(user) {
   return { ok: true, authorizedStores: allowed, comments: comments };
 }
 
-function getSalesDashboard_(user) {
+// body.forceRefresh (the Sales & Labor "Refresh now" button) bypasses the
+// script cache for both the snapshot and the guest comment rows.
+function salesForceRefresh_(body) {
+  var flag = body && body.forceRefresh;
+  return flag === true || flag === 'true' || flag === 1 || flag === '1';
+}
+
+function getSalesDashboard_(user, body) {
+  var forceRefresh = salesForceRefresh_(body);
   if (!userHasCapability_(user, 'sales')) {
     throw fail_('You do not have access to the Sales & Labor dashboard.', 'forbidden');
   }
@@ -10833,15 +10843,22 @@ function getSalesDashboard_(user) {
   }
   var comments = [];
   try {
-    comments = readGuestCommentsForStores_(allowed) || [];
+    comments = readGuestCommentsForStores_(allowed, forceRefresh) || [];
   } catch (commentsErr) {
     comments = [];
   }
   var data = null;
+  var readFailed = false;
   try {
-    data = readSalesDashboardFile_();
+    data = readSalesDashboardFile_(forceRefresh);
   } catch (err) {
     data = null;
+    readFailed = true;
+  }
+  // A forced refresh that could not read the snapshot reports an error, so the
+  // screen keeps the numbers it already shows instead of going blank.
+  if (forceRefresh && readFailed) {
+    throw fail_('Could not refresh Sales & Labor right now. Please try again in a moment.', 'refresh-failed');
   }
   if (!data || !data.stores) {
     return {
