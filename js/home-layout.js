@@ -25,7 +25,15 @@ export const DEFAULT_HOME_LAYOUT_ID = "scorecard";
 export const MAX_CUSTOM_LAYOUTS = 3;
 export const MAX_LAYOUT_NAME = 40;
 export const CUSTOM_LAYOUT_CAP_MESSAGE = "You can save up to 3 custom layouts. Delete one to add another.";
-export const HOME_WIDGET_COLUMNS = ["left", "right", "full"];
+export const HOME_WIDGET_SIZES = ["half", "one", "two"];
+export const HOME_WIDGET_COLUMNS = HOME_WIDGET_SIZES;
+export const HOME_WIDGET_SIZE_LABELS = {
+  half: "1/2 col",
+  one: "1 col",
+  two: "2 cols",
+};
+export const DEFAULT_WIDGET_STYLE = "default";
+export const PINNED_HOME_WIDGETS = ["salesLabor"];
 export const HOME_STARTERS = [
   { id: "scratch", title: "Start from scratch", blurb: "Turn on only the widgets you want." },
   { id: "today", title: "Today Dashboard", blurb: "See today's checklists, This Week's To-Do's, audits, and past due work." },
@@ -34,6 +42,7 @@ export const HOME_STARTERS = [
   { id: "scorecard", title: "Store Scorecard", blurb: "A card for each store, This Week's To-Do's, and certification progress." },
 ];
 export const HOME_WIDGETS = [
+  { id: "salesLabor", title: "Sales & Labor" },
   { id: "scorecards", title: "Store Scorecards" },
   { id: "summaryTiles", title: "Summary tiles" },
   { id: "checklists", title: "Checklists" },
@@ -72,80 +81,90 @@ export function homeLayoutConfigKey(email) {
 }
 
 function starterWidget(id, enabled, column) {
-  return { id, enabled: !!enabled, column: HOME_WIDGET_COLUMNS.indexOf(column) === -1 ? "full" : column };
+  return {
+    id,
+    enabled: isPinnedWidget(id) ? true : !!enabled,
+    column: cleanColumn(column),
+    style: DEFAULT_WIDGET_STYLE,
+  };
+}
+
+function withSalesLabor(widgets) {
+  return ensurePinnedWidgets([starterWidget("salesLabor", true, "two")].concat(widgets || []));
 }
 
 export function starterWidgets(starter) {
   const kind = STARTER_IDS.indexOf(starter) === -1 ? "scratch" : starter;
   if (kind === "today") {
-    return [
-      starterWidget("summaryTiles", true, "full"),
-      starterWidget("checklists", true, "left"),
-      starterWidget("weekTodos", true, "left"),
-      starterWidget("audits", true, "right"),
-      starterWidget("pastDue", true, "right"),
-      starterWidget("links", true, "full"),
-      starterWidget("scorecards", false, "full"),
-      starterWidget("quickActions", false, "full"),
-      starterWidget("recentActivity", false, "right"),
-      starterWidget("certifications", false, "right"),
-      starterWidget("alertFeed", false, "full"),
-      starterWidget("shortcuts", false, "right"),
-    ];
+    return withSalesLabor([
+      starterWidget("summaryTiles", true, "two"),
+      starterWidget("checklists", true, "one"),
+      starterWidget("weekTodos", true, "one"),
+      starterWidget("audits", true, "one"),
+      starterWidget("pastDue", true, "one"),
+      starterWidget("links", true, "two"),
+      starterWidget("scorecards", false, "two"),
+      starterWidget("quickActions", false, "two"),
+      starterWidget("recentActivity", false, "one"),
+      starterWidget("certifications", false, "one"),
+      starterWidget("alertFeed", false, "two"),
+      starterWidget("shortcuts", false, "one"),
+    ]);
   }
   if (kind === "launcher") {
-    return [
-      starterWidget("quickActions", true, "full"),
-      starterWidget("weekTodos", true, "left"),
-      starterWidget("recentActivity", true, "right"),
-      starterWidget("summaryTiles", false, "full"),
-      starterWidget("checklists", false, "left"),
-      starterWidget("audits", false, "right"),
-      starterWidget("pastDue", false, "right"),
-      starterWidget("scorecards", false, "full"),
-      starterWidget("certifications", false, "right"),
-      starterWidget("alertFeed", false, "full"),
-      starterWidget("shortcuts", false, "right"),
-      starterWidget("links", false, "full"),
-    ];
+    return withSalesLabor([
+      starterWidget("quickActions", true, "two"),
+      starterWidget("weekTodos", true, "one"),
+      starterWidget("recentActivity", true, "one"),
+      starterWidget("summaryTiles", false, "two"),
+      starterWidget("checklists", false, "one"),
+      starterWidget("audits", false, "one"),
+      starterWidget("pastDue", false, "one"),
+      starterWidget("scorecards", false, "two"),
+      starterWidget("certifications", false, "one"),
+      starterWidget("alertFeed", false, "two"),
+      starterWidget("shortcuts", false, "one"),
+      starterWidget("links", false, "two"),
+    ]);
   }
   if (kind === "feed") {
-    return [
-      starterWidget("alertFeed", true, "full"),
-      starterWidget("weekTodos", true, "full"),
-      starterWidget("links", true, "full"),
-      starterWidget("summaryTiles", false, "full"),
-      starterWidget("checklists", false, "left"),
-      starterWidget("audits", false, "right"),
-      starterWidget("pastDue", false, "right"),
-      starterWidget("quickActions", false, "full"),
-      starterWidget("recentActivity", false, "right"),
-      starterWidget("scorecards", false, "full"),
-      starterWidget("certifications", false, "right"),
-      starterWidget("shortcuts", false, "right"),
-    ];
+    return withSalesLabor([
+      starterWidget("alertFeed", true, "two"),
+      starterWidget("weekTodos", true, "two"),
+      starterWidget("links", true, "two"),
+      starterWidget("summaryTiles", false, "two"),
+      starterWidget("checklists", false, "one"),
+      starterWidget("audits", false, "one"),
+      starterWidget("pastDue", false, "one"),
+      starterWidget("quickActions", false, "two"),
+      starterWidget("recentActivity", false, "one"),
+      starterWidget("scorecards", false, "two"),
+      starterWidget("certifications", false, "one"),
+      starterWidget("shortcuts", false, "one"),
+    ]);
   }
   if (kind === "scorecard") {
-    return [
-      starterWidget("scorecards", true, "full"),
-      starterWidget("weekTodos", true, "left"),
-      starterWidget("certifications", true, "right"),
-      starterWidget("shortcuts", true, "right"),
-      starterWidget("links", true, "full"),
-      starterWidget("summaryTiles", false, "full"),
-      starterWidget("checklists", false, "left"),
-      starterWidget("audits", false, "right"),
-      starterWidget("pastDue", false, "right"),
-      starterWidget("quickActions", false, "full"),
-      starterWidget("recentActivity", false, "right"),
-      starterWidget("alertFeed", false, "full"),
-    ];
+    return withSalesLabor([
+      starterWidget("scorecards", true, "two"),
+      starterWidget("weekTodos", true, "one"),
+      starterWidget("certifications", true, "one"),
+      starterWidget("shortcuts", true, "one"),
+      starterWidget("links", true, "two"),
+      starterWidget("summaryTiles", false, "two"),
+      starterWidget("checklists", false, "one"),
+      starterWidget("audits", false, "one"),
+      starterWidget("pastDue", false, "one"),
+      starterWidget("quickActions", false, "two"),
+      starterWidget("recentActivity", false, "one"),
+      starterWidget("alertFeed", false, "two"),
+    ]);
   }
-  return WIDGET_IDS.map((id) => starterWidget(id, false, "full"));
+  return ensurePinnedWidgets(WIDGET_IDS.map((id) => starterWidget(id, id === "salesLabor", "two")));
 }
 
 export function widgetAllowed(widgetId, model) {
   const access = (model && model.access) || {};
+  if (widgetId === "salesLabor") return !!(access.sales || (model && model.canSales));
   if (widgetId === "scorecards" || widgetId === "quickActions" || widgetId === "alertFeed" || widgetId === "links") return true;
   if (widgetId === "summaryTiles") return !!(access.todos || access.audits || access.certs || access.logs);
   if (widgetId === "checklists") return !!access.logs;
@@ -172,9 +191,23 @@ export function validateLayoutName(name) {
   return "";
 }
 
-function cleanColumn(value) {
+export function cleanColumn(value) {
   const column = String(value || "").trim().toLowerCase();
-  return HOME_WIDGET_COLUMNS.indexOf(column) === -1 ? "full" : column;
+  if (column === "left" || column === "right" || column === "1" || column === "1 col" || column === "col" || column === "one") return "one";
+  if (column === "full" || column === "2" || column === "2 cols" || column === "two") return "two";
+  if (column === "half" || column === "1/2" || column === "1/2 col") return "half";
+  return "two";
+}
+
+export function cleanStyle(value) {
+  const style = String(value == null ? "" : value).trim();
+  if (!style) return DEFAULT_WIDGET_STYLE;
+  if (!/^[A-Za-z0-9_-]{1,40}$/.test(style)) return DEFAULT_WIDGET_STYLE;
+  return style;
+}
+
+export function isPinnedWidget(widgetId) {
+  return PINNED_HOME_WIDGETS.indexOf(String(widgetId || "")) !== -1;
 }
 
 function cleanWidget(raw) {
@@ -183,9 +216,27 @@ function cleanWidget(raw) {
   if (WIDGET_IDS.indexOf(id) === -1) return null;
   return {
     id,
-    enabled: raw.enabled === true || raw.enabled === "true" || raw.enabled === 1,
+    enabled: isPinnedWidget(id) ? true : (raw.enabled === true || raw.enabled === "true" || raw.enabled === 1),
     column: cleanColumn(raw.column),
+    style: cleanStyle(raw.style),
   };
+}
+
+export function ensurePinnedWidgets(widgets) {
+  const list = (widgets || []).map((item) => Object.assign({}, item));
+  PINNED_HOME_WIDGETS.forEach((id) => {
+    const index = list.findIndex((item) => item && item.id === id);
+    if (index === -1) {
+      list.unshift({ id, enabled: true, column: "two", style: DEFAULT_WIDGET_STYLE });
+      return;
+    }
+    list[index] = Object.assign({}, list[index], {
+      enabled: true,
+      column: cleanColumn(list[index].column),
+      style: cleanStyle(list[index].style),
+    });
+  });
+  return list;
 }
 
 function cleanLayoutId(value) {
@@ -213,9 +264,12 @@ function mergeWidgets(saved, starter) {
     ordered.push(widget);
   });
   starterWidgets(starter).forEach((item) => {
-    if (!ordered.some((row) => row.id === item.id)) ordered.push(Object.assign({}, item, { enabled: false }));
+    if (isPinnedWidget(item.id)) return;
+    if (!ordered.some((row) => row.id === item.id)) {
+      ordered.push(Object.assign({}, item, { enabled: false }));
+    }
   });
-  return ordered;
+  return ensurePinnedWidgets(ordered);
 }
 
 function cleanLayout(raw) {
@@ -358,6 +412,117 @@ export function placeWidget(widgets, widgetId, targetId) {
   const [moved] = list.splice(from, 1);
   list.splice(to, 0, moved);
   return list;
+}
+
+export function placedWidgets(widgets) {
+  return (widgets || []).filter((item) => item && item.enabled);
+}
+
+export function unusedWidgets(widgets, model) {
+  const placed = {};
+  placedWidgets(widgets).forEach((item) => { placed[item.id] = true; });
+  return allowedWidgets(model).filter((item) => !placed[item.id] && !isPinnedWidget(item.id));
+}
+
+export function addWidget(widgets, widgetId, targetId) {
+  const id = String(widgetId || "").trim();
+  if (WIDGET_IDS.indexOf(id) === -1) return (widgets || []).map((item) => Object.assign({}, item));
+  const list = (widgets || []).map((item) => Object.assign({}, item));
+  let item = list.find((row) => row.id === id);
+  if (!item) {
+    item = { id, enabled: true, column: isPinnedWidget(id) ? "two" : "one", style: DEFAULT_WIDGET_STYLE };
+    list.push(item);
+  }
+  item.enabled = true;
+  if (!item.column) item.column = isPinnedWidget(id) ? "two" : "one";
+  item.column = cleanColumn(item.column);
+  item.style = cleanStyle(item.style);
+  if (targetId && targetId !== id) return placeWidget(list, id, targetId);
+  return ensurePinnedWidgets(list);
+}
+
+export function removeWidget(widgets, widgetId) {
+  const id = String(widgetId || "").trim();
+  const list = (widgets || []).map((item) => Object.assign({}, item));
+  if (isPinnedWidget(id)) return ensurePinnedWidgets(list);
+  const item = list.find((row) => row.id === id);
+  if (item) item.enabled = false;
+  return ensurePinnedWidgets(list);
+}
+
+export function resizeWidget(widgets, widgetId, size) {
+  const id = String(widgetId || "").trim();
+  const list = (widgets || []).map((item) => Object.assign({}, item));
+  const item = list.find((row) => row.id === id);
+  if (item) item.column = cleanColumn(size);
+  return ensurePinnedWidgets(list);
+}
+
+export function movePlacedWidget(widgets, widgetId, direction) {
+  const list = (widgets || []).map((item) => Object.assign({}, item));
+  const placed = list.filter((item) => item.enabled);
+  const index = placed.findIndex((item) => item.id === widgetId);
+  if (index < 0) return ensurePinnedWidgets(list);
+  const next = direction < 0 ? index - 1 : index + 1;
+  if (next < 0 || next >= placed.length) return ensurePinnedWidgets(list);
+  const from = list.findIndex((item) => item.id === placed[index].id);
+  const to = list.findIndex((item) => item.id === placed[next].id);
+  const swap = list[from];
+  list[from] = list[to];
+  list[to] = swap;
+  return ensurePinnedWidgets(list);
+}
+
+function padDatePart(value) {
+  return (value < 10 ? "0" : "") + value;
+}
+
+export function localCalendarDate(now) {
+  const date = now == null ? new Date() : (now instanceof Date ? now : new Date(now));
+  if (Number.isNaN(date.getTime())) return "";
+  return date.getFullYear() + "-" + padDatePart(date.getMonth() + 1) + "-" + padDatePart(date.getDate());
+}
+
+export function salesLaborCollapseKey(user, viewingAs) {
+  const email = String(user && user.email || "").trim().toLowerCase();
+  if (!email) return "";
+  let scope = email;
+  if (viewingAs) {
+    if (viewingAs.userId) scope += ".viewas." + String(viewingAs.userId);
+    else if (viewingAs.role) scope += ".viewas-role." + String(viewingAs.role);
+    else scope += ".viewas";
+  }
+  return "b6audit.salesLaborCollapsed." + scope;
+}
+
+export function isSalesLaborCollapsed(storage, user, viewingAs, now) {
+  const key = salesLaborCollapseKey(user, viewingAs);
+  if (!storage || !key) return false;
+  let saved = "";
+  try { saved = storage.getItem(key) || ""; } catch (err) { saved = ""; }
+  const today = localCalendarDate(now);
+  if (!saved) return false;
+  if (saved !== today) {
+    try {
+      if (typeof storage.removeItem === "function") storage.removeItem(key);
+      else storage.setItem(key, "");
+    } catch (err) {}
+    return false;
+  }
+  return true;
+}
+
+export function setSalesLaborCollapsed(storage, user, viewingAs, collapsed, now) {
+  const key = salesLaborCollapseKey(user, viewingAs);
+  if (!storage || !key) return false;
+  try {
+    if (collapsed) storage.setItem(key, localCalendarDate(now));
+    else if (typeof storage.removeItem === "function") storage.removeItem(key);
+    else storage.setItem(key, "");
+    return true;
+  } catch (err) {
+    return false;
+  }
 }
 
 export function chicagoDateKey(now) {
@@ -539,6 +704,7 @@ export function buildHomeModel(input) {
     logs: !!input.canLogs,
     pastdue: input.canPastDue != null ? !!input.canPastDue : admin,
     builder: input.canBuilder != null ? !!input.canBuilder : admin,
+    sales: !!input.canSales,
   };
   const reportItems = input.pastDueReport && input.pastDueReport.items;
   const todos = (access.todos
@@ -690,6 +856,7 @@ export function buildHomeModel(input) {
     isAdmin: admin,
     canCerts: access.certs,
     canManageUsers: access.people,
+    canSales: access.sales,
     access,
   };
 }

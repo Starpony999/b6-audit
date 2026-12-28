@@ -192,6 +192,7 @@ var USER_HOME_LAYOUT_COLUMNS = ['homeLayoutConfig'];
 var HOME_LAYOUT_MAX_CUSTOM_ = 3;
 var HOME_LAYOUT_NAME_MAX_ = 40;
 var HOME_LAYOUT_WIDGET_IDS_ = {
+  salesLabor: true,
   scorecards: true,
   summaryTiles: true,
   checklists: true,
@@ -205,7 +206,8 @@ var HOME_LAYOUT_WIDGET_IDS_ = {
   shortcuts: true,
   links: true
 };
-var HOME_LAYOUT_COLUMNS_ = { left: true, right: true, full: true };
+var HOME_LAYOUT_COLUMNS_ = { half: true, one: true, two: true, left: true, right: true, full: true };
+var HOME_LAYOUT_PINNED_WIDGETS_ = { salesLabor: true };
 var HOME_LAYOUT_STARTERS_ = { scratch: true, today: true, launcher: true, feed: true, scorecard: true };
 var HOME_LAYOUT_RESERVED_IDS_ = { scorecard: true, today: true, launcher: true, feed: true, scratch: true };
 var AVATAR_MAX_CHARS = 48000;
@@ -2033,16 +2035,46 @@ function cleanHomeLayoutId_(value) {
   return id;
 }
 
+function cleanHomeLayoutColumn_(value) {
+  var column = String(value || '').trim().toLowerCase();
+  if (column === 'left' || column === 'right' || column === '1' || column === '1 col' || column === 'col' || column === 'one') return 'one';
+  if (column === 'full' || column === '2' || column === '2 cols' || column === 'two') return 'two';
+  if (column === 'half' || column === '1/2' || column === '1/2 col') return 'half';
+  return 'two';
+}
+
+function cleanHomeLayoutStyle_(value) {
+  var style = String(value == null ? '' : value).trim();
+  if (!style) return 'default';
+  if (!/^[A-Za-z0-9_-]{1,40}$/.test(style)) return 'default';
+  return style;
+}
+
+function ensurePinnedHomeLayoutWidgets_(widgets) {
+  var list = widgets || [];
+  if (!list.some(function (item) { return item && item.id === 'salesLabor'; })) {
+    list.unshift({ id: 'salesLabor', enabled: true, column: 'two', style: 'default' });
+  }
+  return list.map(function (item) {
+    if (!item || item.id !== 'salesLabor') return item;
+    return {
+      id: 'salesLabor',
+      enabled: true,
+      column: cleanHomeLayoutColumn_(item.column),
+      style: cleanHomeLayoutStyle_(item.style)
+    };
+  });
+}
+
 function cleanHomeLayoutWidget_(raw) {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
   var id = String(raw.id || '').trim();
   if (!HOME_LAYOUT_WIDGET_IDS_[id]) return null;
-  var column = String(raw.column || 'full').trim().toLowerCase();
-  if (!HOME_LAYOUT_COLUMNS_[column]) column = 'full';
   return {
     id: id,
-    enabled: raw.enabled === true || raw.enabled === 'true' || raw.enabled === 1,
-    column: column
+    enabled: HOME_LAYOUT_PINNED_WIDGETS_[id] ? true : (raw.enabled === true || raw.enabled === 'true' || raw.enabled === 1),
+    column: cleanHomeLayoutColumn_(raw.column),
+    style: cleanHomeLayoutStyle_(raw.style)
   };
 }
 
@@ -2075,6 +2107,7 @@ function parseHomeLayoutConfig_(raw) {
       widgetSeen[widget.id] = true;
       widgets.push(widget);
     }
+    widgets = ensurePinnedHomeLayoutWidgets_(widgets);
     seen[id] = true;
     layouts.push({ id: id, name: name, starter: starter, widgets: widgets });
   }

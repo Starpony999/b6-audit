@@ -4,26 +4,37 @@ import {
   CUSTOM_LAYOUT_CAP_MESSAGE,
   DEFAULT_HOME_LAYOUT_ID,
   HOME_STARTERS,
+  HOME_WIDGET_SIZE_LABELS,
+  HOME_WIDGET_SIZES,
   HOME_WIDGETS,
   MAX_CUSTOM_LAYOUTS,
   MAX_LAYOUT_NAME,
+  addWidget,
   allowedWidgets,
   buildHomeModel,
   chicagoDateKey,
   chicagoHour,
   emptyHomeLayoutConfig,
+  ensurePinnedWidgets,
   filterByStore,
   findCustomLayout,
-  moveWidget,
+  isPinnedWidget,
+  isSalesLaborCollapsed,
+  movePlacedWidget,
   newCustomLayoutId,
   parseHomeLayoutConfig,
   placeWidget,
+  placedWidgets,
   readHomeLayout,
   readHomeLayoutConfig,
+  removeWidget,
+  resizeWidget,
   resolveActiveLayoutId,
+  setSalesLaborCollapsed,
   settleHomeStore,
   starterWidgets,
   storeBrand,
+  unusedWidgets,
   validateHomeLayoutConfig,
   validateLayoutName,
   widgetAllowed,
@@ -33,12 +44,14 @@ import {
 import { filterToStores } from "./profile.js";
 import { hashForTodoItem, mineTodos } from "./todos.js";
 import { renderGuestCommentsOnly, renderSalesDashboard } from "./sales-dashboard.js";
+import { VIEW_AS_BLOCKED_MESSAGE } from "./view-as.js";
 
 let viewState = { filter: "ALL" };
 let homeEpoch = 0;
 let layoutEditor = null;
 let layoutNotice = null;
 let renameLayoutId = "";
+let draggingWidgetId = "";
 
 export function invalidateHome() {
   homeEpoch += 1;
@@ -267,6 +280,11 @@ function layoutTitle(config, layoutId) {
 }
 
 async function persistLayoutConfig(ctx, config, redraw, successText) {
+  if (ctx && ctx.viewingAs) {
+    layoutNotice = { error: true, text: VIEW_AS_BLOCKED_MESSAGE };
+    redraw();
+    return false;
+  }
   const parsed = parseHomeLayoutConfig(config);
   const email = ctx.user && ctx.user.email;
   ctx.layoutConfig = parsed;
@@ -326,7 +344,7 @@ function startEditLayout(layout) {
     id: layout.id,
     name: layout.name,
     starter: layout.starter || "scratch",
-    widgets: (layout.widgets || []).map((item) => Object.assign({}, item)),
+    widgets: ensurePinnedWidgets((layout.widgets || []).map((item) => Object.assign({}, item))),
     error: "",
   };
 }
@@ -355,26 +373,28 @@ function layoutPicker(ctx, redraw) {
       persistLayoutConfig(ctx, Object.assign({}, config, { activeId: layout.id }), redraw, "Home is using " + layout.name + ".");
     });
     const actions = el("div", "home-layout-actions");
-    const edit = el("button", "secondary", "Edit");
-    edit.type = "button";
-    edit.addEventListener("click", () => {
-      startEditLayout(layout);
-      redraw();
-    });
-    const rename = el("button", "secondary", "Rename");
-    rename.type = "button";
-    rename.addEventListener("click", () => {
-      renameLayoutId = layout.id;
-      redraw();
-    });
-    const remove = el("button", "secondary", "Delete");
-    remove.type = "button";
-    remove.addEventListener("click", () => {
-      const nextLayouts = config.layouts.filter((item) => item.id !== layout.id);
-      const nextActive = config.activeId === layout.id ? DEFAULT_HOME_LAYOUT_ID : config.activeId;
-      persistLayoutConfig(ctx, { activeId: nextActive, layouts: nextLayouts }, redraw, "Deleted " + layout.name + ". Home is using " + layoutTitle({ layouts: nextLayouts }, nextActive) + ".");
-    });
-    actions.append(edit, rename, remove);
+    if (!ctx.viewingAs) {
+      const edit = el("button", "secondary", "Edit");
+      edit.type = "button";
+      edit.addEventListener("click", () => {
+        startEditLayout(layout);
+        redraw();
+      });
+      const rename = el("button", "secondary", "Rename");
+      rename.type = "button";
+      rename.addEventListener("click", () => {
+        renameLayoutId = layout.id;
+        redraw();
+      });
+      const remove = el("button", "secondary", "Delete");
+      remove.type = "button";
+      remove.addEventListener("click", () => {
+        const nextLayouts = config.layouts.filter((item) => item.id !== layout.id);
+        const nextActive = config.activeId === layout.id ? DEFAULT_HOME_LAYOUT_ID : config.activeId;
+        persistLayoutConfig(ctx, { activeId: nextActive, layouts: nextLayouts }, redraw, "Deleted " + layout.name + ". Home is using " + layoutTitle({ layouts: nextLayouts }, nextActive) + ".");
+      });
+      actions.append(edit, rename, remove);
+    }
     row.append(choice, actions);
     if (renameLayoutId === layout.id) {
       const form = el("form", "home-layout-rename");
@@ -410,7 +430,9 @@ function layoutPicker(ctx, redraw) {
     }
     panel.appendChild(row);
   });
-  if (config.layouts.length < MAX_CUSTOM_LAYOUTS) {
+  if (ctx.viewingAs) {
+    panel.appendChild(el("p", "muted home-layout-cap", VIEW_AS_BLOCKED_MESSAGE));
+  } else if (config.layouts.length < MAX_CUSTOM_LAYOUTS) {
     const add = el("button", "home-layout-choice home-layout-new", "");
     add.type = "button";
     add.append(el("strong", "", "New custom layout"), el("span", "muted", "Pick widgets and put them in the order you like."));
@@ -475,6 +497,7 @@ function accessOf(model) {
     logs: !!(model && model.access && model.access.logs),
     pastdue: !!(model && model.isAdmin),
     builder: !!(model && model.isAdmin),
+    sales: !!(model && (model.canSales || (model.access && model.access.sales))),
   };
 }
 
@@ -843,7 +866,75 @@ function scoreView(model, ctx) {
   return page;
 }
 
+function widgetTitle(id) {
+  const meta = HOME_WIDGETS.find((row) => row.id === id);
+  return meta ? meta.title : id;
+}
+
+function widgetSize(item) {
+  const size = item && item.column;
+  return HOME_WIDGET_SIZES.indexOf(size) === -1 ? "two" : size;
+}
+
+function salesPanelHost(ctx) {
+  const activeStore = activeStoreOf();
+  if (ctx.keepTopPanel && ctx.keepTopPanel.kind === "sales" && ctx.keepTopPanel.activeStore === activeStore && ctx.keepTopPanel.node) {
+    const kept = ctx.keepTopPanel.node;
+    if (kept.parentElement) kept.parentElement.removeChild(kept);
+    return kept;
+  }
+  const host = el("section", "home-panel sales-dash-panel");
+  host.id = "homeSalesDashboard";
+  const given = ctx.salesData;
+  const options = {
+    api: ctx.memoPanels ? memoPanelApi(ctx, "getSalesDashboard") : ctx.api,
+    activeStore,
+    data: given || null,
+  };
+  if (!options.data && ctx.memoPanels) {
+    const hit = panelMemo.get(panelMemoKey(ctx, "getSalesDashboard"));
+    if (hit && hit.settled) options.data = hit.data;
+  }
+  renderSalesDashboard(host, options);
+  if (ctx.keepTopPanel) ctx.keepTopPanel = { node: host, kind: "sales", activeStore };
+  return host;
+}
+
+function wrapSalesLabor(panel, ctx, redraw) {
+  const wrap = el("div", "home-sales-shell");
+  wrap.dataset.widget = "salesLabor";
+  const collapsed = isSalesLaborCollapsed(ctx.storage, ctx.user, ctx.viewingAs, ctx.now);
+  const bar = el("div", "home-sales-collapse");
+  bar.appendChild(el("strong", "", "Sales & Labor"));
+  const toggle = el("button", "secondary home-sales-collapse-btn", collapsed ? "Expand" : "Collapse");
+  toggle.type = "button";
+  toggle.setAttribute("aria-expanded", collapsed ? "false" : "true");
+  toggle.setAttribute("aria-label", collapsed ? "Expand Sales & Labor" : "Collapse Sales & Labor");
+  toggle.addEventListener("click", () => {
+    setSalesLaborCollapsed(ctx.storage, ctx.user, ctx.viewingAs, !collapsed, ctx.now);
+    redraw();
+  });
+  bar.appendChild(toggle);
+  wrap.appendChild(bar);
+  if (collapsed) {
+    wrap.classList.add("is-collapsed");
+    panel.hidden = true;
+  } else {
+    panel.hidden = false;
+  }
+  wrap.appendChild(panel);
+  return wrap;
+}
+
+function salesLaborNode(ctx, redraw) {
+  return wrapSalesLabor(salesPanelHost(ctx), ctx, redraw || (ctx && ctx._redraw) || function () {});
+}
+
 function widgetNode(id, model, ctx) {
+  if (id === "salesLabor") {
+    if (!(widgetAllowed(id, model) || (ctx && ctx.canSales))) return null;
+    return salesLaborNode(ctx, ctx && ctx._redraw);
+  }
   if (!widgetAllowed(id, model)) return null;
   if (id === "scorecards") return scorecardsPanel(model);
   if (id === "summaryTiles") return summaryTiles(model);
@@ -860,27 +951,108 @@ function widgetNode(id, model, ctx) {
   return null;
 }
 
-function customLayoutView(model, ctx, layout) {
-  const page = el("div", "home-custom");
-  const widgets = ((layout && layout.widgets) || []).filter((item) => item && item.enabled && widgetAllowed(item.id, model));
+function dragWidgetId(event) {
+  if (event && event.dataTransfer) {
+    const fromTransfer = event.dataTransfer.getData("text/plain");
+    if (fromTransfer) return fromTransfer;
+  }
+  return draggingWidgetId;
+}
+
+function bindCanvasDrop(node, targetId, model, redraw) {
+  node.addEventListener("dragover", (event) => {
+    event.preventDefault();
+    node.classList.add("is-drop-target");
+  });
+  node.addEventListener("dragleave", () => {
+    node.classList.remove("is-drop-target");
+  });
+  node.addEventListener("drop", (event) => {
+    event.preventDefault();
+    node.classList.remove("is-drop-target");
+    const fromId = dragWidgetId(event);
+    draggingWidgetId = "";
+    if (!fromId || !layoutEditor) return;
+    const placed = placedWidgets(layoutEditor.widgets).some((item) => item.id === fromId);
+    if (!placed) layoutEditor.widgets = addWidget(layoutEditor.widgets, fromId, targetId);
+    else if (targetId) layoutEditor.widgets = placeWidget(layoutEditor.widgets, fromId, targetId);
+    else layoutEditor.widgets = addWidget(layoutEditor.widgets, fromId);
+    redraw();
+  });
+}
+
+function widgetEditBar(item, index, total, nameInput, redraw) {
+  const bar = el("div", "home-widget-edit");
+  bar.dataset.widget = item.id;
+  const handle = el("button", "secondary home-widget-handle", "Drag");
+  handle.type = "button";
+  handle.setAttribute("aria-label", "Drag " + widgetTitle(item.id));
+  const title = el("strong", "home-widget-edit-title", widgetTitle(item.id));
+  const up = el("button", "secondary", "Up");
+  up.type = "button";
+  up.disabled = index === 0;
+  up.addEventListener("click", () => {
+    if (nameInput) layoutEditor.name = nameInput.value;
+    layoutEditor.widgets = movePlacedWidget(layoutEditor.widgets, item.id, -1);
+    redraw();
+  });
+  const down = el("button", "secondary", "Down");
+  down.type = "button";
+  down.disabled = index === total - 1;
+  down.addEventListener("click", () => {
+    if (nameInput) layoutEditor.name = nameInput.value;
+    layoutEditor.widgets = movePlacedWidget(layoutEditor.widgets, item.id, 1);
+    redraw();
+  });
+  const sizes = el("div", "home-widget-sizes");
+  sizes.setAttribute("role", "group");
+  sizes.setAttribute("aria-label", widgetTitle(item.id) + " size");
+  HOME_WIDGET_SIZES.forEach((size) => {
+    const button = el("button", "home-widget-size" + (widgetSize(item) === size ? " is-current" : ""), HOME_WIDGET_SIZE_LABELS[size]);
+    button.type = "button";
+    button.setAttribute("aria-pressed", widgetSize(item) === size ? "true" : "false");
+    button.addEventListener("click", () => {
+      if (nameInput) layoutEditor.name = nameInput.value;
+      layoutEditor.widgets = resizeWidget(layoutEditor.widgets, item.id, size);
+      redraw();
+    });
+    sizes.appendChild(button);
+  });
+  bar.append(handle, title, up, down, sizes);
+  if (!isPinnedWidget(item.id)) {
+    const remove = el("button", "secondary home-widget-remove", "Remove");
+    remove.type = "button";
+    remove.addEventListener("click", () => {
+      if (nameInput) layoutEditor.name = nameInput.value;
+      layoutEditor.widgets = removeWidget(layoutEditor.widgets, item.id);
+      redraw();
+    });
+    bar.appendChild(remove);
+  } else {
+    const pinned = el("span", "muted home-widget-pinned", "Always on");
+    bar.appendChild(pinned);
+  }
+  return bar;
+}
+
+function customLayoutView(model, ctx, layout, options) {
+  const editing = !!(options && options.editing);
+  const redraw = (ctx && ctx._redraw) || function () {};
+  const nameInput = options && options.nameInput;
+  const page = el("div", "home-custom" + (editing ? " is-editing" : ""));
+  page.setAttribute("aria-label", editing ? "Home layout canvas" : "Home widgets");
+  const widgets = ensurePinnedWidgets((layout && layout.widgets) || []).filter((item) => {
+    if (!item || !item.enabled) return false;
+    if (item.id === "salesLabor") return !!(widgetAllowed(item.id, model) || (ctx && ctx.canSales));
+    return widgetAllowed(item.id, model);
+  });
   if (!widgets.length) {
-    page.appendChild(empty("This layout has no widgets turned on yet. Use Edit to add some."));
+    const emptyCanvas = empty(editing ? "Drag a widget here, or tap + Add in Unused widgets." : "This layout has no widgets turned on yet. Use Edit to add some.");
+    page.appendChild(emptyCanvas);
+    if (editing) bindCanvasDrop(page, "", model, redraw);
     return page;
   }
-  let split = null;
-  let left = null;
-  let right = null;
-  const flushSplit = () => {
-    if (!split) return;
-    if (left.childElementCount) split.appendChild(left);
-    if (right.childElementCount) split.appendChild(right);
-    if (split.childElementCount === 1) split.classList.add("is-single");
-    if (split.childElementCount) page.appendChild(split);
-    split = null;
-    left = null;
-    right = null;
-  };
-  widgets.forEach((item) => {
+  widgets.forEach((item, index) => {
     const node = widgetNode(item.id, model, ctx);
     if (!node) return;
     if (item.id === "alertFeed") {
@@ -888,45 +1060,118 @@ function customLayoutView(model, ctx, layout) {
         if (ctx._root) paintHome(ctx._root, model, ctx);
       });
     }
-    const column = item.column === "left" || item.column === "right" ? item.column : "full";
-    if (column === "full") {
-      flushSplit();
-      const wrap = el("div", "home-custom-full");
-      wrap.dataset.widget = item.id;
-      wrap.appendChild(node);
-      page.appendChild(wrap);
-      return;
-    }
-    if (!split) {
-      split = el("div", "home-split home-custom-split");
-      left = todayColumn();
-      right = todayColumn();
-    }
-    const holder = el("div", "home-custom-widget");
+    const size = widgetSize(item);
+    const holder = el("article", "home-custom-widget is-" + size + (editing ? " is-editing" : ""));
     holder.dataset.widget = item.id;
-    holder.appendChild(node);
-    (column === "right" ? right : left).appendChild(holder);
+    holder.dataset.size = size;
+    holder.dataset.style = item.style || "default";
+    if (editing) {
+      holder.draggable = true;
+      holder.appendChild(widgetEditBar(item, index, widgets.length, nameInput, redraw));
+      holder.addEventListener("dragstart", (event) => {
+        draggingWidgetId = item.id;
+        holder.classList.add("is-dragging");
+        if (event.dataTransfer) event.dataTransfer.setData("text/plain", item.id);
+      });
+      holder.addEventListener("dragend", () => {
+        draggingWidgetId = "";
+        holder.classList.remove("is-dragging");
+      });
+      bindCanvasDrop(holder, item.id, model, redraw);
+    }
+    const body = el("div", "home-custom-widget-body");
+    body.appendChild(node);
+    holder.appendChild(body);
+    page.appendChild(holder);
   });
-  flushSplit();
+  if (editing) bindCanvasDrop(page, "", model, redraw);
   return page;
 }
 
 function editorWidgetList(model) {
   const allowed = {};
   allowedWidgets(model).forEach((item) => { allowed[item.id] = item; });
-  const widgets = (layoutEditor.widgets || []).filter((item) => allowed[item.id]);
+  const widgets = ensurePinnedWidgets(layoutEditor.widgets || []);
   HOME_WIDGETS.forEach((item) => {
-    if (!allowed[item.id]) return;
-    if (!widgets.some((row) => row.id === item.id)) widgets.push({ id: item.id, enabled: false, column: "full" });
+    if (!allowed[item.id] && !isPinnedWidget(item.id)) return;
+    if (!widgets.some((row) => row.id === item.id)) {
+      widgets.push({ id: item.id, enabled: isPinnedWidget(item.id), column: isPinnedWidget(item.id) ? "two" : "one", style: "default" });
+    }
   });
   layoutEditor.widgets = widgets;
   return widgets;
 }
 
+function unusedTray(model, nameInput, redraw) {
+  const tray = el("aside", "home-unused-tray");
+  tray.setAttribute("aria-label", "Unused widgets");
+  tray.appendChild(el("h3", "", "Unused widgets"));
+  const unused = unusedWidgets(editorWidgetList(model), model);
+  if (!unused.length) {
+    tray.appendChild(el("p", "muted", "Every available widget is on the page."));
+    bindUnusedDrop(tray, nameInput, redraw);
+    return tray;
+  }
+  const list = el("div", "home-unused-list");
+  unused.forEach((item) => {
+    const chip = el("div", "home-unused-widget");
+    chip.dataset.widget = item.id;
+    chip.draggable = true;
+    chip.appendChild(el("strong", "", item.title));
+    const add = el("button", "secondary home-unused-add", "+ Add");
+    add.type = "button";
+    add.setAttribute("aria-label", "Add " + item.title);
+    add.addEventListener("click", () => {
+      if (nameInput) layoutEditor.name = nameInput.value;
+      layoutEditor.widgets = addWidget(layoutEditor.widgets, item.id);
+      redraw();
+    });
+    chip.addEventListener("dragstart", (event) => {
+      draggingWidgetId = item.id;
+      chip.classList.add("is-dragging");
+      if (event.dataTransfer) event.dataTransfer.setData("text/plain", item.id);
+    });
+    chip.addEventListener("dragend", () => {
+      draggingWidgetId = "";
+      chip.classList.remove("is-dragging");
+    });
+    chip.appendChild(add);
+    list.appendChild(chip);
+  });
+  tray.appendChild(list);
+  bindUnusedDrop(tray, nameInput, redraw);
+  return tray;
+}
+
+function bindUnusedDrop(tray, nameInput, redraw) {
+  tray.addEventListener("dragover", (event) => {
+    const fromId = dragWidgetId(event) || draggingWidgetId;
+    if (!fromId || isPinnedWidget(fromId)) return;
+    event.preventDefault();
+    tray.classList.add("is-drop-target");
+  });
+  tray.addEventListener("dragleave", () => {
+    tray.classList.remove("is-drop-target");
+  });
+  tray.addEventListener("drop", (event) => {
+    event.preventDefault();
+    tray.classList.remove("is-drop-target");
+    const fromId = dragWidgetId(event);
+    draggingWidgetId = "";
+    if (!fromId || !layoutEditor || isPinnedWidget(fromId)) return;
+    const placed = placedWidgets(layoutEditor.widgets).some((item) => item.id === fromId);
+    if (!placed) return;
+    if (nameInput) layoutEditor.name = nameInput.value;
+    layoutEditor.widgets = removeWidget(layoutEditor.widgets, fromId);
+    redraw();
+  });
+}
+
 function layoutEditorView(model, ctx, redraw) {
-  const box = el("section", "home-layout-editor card");
-  box.appendChild(el("h2", "", layoutEditor.mode === "edit" ? "Edit custom layout" : "New custom layout"));
-  box.appendChild(el("p", "muted", "Name this layout, choose a starter, then turn widgets on or off and put them in order."));
+  const box = el("section", "home-layout-editor");
+  const toolbar = el("div", "home-layout-editor-toolbar card");
+  toolbar.appendChild(el("h2", "", layoutEditor.mode === "edit" ? "Edit custom layout" : "New custom layout"));
+  toolbar.appendChild(el("p", "muted", "Name this layout, drag live widgets on Home, or use the buttons on each widget."));
   const nameLabel = el("label", "", "Layout name");
   nameLabel.htmlFor = "homeLayoutName";
   const name = document.createElement("input");
@@ -938,10 +1183,10 @@ function layoutEditorView(model, ctx, redraw) {
   name.addEventListener("input", () => { layoutEditor.name = name.value; });
   const nameError = el("p", "error home-layout-error", layoutEditor.error || "");
   nameError.hidden = !layoutEditor.error;
-  box.append(nameLabel, name, nameError);
+  toolbar.append(nameLabel, name, nameError);
 
   if (layoutEditor.mode === "new") {
-    box.appendChild(el("h3", "", "Starter templates"));
+    toolbar.appendChild(el("h3", "", "Starter templates"));
     const starters = el("div", "home-starter-list");
     HOME_STARTERS.forEach((item) => {
       const choice = el("button", "home-layout-choice" + (layoutEditor.starter === item.id ? " is-current" : ""));
@@ -955,74 +1200,8 @@ function layoutEditorView(model, ctx, redraw) {
       });
       starters.appendChild(choice);
     });
-    box.appendChild(starters);
+    toolbar.appendChild(starters);
   }
-
-  box.appendChild(el("h3", "", "Widgets"));
-  box.appendChild(el("p", "muted", "Only widgets you can use are listed. Drag a handle, or use Up and Down."));
-  const list = el("div", "home-widget-editor");
-  editorWidgetList(model).forEach((item, index, widgets) => {
-    const meta = HOME_WIDGETS.find((row) => row.id === item.id) || { title: item.id };
-    const row = el("div", "home-widget-row");
-    row.dataset.widget = item.id;
-    row.draggable = true;
-    const handle = el("button", "secondary home-widget-handle", "Drag");
-    handle.type = "button";
-    handle.setAttribute("aria-label", "Drag " + meta.title);
-    const toggleLabel = document.createElement("label");
-    toggleLabel.className = "home-widget-toggle";
-    const toggle = document.createElement("input");
-    toggle.type = "checkbox";
-    toggle.checked = !!item.enabled;
-    toggle.addEventListener("change", () => {
-      item.enabled = !!toggle.checked;
-    });
-    toggleLabel.append(toggle, el("span", "", meta.title));
-    const up = el("button", "secondary", "Up");
-    up.type = "button";
-    up.disabled = index === 0;
-    up.addEventListener("click", () => {
-      layoutEditor.name = name.value;
-      layoutEditor.widgets = moveWidget(layoutEditor.widgets, item.id, -1);
-      redraw();
-    });
-    const down = el("button", "secondary", "Down");
-    down.type = "button";
-    down.disabled = index === widgets.length - 1;
-    down.addEventListener("click", () => {
-      layoutEditor.name = name.value;
-      layoutEditor.widgets = moveWidget(layoutEditor.widgets, item.id, 1);
-      redraw();
-    });
-    const column = document.createElement("select");
-    column.setAttribute("aria-label", meta.title + " column");
-    [["full", "Full"], ["left", "Left"], ["right", "Right"]].forEach(([value, label]) => {
-      const option = document.createElement("option");
-      option.value = value;
-      option.textContent = label;
-      column.appendChild(option);
-    });
-    column.value = item.column || "full";
-    column.addEventListener("change", () => {
-      item.column = column.value;
-    });
-    row.addEventListener("dragstart", (event) => {
-      row.classList.add("is-dragging");
-      if (event.dataTransfer) event.dataTransfer.setData("text/plain", item.id);
-    });
-    row.addEventListener("dragover", (event) => {
-      event.preventDefault();
-    });
-    row.addEventListener("drop", (event) => {
-      event.preventDefault();
-      const fromId = event.dataTransfer ? event.dataTransfer.getData("text/plain") : "";
-      layoutEditor.widgets = placeWidget(layoutEditor.widgets, fromId, item.id);
-      redraw();
-    });
-    row.append(handle, toggleLabel, up, down, column);
-    list.appendChild(row);
-  });
-  box.appendChild(list);
 
   const buttons = el("div", "home-layout-editor-actions");
   if (layoutEditor.starter && layoutEditor.starter !== "scratch") {
@@ -1079,7 +1258,13 @@ function layoutEditorView(model, ctx, redraw) {
     redraw();
   });
   buttons.append(save, cancel);
-  box.appendChild(buttons);
+  toolbar.appendChild(buttons);
+  box.appendChild(toolbar);
+
+  const workspace = el("div", "home-layout-workspace");
+  workspace.appendChild(unusedTray(model, name, redraw));
+  workspace.appendChild(customLayoutView(model, ctx, { widgets: editorWidgetList(model) }, { editing: true, nameInput: name }));
+  box.appendChild(workspace);
   return box;
 }
 
@@ -1143,6 +1328,10 @@ function activeStoreOf() {
 function mountTopPanel(page, pageCtx) {
   const kind = topPanelKind(pageCtx);
   if (!kind) return;
+  if (kind === "sales") {
+    page.appendChild(salesLaborNode(pageCtx, pageCtx._redraw));
+    return;
+  }
   const activeStore = activeStoreOf();
   // Progressive Home keeps the already-mounted panel when the store filter
   // did not change, so layout switches never restart or refetch it.
@@ -1153,22 +1342,24 @@ function mountTopPanel(page, pageCtx) {
     return;
   }
   const host = el("section", "home-panel sales-dash-panel");
-  const action = kind === "sales" ? "getSalesDashboard" : "getGuestComments";
-  host.id = kind === "sales" ? "homeSalesDashboard" : "homeGuestComments";
+  host.id = "homeGuestComments";
   page.appendChild(host);
-  const given = kind === "sales" ? pageCtx.salesData : pageCtx.guestCommentsData;
   const options = {
-    api: pageCtx.memoPanels ? memoPanelApi(pageCtx, action) : pageCtx.api,
+    api: pageCtx.memoPanels ? memoPanelApi(pageCtx, "getGuestComments") : pageCtx.api,
     activeStore,
-    data: given || null,
+    data: pageCtx.guestCommentsData || null,
   };
   if (!options.data && pageCtx.memoPanels) {
-    const hit = panelMemo.get(panelMemoKey(pageCtx, action));
+    const hit = panelMemo.get(panelMemoKey(pageCtx, "getGuestComments"));
     if (hit && hit.settled) options.data = hit.data;
   }
-  if (kind === "sales") renderSalesDashboard(host, options);
-  else renderGuestCommentsOnly(host, options);
+  renderGuestCommentsOnly(host, options);
   if (pageCtx.keepTopPanel) pageCtx.keepTopPanel = { node: host, kind, activeStore };
+}
+
+function usingCustomLayout(pageCtx) {
+  if (layoutEditor) return true;
+  return !!findCustomLayout(pageCtx.layoutConfig, pageCtx.layout);
 }
 
 export function paintHome(root, model, ctx) {
@@ -1178,6 +1369,7 @@ export function paintHome(root, model, ctx) {
   if (!pageCtx.layout) pageCtx.layout = resolveActiveLayoutId(pageCtx.layoutConfig);
   viewState.filter = settleHomeStore(pageCtx.storage, pageCtx.user && pageCtx.user.email, model.stores);
   const redraw = () => paintHome(root, model, pageCtx);
+  pageCtx._redraw = redraw;
   root.innerHTML = "";
   clearNode(root);
   const page = el("div", "home");
@@ -1185,8 +1377,25 @@ export function paintHome(root, model, ctx) {
   const picker = storeSelect(model, pageCtx, redraw);
   if (picker && pageCtx.layout !== "scorecard") top.appendChild(picker);
   page.appendChild(top);
+  const customActive = usingCustomLayout(pageCtx);
   if (layoutEditor) {
+    if (!pageCtx.canSales) mountTopPanel(page, pageCtx);
     page.appendChild(layoutEditorView(model, pageCtx, redraw));
+    root.appendChild(page);
+    return;
+  }
+  if (customActive) {
+    if (!pageCtx.canSales) mountTopPanel(page, pageCtx);
+    if (pageCtx.lowerState === "loading") {
+      if (pageCtx.canSales) page.appendChild(salesLaborNode(pageCtx, redraw));
+      page.appendChild(lowerHomeSkeleton());
+    } else if (pageCtx.lowerState === "error") {
+      if (pageCtx.canSales) page.appendChild(salesLaborNode(pageCtx, redraw));
+      page.appendChild(el("p", "error", pageCtx.lowerError || "Home could not be loaded."));
+    } else {
+      const custom = findCustomLayout(pageCtx.layoutConfig, pageCtx.layout);
+      page.appendChild(custom ? customLayoutView(model, pageCtx, custom) : scoreView(model, pageCtx));
+    }
     root.appendChild(page);
     return;
   }
@@ -1287,6 +1496,7 @@ function homeModelFromBundle(ctx, bundle) {
     logs,
     scopeLabel: ctx.scopeLabel || "",
     canManageUsers: ctx.canManageUsers,
+    canSales: ctx.canSales,
   });
 }
 

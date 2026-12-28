@@ -192,6 +192,7 @@
   text-transform: uppercase;
   letter-spacing: 0.03em;
   opacity: 0.82;
+  overflow-wrap: break-word;
 }
 
 .sales-kpi-value {

@@ -180,9 +180,9 @@ test("creating a custom layout requires a trimmed name and can start from each t
   assert.match(root.querySelector(".home-layout-error").textContent, /name/i);
   root.querySelector("#homeLayoutName").value = "  Close checklist  ";
   clickText(root, "Today Dashboard");
-  const weekToggle = Array.from(root.querySelectorAll(".home-widget-toggle")).find((label) => label.textContent.includes("This Week's To-Do's"));
-  assert.ok(weekToggle);
-  assert.equal(weekToggle.querySelector("input").checked, true);
+  const weekWidget = Array.from(root.querySelectorAll(".home-custom-widget")).find((node) => node.dataset.widget === "weekTodos");
+  assert.ok(weekWidget);
+  assert.equal(weekWidget.textContent.includes("This Week's To-Do's"), true);
   clickText(root, "Save");
   const saved = readHomeLayoutConfig(storage, user);
   assert.equal(saved.layouts.length, 1);
@@ -240,7 +240,7 @@ test("edit, rename, and delete keep Store Scorecard as the fallback", () => {
   name.value = "Weekend open";
   const reset = Array.from(view.root.querySelectorAll("button")).find((node) => node.textContent === "Reset to starter template");
   assert.ok(reset);
-  const first = view.root.querySelector(".home-widget-row");
+  const first = view.root.querySelector(".home-custom-widget");
   const down = Array.from(first.querySelectorAll("button")).find((node) => node.textContent === "Down");
   down.click();
   clickText(view.root, "Cancel");
@@ -313,17 +313,21 @@ test("permission-gated widgets are offered and rendered only when the person can
   assert.equal(headings.includes("Today's audits"), false);
   openMenu(root);
   clickText(root, "Edit");
-  const labels = Array.from(root.querySelectorAll(".home-widget-toggle")).map((node) => node.textContent);
-  assert.equal(labels.includes("This Week's To-Do's"), false);
-  assert.equal(labels.includes("Today's audits"), false);
-  assert.equal(labels.includes("Links"), true);
+  const unused = Array.from(root.querySelectorAll(".home-unused-widget")).map((node) => node.textContent);
+  const canvas = Array.from(root.querySelectorAll(".home-custom-widget")).map((node) => node.dataset.widget);
+  assert.equal(unused.some((text) => text.includes("This Week's To-Do's")), false);
+  assert.equal(unused.some((text) => text.includes("Today's audits")), false);
+  assert.equal(canvas.includes("weekTodos"), false);
+  assert.equal(canvas.includes("audits"), false);
+  assert.equal(canvas.includes("links") || unused.some((text) => text.includes("Links")), true);
 });
 
 test("Up and Down reorder widgets and Left Right Full columns are saved", () => {
   const widgets = starterWidgets("today");
+  const checklistsAt = widgets.findIndex((item) => item.id === "checklists");
   const moved = moveWidget(widgets, "checklists", 1);
-  assert.equal(moved[1].id, "weekTodos");
-  assert.equal(moved[2].id, "checklists");
+  assert.equal(moved[checklistsAt].id, "weekTodos");
+  assert.equal(moved[checklistsAt + 1].id, "checklists");
   const storage = memory();
   const user = managerUser();
   writeHomeLayoutConfig(storage, user.email, {
@@ -341,8 +345,9 @@ test("Up and Down reorder widgets and Left Right Full columns are saved", () => 
   });
   const { root } = paint(user, {}, { storage, user, layout: "custom-cols" });
   assert.ok(root.querySelector(".home-custom"));
-  assert.ok(root.querySelector(".home-custom-split"));
-  assert.equal(root.querySelector('[data-widget="summaryTiles"]') != null, true);
+  assert.equal(root.querySelector('[data-widget="weekTodos"]').dataset.size, "one");
+  assert.equal(root.querySelector('[data-widget="audits"]').dataset.size, "one");
+  assert.equal(root.querySelector('[data-widget="summaryTiles"]').dataset.size, "two");
   const parsed = parseHomeLayoutConfig({
     activeId: "custom-cols",
     layouts: [{
@@ -357,7 +362,9 @@ test("Up and Down reorder widgets and Left Right Full columns are saved", () => 
     }],
   });
   assert.equal(parsed.layouts[0].widgets.some((item) => item.id === "nope"), false);
-  assert.equal(parsed.layouts[0].widgets.find((item) => item.id === "audits").column, "full");
+  assert.equal(parsed.layouts[0].widgets.find((item) => item.id === "weekTodos").column, "one");
+  assert.equal(parsed.layouts[0].widgets.find((item) => item.id === "audits").column, "two");
+  assert.equal(parsed.layouts[0].widgets.find((item) => item.id === "audits").style, "default");
 });
 
 test("required names are trimmed and blank names are rejected", () => {
