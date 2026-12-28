@@ -1,0 +1,788 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="b6">
+<head>
+  <meta charset="utf-8">
+  <base href="/">
+  <script>
+    (function () {
+      // <base href="/"> lets this page load the app's files from the site root,
+      // but it also makes history changes to "#/..." resolve against "/", which
+      // would drop /pr/ from the address. Keep this page's path on those changes.
+      try {
+        var dir = location.pathname.replace(/index\.html$/i, "");
+        if (dir.charAt(dir.length - 1) !== "/") return;
+        ["pushState", "replaceState"].forEach(function (name) {
+          var original = history[name];
+          if (typeof original !== "function") return;
+          history[name] = function (state, title, url) {
+            if (arguments.length > 2 && url != null && String(url).charAt(0) === "#") {
+              url = dir + location.search + String(url);
+            }
+            return original.call(history, state, title, url);
+          };
+        });
+      } catch (err) {}
+    })();
+  </script>
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#451C1D">
+  <script>
+    (function () {
+      // Same decision as previewTheme() in js/theme.js, so a reload paints
+      // the saved company or store before the modules run.
+      try {
+        var company = localStorage.getItem("b6audit.activeCompany") || "";
+        var theme = "";
+        var hash = location.hash || "";
+        var report = /^#\/report(?:\?|$)/i.test(hash);
+        var store = "";
+        if (report) {
+          var reportStore = hash.match(/[?&]store=([A-Za-z0-9]+)/i);
+          store = reportStore ? reportStore[1] : "";
+          store = String(store || "").toUpperCase();
+          if (store === "WPR" || store === "CPR") theme = "pizza-ranch";
+          else if (store === "WZ" || store === "SPZ") theme = "ziggis";
+        }
+        if (!theme && company === "ranch") theme = "pizza-ranch";
+        else if (!theme && company === "ziggis") theme = "ziggis";
+        if (!theme) {
+          var auditPath = hash.match(/^#\/audits\/([A-Za-z0-9]+)/i);
+          var query = hash.match(/[?&]store=([A-Za-z0-9]+)/i);
+          if (auditPath) store = auditPath[1];
+          else if (query) store = query[1];
+          else if (hash === "" || hash === "#" || hash === "#/" || /^#\/home\/?(?:\?|$)/i.test(hash)) {
+            if ((localStorage.getItem("b6audit.activeLayout") || "") !== "scorecard") {
+              store = localStorage.getItem("b6audit.activeStore") || "";
+            }
+          }
+          store = String(store || "").toUpperCase();
+          if (store === "WPR" || store === "CPR") theme = "pizza-ranch";
+          else if (store === "WZ" || store === "SPZ") theme = "ziggis";
+        }
+        if (!theme) theme = localStorage.getItem("b6audit.theme") || "";
+        if (theme !== "pizza-ranch" && theme !== "ziggis") return;
+        document.documentElement.setAttribute("data-theme", theme);
+        var meta = document.querySelector('meta[name="theme-color"]');
+        if (meta) meta.setAttribute("content", theme === "pizza-ranch" ? "#AD1F2A" : "#4B96AB");
+      } catch (err) {}
+    })();
+  </script>
+  <script>
+    (function () {
+      try {
+        var token = localStorage.getItem("b6audit.token") || "";
+        var hash = location.hash || "";
+        if (!token && !/^#\/links(?:[/?]|$)/i.test(hash)) {
+          document.documentElement.classList.add("is-guest");
+        }
+      } catch (err) {}
+    })();
+  </script>
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="B6">
+  <title>B6 Management</title>
+  <link rel="icon" href="favicon.ico" sizes="any">
+  <link rel="icon" href="favicon-32x32.png" type="image/png" sizes="32x32">
+  <link rel="icon" href="favicon-16x16.png" type="image/png" sizes="16x16">
+  <link rel="apple-touch-icon" href="/assets/apple-touch-icon-pr.png">
+  <link rel="manifest" href="/manifest-pr.webmanifest">
+  <script>
+    (function () {
+      // Home-screen icon for this person's brand, picked before the page paints.
+      // ?brand=pr|ziggis|b6 (or the /pr/ and /ziggis/ pages) wins, then the brand
+      // saved when someone last signed in on this phone. Same rules as js/home-brand.js.
+      try {
+        var brand = "";
+        var q = "";
+        try { q = String(new URLSearchParams(location.search || "").get("brand") || "").toLowerCase(); } catch (e) {}
+        if (q === "pr" || q === "ziggis" || q === "b6") brand = q;
+        var path = location.pathname || "";
+        if (!brand && /\/pr(?:\/|\/index\.html)?$/i.test(path)) brand = "pr";
+        if (!brand && /\/ziggis(?:\/|\/index\.html)?$/i.test(path)) brand = "ziggis";
+        if (brand) {
+          try { localStorage.setItem("b6_home_brand", brand); } catch (e) {}
+        } else {
+          try { brand = String(localStorage.getItem("b6_home_brand") || "").toLowerCase(); } catch (e) {}
+        }
+        if (brand !== "pr" && brand !== "ziggis") return;
+        var icon = document.querySelector('link[rel="apple-touch-icon"]');
+        if (icon) icon.setAttribute("href", "/assets/apple-touch-icon-" + brand + ".png");
+        var manifest = document.querySelector('link[rel="manifest"]');
+        if (manifest) manifest.setAttribute("href", "/manifest-" + brand + ".webmanifest");
+        document.documentElement.setAttribute("data-home-brand", brand);
+      } catch (err) {}
+    })();
+  </script>
+  <link rel="stylesheet" href="css/app.css">
+  <link rel="stylesheet" href="assets/home/fonts.css">
+  <link rel="stylesheet" href="css/guest-home.css">
+  <link rel="stylesheet" href="css/sales-dashboard.css">
+  <link rel="stylesheet" href="css/team-member-tuesday.css">
+  <link rel="stylesheet" href="css/daily-recap.css">
+  <link rel="stylesheet" href="css/store-snapshots.css">
+  <script>
+    (function () {
+      var installed = false;
+      try {
+        installed = window.navigator.standalone === true;
+        if (!installed && window.matchMedia) {
+          installed = window.matchMedia("(display-mode: standalone)").matches
+            || window.matchMedia("(display-mode: fullscreen)").matches
+            || window.matchMedia("(display-mode: minimal-ui)").matches;
+        }
+      } catch (err) {}
+      if (installed) document.documentElement.classList.add("is-installed");
+    })();
+  </script>
+</head>
+<body>
+  <header class="site-header">
+    <div class="site-header-bar">
+      <button type="button" class="nav-toggle" id="navToggle" aria-expanded="false" aria-controls="navDrawer"><span aria-hidden="true">☰</span><span class="visually-hidden">Menu</span></button>
+      <a class="brand" href="#/home" data-nav="home"><img src="assets/b6-logo.png" alt="B6 Management Group"></a>
+      <script>
+        (function () {
+          var theme = document.documentElement.getAttribute("data-theme");
+          var img = document.querySelector(".brand img");
+          if (!img) return;
+          if (theme === "pizza-ranch") {
+            img.src = "assets/logo-pizza-ranch.png";
+            img.alt = "Pizza Ranch";
+          } else if (theme === "ziggis") {
+            img.src = "assets/logo-ziggis.png";
+            img.alt = "Ziggi's Coffee";
+          }
+        })();
+      </script>
+      <nav id="siteNav" class="site-nav" hidden aria-hidden="true">
+        <a href="#/home" data-nav="home">Home</a>
+        <a href="#/links" data-nav="links">Links</a>
+        <a href="#/team-member-tuesday" data-nav="team-member-tuesday" hidden>Team Member Tuesday</a>
+        <a href="#/audits" data-nav="templates" data-cap="audits">Audit</a>
+        <a href="#/logs" data-nav="logs" data-cap="logs" hidden>Checklists</a>
+        <a href="#/certifications" data-nav="certs" data-cap="certs" hidden>Certifications</a>
+        <a href="#/ziggis-quiz" data-nav="ziggis-quiz" hidden>Drink Quiz</a>
+        <a href="#/my-todos" data-nav="mytodos">To-Dos</a>
+        <a href="#/bills" data-nav="bills" data-cap="bills" hidden>Bills</a>
+        <a href="#/daily-recap" data-nav="daily-recap" hidden>Daily Recap</a>
+        <a href="#/snapshots" data-nav="snapshots" hidden>Store Snapshot</a>
+        <a href="#/inventory" data-nav="inventory" data-cap="inventory" hidden>Inventory / Order</a>
+        <a href="https://starpony999.github.io/funzone-inventory/" data-nav="funzone" target="_blank" rel="noopener noreferrer" hidden>FunZone Inventory</a>
+        <a href="faq.html" data-nav="faq">FAQ</a>
+      </nav>
+      <span id="whoami" class="visually-hidden"></span>
+      <div class="header-account">
+        <div class="profile-menu" id="profileMenu" hidden>
+          <button type="button" class="profile-avatar account-btn" id="profileBtn" aria-haspopup="true" aria-expanded="false" aria-controls="profileDrop" aria-label="Account menu">
+            <span id="profileInitials" aria-hidden="true">?</span>
+            <img id="profileAvatarImg" alt="" hidden>
+          </button>
+          <div class="profile-drop" id="profileDrop" hidden>
+            <div class="profile-drop-head">
+              <strong id="profileName"></strong>
+              <span id="profileEmail" class="muted"></span>
+            </div>
+            <fieldset class="profile-companies" id="profileCompanies" hidden>
+              <legend>Switch company</legend>
+              <div id="profileCompanyChoices"></div>
+            </fieldset>
+            <button type="button" class="menu-item" id="changePhotoBtn">Change profile picture</button>
+            <a class="menu-item" href="#/settings?section=password" data-nav="settings" data-section="password">Change password</a>
+            <a class="menu-item" href="#/settings" data-nav="settings">Settings</a>
+            <a class="menu-item" href="#/feedback" data-nav="feedback">Feedback</a>
+            <a class="menu-item" href="#/settings?section=view-as" data-nav="settings" data-section="view-as" id="viewAsMenu" hidden>View as</a>
+            <div class="profile-admin" id="profileAdmin" hidden>
+              <div class="profile-drop-rule" role="separator"></div>
+              <p class="profile-admin-label">Admin</p>
+              <a class="menu-item" href="#/users" data-nav="users" data-admin-item="users" hidden>Users</a>
+              <a class="menu-item" href="#/builder" data-nav="builder" data-admin-item="builder" hidden>Builder</a>
+              <a class="menu-item" href="#/reports" data-nav="pastdue" data-admin-item="reports" hidden>Reports</a>
+            </div>
+            <div class="profile-drop-rule" role="separator"></div>
+            <button type="button" class="menu-item profile-logout" id="profileLogoutBtn">Log out</button>
+          </div>
+        </div>
+        <button type="button" id="logoutBtn" class="login-pill">Login</button>
+      </div>
+    </div>
+    <div class="header-edge" aria-hidden="true">
+      <span class="header-edge-pr-under"></span>
+      <span class="header-edge-pr-tear"></span>
+    </div>
+  </header>
+  <div id="navDrawerBackdrop" class="nav-drawer-backdrop" hidden></div>
+  <aside id="navDrawer" class="nav-drawer" hidden>
+    <div class="nav-drawer-head">
+      <strong>Menu</strong>
+      <button type="button" class="nav-drawer-close" id="navDrawerClose" aria-label="Close menu">×</button>
+    </div>
+    <div class="nav-drawer-body">
+      <nav id="navDrawerNav" class="nav-drawer-nav" aria-label="Main menu"></nav>
+      <div id="navDrawerApps" class="nav-drawer-apps" hidden>
+        <div class="nav-drawer-rule" aria-hidden="true"></div>
+        <p class="nav-drawer-apps-label">Apps</p>
+        <nav id="navDrawerAppsList" class="nav-drawer-apps-list" aria-label="Apps"></nav>
+      </div>
+    </div>
+  </aside>
+  <div id="viewAsBanner" class="view-as-banner no-print" hidden role="region" aria-label="Viewing as someone else">
+    <div>
+      <p id="viewAsBannerText"></p>
+      <p id="viewAsBannerNote" class="view-as-note" hidden></p>
+    </div>
+    <button type="button" id="viewAsExit">Exit</button>
+  </div>
+  <main id="app">
+    <section id="view-login" class="view">
+      <div class="gh-top">
+        <header class="gh-bar">
+          <div class="gh-wrap">
+            <img class="gh-logo" src="assets/home/b6-logo-clean.png" alt="B6 Management Group">
+            <button type="button" class="gh-login" id="guestLogin">Login</button>
+          </div>
+        </header>
+        <div class="gh-hero">
+          <div class="gh-wrap gh-hero-grid">
+            <div>
+              <p class="gh-eyebrow">B6 Management</p>
+              <h1>Welcome to the B6 Team</h1>
+              <p class="gh-lead">One place for the checklists, to-dos and links you use at Pizza Ranch and Ziggi's Coffee. Sign in to get started.</p>
+              <p class="gh-fine"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="9" cy="8" r="4"/><path d="M2 21c0-4 3-6 7-6s7 2 7 6"/><path d="M19 8v6M16 11h6"/></svg> Team members only. Your admin sets up your login.</p>
+            </div>
+            <div>
+              <form id="loginForm" class="card gh-signin">
+                <h2>B6 Management</h2>
+                <p class="note">Sign in with the email and password an admin gave you. This is not a Google sign-in.</p>
+                <div class="install-hint" data-install>
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 15V3M8 7l4-4 4 4"/><path d="M5 12v8h14v-8"/></svg>
+                  <span class="gh-a2hs"><button type="button" class="install-text" data-install-trigger>Add to Home Screen</button> <span class="muted">so it opens like an app.</span></span>
+                </div>
+                <label for="loginEmail">Email</label>
+                <input id="loginEmail" type="email" autocomplete="username" required>
+                <label for="loginPassword">Password</label>
+                <input id="loginPassword" type="password" autocomplete="current-password" required>
+                <p class="gh-forgot"><a href="#/reset-password" id="forgotPasswordLink">Forgot password?</a></p>
+                <button type="submit" id="loginSubmit">
+                  <span class="login-spinner" aria-hidden="true"></span>
+                  <span class="login-submit-label">Sign in</span>
+                </button>
+                <p id="loginStatus" class="muted" role="status"></p>
+              </form>
+              <div id="resetPanel" class="card gh-signin gh-reset" hidden>
+                <form id="resetRequestForm" novalidate>
+                  <h2>Reset password</h2>
+                  <p class="note">Enter the email you use to sign in. We'll email you a 6-digit code and a reset link.</p>
+                  <label for="resetEmail">Email</label>
+                  <input id="resetEmail" type="email" autocomplete="username" inputmode="email">
+                  <button type="submit" id="resetSendBtn">Send Reset Code</button>
+                  <p id="resetRequestStatus" class="muted" role="status"></p>
+                  <p class="gh-reset-links"><button type="button" class="gh-linkbtn" id="resetHaveCode">Already have a code?</button><a href="#/login" id="resetBackFromRequest">Back to Sign In</a></p>
+                </form>
+                <form id="resetCompleteForm" novalidate hidden>
+                  <h2>Set a new password</h2>
+                  <p class="note" id="resetConfirmNote">Enter the 6-digit code from your email, then choose a new password.</p>
+                  <p id="resetNeutral" class="gh-reset-note" role="status" hidden></p>
+                  <label for="resetCodeEmail">Email</label>
+                  <input id="resetCodeEmail" type="email" autocomplete="username" inputmode="email">
+                  <div id="resetCodeWrap">
+                    <label for="resetCode">6-digit code</label>
+                    <input id="resetCode" class="gh-reset-code" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="7" pattern="[0-9 ]*">
+                  </div>
+                  <label for="resetNewPassword">New password</label>
+                  <input id="resetNewPassword" type="password" autocomplete="new-password">
+                  <p class="note gh-reset-rule">Use at least 10 characters.</p>
+                  <label for="resetNewPassword2">Confirm new password</label>
+                  <input id="resetNewPassword2" type="password" autocomplete="new-password">
+                  <button type="submit" id="resetSaveBtn">Save New Password</button>
+                  <p id="resetCompleteStatus" class="muted" role="status"></p>
+                  <p class="gh-reset-links"><button type="button" class="gh-linkbtn" id="resetResend">Didn't get it? Resend</button><a href="#/login" id="resetBackFromComplete">Back to Sign In</a></p>
+                </form>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+      <div class="gh-seam" aria-hidden="true"><picture><source media="(min-width: 900px)" srcset="assets/home/seams/c1x_d.svg"><img src="assets/home/seams/c1x_p.svg" alt=""></picture></div>
+      <section class="gh-brands" aria-labelledby="gh-brands-title">
+        <div class="gh-wrap">
+          <div class="gh-kick" aria-hidden="true"><i></i><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M6 21V12a6 6 0 0112 0v9"/><path d="M6 17h2M16 17h2"/></svg><i></i></div>
+          <h2 id="gh-brands-title">Two Brands. One Team.</h2>
+          <p class="gh-sub">Whichever store you work at, you're part of the B6 family.</p>
+          <div class="gh-brand-grid">
+            <article class="gh-brand gh-brand-pr" data-tip-brand="Pizza Ranch">
+              <div class="gh-brand-logo"><img class="gh-logo-pr" src="assets/home/pr-logo-white.png" alt="Pizza Ranch"></div>
+              <p class="gh-mission-label" data-tip-label>Our mission</p>
+              <p class="gh-mission" data-tip-text>“To give every guest a legendary experience”</p>
+              <div class="gh-stores"><span>Cottleville</span><span>Wentzville</span></div>
+            </article>
+            <article class="gh-brand gh-brand-zg" data-tip-brand="Ziggi's">
+              <div class="gh-brand-logo"><img class="gh-logo-zg" src="assets/logo-ziggis.png" alt="Ziggi's Coffee"></div>
+              <p class="gh-mission-label" data-tip-label>Our mission</p>
+              <p class="gh-mission" data-tip-text>“Not only provide a superior cup of coffee, but also superior service customers can rely on.”</p>
+              <div class="gh-stores"><span>St. Peters</span><span>Wentzville</span></div>
+            </article>
+          </div>
+        </div>
+      </section>
+      <div class="gh-seam" aria-hidden="true"><picture><source media="(min-width: 900px)" srcset="assets/home/seams/t2x_d.svg"><img src="assets/home/seams/t2x_p.svg" alt=""></picture></div>
+      <section class="gh-band" aria-labelledby="gh-tools-title">
+        <div class="gh-wrap">
+          <h2 id="gh-tools-title">Everything Your Shift Needs</h2>
+          <p class="gh-sub">Sign in to find the tools your store uses every day.</p>
+          <div class="gh-feats">
+            <article class="gh-feat"><div class="gh-feat-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="4" width="14" height="17" rx="2"/><path d="M9 4h6v3H9z"/><path d="M8.5 14l2.5 2.5 4.5-5"/></svg></div><h3>Audits</h3><p>Store checklists, done right on your phone.</p></article>
+            <article class="gh-feat"><div class="gh-feat-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="4" width="16" height="16" rx="3"/><path d="M8 12l3 3 5-6"/></svg></div><h3>My to-dos</h3><p>Your tasks in one simple list, including repeating work.</p></article>
+            <article class="gh-feat"><div class="gh-feat-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="9" r="5.5"/><path d="M8.5 13.5L7 21l5-2.5 5 2.5-1.5-7.5"/></svg></div><h3>Certifications</h3><p>See what you're certified in and what's next.</p></article>
+            <article class="gh-feat"><div class="gh-feat-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10 14a4 4 0 005.7 0l3-3a4 4 0 00-5.7-5.7l-1 1"/><path d="M14 10a4 4 0 00-5.7 0l-3 3a4 4 0 005.7 5.7l1-1"/></svg></div><h3>Links</h3><p>Team forms and links, like the Team Member Tuesday Form.</p></article>
+          </div>
+        </div>
+      </section>
+      <div class="gh-seam" aria-hidden="true"><picture><source media="(min-width: 900px)" srcset="assets/home/seams/t3x_d.svg"><img src="assets/home/seams/t3x_p.svg" alt=""></picture></div>
+      <section class="gh-help">
+        <div class="gh-wrap">
+          <div class="gh-help-card">
+            <div class="gh-help-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="9" cy="8" r="4"/><path d="M2 21c0-4 3-6 7-6s7 2 7 6"/><path d="M19 8v6M16 11h6"/></svg></div>
+            <div class="gh-help-copy">
+              <h2>New team member?</h2>
+              <p>Ask your manager or an admin for your login. They'll set up your email and password.</p>
+            </div>
+          </div>
+        </div>
+      </section>
+      <footer class="gh-foot">
+        <div class="gh-wrap">
+          <div>
+            <img class="gh-foot-logo" src="assets/home/b6-logo-clean.png" alt="B6 Management Group">
+            <div class="gh-foot-small">For B6 team members.<br>Pizza Ranch: Cottleville, Wentzville<br>Ziggi's Coffee: St. Peters, Wentzville</div>
+          </div>
+          <div class="gh-foot-copy">Need help? Ask your manager or an admin.<br>© 2026 B6 Management</div>
+        </div>
+      </footer>
+    </section>
+
+    <section id="view-settings" class="view">
+      <p><a class="button" href="#/home" data-nav="home">← Home</a></p>
+      <h1>Settings</h1>
+      <div id="settingsRoot"></div>
+    </section>
+
+    <section id="view-feedback" class="view">
+      <p><a class="button" href="#/home" data-nav="home">← Home</a></p>
+      <h1>Feedback</h1>
+      <div id="feedbackRoot"></div>
+    </section>
+
+    <section id="view-photo" class="view">
+      <h1>Add your profile photo</h1>
+      <p class="muted">Take a photo or choose one you already have. It shows next to your name, and you only need to do this once.</p>
+      <div id="photoGateRoot" class="card"></div>
+    </section>
+
+    <section id="view-password" class="view">
+      <h1>Choose a new password</h1>
+      <p class="muted">Use at least 10 characters. After this, the temporary password stops working.</p>
+      <form id="passwordForm" class="card">
+        <label for="currentPassword">Current password</label>
+        <input id="currentPassword" type="password" autocomplete="current-password" required>
+        <label for="newPassword">New password</label>
+        <input id="newPassword" type="password" autocomplete="new-password" required>
+        <label for="newPassword2">Type the new password again</label>
+        <input id="newPassword2" type="password" autocomplete="new-password" required>
+        <button type="submit">Save password</button>
+        <p id="passwordStatus" class="muted" role="status"></p>
+      </form>
+    </section>
+
+    <section id="view-links" class="view">
+      <h1>Links</h1>
+      <div id="linkList" class="link-list"></div>
+      <footer id="linkSocials" class="link-socials"></footer>
+    </section>
+
+    <section id="view-logs" class="view">
+      <div id="logsRoot"></div>
+    </section>
+
+    <section id="view-start" class="view">
+      <div id="startRoot"></div>
+    </section>
+
+    <section id="view-home" class="view">
+      <div id="homeRoot"><p class="muted">Loading home…</p></div>
+    </section>
+
+    <section id="view-templates" class="view">
+      <p><a class="button" href="#/home" data-nav="home">← Home</a></p>
+      <h1>Audits</h1>
+      <div class="card">
+        <label for="auditStore"><strong>Store for this audit</strong> <span class="muted">(required)</span></label>
+        <select id="auditStore" required>
+          <option value="">Select a store…</option>
+        </select>
+        <p class="muted">Pick the store first. Only checklists that apply to that store appear below.</p>
+      </div>
+      <p class="muted">Then choose a checklist to start.</p>
+      <div id="pausedForStore"></div>
+      <div id="savedAudits"></div>
+      <div id="templates">Select a store to see checklists…</div>
+    </section>
+
+    <section id="view-users" class="view">
+      <p><a class="button" href="#/home" data-nav="home">← Home</a></p>
+      <h1>Users</h1>
+      <div id="usersList">Loading…</div>
+    </section>
+
+    <section id="view-audit" class="view">
+      <div id="auditBox"></div>
+    </section>
+
+    <section id="view-todos" class="view">
+      <div id="todosBox"></div>
+    </section>
+
+    <section id="view-mytodos" class="view">
+      <p><a class="button" href="#/home" data-nav="home">← Home</a></p>
+      <h1>To-Dos</h1>
+      <div id="myTodosTabs" class="nav-row builder-area-nav todo-view-tabs" aria-label="To-Dos"></div>
+      <p class="nav-row" id="myTodosActions" hidden>
+        <button type="button" id="addTodoBtn">+ Add To-Do</button>
+        <a class="button secondary" id="myTodosPastDue" href="#/reports" data-nav="pastdue" data-cap="pastdue" hidden>Reports</a>
+      </p>
+      <p id="myTodosNotice" class="muted" hidden></p>
+      <div id="myTodosStatus" class="todo-status-bar"></div>
+      <div id="myTodosStore" class="todo-store-bar"></div>
+      <div id="myTodosList">Loading…</div>
+    </section>
+
+    <section id="view-certs" class="view">
+      <div id="certsBox"></div>
+    </section>
+
+    <section id="view-cert-builder" class="view">
+      <div id="certBuilderBox"></div>
+    </section>
+
+    <section id="view-bills" class="view">
+      <div id="billsRoot"></div>
+    </section>
+    <section id="view-inventory" class="view">
+      <div id="inventoryRoot"></div>
+    </section>
+    <section id="view-ziggis-quiz" class="view">
+      <div id="ziggisQuizRoot"></div>
+    </section>
+    <section id="view-daily-recap" class="view">
+      <div id="dailyRecapRoot"></div>
+    </section>
+    <section id="view-snapshots" class="view">
+      <div id="snapshotsRoot"></div>
+    </section>
+    <section id="view-team-member-tuesday" class="view">
+      <p><a class="button" href="#/links" data-nav="links">← Links</a></p>
+      <div id="teamMemberTuesdayRoot"></div>
+    </section>
+    <section id="view-pastdue" class="view">
+      <p><a class="button" href="#/home" data-nav="home">← Home</a></p>
+      <h1>Reports</h1>
+      <p class="muted">Admins only. The first view is still open tasks due before today. Filters can show other dates and statuses.</p>
+      <p class="past-due-toolbar">
+        <a class="button secondary" id="reportsBackToTodos" href="#/todos" data-nav="mytodos" data-cap="todos" hidden>Back to To-Dos</a>
+        <button type="button" id="refreshPastDue">Refresh</button>
+        <span class="export-menu" id="pastDueExport">
+          <button type="button" id="pastDueExportBtn" aria-haspopup="true" aria-expanded="false" aria-controls="pastDueExportMenu">Export ▾</button>
+          <span class="export-menu-list" id="pastDueExportMenu" hidden role="menu">
+            <button type="button" role="menuitem" data-export="pdf">Export as PDF</button>
+            <button type="button" role="menuitem" data-export="excel">Download Excel (.xlsx)</button>
+            <button type="button" role="menuitem" data-export="sheet">Create Google Sheet</button>
+          </span>
+        </span>
+      </p>
+      <p id="pastDueExportStatus" class="muted" role="status"></p>
+      <p id="pastDueAuth" class="muted">Checking access…</p>
+      <div id="pastDueFilters"></div>
+      <div id="pastDueBox"></div>
+    </section>
+
+    <section id="view-builder" class="view">
+      <p><a class="button" href="#/home" data-nav="home">← Home</a></p>
+      <p id="builderAreaNav" class="nav-row builder-area-nav" aria-label="Builder">
+        <a class="button" href="#/builder" data-nav="builder" data-cap="builder">Audits</a>
+        <a class="button secondary" href="#/builder/certifications" data-nav="cert-builder" data-cap="certs.edit">Certifications</a>
+        <a class="button secondary" href="#/builder/checklists" data-nav="builder-checklists" data-cap="logs.edit">Checklists</a>
+      </p>
+      <h1>Template builder</h1>
+      <p class="muted">Admins only. Edit scored audit templates, store targeting, answer choices, and to-do rules. Daily food-safety checklists are on the Checklists tab.</p>
+      <p id="builderAuth" class="muted">Checking access…</p>
+      <div id="builderSchema" class="card" hidden>
+        <strong>Sheet columns</strong>
+        <p class="muted">Adds any missing password columns, the profile photo column, store roles, Applies to, full-points answer, to-do reminder columns, and the Sessions tab. Does not change existing cell values.</p>
+        <button type="button" id="runSchema">Add missing columns</button>
+        <p id="builderSchemaStatus" class="muted"></p>
+      </div>
+      <div id="builderCreate" class="card" hidden>
+        <strong>Create a checklist</strong>
+        <p><input type="text" id="newTemplateName" placeholder="Checklist name (required)"></p>
+        <p><input type="text" id="newTemplateDescription" placeholder="Short description (optional)"></p>
+        <p><label for="newTemplateApplies"><strong>Applies to</strong></label>
+          <select id="newTemplateApplies">
+            <option value="ALL" selected>All stores</option>
+            <option value="RANCH">Pizza Ranch only (WPR + CPR)</option>
+            <option value="ZIGGIS">Ziggi's only (WZ + SPZ)</option>
+            <option value="SELECTED">Selected stores…</option>
+          </select></p>
+        <div id="newTemplateStorePick" hidden>
+          <label><input type="checkbox" value="WPR" class="newAppliesStore"> WPR</label>
+          <label><input type="checkbox" value="CPR" class="newAppliesStore"> CPR</label>
+          <label><input type="checkbox" value="WZ" class="newAppliesStore"> WZ</label>
+          <label><input type="checkbox" value="SPZ" class="newAppliesStore"> SPZ</label>
+        </div>
+        <button type="button" id="submitNewTemplate">Create template</button>
+        <p id="builderCreateStatus" class="muted"></p>
+      </div>
+      <div id="builderList">Loading…</div>
+    </section>
+
+    <section id="view-builder-detail" class="view">
+      <p><a class="button" href="#/builder" data-nav="builder">← Templates</a></p>
+      <p id="builderDetailAreaNav" class="nav-row builder-area-nav" aria-label="Builder">
+        <a class="button" href="#/builder" data-nav="builder" data-cap="builder">Audits</a>
+        <a class="button secondary" href="#/builder/certifications" data-nav="cert-builder" data-cap="certs.edit">Certifications</a>
+        <a class="button secondary" href="#/builder/checklists" data-nav="builder-checklists" data-cap="logs.edit">Checklists</a>
+      </p>
+      <h1 id="builderDetailTitle">Edit template</h1>
+      <div id="builderRename" class="card">
+        <strong>Checklist settings</strong>
+        <p><input type="text" id="renameTemplateName" placeholder="Checklist name"></p>
+        <p><label for="editTemplateApplies"><strong>Applies to</strong></label>
+          <select id="editTemplateApplies">
+            <option value="ALL">All stores</option>
+            <option value="RANCH">Pizza Ranch only (WPR + CPR)</option>
+            <option value="ZIGGIS">Ziggi's only (WZ + SPZ)</option>
+            <option value="SELECTED">Selected stores…</option>
+          </select></p>
+        <div id="editTemplateStorePick" hidden>
+          <label><input type="checkbox" value="WPR" class="editAppliesStore"> WPR</label>
+          <label><input type="checkbox" value="CPR" class="editAppliesStore"> CPR</label>
+          <label><input type="checkbox" value="WZ" class="editAppliesStore"> WZ</label>
+          <label><input type="checkbox" value="SPZ" class="editAppliesStore"> SPZ</label>
+        </div>
+        <button type="button" id="submitTemplateMeta">Save checklist settings</button>
+        <button type="button" id="saveAllBuilder" class="good">Save all</button>
+        <p class="muted">Save all writes checklist settings and every existing question below (it checks them first). Add question stays separate.</p>
+        <p id="builderRenameStatus" class="muted"></p>
+        <p id="builderSaveAllStatus" class="muted"></p>
+      </div>
+      <div id="builderAddQuestion" class="card">
+        <strong>Add question</strong>
+        <p class="muted">Types: Yes/No or Multiple choice. To-do rule blank = default title; OFF disables the auto to-do.</p>
+        <p><input type="text" id="newQSection" placeholder="Section (required)"></p>
+        <p><input type="text" id="newQText" placeholder="Question text (required)"></p>
+        <p><input type="text" id="newQPoints" placeholder="Points (0–100)" value="5"></p>
+        <p><label for="newQType"><strong>Type</strong></label>
+          <select id="newQType">
+            <option value="yesno" selected>Yes / No</option>
+            <option value="multiple">Multiple choice</option>
+          </select></p>
+        <div id="newQYesNoFields">
+          <p><label for="newQFull"><strong>Full points when the answer is</strong></label>
+            <select id="newQFull">
+              <option value="yes" selected>Yes</option>
+              <option value="no">No</option>
+            </select></p>
+        </div>
+        <div id="newQMultipleFields" hidden>
+          <p><input type="text" id="newQOptions" placeholder="Choices: Good:5|Fair:3|Poor:0"></p>
+        </div>
+        <p><input type="text" id="newQTodo" placeholder="To-do title if imperfect (or OFF)"></p>
+        <button type="button" id="submitNewQuestion">Add question</button>
+        <p id="builderAddQStatus" class="muted"></p>
+      </div>
+      <h2>Questions</h2>
+      <div id="builderQuestions">Loading…</div>
+    </section>
+
+    <section id="view-builder-checklists" class="view">
+      <div id="builderChecklistsRoot"></div>
+    </section>
+  </main>
+  <footer id="siteFooter" class="site-footer no-print" hidden>
+    <a href="faq.html">FAQ</a>
+    <a href="#/feedback" data-nav="feedback">Feedback</a>
+  </footer>
+  <div id="photoModal" class="modal" hidden>
+    <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="photoModalTitle">
+      <h2 id="photoModalTitle">Profile picture</h2>
+      <p class="muted">This picture shows in the circle at the top of the page. A square crop is saved with your account.</p>
+      <div id="photoModalPreview"></div>
+      <p id="photoModalStatus" class="muted" role="status"></p>
+      <p class="nav-row">
+        <button type="button" id="photoChoose">Choose a photo</button>
+        <button type="button" id="photoRemove" class="secondary" hidden>Remove photo</button>
+      </p>
+      <p class="nav-row">
+        <button type="button" id="photoSave" hidden>Save picture</button>
+        <button type="button" id="photoCancel" class="secondary">Cancel</button>
+      </p>
+      <input id="photoFile" type="file" accept="image/*" class="visually-hidden">
+    </div>
+  </div>
+  <div id="todoCreateModal" class="modal" hidden>
+    <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="todoCreateHeading">
+      <h2 id="todoCreateHeading">Add a to-do</h2>
+      <p class="muted">This task is not tied to an audit. Assign it to anyone who works at the selected store.</p>
+      <form id="todoCreateForm">
+        <p>
+          <label for="todoCreateKind">What should this create?</label>
+          <select id="todoCreateKind">
+            <option value="task">To-do</option>
+            <option value="audit">Scheduled audit</option>
+          </select>
+        </p>
+        <p id="todoCreateTemplateWrap" hidden>
+          <label for="todoCreateTemplate">Checklist</label>
+          <select id="todoCreateTemplate"></select>
+        </p>
+        <p id="todoCreateStoreWrap">
+          <span class="todo-create-label" id="todoCreateStoreLabel">Stores</span>
+          <span id="todoCreateStore" class="todo-store-picker" role="group" aria-labelledby="todoCreateStoreLabel">
+            <button type="button" id="todoCreateStoreTrigger" class="todo-store-trigger" aria-haspopup="listbox" aria-expanded="false" aria-controls="todoCreateStorePanel">
+              <span id="todoCreateStoreTriggerText" class="todo-store-trigger-text">Select stores…</span>
+              <span class="todo-store-caret" aria-hidden="true"></span>
+            </button>
+            <span id="todoCreateStoreChips" class="todo-store-chips" hidden></span>
+            <span id="todoCreateStorePanel" class="todo-store-panel" hidden role="group" aria-labelledby="todoCreateStoreLabel">
+              <span class="todo-store-panel-head">
+                <button type="button" id="todoCreateStoreClear" class="todo-store-clear" hidden>Clear</button>
+              </span>
+              <span id="todoCreateStoreList" class="todo-store-list" role="listbox" aria-multiselectable="true"></span>
+            </span>
+          </span>
+          <span id="todoCreateStoreStatic" class="todo-create-store" hidden></span>
+        </p>
+        <fieldset id="todoCreateStoreMode" class="todo-create-mode" hidden>
+          <legend>When more than one store is selected</legend>
+          <label class="todo-create-choice">
+            <input type="radio" name="todoCreateStoreMode" value="any">
+            <span><strong>Any store can finish it</strong> — One shared to-do across these stores. Once completed, it's done.</span>
+          </label>
+          <label class="todo-create-choice">
+            <input type="radio" name="todoCreateStoreMode" value="each" checked>
+            <span><strong>Each store must finish it</strong> — Creates a separate to-do for each selected store.</span>
+          </label>
+        </fieldset>
+        <p>
+          <label for="todoCreateTitleInput">Task</label>
+          <input type="text" id="todoCreateTitleInput" maxlength="140" required>
+        </p>
+        <p>
+          <label for="todoCreateDetails">Details</label>
+          <textarea id="todoCreateDetails" rows="5" maxlength="4000" placeholder="Optional notes"></textarea>
+        </p>
+        <p>
+          <span class="todo-create-label" id="todoCreateAssignLabel">Assign to</span>
+          <span id="todoCreateAssign" class="todo-people-picker" role="group" aria-labelledby="todoCreateAssignLabel">
+            <button type="button" id="todoCreatePeopleTrigger" class="todo-people-trigger" aria-haspopup="listbox" aria-expanded="false" aria-controls="todoCreatePeoplePanel">
+              <span id="todoCreatePeopleTriggerText" class="todo-people-trigger-text">Anyone at store (optional)</span>
+              <span class="todo-people-caret" aria-hidden="true"></span>
+            </button>
+            <span id="todoCreatePeopleChips" class="todo-people-chips" hidden></span>
+            <span id="todoCreatePeoplePanel" class="todo-people-panel" hidden role="group" aria-labelledby="todoCreateAssignLabel">
+              <span class="todo-people-panel-head">
+                <input type="search" id="todoCreatePeopleSearch" class="todo-people-search" placeholder="Search people…" autocomplete="off" aria-label="Search people">
+                <button type="button" id="todoCreatePeopleClear" class="todo-people-clear" hidden>Clear</button>
+              </span>
+              <span id="todoCreatePeopleList" class="todo-people-list" role="listbox" aria-multiselectable="true"></span>
+            </span>
+          </span>
+          <span class="muted todo-create-hint">Leave everyone unchecked to keep this unassigned.</span>
+        </p>
+        <fieldset id="todoCreatePeopleMode" class="todo-create-mode" hidden>
+          <legend>When more than one person is selected</legend>
+          <label class="todo-create-choice">
+            <input type="radio" name="todoCreatePeopleMode" value="anyone" checked>
+            <span><strong>Anyone can finish it</strong> — One shared to-do. Once anyone assigned checks it off, it's done.</span>
+          </label>
+          <label class="todo-create-choice">
+            <input type="radio" name="todoCreatePeopleMode" value="everyone">
+            <span><strong>Everyone must finish it</strong> — Creates a separate to-do for each person to finish.</span>
+          </label>
+        </fieldset>
+        <p>
+          <label for="todoCreateDue">Due date</label>
+          <input type="date" id="todoCreateDue">
+        </p>
+        <p class="todo-create-lock">
+          <label class="todo-create-choice" for="todoCreateDueLocked">
+            <input type="checkbox" id="todoCreateDueLocked">
+            <span>Lock due date (cannot be edited)</span>
+          </label>
+        </p>
+        <fieldset id="todoCreateRepeat" class="todo-create-mode">
+          <legend>Repeat</legend>
+          <p>
+            <label for="todoCreateFrequency">How often?</label>
+            <select id="todoCreateFrequency">
+              <option value="once">One-time</option>
+              <option value="daily">Every day</option>
+              <option value="weekly">Weekly</option>
+              <option value="monthly">Monthly</option>
+            </select>
+          </p>
+          <p id="todoCreateWeekdayWrap" hidden>
+            <label for="todoCreateWeekday">Day of the week</label>
+            <select id="todoCreateWeekday">
+              <option value="0">Sunday</option>
+              <option value="1">Monday</option>
+              <option value="2">Tuesday</option>
+              <option value="3">Wednesday</option>
+              <option value="4">Thursday</option>
+              <option value="5">Friday</option>
+              <option value="6">Saturday</option>
+            </select>
+          </p>
+          <p id="todoCreateMonthDayWrap" hidden>
+            <label for="todoCreateMonthDay">Day of the month</label>
+            <select id="todoCreateMonthDay"></select>
+          </p>
+          <p id="todoCreateStartWrap" hidden>
+            <label for="todoCreateStart">First date (leave blank for today)</label>
+            <input type="date" id="todoCreateStart">
+          </p>
+          <p id="todoCreateDueInWrap" hidden>
+            <label for="todoCreateDueInDays">Due this many days after it is created</label>
+            <input type="number" id="todoCreateDueInDays" min="0" max="90" value="0">
+          </p>
+        </fieldset>
+        <p id="todoCreateStatus" class="muted" role="status"></p>
+        <p class="nav-row">
+          <button type="submit" id="todoCreateSave">Create to-do</button>
+          <button type="button" class="secondary" id="todoCreateCancel">Cancel</button>
+        </p>
+      </form>
+    </div>
+  </div>
+  <div id="todoDueConfirmModal" class="modal" hidden>
+    <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="todoDueConfirmTitle" aria-describedby="todoDueConfirmText">
+      <h2 id="todoDueConfirmTitle">Change due date?</h2>
+      <p id="todoDueConfirmText"></p>
+      <p class="nav-row">
+        <button type="button" id="todoDueConfirmYes">Yes</button>
+        <button type="button" class="secondary" id="todoDueConfirmCancel">Cancel</button>
+      </p>
+    </div>
+  </div>
+  <dialog id="installDialog" class="install-dialog" aria-labelledby="installDialogTitle">
+    <div class="install-dialog-card">
+      <h2 id="installDialogTitle" tabindex="-1">Add B6 to your home screen</h2>
+      <p id="installDialogIntro"></p>
+      <ol id="installDialogSteps" class="install-steps"></ol>
+      <p id="installDialogTip" class="install-tip" hidden></p>
+      <button type="button" class="install-close" id="installDialogClose">Got it</button>
+    </div>
+  </dialog>
+  <noscript><p>B6 Management needs JavaScript.</p></noscript>
+  <script type="module" src="js/app.js"></script>
+</body>
+</html>
