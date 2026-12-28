@@ -1,5 +1,6 @@
 import { api } from "./api.js";
 import { readScreenCache, writeScreenCache, skeletonHtml } from "./screen-cache.js";
+import { sameJson } from "./refresh-guard.js";
 import { appliesValue, escapeHtml } from "./audit-ui.js";
 import { openChecklistPoster } from "./checklist-qr.js";
 import { hasCapability } from "./roles.js";
@@ -97,6 +98,12 @@ function collectQuestion(questionId) {
   };
 }
 
+function builderCreateDirty() {
+  const name = document.getElementById("newTemplateName");
+  const description = document.getElementById("newTemplateDescription");
+  return !!((name && String(name.value || "").trim()) || (description && String(description.value || "").trim()));
+}
+
 function newQuestionDirty() {
   const section = document.getElementById("newQSection").value || "";
   const text = document.getElementById("newQText").value || "";
@@ -131,6 +138,7 @@ export async function loadBuilderHome() {
     auth.textContent = "Signed in as admin: " + (payload.access.email || "");
     createBox.hidden = false;
     document.getElementById("builderSchema").hidden = false;
+    if (painted && (newQuestionDirty() || builderCreateDirty() || sameJson(cached, payload))) return;
     renderTemplates(payload.templates || []);
   } catch (err) {
     if (painted) return;

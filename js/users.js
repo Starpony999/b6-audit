@@ -1,5 +1,6 @@
 import { api } from "./api.js";
 import { readScreenCache, writeScreenCache, skeletonHtml } from "./screen-cache.js";
+import { focusedControl, sameJson } from "./refresh-guard.js";
 import { formatChicagoCreatedWhen } from "./dates.js";
 import { fileToAvatarDataUrl, initialsFor, isAvatarDataUrl } from "./profile.js";
 import {
@@ -1162,7 +1163,7 @@ function openDeleteDialog(person, reload, request) {
 // fresh list arrives. If the admin is already filling in "Add someone", that
 // repaint must not rebuild the form: replacing it drops keyboard focus (so Tab
 // stops moving between fields) and wipes whatever was typed.
-function addSomeoneFormInUse(form) {
+export function addSomeoneFormInUse(form) {
   if (!form) return false;
   const doc = form.ownerDocument;
   const active = doc ? doc.activeElement : null;
@@ -1206,6 +1207,12 @@ export async function renderUsers(box, user, options) {
   try {
     const fresh = await api("listUsers");
     writeScreenCache(user, "users", fresh);
+    const addForm = box.querySelector("form.add-person-form");
+    const addInUse = addSomeoneFormInUse(addForm);
+    const editOpen = Array.from(box.querySelectorAll("form")).some((form) => form.classList.contains("card") && !form.classList.contains("add-person-form") && !form.hidden);
+    const focused = focusedControl(box);
+    const focusInAdd = !!(focused && addForm && addForm.contains(focused));
+    if (painted && (editOpen || (focused && !focusInAdd && !addInUse) || sameJson(cached, fresh))) return;
     renderPeople(box, fresh, reload, options);
   } catch (err) {
     if (!painted) box.textContent = err.message || "People could not be loaded.";

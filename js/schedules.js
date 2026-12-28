@@ -4,6 +4,7 @@
 
 import { api } from "./api.js";
 import { readScreenCache, writeScreenCache } from "./screen-cache.js";
+import { focusedControl, sameJson } from "./refresh-guard.js";
 import { escapeHtml } from "./audit-ui.js";
 import { hasCapability } from "./roles.js";
 import { storesForScheduleEdit } from "./profile.js";
@@ -58,6 +59,11 @@ export async function renderRecurringTodos(root, user, spec) {
     const data = await api("listSchedules");
     writeScreenCache(user, "schedules", data);
     if (info.notice) data.notice = info.notice;
+    const editingOpen = !!(scheduleRoot.querySelector && scheduleRoot.querySelector("form.schedule-form"));
+    if (painted && (editingOpen || focusedControl(scheduleRoot) || sameJson(cached, data))) {
+      if (scheduleOnChange) scheduleOnChange(data);
+      return data;
+    }
     paint(scheduleRoot, data, info.editing || null);
     if (scheduleOnChange) scheduleOnChange(data);
     focusSchedule(info.scheduleId);

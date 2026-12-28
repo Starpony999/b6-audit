@@ -1,4 +1,5 @@
 import { api, apiBatch, batchResult, clearToken, getToken, scriptConfigured, sendKeepalive, setToken } from "./api.js";
+import { captureValuesById, focusedControl, restoreValuesById, sameJson } from "./refresh-guard.js";
 import { dateInputValue, formatCalendarDay, formatChicagoWhen } from "./dates.js";
 import {
   auditQuestionHtml,
@@ -893,6 +894,8 @@ async function renderSettingsPage(route) {
   if (canViewAs) reads.push({ action: "listViewAsTargets" });
   if (state.user && !state.viewingAs) reads.push({ action: "getHomeLayoutConfig" });
   if (!reads.length) return;
+  const beforePeople = JSON.stringify(people);
+  const beforeLayout = JSON.stringify((state.user && state.user.homeLayoutConfig) || null);
   try {
     const results = await apiBatch(reads);
     let index = 0;
@@ -914,6 +917,8 @@ async function renderSettingsPage(route) {
   } catch (err) {
     if (canViewAs && !people.length) peopleError = err.message || "People could not be loaded.";
   }
+  const afterLayout = JSON.stringify((state.user && state.user.homeLayoutConfig) || null);
+  if (JSON.stringify(people) === beforePeople && afterLayout === beforeLayout && !peopleError) return;
   paintSettingsPage(route, people, peopleError);
 }
 
@@ -1979,7 +1984,26 @@ async function loadMyTodos(route) {
     const data = batchResult(results[0]);
     myTodosCache = data.todos || [];
     writeScreenCache(state.user, "myTodos", { todos: myTodosCache });
-    renderMyTodos(myTodosCache);
+    const todoModal = document.getElementById("todoCreateModal");
+    const todoBusy = !!(todoModal && !todoModal.hidden) || !!focusedControl(box);
+    const todoUnchanged = !!(todosPainted && cachedTodos && sameJson(cachedTodos.todos, myTodosCache));
+    const redrawTodos = () => {
+      const todoDrafts = {};
+      if (box) {
+        Array.from(box.querySelectorAll("textarea")).forEach((field) => {
+          if (field.id) todoDrafts[field.id] = field.value;
+        });
+      }
+      const todoFocus = focusedControl(box);
+      const todoFocusId = todoFocus && todoFocus.id;
+      renderMyTodos(myTodosCache);
+      restoreValuesById(box, todoDrafts);
+      if (todoFocusId) {
+        const again = box.querySelector("#" + todoFocusId);
+        if (again && again.focus) again.focus();
+      }
+    };
+    if (!(todosPainted && (todoBusy || todoUnchanged))) redrawTodos();
     if (!wantsRecurring) {
       myRecurringCount = 0;
     } else {
@@ -1987,7 +2011,7 @@ async function loadMyTodos(route) {
       if (listed) writeScreenCache(state.user, "schedules", listed);
       myRecurringCount = listed ? (listed.schedules || []).length : 0;
       // The recurring tab already lists schedules itself; only refresh the tab count here.
-      if (myTodosTab !== "recurring" && tabs && tabs.isConnected !== false) renderMyTodos(myTodosCache);
+      if (myTodosTab !== "recurring" && tabs && tabs.isConnected !== false && !todoBusy) redrawTodos();
     }
   } catch (err) {
     if (request !== myTodosRequest || todosPainted) return;
@@ -3083,7 +3107,10 @@ async function loadPastDue() {
     pastDueFilters = loadPastDueFilters(localStorage, state.user && state.user.email);
     pastDueUndos = [];
     writeScreenCache(state.user, "pastDue", { report: pastDueReport, views: pastDueViews });
-    renderPastDuePage();
+    const reportRoot = document.getElementById("view-pastdue");
+    if (!(pastDuePainted && (focusedControl(reportRoot) || (cachedReport && sameJson(cachedReport.report, pastDueReport) && sameJson(cachedReport.views, pastDueViews))))) {
+      renderPastDuePage();
+    }
   } catch (err) {
     if (pastDuePainted) return;
     setStatus("pastDueAuth", err.message, true);
