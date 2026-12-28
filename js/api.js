@@ -158,6 +158,9 @@ async function sendApi(action, payload, opts) {
       clearToken();
       clearViewAs(sessionStore());
       try { clearScreenCaches(); } catch (cacheErr) {}
+      if (typeof window !== "undefined" && typeof window.dispatchEvent === "function") {
+        try { window.dispatchEvent(new CustomEvent("b6-session-expired")); } catch (eventErr) {}
+      }
     }
     if (err.code === "needs-profile-photo" && typeof window !== "undefined" && typeof window.dispatchEvent === "function") {
       try { window.dispatchEvent(new CustomEvent("b6-needs-photo")); } catch (eventErr) {}

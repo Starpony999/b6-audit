@@ -66,6 +66,19 @@ function optionRow(name, value, title, blurb, checked) {
   return label;
 }
 
+// A first paint can show "Loading people…" with an empty list. When the
+// fetch then returns that same empty list, the page still has to redraw so
+// the empty-state text replaces the loading message.
+export function settingsPeopleRefreshNeeded(before, after) {
+  const prev = before || {};
+  const next = after || {};
+  if (String(prev.peopleJson || "") !== String(next.peopleJson || "")) return true;
+  if (String(prev.layoutJson || "") !== String(next.layoutJson || "")) return true;
+  if (next.peopleError) return true;
+  if (!!prev.peopleLoaded !== !!next.peopleLoaded) return true;
+  return false;
+}
+
 export function renderSettings(root, ctx) {
   if (!root) return;
   const previous = {

@@ -159,7 +159,7 @@ import {
   storesForTodoCreate,
 } from "./todo-create.js";
 import { detectPhotoEnvironment, mountRequiredPhoto } from "./profile-photo.js";
-import { bindPhotoModal, renderSettings } from "./settings.js";
+import { bindPhotoModal, renderSettings, settingsPeopleRefreshNeeded } from "./settings.js";
 import { renderFeedback } from "./feedback.js";
 import { renderTeamMemberTuesday, showTeamMemberTuesdayMenu } from "./team-member-tuesday.js";
 import { renderBillsPage, resetBillsPage } from "./bills-page.js";
@@ -171,8 +171,9 @@ import {
   clearScreenCaches,
   readMeCache,
   readScreenCache,
+  scopedTodosMemoryPaint,
+  screenScope,
   skeletonHtml,
-  todosForImmediatePaint,
   writeMeCache,
   writeScreenCache,
 } from "./screen-cache.js";
@@ -901,6 +902,7 @@ async function renderSettingsPage(route) {
   if (!reads.length) return;
   const beforePeople = JSON.stringify(people);
   const beforeLayout = JSON.stringify((state.user && state.user.homeLayoutConfig) || null);
+  const beforePeopleLoaded = peopleLoaded;
   try {
     const results = await apiBatch(reads);
     let index = 0;
@@ -926,7 +928,10 @@ async function renderSettingsPage(route) {
     if (canViewAs) peopleLoaded = true;
   }
   const afterLayout = JSON.stringify((state.user && state.user.homeLayoutConfig) || null);
-  if (JSON.stringify(people) === beforePeople && afterLayout === beforeLayout && !peopleError) return;
+  if (!settingsPeopleRefreshNeeded(
+    { peopleJson: beforePeople, layoutJson: beforeLayout, peopleLoaded: beforePeopleLoaded },
+    { peopleJson: JSON.stringify(people), layoutJson: afterLayout, peopleError, peopleLoaded },
+  )) return;
   paintSettingsPage(route, people, peopleError, canViewAs && !peopleLoaded);
 }
 
@@ -1099,8 +1104,7 @@ function invalidateSignedInViews() {
   resetDailyRecapPage();
   resetSnapshotsPage();
   myTodosRequest += 1;
-  myTodosCache = [];
-  myTodosReady = false;
+  clearMyTodosMemory();
   const todosBox = document.getElementById("myTodosList");
   const todosBar = document.getElementById("myTodosStore");
   const todosTabs = document.getElementById("myTodosTabs");
@@ -1188,6 +1192,7 @@ function paintHome() {
 
 function acceptSession(data) {
   clearViewAs(sessionStorage);
+  clearMyTodosMemory();
   setToken(data.token);
   state.viewingAs = null;
   state.user = data.user;
@@ -1955,6 +1960,7 @@ let myTodosStatus = "all";
 let myRecurringCount = 0;
 let myTodosCache = [];
 let myTodosReady = false;
+let myTodosScope = "";
 let myTodoUndos = [];
 let pastDueUndos = [];
 let pendingTodoFocus = "";
@@ -1980,13 +1986,15 @@ async function loadMyTodos(route) {
   // from that save paints immediately instead of a blank Loading screen.
   let todosPainted = false;
   const cachedTodos = myTodosTab === "recurring" ? null : readScreenCache(state.user, "myTodos");
+  if (myTodosReady && myTodosScope !== screenScope(state.user)) clearMyTodosMemory();
   const instantTodos = myTodosTab === "recurring"
     ? null
-    : todosForImmediatePaint(cachedTodos, myTodosReady, myTodosCache);
+    : scopedTodosMemoryPaint(cachedTodos, myTodosMemory(), state.user);
   if (instantTodos) {
     try {
       myTodosCache = instantTodos;
-      myTodosReady = true;
+      myTodosScope = screenScope(state.user);
+      myTodosReady = !!myTodosScope;
       renderMyTodos(myTodosCache);
       todosPainted = true;
     } catch (err) { todosPainted = false; }
@@ -2040,9 +2048,20 @@ async function loadMyTodos(route) {
   }
 }
 
+function myTodosMemory() {
+  return { scope: myTodosScope, ready: myTodosReady, todos: myTodosCache };
+}
+
+function clearMyTodosMemory() {
+  myTodosCache = [];
+  myTodosReady = false;
+  myTodosScope = "";
+}
+
 function rememberMyTodos(todos) {
   myTodosCache = Array.isArray(todos) ? todos : [];
-  myTodosReady = true;
+  myTodosScope = screenScope(state.user);
+  myTodosReady = !!myTodosScope;
   if (state.user) writeScreenCache(state.user, "myTodos", { todos: myTodosCache });
 }
 
@@ -3804,8 +3823,7 @@ async function logout() {
   try { await api("logout"); } catch (err) {}
   clearToken();
   clearScreenCaches();
-  myTodosCache = [];
-  myTodosReady = false;
+  clearMyTodosMemory();
   resetBillsPage();
   resetInventoryPage();
   resetZiggisQuizPage();
@@ -3893,6 +3911,9 @@ async function init() {
     rewriteLegacyIssuesHash();
     if (!state.ready) return;
     applyRoute(routeFromHash(location.hash));
+  });
+  window.addEventListener("b6-session-expired", () => {
+    clearMyTodosMemory();
   });
   window.addEventListener("b6-needs-photo", () => {
     if (!state.ready || !state.user || state.viewingAs || state.user.mustChangePassword) return;
@@ -4084,6 +4105,7 @@ async function init() {
     if (expired) {
       clearToken();
       clearViewAs(sessionStorage);
+      clearMyTodosMemory();
       resetThemeMemory();
       state.user = null;
       state.stores = [];
@@ -4180,6 +4202,7 @@ async function resumeSignedIn() {
     if (expired) {
       clearToken();
       clearViewAs(sessionStorage);
+      clearMyTodosMemory();
       resetThemeMemory();
       state.user = null;
       state.stores = [];

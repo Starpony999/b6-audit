@@ -8,11 +8,13 @@ import { clearApiReadCache } from "../js/api-cache.js";
 import {
   clearScreenCaches,
   readScreenCache,
+  scopedTodosMemoryPaint,
+  screenScope,
   todosForImmediatePaint,
   writeScreenCache,
 } from "../js/screen-cache.js";
 import { renderViewAsCard } from "../js/view-as.js";
-import { renderSettings } from "../js/settings.js";
+import { renderSettings, settingsPeopleRefreshNeeded } from "../js/settings.js";
 import { STORE_LEVELS } from "../js/roles.js";
 
 installDom();
@@ -188,9 +190,9 @@ test("To-Dos paint the saved list after create or edit instead of a blank Loadin
 
   const app = fs.readFileSync(new URL("../js/app.js", import.meta.url), "utf8");
   assert.match(app, /rememberMyTodos\(payload\.todos\)/);
-  assert.match(app, /todosForImmediatePaint\(cachedTodos, myTodosReady, myTodosCache\)/);
+  assert.match(app, /scopedTodosMemoryPaint\(cachedTodos, myTodosMemory\(\), state\.user\)/);
   assert.match(app, /function rememberMyTodos\(todos\)/);
-  assert.match(app, /myTodosReady = false/);
+  assert.match(app, /function clearMyTodosMemory\(\)/);
 });
 
 test("Settings View as shows Loading people until the list arrives, then the empty state only when it is empty", () => {
@@ -250,6 +252,122 @@ test("Settings View as shows Loading people until the list arrives, then the emp
   const app = fs.readFileSync(new URL("../js/app.js", import.meta.url), "utf8");
   assert.match(app, /peopleLoading: peopleLoading === true/);
   assert.match(app, /canViewAs && !peopleLoaded/);
+  assert.match(app, /settingsPeopleRefreshNeeded/);
+});
+
+test("Settings repaints from Loading people to the empty state when the loaded list is empty", () => {
+  const before = {
+    peopleJson: "[]",
+    layoutJson: "null",
+    peopleLoaded: false,
+  };
+  const afterEmpty = {
+    peopleJson: "[]",
+    layoutJson: "null",
+    peopleError: "",
+    peopleLoaded: true,
+  };
+  assert.equal(settingsPeopleRefreshNeeded(before, afterEmpty), true);
+
+  const root = document.createElement("div");
+  document.body.appendChild(root);
+  const ctx = {
+    user: { name: "Cassidy", email: "cassidy@example.com", role: "admin", admin: true },
+    stores: [{ code: "WPR", label: "Pizza Ranch Wentzville" }],
+    storage: memory(),
+    api() { return Promise.resolve({}); },
+    canViewAs: true,
+    people: [],
+    levels: STORE_LEVELS,
+    storeChoices: [{ code: "WPR", label: "Pizza Ranch Wentzville" }],
+  };
+  renderSettings(root, Object.assign({}, ctx, { peopleLoading: true }));
+  assert.match(root.querySelector("#viewAsPeople").textContent, /Loading people…/);
+  assert.equal(root.textContent.includes("No one else is on the list yet."), false);
+
+  renderSettings(root, Object.assign({}, ctx, { peopleLoading: false }));
+  assert.match(root.querySelector("#viewAsPeople").textContent, /No one else is on the list yet\./);
+  assert.equal(root.textContent.includes("Loading people…"), false);
+
+  assert.equal(settingsPeopleRefreshNeeded(
+    { peopleJson: "[]", layoutJson: "null", peopleLoaded: true },
+    { peopleJson: "[]", layoutJson: "null", peopleError: "", peopleLoaded: true },
+  ), false);
+});
+
+test("To-Dos never paint a previous account's in-memory list after session expiry or a new sign-in", async () => {
+  globalThis.localStorage = memory();
+  globalThis.sessionStorage = memory();
+  setToken("token-admin");
+  clearScreenCaches();
+
+  const admin = { email: "cassidy@example.com", role: "admin" };
+  const other = { email: "pat@example.com", role: "manager" };
+  const adminMemory = {
+    scope: screenScope(admin),
+    ready: true,
+    todos: [{ todoId: "admin-1", title: "Admin only task" }],
+  };
+  assert.deepEqual(
+    scopedTodosMemoryPaint(null, adminMemory, admin).map((todo) => todo.title),
+    ["Admin only task"],
+  );
+
+  const original = globalThis.fetch;
+  const previousWindow = globalThis.window;
+  const listeners = {};
+  globalThis.window = {
+    addEventListener(type, fn) {
+      if (!listeners[type]) listeners[type] = [];
+      listeners[type].push(fn);
+    },
+    removeEventListener(type, fn) {
+      listeners[type] = (listeners[type] || []).filter((item) => item !== fn);
+    },
+    dispatchEvent(event) {
+      (listeners[event.type] || []).forEach((fn) => fn(event));
+      return true;
+    },
+  };
+  globalThis.fetch = async () => ({
+    text: async () => JSON.stringify({ ok: false, error: "session-expired", message: "Sign in again." }),
+  });
+  let expired = false;
+  const onExpired = () => { expired = true; };
+  globalThis.window.addEventListener("b6-session-expired", onExpired);
+  try {
+    await assert.rejects(() => api("listMyTodos"), /Sign in again/);
+    assert.equal(expired, true);
+  } finally {
+    globalThis.window.removeEventListener("b6-session-expired", onExpired);
+    globalThis.window = previousWindow;
+    globalThis.fetch = original;
+    clearApiReadCache();
+  }
+
+  assert.equal(screenScope(admin), "", "session expiry drops the token that scopes the memory list");
+  assert.equal(scopedTodosMemoryPaint(null, adminMemory, admin), null);
+  assert.equal(scopedTodosMemoryPaint(null, adminMemory, other), null);
+
+  setToken("token-pat");
+  assert.equal(scopedTodosMemoryPaint(null, adminMemory, other), null, "a new sign-in cannot paint the previous account");
+  const otherMemory = {
+    scope: screenScope(other),
+    ready: true,
+    todos: [{ todoId: "pat-1", title: "Pat only task" }],
+  };
+  assert.deepEqual(
+    scopedTodosMemoryPaint(null, otherMemory, other).map((todo) => todo.title),
+    ["Pat only task"],
+  );
+  assert.equal(scopedTodosMemoryPaint(null, otherMemory, admin), null);
+
+  const app = fs.readFileSync(new URL("../js/app.js", import.meta.url), "utf8");
+  assert.match(app, /function acceptSession\(data\) \{\n  clearViewAs\(sessionStorage\);\n  clearMyTodosMemory\(\);/);
+  assert.match(app, /b6-session-expired/);
+  assert.match(app, /clearMyTodosMemory\(\);/);
+  const apiJs = fs.readFileSync(new URL("../js/api.js", import.meta.url), "utf8");
+  assert.match(apiJs, /b6-session-expired/);
 });
 
 test("View as cannot run checklist reminders, and people lists still hide password fields", () => {

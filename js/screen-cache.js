@@ -133,6 +133,16 @@ export function todosForImmediatePaint(cached, memoryReady, memoryTodos) {
   return null;
 }
 
+export function todosMemoryMatches(scope, user) {
+  const current = screenScope(user);
+  return !!(scope && current && scope === current);
+}
+
+export function scopedTodosMemoryPaint(cached, memory, user) {
+  const ready = !!(memory && memory.ready && todosMemoryMatches(memory.scope, user));
+  return todosForImmediatePaint(cached, ready, ready ? memory.todos : []);
+}
+
 // Skeleton placeholder shown while a screen loads for the first time.
 export function skeletonHtml(label, rows) {
   const count = Math.max(1, Number(rows) || 3);
