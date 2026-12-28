@@ -40,7 +40,8 @@ test("paused audit list and reassign choices are reads that skip the script lock
   assert.equal(h.context.isReadAction_("listTodoReassignChoices"), true);
   assert.equal(h.context.isReadAction_("pauseAudit"), false);
   assert.equal(h.context.isReadAction_("deletePausedAudit"), false);
-  assert.equal(h.context.isReadAction_("listLogsToday"), false, "can send the reminder email");
+  assert.equal(h.context.isReadAction_("listLogsToday"), true, "today's list is a read");
+  assert.equal(h.context.isReadAction_("runChecklistReminders"), false, "reminder email stays a write");
 });
 
 test("reads do not add columns or rewrite setup on existing tabs", () => {

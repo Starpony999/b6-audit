@@ -101,6 +101,7 @@ test("team members cannot see checklists, and a trainer can complete their store
   });
   assert.equal(h.sheets.LogTemplates, undefined);
 
+  h.call({ action: "ensureSchema", token: admin.token });
   const riley = login(h, "riley@example.com");
   const today = h.call({ action: "listLogsToday", token: riley.token });
   assert.equal(today.ok, true, today.message);
@@ -251,6 +252,9 @@ test("an out-of-range temperature needs a corrective action and a recheck", () =
   h.emails.length = 0;
   const stillOpen = h.call({ action: "listLogsToday", token: riley.token, store: "WPR" });
   assert.equal(stillOpen.ok, true, stillOpen.message);
+  assert.equal(h.emails.length, 0, "listing today does not send reminder mail");
+  const reminded = h.call({ action: "runChecklistReminders", token: riley.token });
+  assert.equal(reminded.ok, true, reminded.message);
   assert.equal(h.emails.some((mail) => /follow-up/i.test(mail.body)), true);
   assert.equal(h.emails.some((mail) => /Overdue checklists/.test(mail.body)), false);
   assert.equal(h.emails.some((mail) => /overdue logs/.test(mail.subject)), false);
@@ -364,6 +368,8 @@ test("incomplete checklist emails stay off until an admin turns them on", () => 
   assert.equal(objectsFrom(h.sheets.AppSettings).find((row) => row.key === "incompleteChecklistEmails").value, "true");
   h.emails.length = 0;
   h.call({ action: "listLogsToday", token: admin.token, store: "WPR" });
+  assert.equal(h.emails.filter((mail) => /overdue logs/.test(mail.subject)).length, 0);
+  h.call({ action: "runChecklistReminders", token: admin.token });
   const overdueMail = h.emails.filter((mail) => /overdue logs/.test(mail.subject));
   assert.equal(overdueMail.length >= 1, true);
   assert.match(overdueMail.map((mail) => mail.to).join(" "), /morgan@example.com/);
@@ -384,6 +390,7 @@ test("overdue logs email managers once, and the morning note includes yesterday"
   addUser(h, admin.token, { name: "Morgan", email: "morgan@example.com", storeRoles: { WPR: "manager" } });
   h.emails.length = 0;
   h.call({ action: "listLogsToday", token: admin.token, store: "WPR" });
+  h.call({ action: "runChecklistReminders", token: admin.token });
   assert.equal(h.emails.length, 0);
   at(h, LATE);
   h.emails.length = 0;
@@ -391,12 +398,14 @@ test("overdue logs email managers once, and the morning note includes yesterday"
   assert.equal(again.ok, true, again.message);
   const opening = again.items.find((item) => item.name === "Pizza Ranch Opening");
   assert.equal(opening.status, "overdue");
+  assert.equal(h.emails.length, 0, "the today list itself does not send mail");
+  h.call({ action: "runChecklistReminders", token: admin.token });
   const overdueMail = h.emails.filter((mail) => /overdue logs/.test(mail.subject));
   assert.equal(overdueMail.length >= 1, true);
   assert.match(overdueMail.map((mail) => mail.to).join(" "), /morgan@example.com/);
   assert.match(overdueMail.map((mail) => mail.to).join(" "), /cassidy@example.com/);
   h.emails.length = 0;
-  h.call({ action: "listLogsToday", token: admin.token, store: "WPR" });
+  h.call({ action: "runChecklistReminders", token: admin.token });
   assert.equal(h.emails.length, 0);
   const reminded = h.context.sendTodoReminders();
   assert.equal(reminded.checklists.summaries >= 1, true);
@@ -492,7 +501,9 @@ test("sheet times stay as clock times, and page reads do not take the script loc
   assert.equal(h.context.isReadAction_("listCertBuilder"), true);
   assert.equal(h.context.isReadAction_("deleteTodo"), false);
   assert.equal(h.context.isReadAction_("exportCertDoc"), false);
-  assert.equal(h.context.isReadAction_("listLogsToday"), false);
+  assert.equal(h.context.isReadAction_("listLogsToday"), true);
+  assert.equal(h.context.isReadAction_("runChecklistReminders"), false);
+  assert.equal(h.context.isReadAction_("ensureChecklistSheets"), false);
   h.context.DocumentApp.create = () => {
     throw new Error("You do not have permission to call DocumentApp.create. Required permissions: https://www.googleapis.com/auth/documents.");
   };

@@ -227,10 +227,17 @@ function personRow(doc, person, onPick) {
   return row;
 }
 
-function paintPeople(card, doc, people, query, onPick) {
+function paintPeople(card, doc, people, query, onPick, loading) {
   const list = card.querySelector("#viewAsPeople");
   if (!list) return;
   list.textContent = "";
+  if (loading) {
+    const wait = doc.createElement("p");
+    wait.className = "muted";
+    wait.textContent = "Loading people…";
+    list.appendChild(wait);
+    return;
+  }
   const matches = filterViewAsPeople(people, query);
   if (!matches.length) {
     const empty = doc.createElement("p");
@@ -326,8 +333,9 @@ export function renderViewAsCard(doc, ctx) {
   status.textContent = ctx.peopleError || "";
 
   const list = ctx.people || [];
+  const loading = ctx.peopleLoading === true;
   search.addEventListener("input", () => {
-    paintPeople(card, doc, list, search.value, ctx.onViewAsUser);
+    paintPeople(card, doc, list, search.value, ctx.onViewAsUser, loading);
   });
 
   card.append(title, note, levelTitle, levels, storeTitle, stores, preview, personTitle, searchLabel, search, people, status);
@@ -337,6 +345,6 @@ export function renderViewAsCard(doc, ctx) {
         setCardStatus(card, (err && err.message) || "That preview didn't start.", true);
       });
     }
-  });
+  }, loading);
   return card;
 }

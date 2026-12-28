@@ -145,7 +145,10 @@ async function sendApi(action, payload, opts) {
   // Any save can change what a cached screen shows, so drop the screen caches.
   // A count saves every few seconds and shows on no other screen, so those don't.
   const typing = (action === "saveInventoryDraft" || action === "saveZiggisDraft") && payload && payload.sessionId && !payload.discard;
-  if (data && data.ok !== false && !READ_ONLY_ACTIONS.has(action) && action !== "login" && !typing) {
+  // Reminder mail does not change the lists a screen cache is painting, and
+  // wiping those caches would put Checklists and To-Dos back on Loading.
+  const reminders = action === "runChecklistReminders";
+  if (data && data.ok !== false && !READ_ONLY_ACTIONS.has(action) && action !== "login" && !typing && !reminders) {
     try { clearScreenCaches(); } catch (cacheErr) {}
   }
   if (!data || data.ok === false) {
@@ -155,6 +158,9 @@ async function sendApi(action, payload, opts) {
       clearToken();
       clearViewAs(sessionStore());
       try { clearScreenCaches(); } catch (cacheErr) {}
+      if (typeof window !== "undefined" && typeof window.dispatchEvent === "function") {
+        try { window.dispatchEvent(new CustomEvent("b6-session-expired")); } catch (eventErr) {}
+      }
     }
     if (err.code === "needs-profile-photo" && typeof window !== "undefined" && typeof window.dispatchEvent === "function") {
       try { window.dispatchEvent(new CustomEvent("b6-needs-photo")); } catch (eventErr) {}

@@ -279,6 +279,7 @@ test('only an admin can delete a checklist run and its line answers', () => {
   const h = createHarness();
   h.context.B6_TEST_NOW = '2026-04-01T16:00:00.000Z';
   const { admin, manager } = boot(h);
+  h.call({ action: 'ensureSchema', token: admin.token });
   const today = h.call({ action: 'listLogsToday', token: manager.token, store: 'WPR' });
   assert.equal(today.ok, true, today.message);
   const opening = today.items.find((item) => item.name === 'Pizza Ranch Opening' && item.store === 'WPR');

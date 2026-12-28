@@ -198,7 +198,7 @@ async function paintToday(root, route, user, extras, token) {
   }
   let data;
   try {
-    data = await api("listLogsToday", { store });
+    data = await loadLogsToday(store, extras);
   } catch (err) {
     if (painted) return;
     throw err;
@@ -206,8 +206,23 @@ async function paintToday(root, route, user, extras, token) {
   if (token !== renderToken) return;
   lastLogsToday = data;
   writeScreenCache(user, "logsToday", data, store);
-  if (painted && (focusedControl(root) || sameJson(cached, data))) return;
-  drawToday(root, data, user, extras, store);
+  if (!(painted && (focusedControl(root) || sameJson(cached, data)))) {
+    drawToday(root, data, user, extras, store);
+  }
+  // Reminder email and overdue scans used to run inside listLogsToday and
+  // held the first Checklists paint. Kick them off after the list is on screen.
+  if (!(extras && extras.viewingAs)) {
+    api("runChecklistReminders").catch(() => {});
+  }
+}
+
+async function loadLogsToday(store, extras) {
+  let data = await api("listLogsToday", { store });
+  if (data && data.needsSetup && !(extras && extras.viewingAs)) {
+    await api("ensureChecklistSheets");
+    data = await api("listLogsToday", { store }, { fresh: true });
+  }
+  return data;
 }
 
 function drawToday(root, data, user, extras, store) {
