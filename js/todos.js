@@ -146,13 +146,14 @@ export function todosListStillLoading(box) {
 }
 
 // An edit bumps the To-Dos request id so a stale listMyTodos cannot overwrite
-// the cache. Resume only when that discard happened while To-Dos or Recurring
-// is still showing the loading skeleton. A normal in-place edit leaves the DOM alone.
+// the cache. If that discard happened while To-Dos or Recurring is open, start
+// a fresh load: a painted list can still be showing the pre-edit status, and
+// leaving it alone would keep that stale copy on screen. A normal in-place
+// edit with no in-flight load leaves the DOM alone so unsent notes stay put.
 export function myTodosResumeAfterEdit(info) {
   const state = info || {};
   if (!state.discardedInFlight) return "none";
   if (!state.viewOpen) return "none";
-  if (!state.stillLoading) return "none";
   return "reload";
 }
 

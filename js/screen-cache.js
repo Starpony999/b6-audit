@@ -171,6 +171,84 @@ export function upsertCachedTodo(todos, todo) {
   return next;
 }
 
+function pendingFieldPatch(patch) {
+  const fields = {};
+  Object.keys(patch || {}).forEach((key) => {
+    if (key === "todo" || key === "drop") return;
+    fields[key] = patch[key];
+  });
+  return fields;
+}
+
+// Merge pending edits in time order. A later field change wins over an older
+// Undo copy, and a later Undo or delete replaces whatever came before.
+export function mergeTodoListPatch(existing, incoming) {
+  if (!incoming) return existing ? Object.assign({}, existing) : null;
+  if (incoming.drop) return { drop: true };
+  if (incoming.todo) return { todo: Object.assign({}, incoming.todo) };
+  const prev = existing && !existing.drop ? existing : {};
+  const next = Object.assign({}, prev, incoming);
+  delete next.drop;
+  if (prev.todo) next.todo = Object.assign({}, prev.todo, incoming);
+  return next;
+}
+
+function intendedPendingWatch(patch) {
+  const watch = {};
+  if (patch && patch.todo) {
+    if (patch.todo.status != null) watch.status = patch.todo.status;
+    if (patch.todo.dueDate != null) watch.dueDate = patch.todo.dueDate;
+    if (patch.todo.assignedTo != null) watch.assignedTo = patch.todo.assignedTo;
+  }
+  return Object.assign(watch, pendingFieldPatch(patch));
+}
+
+function pendingValuesMatch(row, watch) {
+  if (!row || !watch) return false;
+  return Object.keys(watch).every((key) => {
+    try {
+      return JSON.stringify(row[key]) === JSON.stringify(watch[key]);
+    } catch (err) {
+      return row[key] === watch[key];
+    }
+  });
+}
+
+// Local edits stay on top of a listMyTodos answer that left before the save
+// landed. patches is { [todoId]: { drop: true } | { todo } | field patch }.
+export function applyTodoListPatches(todos, patches) {
+  let list = Array.isArray(todos) ? todos.slice() : [];
+  Object.keys(patches || {}).forEach((id) => {
+    const patch = patches[id];
+    if (!patch) return;
+    if (patch.drop) {
+      list = dropCachedTodo(list, id);
+      return;
+    }
+    if (patch.todo) list = upsertCachedTodo(list, patch.todo);
+    const fields = pendingFieldPatch(patch);
+    if (Object.keys(fields).length) list = patchCachedTodo(list, id, fields);
+  });
+  return list;
+}
+
+// Drop a pending local edit once the server list already shows the latest
+// intended status, due date, assignee, or other edited fields.
+export function reconcileTodoListPatches(todos, patches) {
+  const next = Object.assign({}, patches || {});
+  const list = Array.isArray(todos) ? todos : [];
+  Object.keys(next).forEach((id) => {
+    const patch = next[id];
+    const row = list.find((item) => cachedTodoId(item) === String(id));
+    if (patch && patch.drop) {
+      if (!row) delete next[id];
+      return;
+    }
+    if (pendingValuesMatch(row, intendedPendingWatch(patch))) delete next[id];
+  });
+  return next;
+}
+
 export function todosMemoryMatches(scope, user) {
   const current = screenScope(user);
   return !!(scope && current && scope === current);
