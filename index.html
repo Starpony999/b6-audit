@@ -58,13 +58,40 @@
   </script>
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="mobile-web-app-capable" content="yes">
-  <meta name="apple-mobile-web-app-title" content="B6 Audits">
+  <meta name="apple-mobile-web-app-title" content="B6">
   <title>B6 Management</title>
   <link rel="icon" href="favicon.ico" sizes="any">
   <link rel="icon" href="favicon-32x32.png" type="image/png" sizes="32x32">
   <link rel="icon" href="favicon-16x16.png" type="image/png" sizes="16x16">
   <link rel="apple-touch-icon" href="assets/apple-touch-icon.png">
   <link rel="manifest" href="manifest.webmanifest">
+  <script>
+    (function () {
+      // Home-screen icon for this person's brand, picked before the page paints.
+      // ?brand=pr|ziggis|b6 (or the /pr/ and /ziggis/ pages) wins, then the brand
+      // saved when someone last signed in on this phone. Same rules as js/home-brand.js.
+      try {
+        var brand = "";
+        var q = "";
+        try { q = String(new URLSearchParams(location.search || "").get("brand") || "").toLowerCase(); } catch (e) {}
+        if (q === "pr" || q === "ziggis" || q === "b6") brand = q;
+        var path = location.pathname || "";
+        if (!brand && /\/pr(?:\/|\/index\.html)?$/i.test(path)) brand = "pr";
+        if (!brand && /\/ziggis(?:\/|\/index\.html)?$/i.test(path)) brand = "ziggis";
+        if (brand) {
+          try { localStorage.setItem("b6_home_brand", brand); } catch (e) {}
+        } else {
+          try { brand = String(localStorage.getItem("b6_home_brand") || "").toLowerCase(); } catch (e) {}
+        }
+        if (brand !== "pr" && brand !== "ziggis") return;
+        var icon = document.querySelector('link[rel="apple-touch-icon"]');
+        if (icon) icon.setAttribute("href", "/assets/apple-touch-icon-" + brand + ".png");
+        var manifest = document.querySelector('link[rel="manifest"]');
+        if (manifest) manifest.setAttribute("href", "/manifest-" + brand + ".webmanifest");
+        document.documentElement.setAttribute("data-home-brand", brand);
+      } catch (err) {}
+    })();
+  </script>
   <link rel="stylesheet" href="css/app.css">
   <link rel="stylesheet" href="assets/home/fonts.css">
   <link rel="stylesheet" href="css/guest-home.css">
@@ -726,7 +753,7 @@
   </div>
   <dialog id="installDialog" class="install-dialog" aria-labelledby="installDialogTitle">
     <div class="install-dialog-card">
-      <h2 id="installDialogTitle" tabindex="-1">Add B6 Audits to your home screen</h2>
+      <h2 id="installDialogTitle" tabindex="-1">Add B6 to your home screen</h2>
       <p id="installDialogIntro"></p>
       <ol id="installDialogSteps" class="install-steps"></ol>
       <p id="installDialogTip" class="install-tip" hidden></p>
