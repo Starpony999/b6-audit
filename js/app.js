@@ -172,6 +172,7 @@ import {
   readMeCache,
   readScreenCache,
   skeletonHtml,
+  todosForImmediatePaint,
   writeMeCache,
   writeScreenCache,
 } from "./screen-cache.js";
@@ -537,7 +538,7 @@ function applyRoute(route) {
   if (route.name === "mytodos") loadMyTodos(route);
   if (route.name === "pastdue") loadPastDue();
   if (String(route.name || "").indexOf("logs") === 0) {
-    renderLogs(route, state.user, { stores: viewingStores(), storage: localStorage });
+    renderLogs(route, state.user, { stores: viewingStores(), storage: localStorage, viewingAs: !!state.viewingAs });
   }
   if (route.name === "start") openChecklistLink(route, {
     api,
@@ -844,7 +845,7 @@ function showHome() {
   });
 }
 
-function paintSettingsPage(route, people, peopleError) {
+function paintSettingsPage(route, people, peopleError, peopleLoading) {
   const root = document.getElementById("settingsRoot");
   if (!root || routeFromHash(location.hash || "").name !== "settings") return;
   const canViewAs = state.actorAdmin && !state.viewingAs;
@@ -859,6 +860,7 @@ function paintSettingsPage(route, people, peopleError) {
     canViewAs,
     people,
     peopleError,
+    peopleLoading: peopleLoading === true,
     levels: STORE_LEVELS,
     storeChoices: STORE_CHOICES,
     onViewAsRole: (choice) => beginViewAs({ mode: "role", role: choice.role, stores: choice.stores }),
@@ -884,13 +886,15 @@ async function renderSettingsPage(route) {
   const cachedPeople = canViewAs ? readScreenCache(state.user, "viewAsTargets") : null;
   let people = [];
   let peopleError = "";
+  let peopleLoaded = !canViewAs;
   if (cachedPeople && Array.isArray(cachedPeople.users)) {
     const selfId = state.user && state.user.userId;
     people = cachedPeople.users.filter((person) => !selfId || String(person.userId) !== String(selfId));
+    peopleLoaded = true;
   }
   // Paint Settings from the signed-in account right away. People and layout
   // refresh in the same trip and redraw when they arrive.
-  paintSettingsPage(route, people, peopleError);
+  paintSettingsPage(route, people, peopleError, canViewAs && !peopleLoaded);
   const reads = [];
   if (canViewAs) reads.push({ action: "listViewAsTargets" });
   if (state.user && !state.viewingAs) reads.push({ action: "getHomeLayoutConfig" });
@@ -907,8 +911,10 @@ async function renderSettingsPage(route) {
         people = (listed.users || []).filter((person) => !selfId || String(person.userId) !== String(selfId));
         writeScreenCache(state.user, "viewAsTargets", { users: listed.users || [] });
         peopleError = "";
+        peopleLoaded = true;
       } else {
         peopleError = (listed && listed.message) || "People could not be loaded.";
+        peopleLoaded = true;
       }
     }
     if (state.user && !state.viewingAs) {
@@ -917,10 +923,11 @@ async function renderSettingsPage(route) {
     }
   } catch (err) {
     if (canViewAs && !people.length) peopleError = err.message || "People could not be loaded.";
+    if (canViewAs) peopleLoaded = true;
   }
   const afterLayout = JSON.stringify((state.user && state.user.homeLayoutConfig) || null);
   if (JSON.stringify(people) === beforePeople && afterLayout === beforeLayout && !peopleError) return;
-  paintSettingsPage(route, people, peopleError);
+  paintSettingsPage(route, people, peopleError, canViewAs && !peopleLoaded);
 }
 
 function setCompany(companyId) {
@@ -1092,6 +1099,8 @@ function invalidateSignedInViews() {
   resetDailyRecapPage();
   resetSnapshotsPage();
   myTodosRequest += 1;
+  myTodosCache = [];
+  myTodosReady = false;
   const todosBox = document.getElementById("myTodosList");
   const todosBar = document.getElementById("myTodosStore");
   const todosTabs = document.getElementById("myTodosTabs");
@@ -1945,6 +1954,7 @@ let myTodosTab = "mine";
 let myTodosStatus = "all";
 let myRecurringCount = 0;
 let myTodosCache = [];
+let myTodosReady = false;
 let myTodoUndos = [];
 let pastDueUndos = [];
 let pendingTodoFocus = "";
@@ -1966,11 +1976,17 @@ async function loadMyTodos(route) {
   if (tabs) tabs.textContent = "";
   if (statusBar) statusBar.textContent = "";
   // Repeat visits draw the last to-do list right away and refresh quietly.
+  // After create or edit the screen cache is empty, so the in-memory list
+  // from that save paints immediately instead of a blank Loading screen.
   let todosPainted = false;
   const cachedTodos = myTodosTab === "recurring" ? null : readScreenCache(state.user, "myTodos");
-  if (cachedTodos && Array.isArray(cachedTodos.todos)) {
+  const instantTodos = myTodosTab === "recurring"
+    ? null
+    : todosForImmediatePaint(cachedTodos, myTodosReady, myTodosCache);
+  if (instantTodos) {
     try {
-      myTodosCache = cachedTodos.todos;
+      myTodosCache = instantTodos;
+      myTodosReady = true;
       renderMyTodos(myTodosCache);
       todosPainted = true;
     } catch (err) { todosPainted = false; }
@@ -1985,8 +2001,7 @@ async function loadMyTodos(route) {
     const results = await apiBatch(reads);
     if (request !== myTodosRequest) return;
     const data = batchResult(results[0]);
-    myTodosCache = data.todos || [];
-    writeScreenCache(state.user, "myTodos", { todos: myTodosCache });
+    rememberMyTodos(data.todos || []);
     const todoModal = document.getElementById("todoCreateModal");
     const todoBusy = !!(todoModal && !todoModal.hidden) || !!focusedControl(box);
     const todoUnchanged = !!(todosPainted && cachedTodos && sameJson(cachedTodos.todos, myTodosCache));
@@ -2025,6 +2040,12 @@ async function loadMyTodos(route) {
   }
 }
 
+function rememberMyTodos(todos) {
+  myTodosCache = Array.isArray(todos) ? todos : [];
+  myTodosReady = true;
+  if (state.user) writeScreenCache(state.user, "myTodos", { todos: myTodosCache });
+}
+
 function rememberMyTodoUndo(entry) {
   myTodoUndos = myTodoUndos.filter((item) => String(item.todo.todoId) !== String(entry.todo.todoId));
   myTodoUndos.push(entry);
@@ -2060,7 +2081,7 @@ function buildMyTodoUndoNotice(entry) {
       await api("setTodoStatus", { todoId: entry.todo.todoId, status: entry.previousStatus });
       forgetMyTodoUndo(entry.todo.todoId);
       const restored = Object.assign({}, entry.todo, { status: entry.previousStatus });
-      myTodosCache = myTodosCache.filter((row) => String(row.todoId) !== String(restored.todoId)).concat([restored]);
+      rememberMyTodos(myTodosCache.filter((row) => String(row.todoId) !== String(restored.todoId)).concat([restored]));
       const card = buildMyTodoCard(restored, myTodosCache);
       const notice = document.querySelector('[data-todo-closed="' + restored.todoId + '"]');
       if (notice) replaceClosedNotice(notice, card);
@@ -2274,7 +2295,8 @@ function buildMyTodoCard(todo, all) {
   if (todoCanReassign(todo) && !state.viewingAs) {
     meta.appendChild(todoAssigneeDropdown(todo, "Assigned to:", (saved) => {
       todoAssigneeChoicesCache.delete(todo.todoId);
-      if (saved && Array.isArray(saved.todos)) myTodosCache = saved.todos;
+      if (saved && Array.isArray(saved.todos)) rememberMyTodos(saved.todos);
+      else rememberMyTodos(myTodosCache || all);
       renderMyTodos(myTodosCache || all);
     }));
     if (assignedByYou) {
@@ -2335,7 +2357,7 @@ function buildMyTodoCard(todo, all) {
     action: "deleteTodo",
     payload: { todoId: todo.todoId },
   }, () => {
-    myTodosCache = all.filter((row) => row.todoId !== todo.todoId);
+    rememberMyTodos(all.filter((row) => row.todoId !== todo.todoId));
     renderMyTodos(myTodosCache);
   });
   String(todo.mediaUrls || "").split("|").filter(Boolean).forEach((key) => {
@@ -2363,6 +2385,7 @@ function buildMyTodoCard(todo, all) {
       async onPost(text) {
         const saved = await api("addTodoUpdate", { todoId: todo.todoId, text });
         todo.updates = (todo.updates || []).concat(saved.update ? [saved.update] : []);
+        rememberMyTodos(myTodosCache);
         renderMyTodos(all);
       },
     });
@@ -2498,7 +2521,7 @@ async function submitTodoCreate(event) {
       if (payload.todo && canSeeOtherTodos(state.user) && !isMineTodo(payload.todo, email)) {
         myTodosTab = "other";
       }
-      myTodosCache = payload.todos;
+      rememberMyTodos(payload.todos);
       renderMyTodos(myTodosCache);
     } else await loadMyTodos();
   } catch (err) {
@@ -2590,6 +2613,7 @@ function todoAssigneeDropdown(todo, label, onSaved) {
       const saved = await api("reassignTodo", { todoId: todo.todoId, assignees: picked });
       savedKey = String(saved.assignedTo || "").split(/[,|]/).map((x) => x.trim().toLowerCase()).filter(Boolean).sort().join(",");
       todo.assignedTo = saved.assignedTo;
+      rememberMyTodos(myTodosCache);
       say("");
       if (onSaved) onSaved(saved);
     } catch (err) {
@@ -2670,6 +2694,7 @@ function refreshTodoDueOnCard(todo) {
 
 function applyTodoDueDateInPlace(todo, dueDate) {
   applyTodoDueDate(todo, dueDate);
+  rememberMyTodos(myTodosCache);
   refreshTodoDueOnCard(todo);
   const visible = refreshMyTodosChrome();
   const stillShown = visible.some((row) => String(row.todoId) === String(todo.todoId));
@@ -2909,12 +2934,13 @@ function applyMyTodoStatusInPlace(todo, previousStatus, saved) {
       previousStatus: previous,
       closedStatus: normalizeTodoStatus(todo.status),
     });
-    myTodosCache = myTodosCache.filter((row) => String(row.todoId) !== String(todo.todoId));
+    rememberMyTodos(myTodosCache.filter((row) => String(row.todoId) !== String(todo.todoId)));
     const card = document.querySelector('#myTodosList [data-todo-id="' + todo.todoId + '"]');
     if (card) replaceClosedNotice(card, buildMyTodoUndoNotice(myTodoUndos[myTodoUndos.length - 1]));
     refreshMyTodosChrome();
     return;
   }
+  rememberMyTodos(myTodosCache);
   const visible = refreshMyTodosChrome();
   const stillShown = visible.some((row) => String(row.todoId) === String(todo.todoId));
   if (!stillShown) {
@@ -3778,6 +3804,8 @@ async function logout() {
   try { await api("logout"); } catch (err) {}
   clearToken();
   clearScreenCaches();
+  myTodosCache = [];
+  myTodosReady = false;
   resetBillsPage();
   resetInventoryPage();
   resetZiggisQuizPage();

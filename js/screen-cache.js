@@ -124,6 +124,15 @@ export function clearMeCache() {
   clearScreenCaches();
 }
 
+// After a save the screen cache is empty, but To-Dos may still have the list
+// that was just created or edited. Paint that list instead of a blank Loading
+// screen, then refresh in the background.
+export function todosForImmediatePaint(cached, memoryReady, memoryTodos) {
+  if (cached && Array.isArray(cached.todos)) return cached.todos;
+  if (memoryReady && Array.isArray(memoryTodos)) return memoryTodos;
+  return null;
+}
+
 // Skeleton placeholder shown while a screen loads for the first time.
 export function skeletonHtml(label, rows) {
   const count = Math.max(1, Number(rows) || 3);

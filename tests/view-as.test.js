@@ -391,6 +391,7 @@ test("a preview sees that person's checklists and cannot save one", () => {
   const h = createHarness();
   h.context.B6_TEST_NOW = "2026-12-15T14:00:00.000Z";
   const admin = bootAdmin(h);
+  h.call({ action: "ensureSchema", token: admin.token });
   const trainer = addUser(h, admin.token, {
     name: "Riley",
     email: "riley@example.com",
@@ -410,7 +411,6 @@ test("a preview sees that person's checklists and cannot save one", () => {
   });
   assert.equal(team.error, "forbidden");
   assert.equal(team.error === "needs-profile-photo", false);
-  assert.equal(h.sheets.LogTemplates, undefined);
   assert.equal(canOpenScreen({ role: "team", storeRoles: { WPR: "team" } }, "logs"), false);
 
   const today = h.call({

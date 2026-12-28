@@ -6,9 +6,10 @@
  * Questions, Audits, Answers, Todos, and Sessions created on first login).
  * The logged-out home page reads HomeTips. That tab is created the first
  * time someone opens the page. It has no private columns in the response.
- * Food-safety checklists are separate from scored audits. The first time
- * someone opens Checklists, the script adds LogTemplates, LogItems,
- * LogEntries, LogAnswers, and LogDigests. New columns go at the end.
+ * Food-safety checklists are separate from scored audits. Setup, a checklist
+ * save, or ensureChecklistSheets adds LogTemplates, LogItems, LogEntries,
+ * LogAnswers, and LogDigests. New columns go at the end. Opening Checklists
+ * only reads today's list; reminder email runs after that paint.
  * Incomplete-checklist emails stay off until an admin turns them on from
  * Builder → Checklists. That switch is an AppSettings row. A missing row
  * means off, so a deploy stops those emails without a sheet edit.
@@ -347,8 +348,9 @@ function publicError_(err) {
 }
 
 // Page loads, lists, and "who am I" are reads. Saving, deleting, signing in,
-// and the checklist reminder pass are writes. listLogsToday stays a write
-// because it can send the incomplete-checklist email.
+// and the checklist reminder pass are writes. listLogsToday is a read: it
+// only returns today's list. Reminders run on runChecklistReminders and the
+// daily job, so opening Checklists does not wait on email or overdue scans.
 var READ_ACTIONS_ = {
   ping: true,
   listHomeTips: true,
@@ -373,6 +375,7 @@ var READ_ACTIONS_ = {
   // Listing paused audits no longer deletes expired ones (that happens on
   // pause, resume, and the reminder job), so it is a plain read.
   listPausedAudits: true,
+  listLogsToday: true,
   listTodoReassignChoices: true,
   listIssues: true,
   listEquipment: true,
@@ -622,6 +625,8 @@ function dispatch_(body) {
     if (action === 'signIssuePhoto') return signIssuePhoto_(body, user);
 
     if (action === 'listLogsToday') return listLogsToday_(body, requireCapability_(user, 'logs'));
+    if (action === 'ensureChecklistSheets') return ensureChecklistSheets_(requireCapability_(user, 'logs'));
+    if (action === 'runChecklistReminders') return runChecklistReminders_(requireCapability_(user, 'logs'));
     if (action === 'getLogForm') return getLogForm_(body, requireCapability_(user, 'logs'));
     if (action === 'submitLog') return submitLog_(body, requireCapability_(user, 'logs'));
     if (action === 'openLog') return openLog_(body, requireCapability_(user, 'logs'));
@@ -9169,19 +9174,39 @@ function logEntries_() {
   });
 }
 
+function logSheetsReady_() {
+  var ss = SpreadsheetApp.getActiveSpreadsheet();
+  return !!(ss.getSheetByName('LogTemplates') && ss.getSheetByName('LogItems') &&
+    ss.getSheetByName('LogEntries') && ss.getSheetByName('LogAnswers'));
+}
+
+function logEntriesByWindow_(entries) {
+  var map = {};
+  (entries || logEntries_()).forEach(function (row) {
+    map[String(row.windowKey)] = row;
+  });
+  return map;
+}
+
+function logAnswersByEntry_() {
+  var map = {};
+  rowsToObjects_(getSheet_('LogAnswers')).forEach(function (answer) {
+    var id = String(answer.entryId || '');
+    if (!id) return;
+    if (!map[id]) map[id] = [];
+    map[id].push(answer);
+  });
+  return map;
+}
+
 function logEntryByWindow_(windowKey) {
-  var rows = logEntries_();
-  for (var i = 0; i < rows.length; i++) {
-    if (String(rows[i].windowKey) === String(windowKey)) return rows[i];
-  }
-  return null;
+  var found = logEntriesByWindow_()[String(windowKey)];
+  return found || null;
 }
 
 function logAnswersFor_(entryId) {
   if (!entryId) return [];
-  return rowsToObjects_(getSheet_('LogAnswers')).filter(function (row) {
-    return String(row.entryId) === String(entryId);
-  });
+  return logAnswersByEntry_()[String(entryId)] || [];
 }
 
 function publicLogItem_(row) {
@@ -9405,12 +9430,15 @@ function saveLogTemplate_(body, user) {
   return { ok: true, template: publicLogTemplate_(findLogTemplate_(templateId), logItemsFor_(templateId), user) };
 }
 
-function logOccurrence_(template, store, dayKey, slot, clock, entry) {
+function logOccurrence_(template, store, dayKey, slot, clock, entry, answersByEntry) {
   var saved = entry ? String(entry.status || '') : '';
   var status = logComputeStatus_(saved, dayKey, clock, slot.due);
   var openFollowUps = 0;
   if (entry && entry.entryId) {
-    logAnswersFor_(entry.entryId).forEach(function (answer) {
+    var answers = answersByEntry
+      ? (answersByEntry[String(entry.entryId)] || [])
+      : logAnswersFor_(entry.entryId);
+    answers.forEach(function (answer) {
       if (String(answer.followUp) === 'open') openFollowUps++;
     });
   }
@@ -9490,17 +9518,15 @@ function logTodayPayload_(body, user) {
   }
   var templates = logTemplates_().filter(function (row) { return logRowActive_(row.active); });
   var entries = logEntries_();
+  var byWindow = logEntriesByWindow_(entries);
+  var answersByEntry = logAnswersByEntry_();
   var items = [];
   allowed.forEach(function (store) {
     templates.forEach(function (template) {
       if (!templateAppliesToStore_(template, store)) return;
       logSlots_(template).forEach(function (slot) {
         var key = logWindowKey_(template.templateId, store, clock.key, slot.key);
-        var entry = null;
-        for (var i = 0; i < entries.length; i++) {
-          if (String(entries[i].windowKey) === key) entry = entries[i];
-        }
-        items.push(logOccurrence_(template, store, clock.key, slot, clock, entry));
+        items.push(logOccurrence_(template, store, clock.key, slot, clock, byWindow[key] || null, answersByEntry));
       });
     });
   });
@@ -9524,7 +9550,7 @@ function logTodayPayload_(body, user) {
     nowMinutes: clock.minutes,
     items: items,
     waste: waste,
-    followUps: logOpenFollowUps_(allowed),
+    followUps: logOpenFollowUps_(allowed, entries, answersByEntry),
     stores: allowed.map(function (code) {
       return { code: code, label: PHYSICAL_STORE_LABELS[code] || code };
     })
@@ -9551,24 +9577,71 @@ function markChecklistRemindersRan_() {
 }
 
 function listLogsToday_(body, user) {
-  ensureLogSheets_();
-  // Follow-up temperature emails still go out when the incomplete-checklist
-  // switch is off. A short pause keeps a second Checklists open from repeating
-  // the same reminder pass. The daily 8:15am job still runs the full summary.
-  if (shouldRunChecklistReminders_()) {
-    try { checklistReminders_({ summary: false }); } catch (err) {}
-    markChecklistRemindersRan_();
+  // Today's list is a read. Missing tabs read as empty until a write or setup
+  // creates them, so the first Checklists open does not wait on schema work,
+  // overdue scans, or reminder email.
+  if (!logSheetsReady_()) {
+    var clock = chicagoNowClock_();
+    var allowed = logStoresFor_(user, 'logs');
+    var storeFilter = String((body && body.store) || '').trim().toUpperCase();
+    if (storeFilter && storeFilter !== 'ALL') {
+      storeFilter = assertPhysicalStore_(storeFilter);
+      if (allowed.indexOf(storeFilter) === -1) throw fail_('That store is outside your account.', 'forbidden');
+      allowed = [storeFilter];
+    }
+    return {
+      ok: true,
+      needsSetup: true,
+      today: clock.key,
+      nowMinutes: clock.minutes,
+      items: [],
+      waste: {},
+      followUps: [],
+      stores: allowed.map(function (code) {
+        return { code: code, label: PHYSICAL_STORE_LABELS[code] || code };
+      })
+    };
   }
   return logTodayPayload_(body || {}, user);
 }
 
-function logOpenFollowUps_(stores) {
+function ensureChecklistSheets_(user) {
+  if (!user) throw fail_('Sign in to open checklists.', 'unauthorized');
+  var created = ensureLogSheets_();
+  return { ok: true, created: created.created || [] };
+}
+
+function runChecklistReminders_(user) {
+  if (!user) throw fail_('Sign in to open checklists.', 'unauthorized');
+  ensureLogSheets_();
+  // Follow-up temperature emails still go out when the incomplete-checklist
+  // switch is off. A short pause keeps a second Checklists open from repeating
+  // the same reminder pass. The daily 8:15am job still runs the full summary.
+  var ran = false;
+  var result = { sent: 0, overdue: 0, summaries: 0 };
+  if (shouldRunChecklistReminders_()) {
+    try { result = checklistReminders_({ summary: false }) || result; } catch (err) {}
+    markChecklistRemindersRan_();
+    ran = true;
+  }
+  return { ok: true, ran: ran, sent: result.sent || 0, overdue: result.overdue || 0 };
+}
+
+function logOpenFollowUps_(stores, entryRows, answersByEntry) {
   var allowed = {};
   (stores || []).forEach(function (code) { allowed[code] = true; });
   var entries = {};
-  logEntries_().forEach(function (row) { entries[String(row.entryId)] = row; });
+  (entryRows || logEntries_()).forEach(function (row) { entries[String(row.entryId)] = row; });
   var list = [];
-  rowsToObjects_(getSheet_('LogAnswers')).forEach(function (answer) {
+  var answers = [];
+  if (answersByEntry) {
+    Object.keys(answersByEntry).forEach(function (id) {
+      answers = answers.concat(answersByEntry[id] || []);
+    });
+  } else {
+    answers = rowsToObjects_(getSheet_('LogAnswers'));
+  }
+  answers.forEach(function (answer) {
     if (String(answer.followUp) !== 'open') return;
     var entry = entries[String(answer.entryId)];
     if (!entry || !allowed[String(entry.store)]) return;
