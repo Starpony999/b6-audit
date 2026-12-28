@@ -88,6 +88,56 @@ test("Settings background redraw keeps a typed mobile number, View as search, an
   assert.equal(root.querySelector("#viewAsPeople").textContent.includes("Sam"), false);
 });
 
+test("Settings redraw keeps the selected company, layout, View as role, and store boxes", () => {
+  const root = document.createElement("div");
+  document.body.appendChild(root);
+  const storage = memory();
+  const ctx = {
+    user: Object.assign({}, admin, {
+      store: "ALL",
+      homeLayoutConfig: {
+        activeId: "scorecard",
+        layouts: [{ id: "custom-morning", name: "Morning shift", starter: "today", widgets: [] }],
+      },
+    }),
+    stores: [
+      { code: "WPR", label: "Pizza Ranch Wentzville" },
+      { code: "WZ", label: "Ziggi's Wentzville" },
+    ],
+    storage,
+    api() { return Promise.resolve({}); },
+    canViewAs: true,
+    levels: STORE_LEVELS,
+    storeChoices: [
+      { code: "WPR", label: "Pizza Ranch Wentzville" },
+      { code: "WZ", label: "Ziggi's Wentzville" },
+    ],
+    people: [{ userId: "brian-1", name: "Brian", email: "brian@example.com", active: true }],
+  };
+  renderSettings(root, ctx);
+  const company = Array.from(root.querySelectorAll("input")).find((input) => input.name === "settingsCompany" && input.value === "ziggis");
+  const layout = Array.from(root.querySelectorAll("input")).find((input) => input.name === "settingsLayout" && input.value === "custom-morning");
+  const role = Array.from(root.querySelectorAll("input")).find((input) => input.name === "viewAsRole" && input.value === "manager");
+  const store = Array.from(root.querySelectorAll("input")).find((input) => input.name === "viewAsStore" && input.value === "WZ");
+  assert.ok(company && layout && role && store, "choice inputs are on the page");
+  company.checked = true;
+  layout.checked = true;
+  role.checked = true;
+  store.checked = true;
+  root.querySelector("#settingsMobile").value = "5550144";
+
+  renderSettings(root, ctx);
+
+  const checked = (name, value) => Array.from(root.querySelectorAll("input")).some((input) => input.name === name && input.value === value && input.checked);
+  assert.equal(checked("settingsCompany", "ziggis"), true);
+  assert.equal(checked("settingsLayout", "custom-morning"), true);
+  assert.equal(checked("settingsLayout", "scorecard"), false);
+  assert.equal(checked("viewAsRole", "manager"), true);
+  assert.equal(checked("viewAsStore", "WZ"), true);
+  assert.equal(checked("viewAsStore", "WPR"), false);
+  assert.equal(root.querySelector("#settingsMobile").value, "5550144");
+});
+
 test("certification builder skips the background redraw after the editor is dirty", async () => {
   document.body.textContent = "";
   clearScreenCaches();

@@ -52,8 +52,12 @@ export function captureFieldState(root) {
 
 function fieldMatch(el, saved) {
   if (saved.id && el.id === saved.id) return true;
-  if (!saved.id && saved.name && el.name === saved.name && String(el.type || "").toLowerCase() === saved.type) return true;
-  return false;
+  if (saved.id || !saved.name || el.name !== saved.name) return false;
+  if (String(el.type || "").toLowerCase() !== saved.type) return false;
+  // Radios and checkboxes share a name. Match the option itself, not the first
+  // input in the group, so a redraw keeps the selected company, layout, and View as choice.
+  if (saved.type === "radio" || saved.type === "checkbox") return String(el.value) === String(saved.value);
+  return true;
 }
 
 export function restoreFieldState(root, state) {
