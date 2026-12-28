@@ -294,7 +294,7 @@ function memoryStorage() {
 }
 
 for (const store of ["WPR", "WZ"]) {
-  test("Last loaded and Load now for " + store, async () => {
+  test("Updated stamp and Refresh for " + store, async () => {
     const storage = memoryStorage();
     const user = { email: "manager@example.com" };
     const shown = [];
@@ -311,13 +311,13 @@ for (const store of ["WPR", "WZ"]) {
     assert.deepEqual(shown, ["2026-12-27T12:00:00Z"], "saved copy shows before the network answers");
     await opening;
     await again.loadNow();
-    assert.equal(lastLoadedText(again.state.data.loadedAt), "Last loaded: Dec 27, 1:30 PM CT");
+    assert.equal(lastLoadedText(again.state.data.loadedAt), "Updated Dec 27, 1:30 PM CT");
     assert.equal(readLoaded(user, store, storage).loadedAt, "2026-12-27T19:30:00Z");
     assert.equal(readLoaded({ email: "other@example.com" }, store, storage), null);
     clearLoaded(storage);
     assert.equal(readLoaded(user, store, storage), null);
     writeLoaded(user, store, { a: 1 }, storage, 1000);
     assert.equal(readLoaded(user, store, storage, 1000 + 25 * 3600 * 1000), null);
-    assert.equal(lastLoadedText(""), "Last loaded: not yet");
+    assert.equal(lastLoadedText(""), "Updated not yet");
   });
 }

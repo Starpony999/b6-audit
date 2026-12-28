@@ -9,6 +9,7 @@ import {
   TUESDAY_QUESTIONS,
   TUESDAY_STORES,
   canUseTeamMemberTuesday,
+  showTeamMemberTuesdayMenu,
   defaultTuesdayStore,
   tuesdayStoreChoice,
   renderTeamMemberTuesday,
@@ -106,7 +107,7 @@ test("Links and the main menu open the in-app Team Member Tuesday form for Pizza
   const html = read("index.html");
   const nav = html.slice(html.indexOf('<nav id="siteNav"'), html.indexOf("</nav>", html.indexOf('<nav id="siteNav"')));
   assert.match(nav, /<a href="#\/team-member-tuesday" data-nav="team-member-tuesday" hidden>Team Member Tuesday<\/a>/);
-  assert.match(read("js/app.js"), /tuesdayLink\.hidden = !state\.user \|\| !canUseTeamMemberTuesday/);
+  assert.match(read("js/app.js"), /tuesdayLink\.hidden = !state\.user \|\| !showTeamMemberTuesdayMenu\(state\.user, viewingStores\(\)\)/);
   assert.match(read("js/header-chrome.js"), /"team-member-tuesday":/);
 });
 
@@ -125,12 +126,18 @@ test("the native form asks the same questions, in the same order, as the Google 
   assert.equal(TUESDAY_QUESTIONS.some((q) => q.type === "file"), false);
 });
 
-test("Pizza Ranch users, Senior Management, and admins can use it; Ziggi's-only team members cannot", () => {
+test("Pizza Ranch users and admins can use it; Ziggi's-only people, including Ziggi's Senior Management, cannot", () => {
   assert.equal(canUseTeamMemberTuesday({ role: "team", storeRoles: { WPR: "team" } }), true);
   assert.equal(canUseTeamMemberTuesday({ role: "manager", storeRoles: { CPR: "manager" } }), true);
   assert.equal(canUseTeamMemberTuesday({ role: "team", storeRoles: { WZ: "team", CPR: "team" } }), true);
   assert.equal(canUseTeamMemberTuesday({ role: "admin", admin: true }), true);
-  assert.equal(canUseTeamMemberTuesday({ role: "gm", storeRoles: { WZ: "gm" } }), true);
+  assert.equal(canUseTeamMemberTuesday({ role: "gm", storeRoles: { WZ: "gm" } }), false);
+  assert.equal(canUseTeamMemberTuesday({ role: "gm", storeRoles: { WZ: "gm", SPZ: "gm" } }), false);
+  assert.equal(canUseTeamMemberTuesday({ role: "gm", store: "ZIGGIS" }), false);
+  assert.equal(canUseTeamMemberTuesday({ role: "gm", storeRoles: { WPR: "gm" } }), true);
+  assert.equal(canUseTeamMemberTuesday({ role: "gm", storeRoles: { WPR: "gm", WZ: "gm" } }), true);
+  // The company filter on screen does not take access away from a Pizza Ranch person.
+  assert.equal(canUseTeamMemberTuesday({ role: "team", storeRoles: { WPR: "team", WZ: "team" } }, [{ code: "WZ" }]), true);
   assert.equal(canUseTeamMemberTuesday({ role: "team", storeRoles: { WZ: "team" } }), false);
   assert.equal(canUseTeamMemberTuesday({ role: "manager", storeRoles: { SPZ: "manager" } }), false);
   assert.equal(canUseTeamMemberTuesday(null), false);
@@ -240,7 +247,7 @@ test("the backend rejects missing answers, bad stores, and bad dates without wri
   assert.equal(h.emails.length, 0);
 });
 
-test("Ziggi's-only team members are refused by the backend; Senior Management and admins are allowed", () => {
+test("Ziggi's-only people, including Ziggi's Senior Management, are refused by the backend; admins and Pizza Ranch people are allowed", () => {
   const { h, tokens, tabs } = setup();
   const zig = h.call({ action: "submitTeamMemberTuesday", token: tokens.zig, ...GOOD });
   assert.equal(zig.ok, false);
@@ -249,11 +256,15 @@ test("Ziggi's-only team members are refused by the backend; Senior Management an
   const signedOut = h.call({ action: "submitTeamMemberTuesday", ...GOOD });
   assert.equal(signedOut.ok, false);
   assert.equal(signedOut.error, "unauthorized");
-  for (const who of ["zigGm", "admin", "cottle", "both"]) {
+  const zigGm = h.call({ action: "submitTeamMemberTuesday", token: tokens.zigGm, ...GOOD });
+  assert.equal(zigGm.ok, false);
+  assert.equal(zigGm.error, "forbidden");
+  assert.equal(tabs["Team Member Version"]._rows.length, 2);
+  for (const who of ["admin", "cottle", "both"]) {
     const ok = h.call({ action: "submitTeamMemberTuesday", token: tokens[who], ...GOOD });
     assert.equal(ok.ok, true, who + ": " + ok.message);
   }
-  assert.equal(tabs["Team Member Version"]._rows.length, 6);
+  assert.equal(tabs["Team Member Version"]._rows.length, 5);
 });
 
 test("a missing sheet setting or missing access fails clearly and sends no notification", () => {
@@ -381,4 +392,54 @@ test("an admin assigned to every store can still pick the store", () => {
   const radios = root.querySelectorAll("input").filter((input) => input.name === "tmt-store");
   assert.equal(radios.length, 3);
   assert.equal(radios.some((input) => input.disabled), false);
+});
+
+test("the main menu hides Team Member Tuesday for Ziggi's-only people and while viewing Ziggi's", () => {
+  const ranch = [{ code: "WPR" }, { code: "CPR" }];
+  const ziggis = [{ code: "WZ" }, { code: "SPZ" }];
+  const all = ranch.concat(ziggis);
+  const admin = { role: "admin", admin: true, store: "ALL" };
+  const multi = { role: "manager", storeRoles: { WPR: "manager", WZ: "manager" } };
+  // Pizza Ranch people and admins on All companies or Pizza Ranch.
+  assert.equal(showTeamMemberTuesdayMenu({ role: "team", storeRoles: { WPR: "team" } }, ranch), true);
+  assert.equal(showTeamMemberTuesdayMenu(admin, all), true);
+  assert.equal(showTeamMemberTuesdayMenu(admin, ranch), true);
+  assert.equal(showTeamMemberTuesdayMenu(multi, all), true);
+  assert.equal(showTeamMemberTuesdayMenu(multi, ranch), true);
+  // Admin or multi-brand person switched to the Ziggi's company.
+  assert.equal(showTeamMemberTuesdayMenu(admin, ziggis), false);
+  assert.equal(showTeamMemberTuesdayMenu(multi, ziggis), false);
+  assert.equal(showTeamMemberTuesdayMenu(admin, ["SPZ"]), false);
+  // Ziggi's-only people never see it.
+  assert.equal(showTeamMemberTuesdayMenu({ role: "team", storeRoles: { WZ: "team" } }, ziggis), false);
+  assert.equal(showTeamMemberTuesdayMenu({ role: "gm", storeRoles: { SPZ: "gm" } }, ziggis), false);
+  assert.equal(showTeamMemberTuesdayMenu(null, all), false);
+  // No store list yet: fall back to who the person is.
+  assert.equal(showTeamMemberTuesdayMenu(admin, []), true);
+});
+
+test("Ziggi's-only Senior Management opening #/team-member-tuesday sees the no-access note, and the store choices stay Pizza Ranch only", () => {
+  installDom();
+  const root = document.createElement("div");
+  document.body.appendChild(root);
+  renderTeamMemberTuesday(root, {
+    user: { name: "Zig Senior", email: "zig.senior@example.com", role: "gm", storeRoles: { SPZ: "gm" } },
+    stores: [{ code: "SPZ" }],
+    api() { throw new Error("should not submit"); },
+  });
+  assert.ok(root.querySelector("#tmtNoAccess"));
+  assert.equal(root.querySelector("#tmtForm"), null);
+
+  const adminRoot = document.createElement("div");
+  document.body.appendChild(adminRoot);
+  renderTeamMemberTuesday(adminRoot, {
+    user: { name: "Admin Person", email: "admin@example.com", role: "admin", admin: true, store: "ALL" },
+    stores: [{ code: "WZ" }, { code: "SPZ" }],
+    api() { return Promise.resolve({ ok: true }); },
+  });
+  // An admin keeps direct-address access even while the Ziggi's company is selected.
+  assert.equal(adminRoot.querySelector("#tmtNoAccess"), null);
+  const choices = adminRoot.querySelectorAll("input").filter((input) => input.name === "tmt-store").map((input) => input.value);
+  assert.deepEqual(choices, ["Wentzville", "Cottleville", "Both"]);
+  assert.deepEqual(TUESDAY_STORES, ["Wentzville", "Cottleville", "Both"]);
 });

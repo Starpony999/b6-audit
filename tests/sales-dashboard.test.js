@@ -1118,7 +1118,7 @@ test("renderSalesDashboard retries transient errors quietly and shows a friendly
     await settle();
     assert.equal(calls, 3);
     assert.equal(host.querySelector(".sales-dash-error"), null);
-    assert.ok(host.querySelector(".sales-store-single") || host.textContent.includes("Last updated"));
+    assert.ok(host.querySelector(".sales-store-single") || /\bUpdated /.test(host.textContent));
     ctrl.destroy();
   }
 

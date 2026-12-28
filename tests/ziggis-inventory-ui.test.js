@@ -93,10 +93,10 @@ async function startApp() {
 test("Ziggi's hub, counting, edit, orders, monthly, and settings work in the browser", { skip: !chromePath && "Chrome is not installed" }, async () => {
   const p = await startApp();
   try {
-    assert.match(await p.ev("document.querySelector('.inv-loaded').innerText"), /^Last loaded: /);
+    assert.match(await p.ev("document.querySelector('.inv-loaded').innerText"), /^Updated /);
     assert.equal(await p.ev("document.querySelectorAll('[data-workflow]').length"), 5);
     await p.click(".inv-load-now");
-    await p.until("document.querySelector('.inv-load-now') && !document.querySelector('.inv-load-now').disabled", "load now");
+    await p.until("document.querySelector('.inv-load-now') && !document.querySelector('.inv-load-now').disabled", "refresh");
 
     await p.click("[data-workflow=dry]");
     await p.until("!!document.querySelector('.inv-list')", "dry list");

@@ -162,7 +162,7 @@ const selectedDay = (host) => {
   return sel ? sel.children[Number(sel.value)].textContent : "";
 };
 
-test("Refresh now sits beside Last updated and pulls fresh numbers with forceRefresh", async () => {
+test("Refresh sits beside Updated and pulls fresh numbers with forceRefresh", async () => {
   const oldSnap = snapshot("2026-12-27T17:27:00Z", ["2026-12-24", "2026-12-25"], [1000, 1100]);
   const newSnap = snapshot("2026-12-27T20:05:00Z", ["2026-12-24", "2026-12-25", "2026-12-26"], [1000, 1100, 1250]);
   const calls = [];
@@ -175,16 +175,24 @@ test("Refresh now sits beside Last updated and pulls fresh numbers with forceRef
   const { host } = mountPanel(api);
   await tick();
   const btn = refreshBtn(host);
-  assert.ok(btn, "Refresh now button is shown");
-  assert.equal(btn.textContent, "Refresh now");
+  assert.ok(btn, "Refresh link is shown");
+  assert.equal(btn.textContent, "Refresh");
+  assert.equal(btn.tagName, "BUTTON");
+  assert.equal(btn.type, "button");
+  assert.ok(!btn.classList.contains("secondary"), "Refresh is a quiet link, not a boxed button");
+  const kids = Array.from(btn.parentElement.children);
+  const sep = kids[kids.indexOf(btn) - 1];
+  assert.equal(sep.className, "sales-dash-refresh-sep");
+  assert.equal(sep.textContent, "·");
+  assert.equal(kids[kids.indexOf(btn) - 2].className, "sales-dash-freshness");
   assert.equal(btn.parentElement.className, "sales-dash-freshness-row");
-  assert.equal(freshness(host), "Last updated " + formatUpdatedAtCT(oldSnap.updatedAt));
+  assert.equal(freshness(host), "Updated " + formatUpdatedAtCT(oldSnap.updatedAt));
   assert.match(host.textContent, /\$1,100/);
 
   btn.click();
   await tick();
   const busy = refreshBtn(host);
-  assert.equal(busy.textContent, "Refreshing...");
+  assert.equal(busy.textContent, "Refreshing…");
   assert.equal(busy.disabled, true);
   // Old numbers stay on screen while refreshing.
   assert.match(host.textContent, /\$1,100/);
@@ -197,9 +205,9 @@ test("Refresh now sits beside Last updated and pulls fresh numbers with forceRef
 
   release();
   await tick();
-  assert.equal(refreshBtn(host).textContent, "Refresh now");
+  assert.equal(refreshBtn(host).textContent, "Refresh");
   assert.equal(refreshBtn(host).disabled, false);
-  assert.equal(freshness(host), "Last updated " + formatUpdatedAtCT(newSnap.updatedAt));
+  assert.equal(freshness(host), "Updated " + formatUpdatedAtCT(newSnap.updatedAt));
   assert.match(host.textContent, /\$1,250/);
   // Nobody picked a day, so the panel moves to the newly available day.
   assert.match(selectedDay(host), /Dec 26/);
@@ -217,7 +225,7 @@ test("Refresh now keeps a day the user picked", async () => {
   refreshBtn(host).click();
   await tick();
   assert.match(selectedDay(host), /Dec 24/);
-  assert.equal(freshness(host), "Last updated " + formatUpdatedAtCT(newSnap.updatedAt));
+  assert.equal(freshness(host), "Updated " + formatUpdatedAtCT(newSnap.updatedAt));
 });
 
 test("Refresh now shows an error and keeps the current numbers when the refresh fails", async () => {
@@ -235,12 +243,12 @@ test("Refresh now shows an error and keeps the current numbers when the refresh 
   refreshBtn(host).click();
   await tick();
   assert.match(host.textContent, /\$1,100/);
-  assert.equal(freshness(host), "Last updated " + formatUpdatedAtCT(oldSnap.updatedAt));
+  assert.equal(freshness(host), "Updated " + formatUpdatedAtCT(oldSnap.updatedAt));
   const note = host.querySelector(".sales-dash-refresh-note.is-error");
   assert.ok(note, "error note is shown");
   assert.match(note.textContent, /Could not refresh/);
   assert.equal(refreshBtn(host).disabled, false);
-  assert.equal(refreshBtn(host).textContent, "Refresh now");
+  assert.equal(refreshBtn(host).textContent, "Refresh");
 });
 
 test("Refresh now replaces the saved Sales & Labor snapshot", async () => {
@@ -293,5 +301,5 @@ test("Home's Sales & Labor memo lets Refresh now reach the server", async () => 
   btn.click();
   await tick();
   assert.equal(calls.filter((c) => c.action === "getSalesDashboard" && c.payload && c.payload.forceRefresh).length, 1);
-  assert.equal(freshness(root), "Last updated " + formatUpdatedAtCT(newSnap.updatedAt));
+  assert.equal(freshness(root), "Updated " + formatUpdatedAtCT(newSnap.updatedAt));
 });
