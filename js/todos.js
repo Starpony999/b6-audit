@@ -145,6 +145,17 @@ export function todosListStillLoading(box) {
   return text === "Loading…" || text === "Loading...";
 }
 
+// An edit bumps the To-Dos request id so a stale listMyTodos cannot overwrite
+// the cache. Resume only when that discard happened while To-Dos or Recurring
+// is still showing the loading skeleton. A normal in-place edit leaves the DOM alone.
+export function myTodosResumeAfterEdit(info) {
+  const state = info || {};
+  if (!state.discardedInFlight) return "none";
+  if (!state.viewOpen) return "none";
+  if (!state.stillLoading) return "none";
+  return "reload";
+}
+
 export function emptyTodoTabMessage(tab, fallback, tabCount) {
   if (String(tab || "") === "other" && !tabCount) return "No other to-dos.";
   if (String(tab || "") === "recurring" && !tabCount) return "No recurring to-dos or scheduled audits.";

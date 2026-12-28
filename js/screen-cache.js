@@ -127,10 +127,48 @@ export function clearMeCache() {
 // After a save the screen cache is empty, but To-Dos may still have the list
 // that was just created or edited. Paint that list instead of a blank Loading
 // screen, then refresh in the background.
+// Prefer the in-memory list when it belongs to this sign-in: in-place edits
+// update memory immediately, and a leftover screen-cache copy can still hold
+// the pre-edit status until the next write lands.
 export function todosForImmediatePaint(cached, memoryReady, memoryTodos) {
-  if (cached && Array.isArray(cached.todos)) return cached.todos;
   if (memoryReady && Array.isArray(memoryTodos)) return memoryTodos;
+  if (cached && Array.isArray(cached.todos)) return cached.todos;
   return null;
+}
+
+export function cachedTodoId(todo) {
+  return String((todo && todo.todoId) || "");
+}
+
+// Copy the list and write the changed fields onto the matching to-do so a
+// later To-Dos visit paints the new status, due date, or notes.
+export function patchCachedTodo(todos, todoId, patch) {
+  const id = String(todoId || "");
+  const list = Array.isArray(todos) ? todos : [];
+  if (!id) return list.slice();
+  return list.map((row) => {
+    if (cachedTodoId(row) !== id) return row;
+    return Object.assign({}, row, patch || {});
+  });
+}
+
+export function dropCachedTodo(todos, todoId) {
+  const id = String(todoId || "");
+  return (Array.isArray(todos) ? todos : []).filter((row) => cachedTodoId(row) !== id);
+}
+
+export function upsertCachedTodo(todos, todo) {
+  const id = cachedTodoId(todo);
+  const list = Array.isArray(todos) ? todos : [];
+  if (!id) return list.slice();
+  let found = false;
+  const next = list.map((row) => {
+    if (cachedTodoId(row) !== id) return row;
+    found = true;
+    return Object.assign({}, row, todo);
+  });
+  if (!found) next.push(todo);
+  return next;
 }
 
 export function todosMemoryMatches(scope, user) {

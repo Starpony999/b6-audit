@@ -189,9 +189,10 @@ test("To-Dos paint the saved list after create or edit instead of a blank Loadin
   }
 
   const app = fs.readFileSync(new URL("../js/app.js", import.meta.url), "utf8");
-  assert.match(app, /rememberMyTodos\(payload\.todos\)/);
+  assert.match(app, /rememberMyTodosAfterEdit\(payload\.todos\)/);
   assert.match(app, /scopedTodosMemoryPaint\(cachedTodos, myTodosMemory\(\), state\.user\)/);
   assert.match(app, /function rememberMyTodos\(todos\)/);
+  assert.match(app, /function rememberMyTodosAfterEdit\(todos\)/);
   assert.match(app, /function clearMyTodosMemory\(\)/);
 });
 

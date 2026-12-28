@@ -122,6 +122,7 @@ import {
   todosForTab,
   recurringBadgeCount,
   todosListStillLoading,
+  myTodosResumeAfterEdit,
   createTodoStatusControl,
   MISSING_SCHEDULE_MESSAGE,
   MISSING_TODO_MESSAGE,
@@ -175,10 +176,13 @@ import { renderSnapshotsPage, resetSnapshotsPage } from "./store-snapshots.js";
 import {
   clearScreenCaches,
   readMeCache,
+  dropCachedTodo,
+  patchCachedTodo,
   readScreenCache,
   scopedTodosMemoryPaint,
   screenScope,
   skeletonHtml,
+  upsertCachedTodo,
   writeMeCache,
   writeScreenCache,
 } from "./screen-cache.js";
@@ -1999,6 +2003,7 @@ async function loadUsers() {
 }
 
 let myTodosRequest = 0;
+let myTodosLoadInFlight = 0;
 let myTodosTab = "mine";
 let myTodosStatus = "all";
 let myRecurringCount = 0;
@@ -2018,6 +2023,7 @@ async function loadMyTodos(route) {
   const statusBar = document.getElementById("myTodosStatus");
   if (!box) return;
   const request = ++myTodosRequest;
+  myTodosLoadInFlight = request;
   const current = route || routeFromHash(location.hash || "#/my-todos");
   pendingTodoFocus = String(current && current.todoId || "").trim();
   pendingScheduleFocus = String(current && current.scheduleId || "").trim();
@@ -2067,24 +2073,8 @@ async function loadMyTodos(route) {
     const todoBusy = !!(todoModal && !todoModal.hidden) || !!focusedControl(box);
     const todoUnchanged = !!(todosPainted && cachedTodos && sameJson(cachedTodos.todos, myTodosCache));
     const stillLoading = todosListStillLoading(box);
-    const redrawTodos = () => {
-      const todoDrafts = {};
-      if (box) {
-        Array.from(box.querySelectorAll("textarea")).forEach((field) => {
-          if (field.id) todoDrafts[field.id] = field.value;
-        });
-      }
-      const todoFocus = focusedControl(box);
-      const todoFocusId = todoFocus && todoFocus.id;
-      renderMyTodos(myTodosCache);
-      restoreValuesById(box, todoDrafts);
-      if (todoFocusId) {
-        const again = box.querySelector("#" + todoFocusId);
-        if (again && again.focus) again.focus();
-      }
-    };
-    if (stillLoading || !(todosPainted && (todoBusy || todoUnchanged))) redrawTodos();
-    else if (myTodosTab !== "recurring" && tabs && tabs.isConnected !== false && !todoBusy) redrawTodos();
+    if (stillLoading || !(todosPainted && (todoBusy || todoUnchanged))) redrawMyTodosPreservingDrafts();
+    else if (myTodosTab !== "recurring" && tabs && tabs.isConnected !== false && !todoBusy) redrawMyTodosPreservingDrafts();
   } catch (err) {
     if (request !== myTodosRequest) return;
     if (todosPainted && !todosListStillLoading(box)) return;
@@ -2092,6 +2082,26 @@ async function loadMyTodos(route) {
     if (tabs) tabs.textContent = "";
     if (statusBar) statusBar.textContent = "";
     box.textContent = err.message;
+  } finally {
+    if (myTodosLoadInFlight === request) myTodosLoadInFlight = 0;
+  }
+}
+
+function redrawMyTodosPreservingDrafts() {
+  const box = document.getElementById("myTodosList");
+  const todoDrafts = {};
+  if (box) {
+    Array.from(box.querySelectorAll("textarea")).forEach((field) => {
+      if (field.id) todoDrafts[field.id] = field.value;
+    });
+  }
+  const todoFocus = focusedControl(box);
+  const todoFocusId = todoFocus && todoFocus.id;
+  renderMyTodos(myTodosCache);
+  restoreValuesById(box, todoDrafts);
+  if (todoFocusId) {
+    const again = box.querySelector("#" + todoFocusId);
+    if (again && again.focus) again.focus();
   }
 }
 
@@ -2110,6 +2120,80 @@ function rememberMyTodos(todos) {
   myTodosScope = screenScope(state.user);
   myTodosReady = !!myTodosScope;
   if (state.user) writeScreenCache(state.user, "myTodos", { todos: myTodosCache });
+}
+
+function myTodosViewOpen() {
+  const view = document.getElementById("view-mytodos");
+  return !!(view && view.classList && view.classList.contains("active"));
+}
+
+// Drop any in-flight listMyTodos that started before this edit. Resume only
+// when that discard happened while To-Dos or Recurring is still showing
+// Loading…, and keep unsent note drafts if a redraw is required.
+function noteMyTodosEdit() {
+  const discardedInFlight = myTodosLoadInFlight !== 0;
+  myTodosRequest += 1;
+  try { invalidateHome(); } catch (err) {}
+  const box = document.getElementById("myTodosList");
+  const action = myTodosResumeAfterEdit({
+    discardedInFlight,
+    viewOpen: myTodosViewOpen(),
+    stillLoading: todosListStillLoading(box),
+  });
+  if (action !== "reload") return;
+  loadMyTodos(routeFromHash(location.hash || "#/my-todos"));
+}
+
+// A save clears the screen cache. Write the edited list back immediately so
+// Home → To-Dos paints the new status, due date, or notes, and drop any
+// in-flight listMyTodos that started before this edit.
+function rememberMyTodosAfterEdit(todos) {
+  rememberMyTodos(todos);
+  noteMyTodosEdit();
+}
+
+function patchMyTodosAfterEdit(todoId, patch) {
+  if (!myTodosReady) {
+    noteMyTodosEdit();
+    return;
+  }
+  rememberMyTodosAfterEdit(patchCachedTodo(myTodosCache, todoId, patch));
+}
+
+function dropMyTodoAfterEdit(todoId) {
+  if (!myTodosReady) {
+    noteMyTodosEdit();
+    return;
+  }
+  rememberMyTodosAfterEdit(dropCachedTodo(myTodosCache, todoId));
+}
+
+function upsertMyTodoAfterEdit(todo) {
+  if (!myTodosReady) {
+    noteMyTodosEdit();
+    return;
+  }
+  rememberMyTodosAfterEdit(upsertCachedTodo(myTodosCache, todo));
+}
+
+function syncMyTodosCacheFromItem(todo, saved) {
+  if (!todo || !todo.todoId) {
+    noteMyTodosEdit();
+    return;
+  }
+  if (!todoStillOpenOnList(todo)) {
+    dropMyTodoAfterEdit(todo.todoId);
+    return;
+  }
+  const patch = { status: todo.status };
+  if (todo.cantDoReason || (saved && saved.cantDoReason)) {
+    patch.cantDoReason = (saved && saved.cantDoReason) || todo.cantDoReason;
+  }
+  if (Array.isArray(todo.updates)) patch.updates = todo.updates;
+  if (todo.dueDate != null) patch.dueDate = todo.dueDate;
+  if (todo.dueState != null) patch.dueState = todo.dueState;
+  if (todo.assignedTo != null) patch.assignedTo = todo.assignedTo;
+  patchMyTodosAfterEdit(todo.todoId, patch);
 }
 
 function rememberMyTodoUndo(entry) {
@@ -2147,7 +2231,7 @@ function buildMyTodoUndoNotice(entry) {
       await api("setTodoStatus", { todoId: entry.todo.todoId, status: entry.previousStatus });
       forgetMyTodoUndo(entry.todo.todoId);
       const restored = Object.assign({}, entry.todo, { status: entry.previousStatus });
-      rememberMyTodos(myTodosCache.filter((row) => String(row.todoId) !== String(restored.todoId)).concat([restored]));
+      upsertMyTodoAfterEdit(restored);
       const card = buildMyTodoCard(restored, myTodosCache);
       const notice = document.querySelector('[data-todo-closed="' + restored.todoId + '"]');
       if (notice) replaceClosedNotice(notice, card);
@@ -2361,8 +2445,8 @@ function buildMyTodoCard(todo, all) {
   if (todoCanReassign(todo) && !state.viewingAs) {
     meta.appendChild(todoAssigneeDropdown(todo, "Assigned to:", (saved) => {
       todoAssigneeChoicesCache.delete(todo.todoId);
-      if (saved && Array.isArray(saved.todos)) rememberMyTodos(saved.todos);
-      else rememberMyTodos(myTodosCache || all);
+      if (saved && Array.isArray(saved.todos)) rememberMyTodosAfterEdit(saved.todos);
+      else rememberMyTodosAfterEdit(myTodosCache || all);
       renderMyTodos(myTodosCache || all);
     }));
     if (assignedByYou) {
@@ -2423,7 +2507,7 @@ function buildMyTodoCard(todo, all) {
     action: "deleteTodo",
     payload: { todoId: todo.todoId },
   }, () => {
-    rememberMyTodos(all.filter((row) => row.todoId !== todo.todoId));
+    rememberMyTodosAfterEdit(all.filter((row) => row.todoId !== todo.todoId));
     renderMyTodos(myTodosCache);
   });
   String(todo.mediaUrls || "").split("|").filter(Boolean).forEach((key) => {
@@ -2451,8 +2535,8 @@ function buildMyTodoCard(todo, all) {
       async onPost(text) {
         const saved = await api("addTodoUpdate", { todoId: todo.todoId, text });
         todo.updates = (todo.updates || []).concat(saved.update ? [saved.update] : []);
-        rememberMyTodos(myTodosCache);
-        renderMyTodos(all);
+        patchMyTodosAfterEdit(todo.todoId, { updates: todo.updates });
+        renderMyTodos(myTodosCache);
       },
     });
     if (updates) card.appendChild(updates);
@@ -2601,7 +2685,7 @@ async function submitTodoCreate(event) {
       if (payload.todo && canSeeOtherTodos(state.user) && !isMineTodo(payload.todo, email)) {
         myTodosTab = "other";
       }
-      rememberMyTodos(payload.todos);
+      rememberMyTodosAfterEdit(payload.todos);
       renderMyTodos(myTodosCache);
     } else await loadMyTodos();
   } catch (err) {
@@ -2693,7 +2777,7 @@ function todoAssigneeDropdown(todo, label, onSaved) {
       const saved = await api("reassignTodo", { todoId: todo.todoId, assignees: picked });
       savedKey = String(saved.assignedTo || "").split(/[,|]/).map((x) => x.trim().toLowerCase()).filter(Boolean).sort().join(",");
       todo.assignedTo = saved.assignedTo;
-      rememberMyTodos(myTodosCache);
+      patchMyTodosAfterEdit(todo.todoId, { assignedTo: todo.assignedTo });
       say("");
       if (onSaved) onSaved(saved);
     } catch (err) {
@@ -2774,7 +2858,7 @@ function refreshTodoDueOnCard(todo) {
 
 function applyTodoDueDateInPlace(todo, dueDate) {
   applyTodoDueDate(todo, dueDate);
-  rememberMyTodos(myTodosCache);
+  patchMyTodosAfterEdit(todo.todoId, { dueDate: todo.dueDate, dueState: todo.dueState });
   refreshTodoDueOnCard(todo);
   const visible = refreshMyTodosChrome();
   const stillShown = visible.some((row) => String(row.todoId) === String(todo.todoId));
@@ -3014,13 +3098,13 @@ function applyMyTodoStatusInPlace(todo, previousStatus, saved) {
       previousStatus: previous,
       closedStatus: normalizeTodoStatus(todo.status),
     });
-    rememberMyTodos(myTodosCache.filter((row) => String(row.todoId) !== String(todo.todoId)));
+    dropMyTodoAfterEdit(todo.todoId);
     const card = document.querySelector('#myTodosList [data-todo-id="' + todo.todoId + '"]');
     if (card) replaceClosedNotice(card, buildMyTodoUndoNotice(myTodoUndos[myTodoUndos.length - 1]));
     refreshMyTodosChrome();
     return;
   }
-  rememberMyTodos(myTodosCache);
+  syncMyTodosCacheFromItem(todo, saved);
   const visible = refreshMyTodosChrome();
   const stillShown = visible.some((row) => String(row.todoId) === String(todo.todoId));
   if (!stillShown) {
@@ -3070,6 +3154,7 @@ function applyPastDueStatusInPlace(todo, previousStatus, saved) {
   if (saved && saved.cantDoReason) todo.cantDoReason = saved.cantDoReason;
   if (saved && saved.update) todo.updates = (todo.updates || []).concat([saved.update]);
   applyPastDueItemStatus(pastDueReport, todo && todo.todoId, todo && todo.status);
+  syncMyTodosCacheFromItem(todo, saved);
   const today = (pastDueReport && pastDueReport.today) || "";
   const row = document.querySelector('#pastDueBox [data-todo-id="' + (todo && todo.todoId) + '"]');
   if (!pastDueItemMatchesFilters(todo, pastDueFilters, today)) {
@@ -3396,6 +3481,7 @@ function buildPastDueUndoNotice(entry) {
       forgetPastDueUndo(entry.todo.todoId);
       const restored = Object.assign({}, entry.todo, { status: entry.previousStatus });
       markPastDueTodoStatus(restored.todoId, restored.status, restored);
+      upsertMyTodoAfterEdit(restored);
       const row = buildPastDueItemRow(restored);
       const notice = document.querySelector('[data-todo-closed="' + restored.todoId + '"]');
       if (notice) replaceClosedNotice(notice, row);
@@ -3490,6 +3576,7 @@ function buildPastDueItemRow(item) {
       payload: { todoId: item.todoId },
     }, () => {
       forgetPastDueTodo(item.todoId);
+      dropMyTodoAfterEdit(item.todoId);
       renderPastDuePage();
     });
   }
