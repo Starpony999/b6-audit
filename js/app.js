@@ -2441,6 +2441,12 @@ async function openTodoCreateModal() {
   if (!modal || !form) return;
   const openId = ++todoCreateOpenId;
   resetTodoCreateForm(form);
+  paintTodoCreateForm(form, {
+    user: state.user,
+    stores: storesForTodoCreate(state.user, viewingStores()),
+    assigneesByStore: {},
+    templates: [],
+  });
   if (status) {
     status.textContent = "Loading…";
     status.className = "muted";

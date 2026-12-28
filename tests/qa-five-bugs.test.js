@@ -8,11 +8,16 @@ import {
   hashForRoute,
   routeFromHash,
 } from "../js/routes.js";
+import { defaultDueDate } from "../js/audit-ui.js";
 import {
   captureTodoCreateDraft,
   paintTodoCreateForm,
   resetTodoCreateForm,
   restoreTodoCreateDraft,
+  selectedTodoCreateAssignees,
+  selectedTodoCreateStores,
+  toggleTodoCreatePerson,
+  toggleTodoCreateStore,
 } from "../js/todo-create.js";
 import { generateNowNotice } from "../js/schedules.js";
 import { recurringBadgeCount, todosListStillLoading } from "../js/todos.js";
@@ -290,13 +295,23 @@ test("Recurring tab badge count uses the listed schedules and does not collapse 
   assert.match(schedules, /if \(scheduleOnChange\) scheduleOnChange\(cached\)/);
 });
 
-test("Add To-Do keeps text typed while the form is still loading", () => {
+test("Add To-Do keeps in-progress entries while stores and people finish loading", () => {
   const form = makeTodoCreateForm();
+  const stores = [
+    { code: "WPR", label: "Pizza Ranch Wentzville" },
+    { code: "CPR", label: "Pizza Ranch Cottleville" },
+  ];
   resetTodoCreateForm(form);
+  paintTodoCreateForm(form, { stores, assigneesByStore: {}, templates: [] });
   const title = form.querySelector("#todoCreateTitleInput");
   const details = form.querySelector("#todoCreateDetails");
   title.value = "Wipe the";
   details.value = "Front counter";
+  form.querySelector("#todoCreateDue").value = "2026-12-31";
+  form.querySelector("#todoCreateKind").value = "task";
+  form.querySelector("#todoCreateFrequency").value = "weekly";
+  form.querySelector("#todoCreateDueLocked").checked = true;
+  toggleTodoCreateStore(form, "CPR");
   title.focus();
   title.setSelectionRange = (start, end) => {
     title.selectionStart = start;
@@ -307,28 +322,86 @@ test("Add To-Do keeps text typed while the form is still loading", () => {
   const draft = captureTodoCreateDraft(form);
   assert.equal(draft.title, "Wipe the");
   paintTodoCreateForm(form, {
-    stores: [{ code: "WPR", label: "Pizza Ranch Wentzville" }, { code: "CPR", label: "Pizza Ranch Cottleville" }],
-    assigneesByStore: { WPR: [], CPR: [] },
+    stores,
+    assigneesByStore: {
+      WPR: [{ email: "brian@example.com", name: "Brian" }],
+      CPR: [{ email: "gina@example.com", name: "Gina" }],
+    },
     templates: [],
     preserve: true,
   });
   restoreTodoCreateDraft(form, draft);
+  toggleTodoCreatePerson(form, "gina@example.com");
+  const afterPeople = captureTodoCreateDraft(form);
+  paintTodoCreateForm(form, {
+    stores,
+    assigneesByStore: {
+      WPR: [{ email: "brian@example.com", name: "Brian" }],
+      CPR: [{ email: "gina@example.com", name: "Gina" }],
+    },
+    templates: [],
+    preserve: true,
+  });
+  restoreTodoCreateDraft(form, afterPeople);
   assert.equal(form.querySelector("#todoCreateTitleInput").value, "Wipe the");
   assert.equal(form.querySelector("#todoCreateDetails").value, "Front counter");
+  assert.equal(form.querySelector("#todoCreateDue").value, "2026-12-31");
+  assert.equal(form.querySelector("#todoCreateFrequency").value, "weekly");
+  assert.equal(form.querySelector("#todoCreateDueLocked").checked, true);
+  assert.equal(selectedTodoCreateStores(form).includes("CPR"), true);
+  assert.equal(selectedTodoCreateAssignees(form).includes("gina@example.com"), true);
   assert.equal(document.activeElement && document.activeElement.id, "todoCreateTitleInput");
 
-  paintTodoCreateForm(form, {
-    stores: [{ code: "WPR", label: "Pizza Ranch Wentzville" }],
-    assigneesByStore: { WPR: [] },
-    templates: [],
-  });
-  assert.equal(form.querySelector("#todoCreateTitleInput").value, "");
-
   const app = read("js/app.js");
+  assert.match(app, /resetTodoCreateForm\(form\)/);
   assert.match(app, /captureTodoCreateDraft\(form\)/);
   assert.match(app, /preserve: true/);
   assert.match(app, /restoreTodoCreateDraft\(form, draft\)/);
   assert.match(app, /todoCreateOpenId/);
+});
+
+test("reopening Add To-Do starts from clean defaults", () => {
+  const form = makeTodoCreateForm();
+  const stores = [
+    { code: "WPR", label: "Pizza Ranch Wentzville" },
+    { code: "CPR", label: "Pizza Ranch Cottleville" },
+  ];
+  paintTodoCreateForm(form, {
+    stores,
+    assigneesByStore: {
+      WPR: [{ email: "brian@example.com", name: "Brian" }],
+      CPR: [{ email: "gina@example.com", name: "Gina" }],
+    },
+    templates: [{ templateId: "tpl-1", name: "Opening" }],
+  });
+  form.querySelector("#todoCreateTitleInput").value = "Old title";
+  form.querySelector("#todoCreateDetails").value = "Old details";
+  form.querySelector("#todoCreateDue").value = "2026-01-15";
+  form.querySelector("#todoCreateDueLocked").checked = true;
+  form.querySelector("#todoCreateKind").value = "audit";
+  form.querySelector("#todoCreateFrequency").value = "monthly";
+  form.querySelector("#todoCreateMonthDay").value = "15";
+  form.querySelector("#todoCreateStart").value = "2026-02-01";
+  form.querySelector("#todoCreateDueInDays").value = "4";
+  toggleTodoCreateStore(form, "CPR");
+  toggleTodoCreatePerson(form, "gina@example.com");
+
+  resetTodoCreateForm(form);
+  paintTodoCreateForm(form, { stores, assigneesByStore: {}, templates: [] });
+
+  assert.equal(form.querySelector("#todoCreateTitleInput").value, "");
+  assert.equal(form.querySelector("#todoCreateDetails").value, "");
+  assert.equal(form.querySelector("#todoCreateDue").value, defaultDueDate());
+  assert.equal(form.querySelector("#todoCreateDueLocked").checked, false);
+  assert.equal(form.querySelector("#todoCreateKind").value, "task");
+  assert.equal(form.querySelector("#todoCreateFrequency").value, "once");
+  assert.equal(form.querySelector("#todoCreateStart").value, "");
+  assert.equal(form.querySelector("#todoCreateDueInDays").value, "0");
+  assert.deepEqual(selectedTodoCreateStores(form), ["WPR"]);
+  assert.deepEqual(selectedTodoCreateAssignees(form), []);
+
+  const app = read("js/app.js");
+  assert.match(app, /async function openTodoCreateModal\(\) \{[\s\S]*resetTodoCreateForm\(form\);[\s\S]*paintTodoCreateForm\(form, \{[\s\S]*preserve: true/);
 });
 
 test("direct #/todos loads the To-Dos page instead of stalling on Loading", () => {

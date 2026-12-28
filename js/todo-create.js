@@ -1141,12 +1141,41 @@ export function restoreTodoCreateDraft(form, draft) {
   }
 }
 
-export function resetTodoCreateForm(form) {
+export function resetTodoCreateForm(form, spec) {
   if (!form) return;
+  const info = spec || {};
   const title = form.querySelector("#todoCreateTitleInput");
   const details = form.querySelector("#todoCreateDetails");
+  const due = form.querySelector("#todoCreateDue");
+  const dueLocked = form.querySelector("#todoCreateDueLocked");
+  const kind = form.querySelector("#todoCreateKind");
+  const frequency = form.querySelector("#todoCreateFrequency");
+  const weekday = form.querySelector("#todoCreateWeekday");
+  const monthDay = form.querySelector("#todoCreateMonthDay");
+  const start = form.querySelector("#todoCreateStart");
+  const dueIn = form.querySelector("#todoCreateDueInDays");
+  const template = form.querySelector("#todoCreateTemplate");
   if (title) title.value = "";
   if (details) details.value = "";
+  if (due) due.value = info.dueDate || defaultDueDate();
+  if (dueLocked) dueLocked.checked = false;
+  if (kind) kind.value = "task";
+  if (frequency) frequency.value = "once";
+  if (weekday) weekday.value = "1";
+  fillMonthDayOptions(monthDay);
+  if (monthDay) monthDay.value = "1";
+  if (start) start.value = "";
+  if (dueIn) dueIn.value = "0";
+  if (template) template.value = "";
+  Array.from(form.querySelectorAll("input")).forEach((input) => {
+    if (input.name === "todoCreateStoreMode") input.checked = input.value === "each";
+    if (input.name === "todoCreatePeopleMode") input.checked = input.value === "anyone";
+  });
+  closeTodoCreateStorePicker(form);
+  closeTodoCreatePeoplePicker(form);
+  clearTodoCreateStores(form);
+  clearTodoCreatePeople(form);
+  refreshTodoCreateRepeat(form);
 }
 
 export function paintTodoCreateForm(form, spec) {
