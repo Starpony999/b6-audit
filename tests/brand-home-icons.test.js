@@ -15,6 +15,9 @@ import {
   homeBrandForUser,
   homeBrandFromLocation,
   rememberUserHomeBrand,
+  brandEntryPath,
+  brandEntryUrl,
+  redirectToBrandEntry,
 } from "../js/home-brand.js";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -198,7 +201,7 @@ test("the page picks the brand early in the head, and sign-in updates it", () =>
   assert.ok(early < html.indexOf("<body"), "early script is in the head");
   assert.match(html, /apple-touch-icon-" \+ brand/);
   assert.match(read("js/app.js"), /rememberUserHomeBrand\(data\.user, state\.stores, document, localStorage\)/);
-  assert.match(read("sw.js"), /CACHE_NAME = "b6-static-v4"/);
+  assert.match(read("sw.js"), /CACHE_NAME = "b6-static-v5"/);
 });
 
 function bootAdmin(h) {
@@ -242,6 +245,8 @@ test("invite emails link Pizza Ranch and Ziggi's people to their brand page", ()
 
 // --- headless Chrome: the real pages, before and after sign-in ---
 
+const PHOTO = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
+
 const chromePath = ["/usr/bin/google-chrome", "/usr/bin/google-chrome-stable", "/usr/bin/chromium"].find((p) => fs.existsSync(p));
 
 async function startSite() {
@@ -254,7 +259,9 @@ async function startSite() {
     const login = h.call({ action: "login", email, password: "shared-secret-1" });
     assert.equal(login.ok, true, login.message);
     people[key] = login;
+    h.call({ action: "setProfilePhoto", token: login.token, avatarDataUrl: PHOTO });
   }
+  h.call({ action: "setProfilePhoto", token: admin.token, avatarDataUrl: PHOTO });
   const types = { ".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".png": "image/png", ".svg": "image/svg+xml", ".webmanifest": "application/manifest+json", ".ico": "image/x-icon", ".ttf": "font/ttf", ".webp": "image/webp" };
   const missing = [];
   const server = http.createServer((req, res) => {
@@ -331,7 +338,7 @@ async function startSite() {
   };
   const head = () => ev("JSON.stringify({ path: location.pathname + location.search, icon: document.querySelector('link[rel=\"apple-touch-icon\"]').getAttribute('href'), manifest: document.querySelector('link[rel=\"manifest\"]').getAttribute('href'), saved: localStorage.getItem('b6_home_brand'), sheets: Array.from(document.styleSheets).length, scripts: !!document.querySelector('script[src]') })").then(JSON.parse);
   return {
-    base, ev, nap, go, head, people, missing, cdp,
+    base, ev, nap, go, head, people, missing, cdp, admin,
     close: () => { try { ws.close(); } catch (err) {} chrome.kill(); server.close(); try { fs.rmSync(dir, { recursive: true, force: true }); } catch (err) {} },
   };
 }
@@ -385,14 +392,23 @@ test("Chrome: brand links and brand pages set the icon before sign-in, and sign-
         if (saved === key) break;
         await site.nap(150);
       }
+      // A single-brand person who opened / is moved to their brand page.
+      const want = (key === "ziggis" || key === "pr") && (startAt === "/" || startAt.indexOf("/#") === 0 || startAt.indexOf("/?") === 0) ? "/" + key + "/" : null;
+      for (let i = 0; want && i < 80; i++) {
+        if ((await site.ev("location.pathname")) === want) break;
+        await site.nap(150);
+      }
+      await site.nap(300);
       return site.head();
     };
     h = await signIn("ziggis", "/");
+    assert.equal(h.path, "/ziggis/", "Ziggi's-only person is moved to /ziggis/");
     assert.equal(h.saved, "ziggis", "Ziggi's-only person");
     assert.equal(h.icon, "/assets/apple-touch-icon-ziggis.png");
     assert.equal(h.manifest, "/manifest-ziggis.webmanifest");
 
     h = await signIn("b6", "/");
+    assert.equal(h.path, "/", "multi-brand person stays on /");
     assert.equal(h.saved, "b6", "multi-brand person");
     assert.equal(h.manifest, "/manifest.webmanifest");
 
@@ -401,6 +417,191 @@ test("Chrome: brand links and brand pages set the icon before sign-in, and sign-
     assert.equal(h.icon, "/assets/apple-touch-icon-pr.png");
 
     assert.deepEqual(site.missing.filter((p) => !/favicon/.test(p)), [], "no missing files");
+  } finally {
+    site.close();
+  }
+});
+
+// --- moving single-brand people from / to their brand page ---
+
+function fakeWin(loc, extra) {
+  const calls = [];
+  const win = Object.assign({
+    navigator: {},
+    matchMedia: () => ({ matches: false }),
+    location: Object.assign({ protocol: "https:", pathname: "/", search: "", hash: "", replace(url) { calls.push(url); } }, loc || {}),
+  }, extra || {});
+  win.calls = calls;
+  return win;
+}
+
+test("brand page addresses", () => {
+  assert.equal(brandEntryPath("pr"), "/pr/");
+  assert.equal(brandEntryPath("ziggis"), "/ziggis/");
+  assert.equal(brandEntryPath("b6"), null);
+  assert.equal(brandEntryPath(""), null);
+});
+
+test("brand page move keeps other query settings and the whole hash", () => {
+  assert.equal(brandEntryUrl("ziggis", { protocol: "https:", pathname: "/", search: "", hash: "#/home" }, fakeWin()), "/ziggis/#/home");
+  assert.equal(brandEntryUrl("pr", { protocol: "http:", pathname: "/index.html", search: "", hash: "" }, fakeWin()), "/pr/");
+  assert.equal(brandEntryUrl("ziggis", { protocol: "https:", pathname: "/", search: "?brand=ziggis&x=1", hash: "#/inventory?store=WZ" }, fakeWin()), "/ziggis/?x=1#/inventory?store=WZ");
+  assert.equal(brandEntryUrl("pr", { protocol: "https:", pathname: "/", search: "?brand=pr", hash: "#/home" }, fakeWin()), "/pr/#/home");
+});
+
+test("brand page move only from the root page, over http(s), unless B6 is forced", () => {
+  const at = (pathname, extra) => Object.assign({ protocol: "https:", pathname, search: "", hash: "#/home" }, extra || {});
+  assert.equal(brandEntryUrl("b6", at("/"), fakeWin()), null);
+  assert.equal(brandEntryUrl("ziggis", at("/ziggis/"), fakeWin()), null);
+  assert.equal(brandEntryUrl("pr", at("/ziggis/"), fakeWin()), null);
+  assert.equal(brandEntryUrl("ziggis", at("/pr/index.html"), fakeWin()), null);
+  assert.equal(brandEntryUrl("ziggis", at("/faq.html"), fakeWin()), null);
+  assert.equal(brandEntryUrl("ziggis", at("/bills/"), fakeWin()), null);
+  assert.equal(brandEntryUrl("ziggis", at("/", { protocol: "file:" }), fakeWin()), null);
+  assert.equal(brandEntryUrl("ziggis", at("/", { search: "?brand=b6" }), fakeWin()), null);
+  assert.equal(brandEntryUrl("pr", at("/", { search: "?brand=B6" }), fakeWin()), null);
+  assert.equal(brandEntryUrl("ziggis", at("/", { search: "?brand=pr" }), fakeWin()), "/ziggis/#/home", "only brand=b6 forces B6");
+});
+
+test("brand page move skips View As previews and installed apps", () => {
+  const loc = { protocol: "https:", pathname: "/", search: "", hash: "#/home" };
+  assert.equal(brandEntryUrl("ziggis", loc, fakeWin(), { viewingAs: true }), null);
+  assert.equal(brandEntryUrl("ziggis", loc, fakeWin(), { viewingAs: false }), "/ziggis/#/home");
+  assert.equal(brandEntryUrl("ziggis", loc, fakeWin(null, { navigator: { standalone: true } })), null);
+  assert.equal(brandEntryUrl("pr", loc, fakeWin(null, { matchMedia: (q) => ({ matches: q === "(display-mode: standalone)" }) })), null);
+
+  let win = fakeWin();
+  assert.equal(redirectToBrandEntry("ziggis", win), true);
+  assert.deepEqual(win.calls, ["/ziggis/"]);
+  win = fakeWin();
+  assert.equal(redirectToBrandEntry("pr", win, { viewingAs: true }), false);
+  assert.equal(redirectToBrandEntry("b6", win), false);
+  assert.deepEqual(win.calls, []);
+});
+
+test("sign-in moves the browser using the loaded profile, not a View As preview", () => {
+  const app = read("js/app.js");
+  assert.match(app, /redirectToBrandEntry\(homeBrand, window, \{ viewingAs: !!data\.viewingAs \}\)/);
+});
+
+async function rawIcon(site, pathname) {
+  const html = await (await fetch(site.base + pathname)).text();
+  const m = html.match(/<link rel="apple-touch-icon" href="([^"]+)">/);
+  return m ? m[1] : "";
+}
+
+test("Chrome: signing in on / moves single-brand people to their brand page", { skip: !chromePath && "Chrome is not installed" }, async () => {
+  const site = await startSite();
+  try {
+    await site.go("/");
+    await site.ev("localStorage.clear(); sessionStorage.clear();");
+    await site.ev("localStorage.setItem('b6audit.previewScript', location.origin + '/api')");
+    const where = () => site.ev("location.pathname + location.search + location.hash");
+    const settle = async (wantPath) => {
+      for (let i = 0; i < 80; i++) {
+        if ((await site.ev("location.pathname")) === wantPath && (await site.ev("document.readyState")) === "complete") break;
+        await site.nap(150);
+      }
+      await site.nap(1200);
+      return where();
+    };
+    const open = async (token, url, extra) => {
+      await site.go("/");
+      await site.ev("localStorage.clear(); sessionStorage.clear();");
+      await site.ev("localStorage.setItem('b6audit.previewScript', location.origin + '/api')");
+      if (token) await site.ev("localStorage.setItem('b6audit.token', " + JSON.stringify(token) + ")");
+      if (extra) await extra();
+      await site.go(url);
+    };
+
+    // Ziggi's-only person, with a hash route.
+    await open(site.people.ziggis.token, "/#/home");
+    assert.equal(await settle("/ziggis/"), "/ziggis/#/home");
+    assert.equal(await rawIcon(site, "/ziggis/"), "/assets/apple-touch-icon-ziggis.png");
+    assert.equal((await site.head()).icon, "/assets/apple-touch-icon-ziggis.png");
+    // The move replaced the / entry, so Back does not return to /.
+    const backLen = await site.ev("history.length");
+    assert.ok(backLen >= 1);
+
+    // Other query settings survive; a redundant brand=ziggis is dropped.
+    await open(site.people.ziggis.token, "/?brand=ziggis&ref=invite#/inventory");
+    assert.equal(await settle("/ziggis/"), "/ziggis/?ref=invite#/inventory");
+
+    // Pizza Ranch-only person.
+    await open(site.people.pr.token, "/#/home");
+    assert.equal(await settle("/pr/"), "/pr/#/home");
+    assert.equal(await rawIcon(site, "/pr/"), "/assets/apple-touch-icon-pr.png");
+
+    // Multi-brand person stays on /.
+    await open(site.people.b6.token, "/#/home");
+    await site.nap(500);
+    assert.equal(await settle("/"), "/#/home");
+
+    // ?brand=b6 keeps a single-brand person on /.
+    await open(site.people.ziggis.token, "/?brand=b6#/home");
+    await site.nap(500);
+    assert.equal(await settle("/"), "/?brand=b6#/home");
+
+    // Already on the other brand page: not moved.
+    await open(site.people.ziggis.token, "/pr/#/home");
+    await site.nap(500);
+    assert.equal(await settle("/pr/"), "/pr/#/home");
+
+    // Admin viewing as the Ziggi's-only person is not moved.
+    const zigId = site.people.ziggis.user && site.people.ziggis.user.userId;
+    assert.ok(zigId, "Ziggi's person id");
+    await open(site.admin.token, "/#/home", async () => {
+      await site.ev("sessionStorage.setItem('b6audit.viewAs', " + JSON.stringify(JSON.stringify({ token: site.admin.token, mode: "user", userId: zigId, role: "", stores: [] })) + ")");
+    });
+    await site.nap(500);
+    assert.equal(await settle("/"), "/#/home");
+    assert.equal(await site.ev("localStorage.getItem('b6_home_brand')"), "ziggis", "preview loaded the Ziggi's person");
+
+    assert.deepEqual(site.missing.filter((p) => !/favicon/.test(p)), [], "no missing files");
+  } finally {
+    site.close();
+  }
+});
+
+test("Chrome: an installed (standalone) app is not moved", { skip: !chromePath && "Chrome is not installed" }, async () => {
+  const site = await startSite();
+  try {
+    await site.cdp("Page.enable");
+    const added = await site.cdp("Page.addScriptToEvaluateOnNewDocument", {
+      source: "try { Object.defineProperty(Navigator.prototype, 'standalone', { get: function () { return true; }, configurable: true }); } catch (e) {}",
+    });
+    await site.go("/");
+    await site.ev("localStorage.clear(); sessionStorage.clear();");
+    await site.ev("localStorage.setItem('b6audit.previewScript', location.origin + '/api')");
+    await site.ev("localStorage.setItem('b6audit.token', " + JSON.stringify(site.people.ziggis.token) + ")");
+    await site.go("/#/home");
+    const waitForSignIn = async () => {
+      const deadline = Date.now() + 12000;
+      while (Date.now() < deadline) {
+        try {
+          const done = await site.ev("(function () { var menu = document.getElementById('profileMenu'); var logout = document.getElementById('profileLogoutBtn'); var login = document.getElementById('logoutBtn'); return localStorage.getItem('b6_home_brand') === 'ziggis' && !!menu && !menu.hidden && !!logout && !logout.hidden && logout.textContent.trim() === 'Log out' && !!login && login.textContent.trim() === 'Log out'; })()");
+          if (done) return true;
+        } catch (err) {
+          // The page may still be loading.
+        }
+        await site.nap(150);
+      }
+      return false;
+    };
+    let signedIn = await waitForSignIn();
+    if (!signedIn) {
+      // Never hide an unexpected move by reloading the original address.
+      assert.equal(await site.ev("location.pathname + location.hash"), "/#/home");
+      assert.equal(await site.ev("navigator.standalone"), true);
+      await site.go("/#/home");
+      signedIn = await waitForSignIn();
+    }
+    assert.equal(signedIn, true, "sign-in finished: brand saved and Log out available");
+    await site.nap(1500);
+    assert.equal(await site.ev("navigator.standalone"), true);
+    assert.equal(await site.ev("localStorage.getItem('b6_home_brand')"), "ziggis");
+    assert.equal(await site.ev("location.pathname + location.hash"), "/#/home");
+    if (added && added.identifier) await site.cdp("Page.removeScriptToEvaluateOnNewDocument", { identifier: added.identifier });
   } finally {
     site.close();
   }

@@ -36,14 +36,16 @@ async function startApp() {
       res.end("<script>localStorage.clear();sessionStorage.clear();localStorage.setItem('b6audit.token'," + JSON.stringify(mgr.token) + ");localStorage.setItem('b6audit.previewScript',location.origin+'/api');location.replace('/#/inventory');<\/script>");
       return;
     }
-    const full = path.join(repo, decodeURIComponent(u.pathname).replace(/^\/+/, "") || "index.html");
-    if (!fs.existsSync(full) || fs.statSync(full).isDirectory()) { res.writeHead(404); res.end(); return; }
+    let rel = decodeURIComponent(u.pathname).replace(/^\/+/, "");
+    if (!rel || rel.endsWith("/")) rel += "index.html";
+    const full = path.join(repo, rel);
+    if (!full.startsWith(repo) || !fs.existsSync(full) || fs.statSync(full).isDirectory()) { res.writeHead(404); res.end(); return; }
     res.writeHead(200, { "Content-Type": types[path.extname(full)] || "application/octet-stream" });
     fs.createReadStream(full).pipe(res);
   });
   await new Promise((r) => server.listen(0, "127.0.0.1", r));
   const base = "http://127.0.0.1:" + server.address().port;
-  const chrome = spawn(chromePath, ["--headless=new", "--no-sandbox", "--disable-gpu", "--remote-debugging-port=0", "--user-data-dir=/tmp/zig-inv-test-" + process.pid, "about:blank"], { stdio: ["ignore", "ignore", "pipe"] });
+  const chrome = spawn(chromePath, ["--headless=new", "--no-sandbox", "--disable-gpu", "--remote-debugging-port=0", "--user-data-dir=/tmp/zig-inv-test-" + process.pid + "-" + Math.random().toString(36).slice(2), "about:blank"], { stdio: ["ignore", "ignore", "pipe"] });
   const wsUrl = await new Promise((ok, no) => {
     let b = "";
     chrome.stderr.on("data", (d) => { b += d; const m = b.match(/listening on (ws:\S+)/); if (m) ok(m[1]); });
@@ -163,7 +165,9 @@ test("Ziggi's hub, counting, edit, orders, monthly, and settings work in the bro
         await p.click(".inv-edit-open");
         await p.until("!!document.querySelector('.zig-add-item')", "milk edit");
         await p.click(".zig-par-help");
-        assert.equal(await p.ev("document.querySelector('.zig-edit-par').value"), "20");
+        assert.equal(await p.ev("document.querySelector('.zig-edit-parWed').value"), "20");
+        assert.equal(await p.ev("document.querySelector('.zig-edit-parFri').value"), "20");
+        assert.equal(await p.ev("!!document.querySelector('.zig-edit-par')"), false, "milk edit shows the two order Pars");
         await p.click(".zig-add-item");
         await p.ev("(()=>{const i=document.querySelector('[data-edit-index=\"1\"] .zig-edit-name');i.value='Sample Cream';i.dispatchEvent(new Event('input'));})()");
         await p.click(".inv-save-edit");
@@ -207,6 +211,77 @@ test("Ziggi's hub, counting, edit, orders, monthly, and settings work in the bro
     await p.ev("(()=>{const i=document.querySelector('[data-setting=frozenMax]');i.value='200';i.dispatchEvent(new Event('input'));})()");
     await p.click(".inv-submit");
     await p.until("document.querySelector('#inventoryRoot').innerText.includes('Settings saved.')", "settings saved");
+  } finally {
+    p.close();
+  }
+});
+
+test("Milk Order picks the Wed or Fri order, switches Pars, and saves both Pars", { skip: !chromePath && "Chrome is not installed" }, async () => {
+  const p = await startApp();
+  try {
+    const set = (sel, value) => p.ev("(()=>{const i=document.querySelector(" + JSON.stringify(sel) + ");i.value=" + JSON.stringify(value) + ";i.dispatchEvent(new Event('input'));})()");
+    const pressed = () => p.ev("(document.querySelector('.zig-milk-window-btn[aria-pressed=\"true\"]')||{}).dataset?.milkWindow");
+    const factText = (label) => p.ev("(()=>{const f=[...document.querySelectorAll('.inv-line .inv-fact')].find(x=>x.querySelector('span').textContent===" + JSON.stringify(label) + ");return f?f.querySelector('strong').textContent:null})()");
+
+    // Give the sample milk two different Pars in Edit.
+    await p.click("[data-workflow=milk]");
+    await p.until("!!document.querySelector('.inv-list')", "milk list");
+    assert.equal(await p.ev("document.querySelectorAll('.zig-milk-window-btn').length"), 2);
+    const auto = [4, 5].includes(new Date().getDay()) ? "fri" : "wed";
+    assert.equal(await pressed(), auto, "auto-selects the next upcoming order day");
+    await p.click(".inv-edit-open");
+    await p.until("!!document.querySelector('.zig-edit-parWed')", "milk edit");
+    assert.match(await p.text(), /Wed \(Fri del\.\) Par/);
+    assert.match(await p.text(), /Fri \(Tue del\.\) Par/);
+    assert.equal(await p.ev("document.querySelector('.zig-edit-parWed').value"), "10", "older single Par fills both");
+    assert.equal(await p.ev("document.querySelector('.zig-edit-parFri').value"), "10");
+    await set('[data-edit-index="0"] .zig-edit-parWed', "12");
+    await set('[data-edit-index="0"] .zig-edit-parFri', "4");
+    await p.click(".inv-save-edit");
+    await p.until("!!document.querySelector('.inv-list')", "after milk edit");
+    const cat = p.h.call({ action: "getZiggisInventory", token: p.admin, store: "WZ" }).catalog.milk.find((i) => i.id === "m1");
+    assert.equal(cat.parWed, 12);
+    assert.equal(cat.parFri, 4);
+
+    // Count on hand 8, then review: suggested = Par + 5/day x 3 days - 8.
+    await p.press("8");
+    const shownPar = () => p.ev("(document.querySelector('.inv-par')||{}).textContent || ''");
+    await p.click('[data-milk-window="wed"]');
+    await p.until("(document.querySelector('.zig-milk-window-copy')||{}).textContent === 'Order Wednesday for Friday delivery.'", "wed copy");
+    assert.match(await shownPar(), /12/);
+    await p.click('[data-milk-window="fri"]');
+    await p.until("(document.querySelector('.zig-milk-window-copy')||{}).textContent === 'Order Friday for Tuesday delivery.'", "fri copy");
+    assert.match(await shownPar(), /\b4\b/);
+    await p.click('[data-milk-window="wed"]');
+    await p.until("(document.querySelector('.inv-par')||{}).textContent.includes('12')", "wed par on count");
+
+    await p.click(".inv-review-open");
+    await p.until("!!document.querySelector('.inv-line')", "milk review");
+    assert.equal(await pressed(), "wed");
+    assert.equal(await factText("Par"), "12");
+    assert.equal(await factText("Suggested"), "19");
+    await p.click('[data-milk-window="fri"]');
+    await p.until("[...document.querySelectorAll('.inv-line .inv-fact')].some(f=>f.querySelector('span').textContent==='Suggested' && f.querySelector('strong').textContent==='11')", "fri suggested");
+    assert.equal(await pressed(), "fri");
+    assert.equal(await factText("Par"), "4");
+    assert.match(await p.text(), /Order Friday for Tuesday delivery/);
+
+    // The picked window stays with the draft after leaving and coming back.
+    await p.nap(2200);
+    await p.tapText("← Back to count");
+    await p.until("!!document.querySelector('.inv-list')", "back to milk count");
+    assert.equal(await pressed(), "fri", "count screen keeps the saved window");
+    await p.tapText("← Back");
+    await p.until("!!document.querySelector('[data-workflow=milk]')", "hub");
+    await p.click("[data-workflow=milk]");
+    await p.until("!!document.querySelector('.zig-milk-window-btn')", "milk again");
+    assert.equal(await pressed(), "fri", "saved window is kept");
+    await p.click(".inv-review-open");
+    await p.until("!!document.querySelector('.inv-line')", "milk review again");
+    assert.equal(await factText("Suggested"), "11");
+    await p.click(".inv-submit");
+    await p.until("document.querySelector('#inventoryRoot').innerText.includes('Saved ')", "milk saved");
+    assert.match(await p.text(), /Sample Milk/);
   } finally {
     p.close();
   }

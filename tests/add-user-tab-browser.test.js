@@ -38,8 +38,10 @@ async function startApp() {
       res.end("<script>localStorage.clear();sessionStorage.clear();localStorage.setItem('b6audit.token'," + JSON.stringify(admin.token) + ");localStorage.setItem('b6audit.previewScript',location.origin+'/api');location.replace('/#/users');<\/script>");
       return;
     }
-    const full = path.join(repo, decodeURIComponent(u.pathname).replace(/^\/+/, "") || "index.html");
-    if (!fs.existsSync(full) || fs.statSync(full).isDirectory()) { res.writeHead(404); res.end(); return; }
+    let rel = decodeURIComponent(u.pathname).replace(/^\/+/, "");
+    if (!rel || rel.endsWith("/")) rel += "index.html";
+    const full = path.join(repo, rel);
+    if (!full.startsWith(repo) || !fs.existsSync(full) || fs.statSync(full).isDirectory()) { res.writeHead(404); res.end(); return; }
     res.writeHead(200, { "Content-Type": types[path.extname(full)] || "application/octet-stream" });
     fs.createReadStream(full).pipe(res);
   });
