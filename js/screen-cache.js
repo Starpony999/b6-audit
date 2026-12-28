@@ -171,6 +171,59 @@ export function upsertCachedTodo(todos, todo) {
   return next;
 }
 
+// Local edits stay on top of a listMyTodos answer that left before the save
+// landed. patches is { [todoId]: { drop: true } | field patch }.
+export function applyTodoListPatches(todos, patches) {
+  let list = Array.isArray(todos) ? todos.slice() : [];
+  Object.keys(patches || {}).forEach((id) => {
+    const patch = patches[id];
+    if (!patch) return;
+    if (patch.drop) {
+      list = dropCachedTodo(list, id);
+      return;
+    }
+    if (patch.todo) {
+      list = upsertCachedTodo(list, patch.todo);
+      return;
+    }
+    list = patchCachedTodo(list, id, patch);
+  });
+  return list;
+}
+
+function pendingPatchMatches(row, patch) {
+  if (!row || !patch || patch.drop) return false;
+  const source = patch.todo || patch;
+  return Object.keys(source).every((key) => {
+    if (key === "todo" || key === "drop") return true;
+    try {
+      return JSON.stringify(row[key]) === JSON.stringify(source[key]);
+    } catch (err) {
+      return row[key] === source[key];
+    }
+  });
+}
+
+// Drop a pending local edit once the server list already shows it.
+export function reconcileTodoListPatches(todos, patches) {
+  const next = Object.assign({}, patches || {});
+  const list = Array.isArray(todos) ? todos : [];
+  Object.keys(next).forEach((id) => {
+    const patch = next[id];
+    const row = list.find((item) => cachedTodoId(item) === String(id));
+    if (patch && patch.drop) {
+      if (!row) delete next[id];
+      return;
+    }
+    if (patch && patch.todo) {
+      if (row && String(row.status || "") === String(patch.todo.status || "")) delete next[id];
+      return;
+    }
+    if (pendingPatchMatches(row, patch)) delete next[id];
+  });
+  return next;
+}
+
 export function todosMemoryMatches(scope, user) {
   const current = screenScope(user);
   return !!(scope && current && scope === current);
