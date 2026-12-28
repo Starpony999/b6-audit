@@ -313,6 +313,9 @@ export function installDom() {
       if (!document._listeners[type]) document._listeners[type] = [];
       document._listeners[type].push(fn);
     },
+    removeEventListener(type, fn) {
+      document._listeners[type] = (document._listeners[type] || []).filter((listener) => listener !== fn);
+    },
     dispatchEvent(event) {
       (document._listeners[event.type] || []).forEach((fn) => fn(event));
     },
