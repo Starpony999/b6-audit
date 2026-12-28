@@ -62,6 +62,7 @@ import { buildAuditReport, renderAuditReportHtml } from "./audit-report.js";
 import { printAuditReport } from "./audit-report-print.js";
 import { openChecklistLink } from "./start-audit.js";
 import { startInstallOffer } from "./install.js";
+import { rememberUserHomeBrand } from "./home-brand.js";
 import { loadGuestTips } from "./home-tips.js";
 import {
   applyBrandTheme,
@@ -1030,6 +1031,8 @@ function rememberHomeLayoutConfig(data) {
 function applyMe(data) {
   state.user = data.user;
   state.stores = data.stores || [];
+  // Home-screen icon follows this person's company (Pizza Ranch, Ziggi's, or B6).
+  try { rememberUserHomeBrand(data.user, state.stores, document, localStorage); } catch (err) {}
   state.viewingAs = data.viewingAs || null;
   state.actorAdmin = !!(data.actorAdmin || (isAdmin(data.user) && !data.viewingAs));
   rememberHomeLayoutConfig(data);

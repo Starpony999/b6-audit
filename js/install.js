@@ -2,10 +2,10 @@
 // from the home screen. Android can use the browser's install prompt.
 // Everywhere else, we show short steps in plain language.
 
-export const INSTALL_NAME = "B6 Audits";
+export const INSTALL_NAME = "B6";
 export const INSTALL_BUTTON_LABEL = "Add to Home Screen";
 
-const GUIDE_TITLE = "Add B6 Audits to your home screen";
+const GUIDE_TITLE = "Add B6 to your home screen";
 const GUIDE_INTRO = "It will sit with your other apps and open full screen, in one tap.";
 
 export const INSTALL_GUIDES = {
