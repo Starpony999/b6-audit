@@ -1,5 +1,6 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
+import path from 'node:path';
 import vm from 'node:vm';
 import { fileURLToPath } from 'node:url';
 
@@ -421,10 +422,18 @@ export function createHarness() {
   };
   context.globalThis = context;
 
-  const codePath = fileURLToPath(new URL('../apps-script/Code.gs', import.meta.url));
-  const code = fs.readFileSync(codePath, 'utf8');
+  // clasp push uploads every .gs file in apps-script/, so tests load the same set.
+  const scriptDir = fileURLToPath(new URL('../apps-script/', import.meta.url));
+  const scriptFiles = fs.readdirSync(scriptDir).filter((name) => name.endsWith('.gs')).sort((a, b) => {
+    if (a === 'Code.gs') return -1;
+    if (b === 'Code.gs') return 1;
+    return a.localeCompare(b);
+  });
   vm.createContext(context);
-  vm.runInContext(code, context, { filename: 'Code.gs' });
+  scriptFiles.forEach((name) => {
+    const code = fs.readFileSync(path.join(scriptDir, name), 'utf8');
+    vm.runInContext(code, context, { filename: name });
+  });
   context.PASSWORD_ITERATIONS = 200;
 
   function raw(body) {
