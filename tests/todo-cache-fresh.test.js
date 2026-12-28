@@ -16,6 +16,7 @@ import {
 } from "../js/screen-cache.js";
 import { writeViewAs, clearViewAs } from "../js/view-as.js";
 import { invalidateHome, renderHome } from "../js/home.js";
+import { myTodosResumeAfterEdit, todosListStillLoading } from "../js/todos.js";
 import { installDom } from "./dom-harness.js";
 
 installDom();
@@ -266,4 +267,55 @@ test("To-Dos writes the edited cache after status, due date, notes, undo, and re
   assert.match(app, /patchCachedTodo/);
   const screen = fs.readFileSync(new URL("../js/screen-cache.js", import.meta.url), "utf8");
   assert.match(screen, /if \(memoryReady && Array\.isArray\(memoryTodos\)\) return memoryTodos;/);
+});
+
+test("discarding an in-flight To-Dos load after a Reports save resumes instead of leaving Loading", () => {
+  const loadingBox = {
+    textContent: "Loading…",
+    querySelector: (sel) => (sel === ".screen-skeleton" ? {} : null),
+  };
+  assert.equal(todosListStillLoading(loadingBox), true);
+
+  let myTodosRequest = 0;
+  const firstLoad = ++myTodosRequest;
+  assert.equal(firstLoad, 1);
+
+  // Reports save finishes while To-Dos is open on the first-load skeleton.
+  myTodosRequest += 1;
+  assert.notEqual(firstLoad, myTodosRequest, "the in-flight load is discarded");
+  assert.equal(myTodosResumeAfterEdit({
+    viewOpen: true,
+    stillLoading: true,
+    cacheReady: false,
+    tab: "mine",
+  }), "reload");
+  assert.equal(myTodosResumeAfterEdit({
+    viewOpen: true,
+    stillLoading: true,
+    cacheReady: false,
+    tab: "recurring",
+  }), "reload", "Recurring cannot stay on Loading after the discarded load");
+
+  const resumedLoad = ++myTodosRequest;
+  assert.equal(resumedLoad, myTodosRequest, "the fresh load is allowed to paint");
+
+  assert.equal(myTodosResumeAfterEdit({
+    viewOpen: true,
+    stillLoading: false,
+    cacheReady: true,
+    tab: "mine",
+  }), "render", "a populated cache paints immediately instead of waiting on the discarded load");
+  assert.equal(myTodosResumeAfterEdit({
+    viewOpen: false,
+    stillLoading: true,
+    cacheReady: false,
+    tab: "mine",
+  }), "none", "leaving To-Dos does not start a hidden reload");
+
+  const app = fs.readFileSync(new URL("../js/app.js", import.meta.url), "utf8");
+  assert.match(app, /function noteMyTodosEdit\(\)/);
+  assert.match(app, /myTodosResumeAfterEdit\(/);
+  assert.match(app, /if \(action === "reload"\) \{\n    loadMyTodos\(routeFromHash\(location\.hash \|\| "#\/my-todos"\)\);/);
+  assert.match(app, /if \(action === "render"\) renderMyTodos\(myTodosCache\);/);
+  assert.match(app, /view-mytodos/);
 });

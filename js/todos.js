@@ -145,6 +145,18 @@ export function todosListStillLoading(box) {
   return text === "Loading…" || text === "Loading...";
 }
 
+// An edit bumps the To-Dos request id so a stale listMyTodos cannot overwrite
+// the cache. If that happens while To-Dos is open, resume: paint a ready cache,
+// or start a fresh load when the page is still on the loading skeleton.
+export function myTodosResumeAfterEdit(info) {
+  const state = info || {};
+  if (!state.viewOpen) return "none";
+  if (state.stillLoading) return "reload";
+  if (String(state.tab || "") === "recurring") return "reload";
+  if (state.cacheReady) return "render";
+  return "reload";
+}
+
 export function emptyTodoTabMessage(tab, fallback, tabCount) {
   if (String(tab || "") === "other" && !tabCount) return "No other to-dos.";
   if (String(tab || "") === "recurring" && !tabCount) return "No recurring to-dos or scheduled audits.";

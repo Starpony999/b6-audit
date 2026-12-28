@@ -122,6 +122,7 @@ import {
   todosForTab,
   recurringBadgeCount,
   todosListStillLoading,
+  myTodosResumeAfterEdit,
   createTodoStatusControl,
   MISSING_SCHEDULE_MESSAGE,
   MISSING_TODO_MESSAGE,
@@ -2112,19 +2113,42 @@ function rememberMyTodos(todos) {
   if (state.user) writeScreenCache(state.user, "myTodos", { todos: myTodosCache });
 }
 
+function myTodosViewOpen() {
+  const view = document.getElementById("view-mytodos");
+  return !!(view && view.classList && view.classList.contains("active"));
+}
+
+// Drop any in-flight listMyTodos that started before this edit. If To-Dos
+// (including Recurring) is open, resume so a discarded first load cannot
+// leave the page stuck on Loading….
+function noteMyTodosEdit() {
+  myTodosRequest += 1;
+  try { invalidateHome(); } catch (err) {}
+  const box = document.getElementById("myTodosList");
+  const action = myTodosResumeAfterEdit({
+    viewOpen: myTodosViewOpen(),
+    stillLoading: todosListStillLoading(box),
+    cacheReady: myTodosReady,
+    tab: myTodosTab,
+  });
+  if (action === "reload") {
+    loadMyTodos(routeFromHash(location.hash || "#/my-todos"));
+    return;
+  }
+  if (action === "render") renderMyTodos(myTodosCache);
+}
+
 // A save clears the screen cache. Write the edited list back immediately so
 // Home → To-Dos paints the new status, due date, or notes, and drop any
 // in-flight listMyTodos that started before this edit.
 function rememberMyTodosAfterEdit(todos) {
-  myTodosRequest += 1;
   rememberMyTodos(todos);
-  try { invalidateHome(); } catch (err) {}
+  noteMyTodosEdit();
 }
 
 function patchMyTodosAfterEdit(todoId, patch) {
   if (!myTodosReady) {
-    myTodosRequest += 1;
-    try { invalidateHome(); } catch (err) {}
+    noteMyTodosEdit();
     return;
   }
   rememberMyTodosAfterEdit(patchCachedTodo(myTodosCache, todoId, patch));
@@ -2132,8 +2156,7 @@ function patchMyTodosAfterEdit(todoId, patch) {
 
 function dropMyTodoAfterEdit(todoId) {
   if (!myTodosReady) {
-    myTodosRequest += 1;
-    try { invalidateHome(); } catch (err) {}
+    noteMyTodosEdit();
     return;
   }
   rememberMyTodosAfterEdit(dropCachedTodo(myTodosCache, todoId));
@@ -2141,8 +2164,7 @@ function dropMyTodoAfterEdit(todoId) {
 
 function upsertMyTodoAfterEdit(todo) {
   if (!myTodosReady) {
-    myTodosRequest += 1;
-    try { invalidateHome(); } catch (err) {}
+    noteMyTodosEdit();
     return;
   }
   rememberMyTodosAfterEdit(upsertCachedTodo(myTodosCache, todo));
@@ -2150,8 +2172,7 @@ function upsertMyTodoAfterEdit(todo) {
 
 function syncMyTodosCacheFromItem(todo, saved) {
   if (!todo || !todo.todoId) {
-    myTodosRequest += 1;
-    try { invalidateHome(); } catch (err) {}
+    noteMyTodosEdit();
     return;
   }
   if (!todoStillOpenOnList(todo)) {
