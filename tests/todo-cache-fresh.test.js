@@ -8,6 +8,7 @@ import {
   applyTodoListPatches,
   clearScreenCaches,
   dropCachedTodo,
+  mergeTodoListPatch,
   patchCachedTodo,
   readScreenCache,
   reconcileTodoListPatches,
@@ -19,7 +20,11 @@ import {
 } from "../js/screen-cache.js";
 import { writeViewAs, clearViewAs } from "../js/view-as.js";
 import { invalidateHome, renderHome } from "../js/home.js";
-import { myTodosResumeAfterEdit, todosListStillLoading } from "../js/todos.js";
+import {
+  createTodoStatusControl,
+  myTodosResumeAfterEdit,
+  todosListStillLoading,
+} from "../js/todos.js";
 import { restoreValuesById } from "../js/refresh-guard.js";
 import { installDom } from "./dom-harness.js";
 
@@ -528,4 +533,160 @@ test("listMyTodos returns In progress immediately after a WPR To-Do status save"
   const homeRow = ((home.home && home.home.todos) || []).find((item) => item.todoId === todo.todoId);
   assert.ok(homeRow);
   assert.equal(homeRow.status, "in_progress");
+});
+
+function sampleOpenTodo(status) {
+  return {
+    todoId: "wpr-undo",
+    title: "Restock the line",
+    status: status || "todo",
+    store: "WPR",
+    dueDate: "2026-12-28",
+    assignedTo: "cassidy@example.com",
+    updates: [],
+  };
+}
+
+function paintTodoStatus(listEl, todos) {
+  listEl.textContent = "";
+  (todos || []).forEach((todo) => {
+    const card = document.createElement("div");
+    card.className = "card todo-card";
+    card.setAttribute("data-todo-id", todo.todoId);
+    card.appendChild(createTodoStatusControl(todo));
+    listEl.appendChild(card);
+  });
+}
+
+function statusText(listEl, todoId) {
+  const card = listEl.querySelector('[data-todo-id="' + todoId + '"]');
+  const label = card && card.querySelector(".status-pill-label");
+  return label ? label.textContent : "";
+}
+
+test("Undo then a later status change keeps the newer status over the saved copy", () => {
+  const restored = sampleOpenTodo("todo");
+  let pending = {};
+  pending[restored.todoId] = mergeTodoListPatch(pending[restored.todoId], { drop: true });
+  pending[restored.todoId] = mergeTodoListPatch(pending[restored.todoId], { todo: restored });
+  pending[restored.todoId] = mergeTodoListPatch(pending[restored.todoId], { status: "in_progress" });
+
+  const stale = applyTodoListPatches([sampleOpenTodo("todo")], pending);
+  assert.equal(stale[0].status, "in_progress", "a stale To do list cannot hide the later In progress edit");
+  const missing = applyTodoListPatches([], pending);
+  assert.equal(missing[0].status, "in_progress", "the restored card keeps the later status even if the server list is still empty");
+  assert.equal(missing[0].title, "Restock the line");
+
+  const fresh = [{ ...restored, status: "in_progress" }];
+  const cleared = reconcileTodoListPatches(fresh, pending);
+  assert.deepEqual(cleared, {});
+  assert.equal(applyTodoListPatches(fresh, cleared)[0].status, "in_progress");
+});
+
+test("a status change followed by Undo restores the saved copy", () => {
+  const restored = sampleOpenTodo("todo");
+  let pending = {};
+  pending[restored.todoId] = mergeTodoListPatch(pending[restored.todoId], { status: "complete" });
+  pending[restored.todoId] = mergeTodoListPatch(pending[restored.todoId], { drop: true });
+  pending[restored.todoId] = mergeTodoListPatch(pending[restored.todoId], { todo: restored });
+
+  const staleClosed = applyTodoListPatches([], pending);
+  assert.equal(staleClosed.length, 1);
+  assert.equal(staleClosed[0].status, "todo");
+  const staleOpen = applyTodoListPatches([sampleOpenTodo("complete")], pending);
+  assert.equal(staleOpen[0].status, "todo");
+
+  const fresh = [sampleOpenTodo("todo")];
+  const cleared = reconcileTodoListPatches(fresh, pending);
+  assert.deepEqual(cleared, {});
+  assert.equal(applyTodoListPatches(fresh, cleared)[0].status, "todo");
+});
+
+test("two quick status changes keep the latest status", () => {
+  const todo = sampleOpenTodo("todo");
+  let pending = {};
+  pending[todo.todoId] = mergeTodoListPatch(pending[todo.todoId], { status: "in_progress" });
+  pending[todo.todoId] = mergeTodoListPatch(pending[todo.todoId], { status: "todo" });
+
+  const stale = applyTodoListPatches([sampleOpenTodo("in_progress")], pending);
+  assert.equal(stale[0].status, "todo");
+  const fresh = [sampleOpenTodo("todo")];
+  const cleared = reconcileTodoListPatches(fresh, pending);
+  assert.deepEqual(cleared, {});
+  assert.equal(applyTodoListPatches(fresh, cleared)[0].status, "todo");
+});
+
+test("To-Dos render path paints In progress after create, Home, and return", async () => {
+  installStores();
+  const user = { email: "cassidy@example.com", role: "admin" };
+  const created = sampleOpenTodo("todo");
+  created.todoId = "wpr-1";
+  writeScreenCache(user, "myTodos", { todos: [created] });
+
+  const box = document.createElement("div");
+  box.id = "myTodosList";
+  document.body.appendChild(box);
+
+  const original = globalThis.fetch;
+  let serverStatus = "todo";
+  globalThis.fetch = async (_url, opts) => {
+    const body = JSON.parse(opts.body);
+    if (body.action === "setTodoStatus") {
+      serverStatus = body.status;
+      return { text: async () => JSON.stringify({ ok: true, todoId: body.todoId, status: body.status }) };
+    }
+    if (body.action === "listMyTodos" || body.action === "batch") {
+      const todos = [{ ...created, status: serverStatus }];
+      if (body.action === "batch") {
+        return { text: async () => JSON.stringify({
+          ok: true,
+          results: [{ ok: true, todos }, { ok: true, schedules: [] }],
+        }) };
+      }
+      return { text: async () => JSON.stringify({ ok: true, todos }) };
+    }
+    return { text: async () => JSON.stringify({ ok: true }) };
+  };
+
+  try {
+    await api("setTodoStatus", { todoId: created.todoId, status: "in_progress" });
+    const pending = { [created.todoId]: mergeTodoListPatch(null, { status: "in_progress" }) };
+    const memory = {
+      scope: screenScope(user),
+      ready: true,
+      todos: applyTodoListPatches([created], pending),
+    };
+    writeScreenCache(user, "myTodos", { todos: memory.todos });
+
+    invalidateHome();
+
+    const painted = applyTodoListPatches(
+      scopedTodosMemoryPaint(readScreenCache(user, "myTodos"), memory, user),
+      pending,
+    );
+    paintTodoStatus(box, painted);
+    assert.equal(statusText(box, created.todoId), "In progress", "returning from Home paints In progress immediately");
+
+    serverStatus = "todo";
+    const stale = applyTodoListPatches([{ ...created, status: "todo" }], pending);
+    paintTodoStatus(box, stale);
+    assert.equal(statusText(box, created.todoId), "In progress", "a stale refresh cannot repaint To do");
+
+    serverStatus = "in_progress";
+    const confirmed = reconcileTodoListPatches([{ ...created, status: "in_progress" }], pending);
+    const fresh = applyTodoListPatches([{ ...created, status: "in_progress" }], confirmed);
+    paintTodoStatus(box, fresh);
+    assert.equal(statusText(box, created.todoId), "In progress", "In progress stays after the background refresh");
+  } finally {
+    globalThis.fetch = original;
+    clearApiReadCache();
+    clearScreenCaches();
+    box.remove();
+  }
+
+  const app = fs.readFileSync(new URL("../js/app.js", import.meta.url), "utf8");
+  assert.match(app, /mergeTodoListPatch\(myTodosPending\[id\], patch\)/);
+  assert.match(app, /createTodoStatusControl\(todo/);
+  assert.match(app, /renderMyTodos\(myTodosCache\)/);
+  assert.match(app, /loadMyTodos\(route\)/);
 });

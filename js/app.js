@@ -178,6 +178,7 @@ import {
   readMeCache,
   applyTodoListPatches,
   dropCachedTodo,
+  mergeTodoListPatch,
   patchCachedTodo,
   readScreenCache,
   reconcileTodoListPatches,
@@ -2152,12 +2153,7 @@ function rememberMyTodosFromServer(todos) {
 function notePendingMyTodo(todoId, patch) {
   const id = String(todoId || "");
   if (!id) return;
-  if (patch && patch.drop) {
-    myTodosPending[id] = { drop: true };
-    return;
-  }
-  myTodosPending[id] = Object.assign({}, myTodosPending[id] && !myTodosPending[id].drop ? myTodosPending[id] : {}, patch || {});
-  delete myTodosPending[id].drop;
+  myTodosPending[id] = mergeTodoListPatch(myTodosPending[id], patch);
 }
 
 function myTodosViewOpen() {
