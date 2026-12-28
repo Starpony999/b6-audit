@@ -1,5 +1,6 @@
-# When apps-script/ changes on main, upload Code.gs and point the existing
-# web app at that version. The /exec address does not change.
+# When apps-script/ changes on main, upload every file in that folder
+# (Code.gs, FaqData.gs, and the manifest) and point the existing web app
+# at that version. The /exec address does not change.
 # clasp push does not touch Script Properties (passwords, Backblaze keys, APP_URL).
 
 name: Deploy Apps Script
@@ -61,7 +62,7 @@ jobs:
           printf '%s\n' "$CLASPRC_JSON" > "$HOME/.clasprc.json"
           node -e 'const fs=require("fs"); fs.writeFileSync(".clasp.json", JSON.stringify({scriptId:process.env.CLASP_SCRIPT_ID, rootDir:"apps-script"}, null, 2) + "\n");'
 
-      - name: Upload Code.gs
+      - name: Upload Apps Script files
         if: github.ref == 'refs/heads/main'
         run: npx --yes @google/clasp@2.4.2 push --force
 

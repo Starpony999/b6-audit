@@ -2,6 +2,8 @@
  * B6 Audit data service.
  *
  * Paste this whole file into the Apps Script editor as Code.gs.
+ * Also paste apps-script/FaqData.gs as FaqData.gs. GitHub Actions clasp push
+ * uploads every .gs file in apps-script/, including that FAQ copy.
  * The spreadsheet it is bound to is the database (tabs Users, Templates,
  * Questions, Audits, Answers, Todos, and Sessions created on first login).
  * The logged-out home page reads HomeTips. That tab is created the first
@@ -159,6 +161,7 @@ var VIEW_AS_READ_ACTIONS_ = [
   'getDailyRecapStatus',
   'getSnapshotForm',
   'getSnapshotResults',
+  'getFaqData',
   'batch'
 ];
 
@@ -399,6 +402,7 @@ var READ_ACTIONS_ = {
   getDailyRecapStatus: true,
   getSnapshotForm: true,
   getSnapshotResults: true,
+  getFaqData: true,
   batch: true
 };
 
@@ -518,6 +522,10 @@ function dispatch_(body) {
     VIEW_AS_ACTIVE_ = !!viewAs;
     if (action === 'batch') return batchReads_(body);
     if (action === 'me') return meFor_(realUser, user, viewAs);
+    // Any signed-in person can read the FAQ, including someone who still
+    // needs a new password or a profile photo. The page used to open after
+    // "me", which is allowed at this same point.
+    if (action === 'getFaqData') return getFaqData_(realUser, user, viewAs);
     if (action === 'getHome') return getHome_(user);
     if (action === 'getHomeLayoutConfig') return getHomeLayoutConfig_(realUser);
     if (action === 'changeOwnPassword') return changeOwnPassword_(body, realUser);

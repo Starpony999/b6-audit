@@ -7,7 +7,14 @@ import {
   storesForPoster,
 } from "./start-link.js";
 
+let closeOpenPoster = null;
+
+export function closeChecklistPoster() {
+  if (typeof closeOpenPoster === "function") closeOpenPoster();
+}
+
 export function openChecklistPoster(template, userStores, options) {
+  closeChecklistPoster();
   const opts = options || {};
   const urlFor = typeof opts.urlFor === "function" ? opts.urlFor : checklistUrl;
   const helpText = opts.help || "Scan with your phone camera to start this checklist";
@@ -84,12 +91,28 @@ export function openChecklistPoster(template, userStores, options) {
   }
 
   function shut() {
+    if (closeOpenPoster !== shut) return;
+    closeOpenPoster = null;
     document.body.classList.remove("qr-poster-open");
     document.removeEventListener("keydown", onKey);
+    unbindRouteClose();
     overlay.remove();
   }
   function onKey(event) {
     if (event.key === "Escape") shut();
+  }
+  function onRouteChange() {
+    shut();
+  }
+  function bindRouteClose() {
+    if (typeof window === "undefined" || typeof window.addEventListener !== "function") return;
+    window.addEventListener("hashchange", onRouteChange);
+    window.addEventListener("popstate", onRouteChange);
+  }
+  function unbindRouteClose() {
+    if (typeof window === "undefined" || typeof window.removeEventListener !== "function") return;
+    window.removeEventListener("hashchange", onRouteChange);
+    window.removeEventListener("popstate", onRouteChange);
   }
   close.addEventListener("click", shut);
   overlay.addEventListener("click", (event) => {
@@ -111,6 +134,8 @@ export function openChecklistPoster(template, userStores, options) {
     }
   });
   document.addEventListener("keydown", onKey);
+  bindRouteClose();
+  closeOpenPoster = shut;
   document.body.classList.add("qr-poster-open");
   document.body.appendChild(overlay);
   draw();

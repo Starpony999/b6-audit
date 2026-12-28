@@ -1,5 +1,6 @@
 # Patterns are relative to apps-script/ (the rootDir in .clasp.json).
-# Only the script and its manifest are uploaded. Tests, README, and anything else stay out.
+# Only the script files and the manifest are uploaded. Tests, README, and anything else stay out.
 *
 !Code.gs
+!FaqData.gs
 !appsscript.json

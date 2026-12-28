@@ -58,7 +58,7 @@ import { invalidateHome, renderHome } from "./home.js";
 import { invalidateLogsView, renderBuilderChecklists, renderLogs } from "./logs.js";
 import { parseHomeLayoutConfig, readHomeLayout, settleHomeStore, writeHomeLayoutConfig } from "./home-layout.js";
 import { renderRecurringTodos } from "./schedules.js";
-import { openChecklistPoster } from "./checklist-qr.js";
+import { closeChecklistPoster, openChecklistPoster } from "./checklist-qr.js";
 import { buildAuditReport, renderAuditReportHtml } from "./audit-report.js";
 import { printAuditReport } from "./audit-report-print.js";
 import { openChecklistLink } from "./start-audit.js";
@@ -535,6 +535,7 @@ function rewriteLegacyIssuesHash() {
 }
 
 function applyRoute(route) {
+  closeChecklistPoster();
   rewriteLegacyReportsHash();
   rewriteLegacySchedulesHash();
   rewriteLegacyIssuesHash();
@@ -1163,6 +1164,7 @@ function invalidateSignedInViews() {
 }
 
 async function beginViewAs(spec) {
+  closeChecklistPoster();
   dropInProgressAudit();
   if (!writeViewAs(sessionStorage, getToken(), spec)) {
     autosave.resume();
@@ -1184,6 +1186,7 @@ async function beginViewAs(spec) {
 }
 
 async function exitViewAs() {
+  closeChecklistPoster();
   const previous = readViewAs(sessionStorage, getToken());
   clearViewAs(sessionStorage);
   dropInProgressAudit();
@@ -3967,6 +3970,7 @@ async function onPassword(event) {
 }
 
 async function logout() {
+  closeChecklistPoster();
   const previewing = !!state.viewingAs;
   clearViewAs(sessionStorage);
   state.viewingAs = null;
@@ -4060,6 +4064,7 @@ async function init() {
     }
   });
   window.addEventListener("hashchange", () => {
+    closeChecklistPoster();
     if (leaveForFaqPage()) return;
     rewriteLegacyHashes();
     if (!state.ready) {

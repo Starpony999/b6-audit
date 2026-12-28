@@ -1,10 +1,20 @@
-// Pizza Ranch answers come from the December 15, 2026 docs in faq-data.js.
+// Pizza Ranch answers come from the signed-in getFaqData call.
 // Ziggi's Coffee and B6 Management keep the F3 theme with no invented policy.
 
 import { api, clearToken, getToken } from "./api.js";
-import { PIZZA_RANCH_FAQS } from "./faq-data.js";
+import { readMeCache, readScreenCache, writeMeCache, writeScreenCache } from "./screen-cache.js";
 
-export { PIZZA_RANCH_FAQS };
+const EMPTY_FAQS = { docs: [] };
+let pizzaRanchFaqs = EMPTY_FAQS;
+
+export function currentPizzaRanchFaqs() {
+  return pizzaRanchFaqs;
+}
+
+export function setPizzaRanchFaqs(data) {
+  pizzaRanchFaqs = data && Array.isArray(data.docs) ? data : EMPTY_FAQS;
+  return pizzaRanchFaqs;
+}
 
 export const FAQ_SIGN_IN_HREF = "index.html";
 
@@ -696,7 +706,7 @@ function paint(doc, state) {
     body.appendChild(normalizeSearch(state.query) ? noResults(doc, state.query) : soonCard(doc, brand));
     return;
   }
-  const matched = filterDocs(PIZZA_RANCH_FAQS.docs, state.query);
+  const matched = filterDocs(pizzaRanchFaqs.docs, state.query);
   if (!matched.length) {
     body.appendChild(noResults(doc, state.query));
     return;
@@ -717,10 +727,23 @@ function scrollToId(doc, href) {
   if (target && target.scrollIntoView) target.scrollIntoView({ behavior: "smooth", block: "start" });
 }
 
-export function mountFaq(doc) {
+function clearNode(node) {
+  if (!node) return;
+  while (node.children && node.children.length) node.removeChild(node.children[0]);
+}
+
+export function mountFaq(doc, faqs) {
   const host = doc.getElementById("faqRoot");
   if (!host) return null;
-  if (!doc.getElementById("faqMain")) buildShell(doc, host);
+  if (faqs) setPizzaRanchFaqs(faqs);
+  if (host._faqState && doc.getElementById("faqMain")) {
+    paint(doc, host._faqState);
+    return host._faqState;
+  }
+  if (!doc.getElementById("faqMain")) {
+    clearNode(host);
+    buildShell(doc, host);
+  }
   if (!doc.getElementById("chartDialog")) {
     const dialog = el(doc, "dialog", "chart-dialog");
     dialog.id = "chartDialog";
@@ -826,6 +849,7 @@ export function mountFaq(doc) {
     closeChart(doc);
   });
   redraw();
+  host._faqState = state;
   return state;
 }
 
@@ -856,13 +880,13 @@ function retryableSessionError(err) {
   return code === "busy" || code === "offline" || code === "bad-response";
 }
 
-async function loadFaqSession() {
+async function loadFaqData() {
   try {
-    return await api("me");
+    return await api("getFaqData");
   } catch (err) {
     if (!retryableSessionError(err)) throw err;
     await new Promise((resolve) => setTimeout(resolve, 700));
-    return api("me");
+    return api("getFaqData");
   }
 }
 
@@ -876,9 +900,68 @@ function revealFaq(doc) {
   if (host.removeAttribute) host.removeAttribute("hidden");
 }
 
-// A stored token is not enough: the same "me" check the app uses decides
-// whether this visitor still has a live session. FAQ markup stays unmounted
-// until that answer comes back.
+function hideFaq(doc) {
+  if (doc && doc.documentElement && doc.documentElement.classList) {
+    doc.documentElement.classList.add("faq-checking");
+  }
+  const host = doc && doc.getElementById ? doc.getElementById("faqRoot") : null;
+  if (!host) return;
+  host._faqState = null;
+  clearNode(host);
+  host.hidden = true;
+  if (host.setAttribute) host.setAttribute("hidden", "");
+}
+
+function showFaqStatus(doc, kind, message, onRetry) {
+  const host = doc && doc.getElementById ? doc.getElementById("faqRoot") : null;
+  if (!host) return;
+  revealFaq(doc);
+  host._faqState = null;
+  clearNode(host);
+  const box = el(doc, "div", kind === "error" ? "faq-status faq-status-error" : "faq-status");
+  box.setAttribute("role", kind === "error" ? "alert" : "status");
+  box.setAttribute("aria-live", "polite");
+  const copy = el(doc, "p");
+  copy.textContent = message;
+  box.appendChild(copy);
+  if (kind === "error" && typeof onRetry === "function") {
+    const button = el(doc, "button", "faq-retry");
+    button.type = "button";
+    button.textContent = "Try again";
+    button.addEventListener("click", () => { onRetry(); });
+    box.appendChild(button);
+  }
+  host.appendChild(box);
+}
+
+function cachedFaqPaint(doc) {
+  const me = readMeCache();
+  if (!me || !me.user) return null;
+  const cached = readScreenCache(me.user, "faq");
+  if (!cached || !Array.isArray(cached.docs) || !cached.docs.length) return null;
+  revealFaq(doc);
+  return mountFaq(doc, cached);
+}
+
+function rememberFaq(data) {
+  if (!data || !data.user) return;
+  const me = {
+    ok: true,
+    user: data.user,
+    stores: data.stores,
+    actorAdmin: data.actorAdmin,
+    homeLayoutConfig: data.homeLayoutConfig,
+  };
+  if (data.viewingAs) me.viewingAs = data.viewingAs;
+  try { writeMeCache(me); } catch (err) {}
+  if (data.faqs) {
+    try { writeScreenCache(data.user, "faq", data.faqs); } catch (cacheErr) {}
+  }
+}
+
+// A stored token is not enough: getFaqData checks the live session and
+// returns the FAQ copy in that same call. FAQ answers stay unmounted until
+// that answer comes back, unless this tab already cached them.
 export async function ensureFaqSession(opts) {
   const options = opts || {};
   if (!getToken()) {
@@ -886,12 +969,14 @@ export async function ensureFaqSession(opts) {
     return false;
   }
   try {
-    const me = await loadFaqSession();
-    if (!me || !me.user) {
+    const data = await loadFaqData();
+    if (!data || !data.user) {
       try { clearToken(); } catch (err) {}
       goToSignIn(options);
       return false;
     }
+    rememberFaq(data);
+    setPizzaRanchFaqs(data.faqs);
     return true;
   } catch (err) {
     if (sessionRejected(err)) {
@@ -905,10 +990,39 @@ export async function ensureFaqSession(opts) {
 export async function bootFaq(doc, opts) {
   const host = doc && doc.getElementById ? doc.getElementById("faqRoot") : null;
   if (!host) return null;
-  const allowed = await ensureFaqSession(opts);
-  if (!allowed) return null;
-  revealFaq(doc);
-  return mountFaq(doc);
+  const options = opts || {};
+  if (!getToken()) {
+    goToSignIn(options);
+    return null;
+  }
+  let painted = cachedFaqPaint(doc);
+  if (!painted) showFaqStatus(doc, "loading", "Loading FAQ…");
+  try {
+    const data = await loadFaqData();
+    if (!data || !data.user || !data.faqs || !Array.isArray(data.faqs.docs)) {
+      try { clearToken(); } catch (err) {}
+      hideFaq(doc);
+      goToSignIn(options);
+      return null;
+    }
+    rememberFaq(data);
+    revealFaq(doc);
+    return mountFaq(doc, data.faqs);
+  } catch (err) {
+    if (sessionRejected(err) || (err && err.code === "not-configured")) {
+      if (sessionRejected(err)) {
+        try { clearToken(); } catch (clearErr) {}
+      }
+      hideFaq(doc);
+      goToSignIn(options);
+      return null;
+    }
+    if (painted) return painted;
+    showFaqStatus(doc, "error", "Couldn't load the FAQ. Check your connection and try again.", () => {
+      bootFaq(doc, options);
+    });
+    return null;
+  }
 }
 
 const boot = typeof document !== "undefined" && document.getElementById && document.getElementById("faqRoot");

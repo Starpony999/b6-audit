@@ -64,6 +64,7 @@ export const VIEW_AS_READ_ACTIONS = [
   "getDailyRecapStatus",
   "getSnapshotForm",
   "getSnapshotResults",
+  "getFaqData",
   "batch",
 ];
 

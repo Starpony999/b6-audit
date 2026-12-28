@@ -49,6 +49,8 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+      - name: Leave Apps Script source off the public site
+        run: rm -rf apps-script
       - name: Configure Pages
         uses: actions/configure-pages@v5
       - name: Upload site

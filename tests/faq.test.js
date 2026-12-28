@@ -2,12 +2,13 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
+import vm from "node:vm";
 import { installDom, keydown } from "./dom-harness.js";
+import { writeMeCache, writeScreenCache } from "../js/screen-cache.js";
 import {
   BRANDS,
   COMING_SOON_NOTE,
   FAQ_SIGN_IN_HREF,
-  PIZZA_RANCH_FAQS,
   UNIFORM_CHART_ALT,
   bodyBlocks,
   bootFaq,
@@ -15,6 +16,7 @@ import {
   filterDocs,
   mountFaq,
   questionHeading,
+  setPizzaRanchFaqs,
   tableUsesHeader,
 } from "../js/faq.js";
 
@@ -23,6 +25,16 @@ const root = path.resolve(path.dirname(new URL(import.meta.url).pathname), "..")
 function read(name) {
   return fs.readFileSync(path.join(root, name), "utf8");
 }
+
+function loadBackendFaqs() {
+  const src = read("apps-script/FaqData.gs");
+  const ctx = { meFor_: () => ({ ok: true, user: { email: "faq@example.com", role: "team" } }) };
+  vm.createContext(ctx);
+  vm.runInContext(src, ctx);
+  return ctx.pizzaRanchFaqs_();
+}
+
+const PIZZA_RANCH_FAQS = loadBackendFaqs();
 
 function norm(value) {
   return String(value || "")
@@ -47,8 +59,17 @@ function mount() {
   const host = doc.createElement("div");
   host.id = "faqRoot";
   doc.body.appendChild(host);
-  mountFaq(doc);
+  setPizzaRanchFaqs(PIZZA_RANCH_FAQS);
+  mountFaq(doc, PIZZA_RANCH_FAQS);
   return doc;
+}
+
+function faqPayload(user) {
+  return {
+    ok: true,
+    user: user || { name: "Alex", email: "alex@example.com", role: "team" },
+    faqs: PIZZA_RANCH_FAQS,
+  };
 }
 
 function articleNamed(doc, snippet) {
@@ -272,7 +293,10 @@ test("top bar, footer, seams, and the app FAQ link are wired", () => {
   assert.match(page, /localStorage\.getItem\("b6audit\.token"\)/);
   assert.match(page, /location\.replace\("index\.html"\)/);
   assert.equal(page.includes("index.html#/login"), false);
-  assert.match(read("js/faq.js"), /api\("me"\)/);
+  assert.match(read("js/faq.js"), /api\("getFaqData"\)/);
+  assert.equal(fs.existsSync(path.join(root, "js/faq-data.js")), false);
+  assert.equal(read("js/faq.js").includes("faq-data.js"), false);
+  assert.equal(read("faq.html").includes("faq-data.js"), false);
   assert.match(read("js/app.js"), /if \(!getToken\(\)\) return false;/);
 
   const css = read("css/faq.css");
@@ -322,11 +346,13 @@ function faqMarkup(doc) {
 async function withFaqAuth(setup, run) {
   const saved = {
     localStorage: globalThis.localStorage,
+    sessionStorage: globalThis.sessionStorage,
     fetch: globalThis.fetch,
     location: globalThis.location,
   };
   const redirects = [];
   globalThis.localStorage = memoryStore();
+  globalThis.sessionStorage = memoryStore();
   globalThis.location = {
     hostname: "localhost",
     hash: "",
@@ -337,6 +363,7 @@ async function withFaqAuth(setup, run) {
     return await run({ redirects });
   } finally {
     globalThis.localStorage = saved.localStorage;
+    globalThis.sessionStorage = saved.sessionStorage;
     globalThis.fetch = saved.fetch;
     globalThis.location = saved.location;
   }
@@ -389,12 +416,7 @@ test("FAQ content stays hidden while the session check is still running", async 
     globalThis.localStorage.setItem("b6audit.token", "live-token");
     globalThis.fetch = async () => {
       await held;
-      return {
-        text: async () => JSON.stringify({
-          ok: true,
-          user: { name: "Alex", email: "alex@example.com", role: "team" },
-        }),
-      };
+      return { text: async () => JSON.stringify(faqPayload()) };
     };
   }, async ({ redirects }) => {
     const doc = faqDoc();
@@ -403,7 +425,7 @@ test("FAQ content stays hidden while the session check is still running", async 
     assert.equal(doc.getElementById("faqMain"), null);
     assert.equal(doc.querySelector(".qa"), null);
     assert.equal(/Frequently Asked Questions/.test(faqMarkup(doc)), false);
-    assert.equal(doc.documentElement.classList.contains("faq-checking"), true);
+    assert.match(faqMarkup(doc), /Loading FAQ/);
     release();
     const state = await pending;
     assert.ok(state);
@@ -420,14 +442,9 @@ test("signed-in users can open and view the FAQ page", async () => {
     globalThis.localStorage.setItem("b6audit.token", "live-token");
     globalThis.fetch = async (_url, opts) => {
       const body = JSON.parse(opts.body);
-      assert.equal(body.action, "me");
+      assert.equal(body.action, "getFaqData");
       assert.equal(body.token, "live-token");
-      return {
-        text: async () => JSON.stringify({
-          ok: true,
-          user: { name: "Alex", email: "alex@example.com", role: "team" },
-        }),
-      };
+      return { text: async () => JSON.stringify(faqPayload()) };
     };
   }, async ({ redirects }) => {
     const doc = faqDoc();
@@ -448,4 +465,97 @@ test("signed-in users can open and view the FAQ page", async () => {
     doc.querySelector('[data-brand-pick="pizza-ranch"]').click();
     assert.equal(doc.querySelectorAll(".qa").length, 11);
   });
+});
+
+test("a failed FAQ fetch shows a retry and does not invent answers", async () => {
+  let calls = 0;
+  await withFaqAuth(() => {
+    globalThis.localStorage.setItem("b6audit.token", "live-token");
+    globalThis.fetch = async () => {
+      calls += 1;
+      if (calls <= 2) throw new Error("offline");
+      return { text: async () => JSON.stringify(faqPayload()) };
+    };
+  }, async ({ redirects }) => {
+    const doc = faqDoc();
+    const state = await bootFaq(doc, { replace: (href) => redirects.push(href) });
+    assert.equal(state, null);
+    assert.deepEqual(redirects, []);
+    assert.equal(doc.querySelector(".qa"), null);
+    assert.match(doc.querySelector(".faq-status-error").textContent, /Couldn't load the FAQ/);
+    const retry = doc.querySelector(".faq-retry");
+    assert.equal(retry.textContent, "Try again");
+    retry.click();
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    assert.equal(doc.querySelectorAll(".qa").length, 11);
+    assert.equal(doc.querySelector(".faq-status-error"), null);
+  });
+});
+
+test("a repeat FAQ visit paints the cached answers immediately", async () => {
+  let release;
+  const held = new Promise((resolve) => { release = resolve; });
+  await withFaqAuth(() => {
+    globalThis.localStorage.setItem("b6audit.token", "live-token");
+    writeMeCache(faqPayload());
+    writeScreenCache(faqPayload().user, "faq", PIZZA_RANCH_FAQS);
+    globalThis.fetch = async () => {
+      await held;
+      return { text: async () => JSON.stringify(faqPayload()) };
+    };
+  }, async ({ redirects }) => {
+    const doc = faqDoc();
+    const pending = bootFaq(doc, { replace: (href) => redirects.push(href) });
+    await Promise.resolve();
+    assert.equal(doc.querySelectorAll(".qa").length, 11);
+    assert.equal(doc.documentElement.classList.contains("faq-checking"), false);
+    release();
+    const state = await pending;
+    assert.ok(state);
+    assert.deepEqual(redirects, []);
+    assert.equal(doc.querySelectorAll(".qa").length, 11);
+  });
+});
+
+function walkFiles(dir, out) {
+  fs.readdirSync(dir, { withFileTypes: true }).forEach((entry) => {
+    const full = path.join(dir, entry.name);
+    if (entry.isDirectory()) {
+      if (entry.name === "node_modules" || entry.name === ".git") return;
+      walkFiles(full, out);
+      return;
+    }
+    out.push(full);
+  });
+}
+
+test("public website files no longer contain the FAQ wording", () => {
+  assert.equal(fs.existsSync(path.join(root, "js/faq-data.js")), false);
+  const needles = [];
+  PIZZA_RANCH_FAQS.docs.forEach((doc) => {
+    const text = String(doc.contentMarkdown || "").replace(/\s+/g, " ").trim();
+    if (text.length > 40) needles.push(text.slice(0, 48));
+    (doc.tables || []).forEach((table) => {
+      (table.cells || []).forEach((cell) => {
+        const cleaned = String(cell || "").replace(/\s+/g, " ").trim();
+        if (cleaned.length > 12) needles.push(cleaned);
+      });
+    });
+  });
+  assert.ok(needles.length > 8);
+  const files = [];
+  ["faq.html", "index.html", "js", "css"].forEach((name) => {
+    const full = path.join(root, name);
+    if (fs.statSync(full).isDirectory()) walkFiles(full, files);
+    else files.push(full);
+  });
+  files.forEach((file) => {
+    if (!/\.(html|js|css)$/.test(file)) return;
+    const text = fs.readFileSync(file, "utf8");
+    needles.forEach((needle) => {
+      assert.equal(text.includes(needle), false, path.relative(root, file) + " still has FAQ wording");
+    });
+  });
+  const pages = read(".github/workflows/pages.yml");
+  assert.match(pages, /rm -rf apps-script/);
 });

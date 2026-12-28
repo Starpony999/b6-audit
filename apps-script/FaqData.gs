@@ -1,5 +1,15 @@
-// Verbatim Pizza Ranch FAQ docs Chad shared on December 15, 2026.
-export const PIZZA_RANCH_FAQS = {
+/**
+ * Pizza Ranch FAQ copy for signed-in team members.
+ *
+ * GitHub Actions clasp push uploads every .gs file in apps-script/, so this
+ * file is deployed with Code.gs. The website never loads it. getFaqData
+ * returns this object only after requireSession_ accepts a live token.
+ *
+ * Keep the wording identical to the December 15, 2026 docs. Do not copy this
+ * file onto GitHub Pages.
+ */
+
+var PIZZA_RANCH_FAQS_ = {
   "generatedAt": "2026-12-17",
   "sourceCount": 11,
   "populatedCount": 9,
@@ -238,3 +248,13 @@ export const PIZZA_RANCH_FAQS = {
     }
   ]
 };
+
+function pizzaRanchFaqs_() {
+  return PIZZA_RANCH_FAQS_;
+}
+
+function getFaqData_(realUser, user, viewAs) {
+  var payload = meFor_(realUser, user, viewAs);
+  payload.faqs = pizzaRanchFaqs_();
+  return payload;
+}

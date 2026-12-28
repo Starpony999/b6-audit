@@ -57,6 +57,7 @@ https://app.b6management.com/
 | `CNAME` | The website. Contains `app.b6management.com` so the custom domain stays when the site is published. |
 | `.github/workflows/pages.yml` | GitHub Actions. Publishes the site when `main` changes. Do not paste this into Apps Script. |
 | `apps-script/Code.gs` | **Apps Script only.** Extensions → Apps Script on the audit spreadsheet → select all of `Code.gs` → paste this whole file. |
+| `apps-script/FaqData.gs` | **Apps Script only.** The signed-in FAQ copy. Paste it as a second script file named `FaqData.gs`. The website does not load this file. |
 | `apps-script/appsscript.json` | **Apps Script only.** The manifest (timezone, "run as me", "anyone"). |
 | `tests/` | Stays in the repo. These are automatic checks. Do not paste them into Apps Script and do not upload them to the sheet. |
 | `package.json` | Stays in the repo so `node --test` can run. There is no build step. |
@@ -165,7 +166,7 @@ Every time you change `Code.gs` after this:
 
 A saved file that was not deployed is not what the phone is talking to.
 
-GitHub can do that deploy for you. After a change under `apps-script/` is merged to `main`, the **Deploy Apps Script** workflow uploads `Code.gs` and switches the existing web app to that version. The `/exec` address stays the same. You can also open **Actions → Deploy Apps Script → Run workflow**. Script properties are not changed.
+GitHub can do that deploy for you. After a change under `apps-script/` is merged to `main`, the **Deploy Apps Script** workflow uploads every file in that folder, including `Code.gs` and `FaqData.gs`, and switches the existing web app to that version. The `/exec` address stays the same. You can also open **Actions → Deploy Apps Script → Run workflow**. Script properties are not changed. If you paste by hand, paste both `Code.gs` and `FaqData.gs`.
 
 That workflow needs three GitHub secrets (the repo’s **Settings → Secrets and variables → Actions**):
 
