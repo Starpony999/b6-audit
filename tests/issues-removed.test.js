@@ -131,7 +131,8 @@ test("an old #/issues bookmark opens Home and rewrites to #/home", () => {
   assert.match(app, /function rewriteLegacyIssuesHash/);
   assert.match(app, /history\.replaceState\(null, "", canonical\)/);
   assert.match(app, /function applyRoute\(route\) \{\n  rewriteLegacyReportsHash\(\);\n  rewriteLegacySchedulesHash\(\);\n  rewriteLegacyIssuesHash\(\);/);
-  assert.match(app, /window\.addEventListener\("hashchange"[\s\S]*rewriteLegacyIssuesHash\(\);/);
+  assert.match(app, /window\.addEventListener\("hashchange"[\s\S]*rewriteLegacyHashes\(\);/);
+  assert.match(app, /function rewriteLegacyHashes\(\) \{[\s\S]*rewriteLegacyIssuesHash\(\);/);
 
   const location = { hash: "#/issues/iss-1" };
   const history = {

@@ -71,6 +71,28 @@ test('the export summary and rows follow the active Reports filters', () => {
   assert.equal(empty.emptyNote, '0 results matching filters');
 });
 
+test('exports keep a ?store=WPR Reports filter even when company is all', () => {
+  const visible = currentFilteredReportItems(report, DEFAULT_PAST_DUE_FILTERS, today, {
+    company: 'all',
+    store: 'WPR',
+    stores: ['WPR'],
+    storeLabel: 'WPR',
+  });
+  assert.deepEqual(visible.map((row) => row.title), ['Old open']);
+  assert.equal(visible.some((row) => row.store === 'WZ'), false);
+  const payload = buildReportsExport(report, DEFAULT_PAST_DUE_FILTERS, {
+    company: 'all',
+    store: 'WPR',
+    stores: ['WPR'],
+    storeLabel: 'WPR',
+  });
+  assert.equal(payload.resultCount, 1);
+  assert.equal(payload.rows[0].task, 'Old open');
+  assert.equal(payload.rows[0].store, 'WPR');
+  assert.equal(payload.rows.some((row) => row.task === 'Pat task'), false);
+  assert.match(payload.filterSummary, /Store: WPR/);
+});
+
 test('the PDF print view is branded and leaves out page buttons', () => {
   const payload = buildReportsExport(report, DEFAULT_PAST_DUE_FILTERS, {});
   const html = renderReportsPdfHtml(payload);

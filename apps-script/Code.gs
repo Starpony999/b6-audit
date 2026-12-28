@@ -8118,6 +8118,38 @@ function createScheduledTodo_(schedule, store, runParts, assignee, extraKey) {
   };
 }
 
+function generateScheduleRun_(row, runParts) {
+  var stores = String(row.stores || '').split(',').filter(Boolean);
+  var made = [];
+  var skipped = 0;
+  stores.forEach(function (store) {
+    var assignees = scheduleAssigneesForStore_(row, store);
+    var everyone = String(row.people_mode || '') === 'everyone' && assignees.length > 1;
+    if (everyone) {
+      assignees.forEach(function (email) {
+        var item = createScheduledTodo_(row, store, runParts, email, email);
+        if (item) made.push(item);
+        else skipped++;
+      });
+      return;
+    }
+    var item = createScheduledTodo_(row, store, runParts, assignees.join(','));
+    if (item) made.push(item);
+    else skipped++;
+  });
+  if (made.length) {
+    var byStore = {};
+    made.forEach(function (item) {
+      if (!byStore[item.store]) byStore[item.store] = [];
+      byStore[item.store].push(item);
+    });
+    Object.keys(byStore).forEach(function (store) {
+      notifyAssignmentDigests_(byStore[store], store);
+    });
+  }
+  return { made: made, skipped: skipped };
+}
+
 function generateDueSchedules_(user, onlyId) {
   ensureSchedulesSheet_();
   var today = calendarTodayParts_();
@@ -8126,6 +8158,9 @@ function generateDueSchedules_(user, onlyId) {
   var wanted = String(onlyId || '').trim();
   var matched = false;
   var alreadyDone = false;
+  var alreadyPresent = false;
+  var restored = false;
+  var nextRunDate = '';
   var rows = rowsToObjects_(getSheet_('Schedules'));
   rows.forEach(function (row) {
     if (wanted && String(row.schedule_id) !== wanted) return;
@@ -8147,34 +8182,10 @@ function generateDueSchedules_(user, onlyId) {
     var guard = 0;
     while (next && daysFromToCalendar_(today, next) <= 0 && guard < 36) {
       guard++;
-      var stores = String(row.stores || '').split(',').filter(Boolean);
-      var made = [];
-      stores.forEach(function (store) {
-        var assignees = scheduleAssigneesForStore_(row, store);
-        var everyone = String(row.people_mode || '') === 'everyone' && assignees.length > 1;
-        if (everyone) {
-          assignees.forEach(function (email) {
-            var item = createScheduledTodo_(row, store, next, email, email);
-            if (item) made.push(item);
-            else skipped++;
-          });
-          return;
-        }
-        var item = createScheduledTodo_(row, store, next, assignees.join(','));
-        if (item) made.push(item);
-        else skipped++;
-      });
-      if (made.length) {
-        var byStore = {};
-        made.forEach(function (item) {
-          if (!byStore[item.store]) byStore[item.store] = [];
-          byStore[item.store].push(item);
-        });
-        Object.keys(byStore).forEach(function (store) {
-          notifyAssignmentDigests_(byStore[store], store);
-        });
-        created = created.concat(made);
-      }
+      var run = generateScheduleRun_(row, next);
+      skipped += run.skipped;
+      if (run.skipped && !run.made.length && wanted) alreadyPresent = true;
+      if (run.made.length) created = created.concat(run.made);
       var fields = { last_generated_date: next.key, updated_at: now_().toISOString() };
       if (spec.frequency === 'once') {
         fields.active = 'false';
@@ -8188,9 +8199,34 @@ function generateDueSchedules_(user, onlyId) {
       row.last_generated_date = fields.last_generated_date;
       row.next_run_date = fields.next_run_date;
     }
+    if (wanted && next) nextRunDate = next.key;
+    // Generate now can restore this period after the auto-created task was deleted.
+    // The daily reminder still leaves a deleted occurrence alone.
+    if (wanted && !created.length) {
+      var last = parseDueCalendarDay_(row.last_generated_date);
+      if (last && daysFromToCalendar_(today, last) <= 0) {
+        var missing = generateScheduleRun_(row, last);
+        skipped += missing.skipped;
+        if (missing.made.length) {
+          created = created.concat(missing.made);
+          restored = true;
+        } else if (missing.skipped) {
+          alreadyPresent = true;
+        }
+      }
+    }
   });
   if (wanted && !matched) throw fail_('That schedule was not found.', 'not-found');
-  return { ok: true, created: created.length, skipped: skipped, today: today.key, alreadyDone: alreadyDone && !created.length };
+  return {
+    ok: true,
+    created: created.length,
+    skipped: skipped,
+    today: today.key,
+    alreadyDone: alreadyDone && !created.length,
+    alreadyPresent: alreadyPresent && !created.length,
+    restored: restored && created.length > 0,
+    nextRunDate: nextRunDate
+  };
 }
 
 function generateSchedules_(body, user) {
