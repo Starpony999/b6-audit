@@ -170,6 +170,41 @@ test("the backend rejects a blank name, a fourth layout, and unknown widgets", (
   assert.deepEqual(fallback.homeLayoutConfig, { activeId: "scorecard", layouts: [] });
 });
 
+test("legacy left/right/full columns and missing Sales & Labor are normalized on save and read", () => {
+  const h = createHarness();
+  const admin = boot(h);
+  const saved = h.call({
+    action: "saveHomeLayoutConfig",
+    token: admin.token,
+    homeLayoutConfig: {
+      activeId: "custom-legacy",
+      layouts: [{
+        id: "custom-legacy",
+        name: "Legacy board",
+        starter: "today",
+        widgets: [
+          { id: "weekTodos", enabled: true, column: "left" },
+          { id: "audits", enabled: true, column: "right" },
+          { id: "summaryTiles", enabled: true, column: "full" },
+          { id: "links", enabled: false, column: "full", style: "compact" },
+        ],
+      }],
+    },
+  });
+  assert.equal(saved.ok, true, saved.message);
+  const widgets = saved.homeLayoutConfig.layouts[0].widgets;
+  assert.equal(widgets[0].id, "salesLabor");
+  assert.equal(widgets[0].enabled, true);
+  assert.equal(widgets[0].column, "two");
+  assert.equal(widgets[0].style, "default");
+  assert.equal(widgets.find((item) => item.id === "weekTodos").column, "one");
+  assert.equal(widgets.find((item) => item.id === "audits").column, "one");
+  assert.equal(widgets.find((item) => item.id === "summaryTiles").column, "two");
+  assert.equal(widgets.find((item) => item.id === "links").style, "compact");
+  const read = h.call({ action: "getHomeLayoutConfig", token: admin.token });
+  assert.equal(read.homeLayoutConfig.layouts[0].widgets.find((item) => item.id === "salesLabor").enabled, true);
+});
+
 test("legacy active IDs fall back to Store Scorecard on read", () => {
   const h = createHarness();
   const admin = boot(h);
