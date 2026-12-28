@@ -50,7 +50,8 @@ test("Reports links across the app point at #/reports", () => {
   assert.match(home, /actionCard\("#\/reports", "pastdue", "Reports"/);
   assert.doesNotMatch(home, /#\/past-due/);
   assert.equal(hashForRoute({ name: "pastdue" }), "#/reports");
-  assert.match(routes, /if \(name === "pastdue"\) return "#\/reports"/);
+  assert.match(routes, /if \(name === "pastdue"\) \{/);
+  assert.match(routes, /return "#\/reports"/);
 
   walkJs(path.join(root, "js"), []).forEach((file) => {
     if (file.endsWith(path.join("js", "routes.js"))) return;
@@ -95,7 +96,7 @@ test("navigating to #/reports opens the Reports page", () => {
   assert.match(html, /<section id="view-pastdue"[\s\S]*<h1>Reports<\/h1>/);
   assert.match(app, /if \(route\.name === "pastdue"\) loadPastDue\(\)/);
   assert.match(app, /rewriteLegacyReportsHash\(\)/);
-  assert.match(app, /async function init\(\) \{\n  if \(leaveForFaqPage\(\)\) return;\n  rewriteLegacyReportsHash\(\);/);
+  assert.match(app, /async function init\(\) \{\n  if \(leaveForFaqPage\(\)\) return;\n  rewriteLegacyHashes\(\);/);
 });
 
 test("navigating to #/past-due rewrites the hash to #/reports and opens Reports", () => {
@@ -106,8 +107,9 @@ test("navigating to #/past-due rewrites the hash to #/reports and opens Reports"
   assert.match(app, /history\.replaceState\(null, "", canonical\)/);
   assert.match(app, /function rewriteLegacyReportsHash/);
   assert.match(app, /function applyRoute\(route\) \{\n  rewriteLegacyReportsHash\(\);/);
-  assert.match(app, /window\.addEventListener\("hashchange"[\s\S]*rewriteLegacyReportsHash\(\);/);
-  assert.match(app, /async function init\(\) \{[\s\S]*rewriteLegacyReportsHash\(\);/);
+  assert.match(app, /window\.addEventListener\("hashchange"[\s\S]*rewriteLegacyHashes\(\);/);
+  assert.match(app, /async function init\(\) \{[\s\S]*rewriteLegacyHashes\(\);/);
+  assert.match(app, /function rewriteLegacyHashes\(\) \{\n  rewriteLegacyReportsHash\(\);/);
 
   const location = { hash: "#/past-due" };
   const history = {
@@ -121,6 +123,11 @@ test("navigating to #/past-due rewrites the hash to #/reports and opens Reports"
   location.hash = "#/reports";
   rewriteReportsHash(location, history);
   assert.equal(location.hash, "#/reports");
+
+  location.hash = "#/past-due?store=WPR";
+  rewriteReportsHash(location, history);
+  assert.equal(location.hash, "#/reports?store=WPR");
+  assert.equal(routeFromHash(location.hash).store, "WPR");
 
   location.hash = "#/report";
   rewriteReportsHash(location, history);

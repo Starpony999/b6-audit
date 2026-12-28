@@ -140,7 +140,10 @@ export function routeFromHash(hash) {
   if (head === "ziggis-quiz" || head === "drink-quiz") {
     return { name: "ziggis-quiz", quizTab: QUIZ_TABS.indexOf(query.tab) !== -1 ? query.tab : "take" };
   }
-  if (head === "reports" || head === "past-due" || head === "pastdue") return { name: "pastdue" };
+  if (head === "reports" || head === "past-due" || head === "pastdue") {
+    const store = /^[A-Za-z]{2,4}$/.test(query.store || "") ? String(query.store).toUpperCase() : "";
+    return { name: "pastdue", store, query };
+  }
   if (head === "schedules") return { name: "mytodos", tab: "recurring", legacySchedules: true };
   if (head === "report" || head === "issues") return { name: "home", legacyIssues: true };
   if (head === "logs") {
@@ -291,7 +294,20 @@ export function hashForRoute(route) {
   if (name === "ziggis-quiz") {
     return "#/ziggis-quiz" + (QUIZ_TABS.indexOf(route.quizTab) !== -1 ? "?tab=" + route.quizTab : "");
   }
-  if (name === "pastdue") return "#/reports";
+  if (name === "pastdue") {
+    const params = [];
+    const query = route.query && typeof route.query === "object" ? route.query : null;
+    if (query) {
+      Object.keys(query).forEach((key) => {
+        if (!key) return;
+        const value = key === "store" ? String(query[key] || "").toUpperCase() : (query[key] == null ? "" : query[key]);
+        params.push(encodeURIComponent(key) + "=" + encodeURIComponent(value));
+      });
+    } else if (route.store) {
+      params.push("store=" + encodeURIComponent(String(route.store).toUpperCase()));
+    }
+    return "#/reports" + (params.length ? "?" + params.join("&") : "");
+  }
   if (name === "logs" || name === "logs-fill" || name === "logs-history" || name === "logs-open" || name === "logs-templates" || name === "logs-template") {
     return hashForLog(route);
   }
@@ -306,11 +322,17 @@ export function hashForRoute(route) {
   return "#/home";
 }
 
+export function hashQuerySuffix(hash) {
+  const raw = String(hash || "");
+  const qIndex = raw.indexOf("?");
+  return qIndex === -1 ? "" : raw.slice(qIndex);
+}
+
 export function canonicalReportsHash(hash) {
   const raw = String(hash || "");
   if (!raw) return raw;
   if (routeFromHash(raw).name !== "pastdue") return raw;
-  return hashForRoute({ name: "pastdue" });
+  return "#/reports" + hashQuerySuffix(raw);
 }
 
 export function canonicalSchedulesHash(hash) {

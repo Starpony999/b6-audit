@@ -43,8 +43,13 @@ export function pastDueItemsFromReport(report) {
 
 export function currentFilteredReportItems(report, filters, today, view) {
   const source = pastDueItemsFromReport(report);
-  const scoped = view && view.company && view.company !== "all"
-    ? filterToStores(source, view.stores || [])
+  const stores = view && Array.isArray(view.stores) ? view.stores : [];
+  const urlStore = String((view && view.store) || "").trim();
+  const companyScoped = !!(view && view.company && view.company !== "all");
+  // A URL store such as ?store=WPR always scopes the export, even when the
+  // company selector is "all". A restricted stores list does the same.
+  const scoped = stores.length && (urlStore || companyScoped || stores.length === 1)
+    ? filterToStores(source, stores)
     : source;
   return filterPastDueItems(scoped, filters, today);
 }
@@ -92,7 +97,7 @@ export function buildReportsExport(report, filters, options) {
   const today = (report && report.today) || opts.asOf || "";
   const items = currentFilteredReportItems(report, filters, today, opts);
   const rows = items.map(reportExportRow);
-  const storeLabel = opts.company && opts.company !== "all" ? (opts.storeLabel || opts.company) : "";
+  const storeLabel = opts.storeLabel || (opts.company && opts.company !== "all" ? opts.company : "");
   const extras = { storeLabel };
   const people = (report && report.people) || [];
   const savedViewName = String(opts.savedViewName || opts.reportTitle || "").trim();
