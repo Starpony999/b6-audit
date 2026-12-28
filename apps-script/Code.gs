@@ -1277,8 +1277,37 @@ function inviteMailError_(err) {
   return message;
 }
 
-function userInviteEmail_(name, email, password) {
-  var appUrl = inviteAppUrl_();
+// Home-screen brand for a new person's invite link. Pizza Ranch stores only
+// -> pr, Ziggi's stores only -> ziggis, both brands or every store -> b6.
+function inviteHomeBrand_(user) {
+  if (!user) return 'b6';
+  var codes = [];
+  try {
+    codes = listMyStores_(user).map(function (store) { return String(store.code || '').toUpperCase(); });
+  } catch (err) {
+    codes = [];
+  }
+  if (!codes.length) return 'b6';
+  var allRanch = codes.every(function (code) { return RANCH_STORES.indexOf(code) !== -1; });
+  var allZiggis = codes.every(function (code) { return ZIGGIS_STORES.indexOf(code) !== -1; });
+  if (allRanch) return 'pr';
+  if (allZiggis) return 'ziggis';
+  return 'b6';
+}
+
+// The invite link opens the brand's own page (/pr/ or /ziggis/), which carries
+// that brand's home-screen icon even before the person signs in.
+function inviteAppUrlForUser_(user) {
+  var base = inviteAppUrl_();
+  var brand = inviteHomeBrand_(user);
+  if (brand !== 'pr' && brand !== 'ziggis') return base;
+  var clean = String(base).replace(/[?#].*$/, '');
+  if (clean.charAt(clean.length - 1) !== '/') clean += '/';
+  return clean + brand + '/';
+}
+
+function userInviteEmail_(name, email, password, user) {
+  var appUrl = user ? inviteAppUrlForUser_(user) : inviteAppUrl_();
   var who = String(name || '').trim();
   var greeting = who ? ('Hi ' + who + ',') : 'Hi,';
   var subject = 'Welcome to the B6 Management App — Your Login Info';
@@ -1315,9 +1344,9 @@ function userInviteEmail_(name, email, password) {
   return { subject: subject, body: body, htmlBody: htmlBody };
 }
 
-function sendUserInvite_(name, email, password) {
+function sendUserInvite_(name, email, password, user) {
   try {
-    var copy = userInviteEmail_(name, email, password);
+    var copy = userInviteEmail_(name, email, password, user);
     MailApp.sendEmail({
       to: email,
       subject: copy.subject,
@@ -3084,7 +3113,7 @@ function addUserAction_(body, actor) {
   if (avatar != null) row.avatarDataUrl = avatar;
   bumpAuthRev_();
     appendRowByHeaders_(getSheet_('Users'), row);
-  var invite = sendUserInvite_(name, email, password);
+  var invite = sendUserInvite_(name, email, password, findUserById_(userId));
   var result = {
     ok: true,
     user: toAdminUser_(findUserById_(userId)),
@@ -3217,7 +3246,7 @@ function resendUserInvite_(body, actor) {
     lockedUntil: ''
   });
   clearFailState_(user.email);
-  var invite = sendUserInvite_(user.name, user.email, temp);
+  var invite = sendUserInvite_(user.name, user.email, temp, user);
   return {
     ok: true,
     user: toAdminUser_(findUserById_(user.userId)),

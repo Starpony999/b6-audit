@@ -1,4 +1,4 @@
-// Lets a phone install B6 Audits. This file does not save audit data.
+// Lets a phone install B6. This file does not save audit data.
 // Same-origin files (the page, CSS, JavaScript, fonts, and pictures) are kept
 // in the browser's Cache Storage and served straight from there, so a repeat
 // visit does not download them again. Each served file is checked against the
@@ -9,7 +9,7 @@
 // different site, and those are left alone.
 // Do not reload the page when this worker takes over. Someone may be mid-audit.
 
-var CACHE_NAME = "b6-static-v3";
+var CACHE_NAME = "b6-static-v4";
 // Pages whose change means a new publish. Compared by ETag / Last-Modified.
 var SHELL_PATHS = ["/", "/index.html", "/bills/", "/bills/index.html", "/ziggis-quiz/", "/ziggis-quiz/index.html", "/faq.html"];
 

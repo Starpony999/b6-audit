@@ -70,7 +70,7 @@ On the sign-in page and on the Links page, there is an **Add to Home Screen** li
 
 On an Android phone, that button can ask Chrome to install the app in one tap. On an iPhone, it shows the three taps in Safari: Share, Add to Home Screen, Add. If the link was opened from Messages, WhatsApp, or Mail, the note says to tap the Safari icon first.
 
-The name on the home screen is B6 Audits. The picture is the B6 branding iron. Android gets a copy with a little extra maroon around the iron so the round icon does not cut off the medallion. `sw.js` is only there so the phone offers the install. It does not keep a copy of the page or the icons, so the next publish shows up the next time someone opens it.
+The name on the home screen is B6 for everyone. The picture is the B6 branding iron, unless the person works only at Pizza Ranch or only at Ziggi's: then it is that brand's B6 icon. The /pr/ and /ziggis/ pages, a ?brand=pr or ?brand=ziggis link, and signing in all pick the icon, and the choice is saved on the phone. The picture is the B6 branding iron. Android gets a copy with a little extra maroon around the iron so the round icon does not cut off the medallion. `sw.js` is only there so the phone offers the install. It does not keep a copy of the page or the icons, so the next publish shows up the next time someone opens it.
 
 ## Profile photo
 

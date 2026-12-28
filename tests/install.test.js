@@ -96,11 +96,11 @@ function near(actual, expected, slop) {
   });
 }
 
-test("the install manifest names B6 Audits and uses the cream and burgundy colors", () => {
+test("the install manifest names B6 and uses the cream and burgundy colors", () => {
   const manifest = JSON.parse(read("manifest.webmanifest"));
-  assert.equal(manifest.name, "B6 Audits");
-  assert.equal(manifest.short_name, "B6 Audits");
-  assert.equal(manifest.start_url, "./");
+  assert.equal(manifest.name, "B6");
+  assert.equal(manifest.short_name, "B6");
+  assert.equal(manifest.start_url, "/");
   assert.equal(manifest.scope, "./");
   assert.equal(manifest.display, "standalone");
   assert.equal(manifest.background_color.toLowerCase(), "#f0e5d1");
@@ -193,7 +193,7 @@ test("the page links the manifest, icons, and Apple install tags", () => {
   assert.equal(html.includes("favicon.svg"), false);
   assert.equal(html.includes("assets/icon-192.png"), false);
   assert.match(html, /<meta name="apple-mobile-web-app-capable" content="yes">/);
-  assert.match(html, /<meta name="apple-mobile-web-app-title" content="B6 Audits">/);
+  assert.match(html, /<meta name="apple-mobile-web-app-title" content="B6">/);
   assert.match(html, /<meta name="theme-color" content="#451C1D">/);
   assert.match(html, /Add to Home Screen/);
   assert.match(html, /id="installDialog"/);
@@ -282,7 +282,7 @@ test("the button picks the native prompt or plain steps for this phone", () => {
   assert.equal(chooseInstallAction(iphone, null).guide.platform, "ios");
 
   const ios = installGuide(iphone);
-  assert.equal(ios.title, "Add B6 Audits to your home screen");
+  assert.equal(ios.title, "Add B6 to your home screen");
   assert.match(ios.steps[0].text, /Share button at the bottom of Safari/);
   assert.match(ios.steps[1].text, /Add to Home Screen/);
   assert.match(ios.steps[2].text, /Tap "Add"/);
@@ -303,7 +303,7 @@ test("the button picks the native prompt or plain steps for this phone", () => {
   const desktopGuide = installGuide(desktop);
   assert.match(desktopGuide.steps[0].text, /address bar/);
   assert.match(desktopGuide.steps[1].text, /browser menu/);
-  assert.equal(INSTALL_NAME, "B6 Audits");
+  assert.equal(INSTALL_NAME, "B6");
   assert.equal(INSTALL_BUTTON_LABEL, "Add to Home Screen");
 });
 
