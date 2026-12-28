@@ -2990,11 +2990,7 @@ function pastDueCompanyNote() {
 }
 
 function refreshPastDueExportPayload() {
-  pastDueExportPayload = buildReportsExport(pastDueReport || {}, pastDueFilters, {
-    company: currentCompany(),
-    stores: viewingStores(),
-    storeLabel: currentCompany() === "all" ? "" : companyLabel(currentCompany()),
-  });
+  pastDueExportPayload = buildReportsExport(pastDueReport || {}, pastDueFilters, reportsExportOptions());
 }
 
 function showPastDueEmptyState() {
@@ -3243,6 +3239,7 @@ function reportsExportOptions() {
   const store = reportsRouteStore();
   return {
     company,
+    store,
     stores: reportsVisibleStores(),
     storeLabel: store || (company === "all" ? "" : companyLabel(company)),
     savedViewName: activeSavedReportViewName(),

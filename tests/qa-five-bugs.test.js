@@ -214,6 +214,8 @@ test("#/past-due?store=WPR rewrites to #/reports?store=WPR and keeps the store",
   assert.match(app, /function reportsRouteStore/);
   assert.match(app, /function reportsSourceItems/);
   assert.match(app, /Showing " \+ reportsRouteStore\(\) \+ "\. "/);
+  assert.match(app, /function refreshPastDueExportPayload\(\) \{\n  pastDueExportPayload = buildReportsExport\(pastDueReport \|\| \{\}, pastDueFilters, reportsExportOptions\(\)\);/);
+  assert.match(app, /store: reportsRouteStore\(\)|const store = reportsRouteStore\(\)/);
 });
 
 test("Generate now restores a deleted weekly task and reports a clear notice", () => {
