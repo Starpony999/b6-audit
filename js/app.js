@@ -2000,6 +2000,7 @@ async function loadUsers() {
 }
 
 let myTodosRequest = 0;
+let myTodosLoadInFlight = 0;
 let myTodosTab = "mine";
 let myTodosStatus = "all";
 let myRecurringCount = 0;
@@ -2019,6 +2020,7 @@ async function loadMyTodos(route) {
   const statusBar = document.getElementById("myTodosStatus");
   if (!box) return;
   const request = ++myTodosRequest;
+  myTodosLoadInFlight = request;
   const current = route || routeFromHash(location.hash || "#/my-todos");
   pendingTodoFocus = String(current && current.todoId || "").trim();
   pendingScheduleFocus = String(current && current.scheduleId || "").trim();
@@ -2068,24 +2070,8 @@ async function loadMyTodos(route) {
     const todoBusy = !!(todoModal && !todoModal.hidden) || !!focusedControl(box);
     const todoUnchanged = !!(todosPainted && cachedTodos && sameJson(cachedTodos.todos, myTodosCache));
     const stillLoading = todosListStillLoading(box);
-    const redrawTodos = () => {
-      const todoDrafts = {};
-      if (box) {
-        Array.from(box.querySelectorAll("textarea")).forEach((field) => {
-          if (field.id) todoDrafts[field.id] = field.value;
-        });
-      }
-      const todoFocus = focusedControl(box);
-      const todoFocusId = todoFocus && todoFocus.id;
-      renderMyTodos(myTodosCache);
-      restoreValuesById(box, todoDrafts);
-      if (todoFocusId) {
-        const again = box.querySelector("#" + todoFocusId);
-        if (again && again.focus) again.focus();
-      }
-    };
-    if (stillLoading || !(todosPainted && (todoBusy || todoUnchanged))) redrawTodos();
-    else if (myTodosTab !== "recurring" && tabs && tabs.isConnected !== false && !todoBusy) redrawTodos();
+    if (stillLoading || !(todosPainted && (todoBusy || todoUnchanged))) redrawMyTodosPreservingDrafts();
+    else if (myTodosTab !== "recurring" && tabs && tabs.isConnected !== false && !todoBusy) redrawMyTodosPreservingDrafts();
   } catch (err) {
     if (request !== myTodosRequest) return;
     if (todosPainted && !todosListStillLoading(box)) return;
@@ -2093,6 +2079,26 @@ async function loadMyTodos(route) {
     if (tabs) tabs.textContent = "";
     if (statusBar) statusBar.textContent = "";
     box.textContent = err.message;
+  } finally {
+    if (myTodosLoadInFlight === request) myTodosLoadInFlight = 0;
+  }
+}
+
+function redrawMyTodosPreservingDrafts() {
+  const box = document.getElementById("myTodosList");
+  const todoDrafts = {};
+  if (box) {
+    Array.from(box.querySelectorAll("textarea")).forEach((field) => {
+      if (field.id) todoDrafts[field.id] = field.value;
+    });
+  }
+  const todoFocus = focusedControl(box);
+  const todoFocusId = todoFocus && todoFocus.id;
+  renderMyTodos(myTodosCache);
+  restoreValuesById(box, todoDrafts);
+  if (todoFocusId) {
+    const again = box.querySelector("#" + todoFocusId);
+    if (again && again.focus) again.focus();
   }
 }
 
@@ -2118,24 +2124,21 @@ function myTodosViewOpen() {
   return !!(view && view.classList && view.classList.contains("active"));
 }
 
-// Drop any in-flight listMyTodos that started before this edit. If To-Dos
-// (including Recurring) is open, resume so a discarded first load cannot
-// leave the page stuck on Loading….
+// Drop any in-flight listMyTodos that started before this edit. Resume only
+// when that discard happened while To-Dos or Recurring is still showing
+// Loading…, and keep unsent note drafts if a redraw is required.
 function noteMyTodosEdit() {
+  const discardedInFlight = myTodosLoadInFlight !== 0;
   myTodosRequest += 1;
   try { invalidateHome(); } catch (err) {}
   const box = document.getElementById("myTodosList");
   const action = myTodosResumeAfterEdit({
+    discardedInFlight,
     viewOpen: myTodosViewOpen(),
     stillLoading: todosListStillLoading(box),
-    cacheReady: myTodosReady,
-    tab: myTodosTab,
   });
-  if (action === "reload") {
-    loadMyTodos(routeFromHash(location.hash || "#/my-todos"));
-    return;
-  }
-  if (action === "render") renderMyTodos(myTodosCache);
+  if (action !== "reload") return;
+  loadMyTodos(routeFromHash(location.hash || "#/my-todos"));
 }
 
 // A save clears the screen cache. Write the edited list back immediately so

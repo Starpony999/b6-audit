@@ -17,6 +17,7 @@ import {
 import { writeViewAs, clearViewAs } from "../js/view-as.js";
 import { invalidateHome, renderHome } from "../js/home.js";
 import { myTodosResumeAfterEdit, todosListStillLoading } from "../js/todos.js";
+import { restoreValuesById } from "../js/refresh-guard.js";
 import { installDom } from "./dom-harness.js";
 
 installDom();
@@ -284,15 +285,14 @@ test("discarding an in-flight To-Dos load after a Reports save resumes instead o
   myTodosRequest += 1;
   assert.notEqual(firstLoad, myTodosRequest, "the in-flight load is discarded");
   assert.equal(myTodosResumeAfterEdit({
+    discardedInFlight: true,
     viewOpen: true,
     stillLoading: true,
-    cacheReady: false,
-    tab: "mine",
   }), "reload");
   assert.equal(myTodosResumeAfterEdit({
+    discardedInFlight: true,
     viewOpen: true,
     stillLoading: true,
-    cacheReady: false,
     tab: "recurring",
   }), "reload", "Recurring cannot stay on Loading after the discarded load");
 
@@ -300,22 +300,71 @@ test("discarding an in-flight To-Dos load after a Reports save resumes instead o
   assert.equal(resumedLoad, myTodosRequest, "the fresh load is allowed to paint");
 
   assert.equal(myTodosResumeAfterEdit({
+    discardedInFlight: false,
     viewOpen: true,
     stillLoading: false,
-    cacheReady: true,
-    tab: "mine",
-  }), "render", "a populated cache paints immediately instead of waiting on the discarded load");
+  }), "none", "a normal in-place edit does not rebuild the list");
   assert.equal(myTodosResumeAfterEdit({
+    discardedInFlight: true,
+    viewOpen: true,
+    stillLoading: false,
+  }), "none", "discarding a quiet background refresh does not rebuild painted cards");
+  assert.equal(myTodosResumeAfterEdit({
+    discardedInFlight: true,
     viewOpen: false,
     stillLoading: true,
-    cacheReady: false,
-    tab: "mine",
   }), "none", "leaving To-Dos does not start a hidden reload");
 
   const app = fs.readFileSync(new URL("../js/app.js", import.meta.url), "utf8");
   assert.match(app, /function noteMyTodosEdit\(\)/);
   assert.match(app, /myTodosResumeAfterEdit\(/);
-  assert.match(app, /if \(action === "reload"\) \{\n    loadMyTodos\(routeFromHash\(location\.hash \|\| "#\/my-todos"\)\);/);
-  assert.match(app, /if \(action === "render"\) renderMyTodos\(myTodosCache\);/);
+  assert.match(app, /if \(action !== "reload"\) return;/);
+  assert.match(app, /loadMyTodos\(routeFromHash\(location\.hash \|\| "#\/my-todos"\)\);/);
+  assert.match(app, /function redrawMyTodosPreservingDrafts\(\)/);
+  assert.match(app, /restoreValuesById\(box, todoDrafts\)/);
+  assert.doesNotMatch(app, /if \(action === "render"\) renderMyTodos\(myTodosCache\);/);
   assert.match(app, /view-mytodos/);
+});
+
+test("an edit on one To-Do does not wipe an unsent note on another To-Do", () => {
+  const box = document.createElement("div");
+  box.id = "myTodosList";
+  document.body.appendChild(box);
+
+  const first = document.createElement("div");
+  first.className = "card todo-card";
+  first.setAttribute("data-todo-id", "t1");
+  const second = document.createElement("div");
+  second.className = "card todo-card";
+  second.setAttribute("data-todo-id", "t2");
+  const draft = document.createElement("textarea");
+  draft.id = "todo-update-t2";
+  draft.value = "Still typing this note";
+  second.appendChild(draft);
+  box.append(first, second);
+
+  const action = myTodosResumeAfterEdit({
+    discardedInFlight: false,
+    viewOpen: true,
+    stillLoading: todosListStillLoading(box),
+  });
+  assert.equal(action, "none");
+  assert.equal(box.querySelector("#todo-update-t2").value, "Still typing this note");
+
+  const savedDrafts = { "todo-update-t2": box.querySelector("#todo-update-t2").value };
+  box.innerHTML = "";
+  const rebuilt = document.createElement("textarea");
+  rebuilt.id = "todo-update-t2";
+  rebuilt.value = "";
+  box.appendChild(rebuilt);
+  restoreValuesById(box, savedDrafts);
+  assert.equal(box.querySelector("#todo-update-t2").value, "Still typing this note");
+
+  const app = fs.readFileSync(new URL("../js/app.js", import.meta.url), "utf8");
+  const noteAt = app.indexOf("function noteMyTodosEdit()");
+  const noteEnd = app.indexOf("function rememberMyTodosAfterEdit(", noteAt);
+  const noteFn = app.slice(noteAt, noteEnd);
+  assert.match(noteFn, /if \(action !== "reload"\) return;/);
+  assert.equal(noteFn.includes("renderMyTodos("), false);
+  assert.match(app, /redrawMyTodosPreservingDrafts\(\)/);
 });
