@@ -130,7 +130,7 @@ test("an old #/issues bookmark opens Home and rewrites to #/home", () => {
   assert.match(app, /canonicalIssuesHash/);
   assert.match(app, /function rewriteLegacyIssuesHash/);
   assert.match(app, /history\.replaceState\(null, "", canonical\)/);
-  assert.match(app, /function applyRoute\(route\) \{\n  rewriteLegacyReportsHash\(\);\n  rewriteLegacySchedulesHash\(\);\n  rewriteLegacyIssuesHash\(\);/);
+  assert.match(app, /function applyRoute\(route\) \{\n  closeChecklistPoster\(\);\n  rewriteLegacyReportsHash\(\);\n  rewriteLegacySchedulesHash\(\);\n  rewriteLegacyIssuesHash\(\);/);
   assert.match(app, /window\.addEventListener\("hashchange"[\s\S]*rewriteLegacyHashes\(\);/);
   assert.match(app, /function rewriteLegacyHashes\(\) \{[\s\S]*rewriteLegacyIssuesHash\(\);/);
 

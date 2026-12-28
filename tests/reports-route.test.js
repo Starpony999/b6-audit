@@ -106,7 +106,7 @@ test("navigating to #/past-due rewrites the hash to #/reports and opens Reports"
   assert.match(app, /canonicalReportsHash/);
   assert.match(app, /history\.replaceState\(null, "", canonical\)/);
   assert.match(app, /function rewriteLegacyReportsHash/);
-  assert.match(app, /function applyRoute\(route\) \{\n  rewriteLegacyReportsHash\(\);/);
+  assert.match(app, /function applyRoute\(route\) \{\n  closeChecklistPoster\(\);\n  rewriteLegacyReportsHash\(\);/);
   assert.match(app, /window\.addEventListener\("hashchange"[\s\S]*rewriteLegacyHashes\(\);/);
   assert.match(app, /async function init\(\) \{[\s\S]*rewriteLegacyHashes\(\);/);
   assert.match(app, /function rewriteLegacyHashes\(\) \{\n  rewriteLegacyReportsHash\(\);/);
