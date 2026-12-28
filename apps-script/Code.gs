@@ -155,7 +155,9 @@ var VIEW_AS_READ_ACTIONS_ = [
   'getZiggisOrderJob',
   'getQuizData',
   'getDailyRecap',
-  'getDailyRecapStatus'
+  'getDailyRecapStatus',
+  'getSnapshotForm',
+  'getSnapshotResults'
 ];
 
 var PROP_APP_URL = 'APP_URL';
@@ -285,7 +287,7 @@ function doPost(e) {
     // Any successful save changes what Home shows, so older cached Home
     // answers stop matching. Signing in or out does not change Home data.
     // Neither does a count being typed in, which saves every few seconds, or a quiz score.
-    if (action !== 'login' && action !== 'logout' && action !== 'saveInventoryDraft' && action !== 'saveZiggisDraft' && action !== 'refreshInventory' && action !== 'saveQuizAttempt' && action !== 'saveDailyRecapNotes' && action !== 'saveDailyRecapVariance' && (!written || written.ok !== false)) bumpHomeCacheRev_();
+    if (action !== 'login' && action !== 'logout' && action !== 'saveInventoryDraft' && action !== 'saveZiggisDraft' && action !== 'refreshInventory' && action !== 'saveQuizAttempt' && action !== 'saveDailyRecapNotes' && action !== 'saveDailyRecapVariance' && action !== 'submitSnapshot' && (!written || written.ok !== false)) bumpHomeCacheRev_();
     return respond_(written);
   } catch (err) {
     if (err && err.code) return respond_(publicError_(err));
@@ -359,7 +361,9 @@ var READ_ACTIONS_ = {
   getZiggisWorkerCatalog: true,
   getQuizData: true,
   getDailyRecap: true,
-  getDailyRecapStatus: true
+  getDailyRecapStatus: true,
+  getSnapshotForm: true,
+  getSnapshotResults: true
 };
 
 function isReadAction_(action) {
@@ -604,6 +608,7 @@ function dispatch_(body) {
     if (action === 'submitZiggisSession') return submitZiggisSession_(body, requireCapability_(user, 'inventory'));
     if (action === 'saveZiggisSettings') return saveZiggisSettings_(body, requireCapability_(user, 'inventory'));
     if (action === 'saveZiggisItems') return saveZiggisItems_(body, requireCapability_(user, 'inventory'));
+    if (action === 'saveZiggisParSheet') return saveZiggisParSheet_(body, requireCapability_(user, 'inventory'));
     if (action === 'submitZiggisPortal') return submitZiggisPortal_(body, requireCapability_(user, 'inventory'));
     if (action === 'getZiggisOrderJob') return getZiggisOrderJob_(body, requireCapability_(user, 'inventory'));
     if (action === 'claimZiggisOrderJob') return claimZiggisOrderJob_(body, requireAdmin_(user));
@@ -617,6 +622,10 @@ function dispatch_(body) {
     if (action === 'getDailyRecapStatus') return getDailyRecapStatus_(body, user);
     if (action === 'saveDailyRecapNotes') return saveDailyRecapNotes_(body, user);
     if (action === 'saveDailyRecapVariance') return saveDailyRecapVariance_(body, user);
+
+    if (action === 'getSnapshotForm') return getSnapshotForm_(body, user);
+    if (action === 'getSnapshotResults') return getSnapshotResults_(body, user);
+    if (action === 'submitSnapshot') return submitSnapshot_(body, user);
 
     throw fail_('Unknown action.', 'unknown-action');
   } catch (err) {
@@ -1401,13 +1410,13 @@ var LEVEL_CAPABILITIES_ = {
   team: ['home', 'links', 'profile'],
   trainer: ['home', 'links', 'profile', 'certs', 'logs'],
   manager: ['home', 'links', 'profile', 'certs', 'certs.override', 'certs.export', 'audits', 'todos', 'issues', 'logs', 'logs.report', 'sales', 'inventory'],
-  gm: ['home', 'links', 'profile', 'certs', 'certs.override', 'certs.export', 'audits', 'todos', 'issues', 'people', 'logs', 'logs.report', 'logs.edit', 'sales', 'bills', 'inventory']
+  gm: ['home', 'links', 'profile', 'certs', 'certs.override', 'certs.export', 'audits', 'todos', 'issues', 'people', 'logs', 'logs.report', 'logs.edit', 'sales', 'bills', 'inventory', 'snapshots']
 };
 var ADMIN_CAPABILITIES_ = [
   'home', 'links', 'profile', 'certs', 'certs.override', 'certs.export',
   'audits', 'todos', 'issues', 'people',
   'builder', 'pastdue', 'certs.edit',
-  'logs', 'logs.report', 'logs.edit', 'sales', 'bills', 'inventory'
+  'logs', 'logs.report', 'logs.edit', 'sales', 'bills', 'inventory', 'snapshots'
 ];
 var CORE_CAPABILITIES_ = ['home', 'links', 'profile'];
 var ADMIN_ONLY_CAPABILITIES_ = ['builder', 'pastdue', 'certs.edit'];
@@ -12152,7 +12161,111 @@ function zigSyncSource_(store, user) {
     if (hit && hit.price !== undefined) item.price = hit.price;
   });
   zigPut_(store, 'catalog', catalog, user);
+  zigSyncParSheet_(store, user, book);
   return 'Updated from the store sheet.';
+}
+
+// ---- Par Sheet (Daily Usage / Par Calculator) ------------------------------
+// The store sheet's "Par Sheet to Find Daily Usage" tab holds the process that
+// works out daily usage: F2 is the days between the two counts, column E the
+// count after the order arrived, column F the count before the next order.
+// It is copied into ZiggisInventory as <STORE>:parsheet so the calculator shows
+// it from day one. Once someone saves the Par Sheet in the app, their edits win
+// and a refresh from the store sheet leaves them alone.
+
+var ZIG_PAR_SHEET_TAB_ = 'Par Sheet to Find Daily Usage';
+
+function zigParNumber_(value) {
+  if (value === '' || value === null || value === undefined) return null;
+  var n = Number(value);
+  return isFinite(n) ? n : null;
+}
+
+function zigParDay_(value) {
+  var text = String(value === null || value === undefined ? '' : value).trim();
+  if (!text) return '';
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(text)) throw fail_('Dates should look like 2026-12-01.', 'bad-request');
+  return text;
+}
+
+function zigReadParSheetTab_(book, catalog) {
+  var tab = zigTab_(book, ZIG_PAR_SHEET_TAB_);
+  if (!tab || tab.length < 4) return null;
+  var days = zigParNumber_(tab[1] && tab[1][5]);
+  if (days === null || days <= 0) days = 7;
+  var byName = {};
+  (catalog.dry || []).forEach(function (item) {
+    var key = zigNameKey_(item.name);
+    if (key && !byName[key]) byName[key] = String(item.id);
+  });
+  var rows = {};
+  var matched = 0;
+  for (var r = 3; r < tab.length; r++) {
+    var id = byName[zigNameKey_(tab[r][2])];
+    if (!id) continue;
+    var start = zigParNumber_(tab[r][4]);
+    var end = zigParNumber_(tab[r][5]);
+    // A repeated item keeps the first row that has counts.
+    if (rows[id] && (rows[id].start !== null || rows[id].end !== null || (start === null && end === null))) continue;
+    if (!rows[id]) matched++;
+    rows[id] = { start: start, received: null, end: end };
+  }
+  if (!matched) return null;
+  return { startDate: '', endDate: '', days: days, rows: rows, edited: false, source: 'sheet' };
+}
+
+function zigOpenSource_(store) {
+  var id = tuesdayProp_('ZIGGIS_SOURCE_SHEET_' + store);
+  if (!id) return null;
+  try { return SpreadsheetApp.openById(id); } catch (err) { return null; }
+}
+
+// Copies the store sheet's Par Sheet in unless the app has saved edits.
+function zigSyncParSheet_(store, user, book) {
+  var saved = zigGet_(store, 'parsheet');
+  if (saved && saved.edited) return saved;
+  var source = book || zigOpenSource_(store);
+  if (!source) return saved;
+  var parsed = null;
+  try { parsed = zigReadParSheetTab_(source, zigCatalog_(store)); } catch (err) { parsed = null; }
+  if (!parsed) return saved;
+  zigPut_(store, 'parsheet', parsed, user, { source: 'sheet' });
+  return parsed;
+}
+
+function zigParSheet_(store, user) {
+  var saved = zigGet_(store, 'parsheet');
+  if (saved) return saved;
+  return zigSyncParSheet_(store, user, null) || { startDate: '', endDate: '', days: 7, rows: {}, edited: false, source: '' };
+}
+
+function saveZiggisParSheet_(body, user) {
+  var store = requireZigStore_(user, body.store);
+  var input = body.parSheet || {};
+  var known = {};
+  zigCatalog_(store).dry.forEach(function (item) { known[String(item.id)] = true; });
+  var rows = {};
+  var src = input.rows && typeof input.rows === 'object' ? input.rows : {};
+  Object.keys(src).forEach(function (id) {
+    if (!known[id]) return;
+    var row = src[id] || {};
+    var clean = {};
+    ['start', 'received', 'end'].forEach(function (k) {
+      var v = zigParNumber_(row[k]);
+      if (v !== null && Math.abs(v) > 1000000) throw fail_('A count is out of range.', 'bad-request');
+      clean[k] = v;
+    });
+    if (clean.start === null && clean.received === null && clean.end === null) return;
+    rows[id] = clean;
+  });
+  var days = zigParNumber_(input.days);
+  if (days !== null && (days <= 0 || days > 3660)) throw fail_('Days between counts should be more than 0.', 'bad-request');
+  var data = {
+    startDate: zigParDay_(input.startDate), endDate: zigParDay_(input.endDate),
+    days: days === null ? 7 : days, rows: rows, edited: true, source: 'app'
+  };
+  zigPut_(store, 'parsheet', data, user, { source: 'app', items: Object.keys(rows).length });
+  return { ok: true, store: store, parSheet: data };
 }
 
 // ---- outside feeds (Revel sales, invoice prices) --------------------------
@@ -12347,7 +12460,7 @@ function getZiggisInventory_(body, user) {
   return {
     ok: true, store: store, storeType: inventoryStoreConfig_(store).type, canManage: isAdmin_(user),
     catalog: zigCatalog_(store), settings: zigSettings_(store), feed: zigGet_(store, 'feed') || {},
-    drafts: drafts, dryCounts: dryCounts, lastFrozen: lastFrozen,
+    drafts: drafts, dryCounts: dryCounts, lastFrozen: lastFrozen, parSheet: zigParSheet_(store, user),
     monthlyHistory: Object.keys(months).sort().reverse().map(function (k) { return months[k]; }),
     history: done.slice(0, 40).map(zigPublicSession_),
     loadedAt: inventoryLoadedAt_(store),
@@ -13146,14 +13259,12 @@ function tuesdayProp_(key) {
   }
 }
 
-// Pizza Ranch people (anyone with WPR or CPR), Senior Management, and Admins.
+// Pizza Ranch only: Admins, and anyone who can access WPR or CPR.
+// Ziggi's-only people, including Ziggi's Senior Management, are refused.
 function canUseTeamMemberTuesday_(user) {
   if (!user) return false;
   if (isAdmin_(user)) return true;
-  var ranch = TUESDAY_RANCH_CODES_.some(function (code) { return userCanAccessStore_(user, code); });
-  if (ranch) return true;
-  var map = explicitStoreRoleMap_(user) || legacyStoreRoleMap_(user);
-  return Object.keys(map).some(function (code) { return map[code] === 'gm'; });
+  return TUESDAY_RANCH_CODES_.some(function (code) { return userCanAccessStore_(user, code); });
 }
 
 function tuesdayText_(value, max, label) {
@@ -13993,4 +14104,407 @@ function saveDailyRecapVariance_(body, user) {
   var text = blocks.join('\n\n');
   recapWriteCell_(target, RECAP_VARIANCE_ROW_, text);
   return { ok: true, store: target.store, date: target.date, varianceText: text, figures: figures, variances: found, savedAt: now_().toISOString() };
+}
+
+// --- Store Snapshots ---
+// The weekly Store Management Snapshot. Each brand's responses live on the
+// "Form Responses 1" tab of its own spreadsheet. The sheet IDs are Apps Script
+// properties (SNAPSHOT_SHEET_PR, SNAPSHOT_SHEET_Z), never in this file.
+// Keep in step with js/store-snapshots-logic.js.
+
+var SNAPSHOT_TAB_ = 'Form Responses 1';
+var SNAPSHOT_OVERVIEW_TAB_ = "This Week's Results";
+var SNAPSHOT_TEXT_LIMIT_ = 4000;
+var SNAPSHOT_NOTE_PREFIX_ = 'B6 Store Snapshot store: ';
+
+var SNAPSHOT_BRANDS_ = {
+  PR: {
+    prop: 'SNAPSHOT_SHEET_PR',
+    label: 'Pizza Ranch',
+    stores: ['WPR', 'CPR'],
+    towns: { WPR: 'wentzville', CPR: 'cottleville' },
+    weekDay: 0,
+    weekDayName: 'Sunday',
+    ratings: ['sales', 'labor', 'communication', 'guest', 'training', 'tasks', 'financial', 'admin', 'cleanliness', 'morale'],
+    required: ['exceeded', 'underperformed', 'commitment'],
+    optional: ['storeTopics', 'combinedTopics'],
+    columns: ['timestamp', 'name', 'weekEnding', 'sales', 'labor', 'communication', 'guest', 'training', 'tasks', 'financial', 'admin', 'cleanliness', 'morale', 'exceeded', 'commitment', 'storeTopics', 'combinedTopics', 'email', 'underperformed']
+  },
+  Z: {
+    prop: 'SNAPSHOT_SHEET_Z',
+    label: "Ziggi's",
+    stores: ['WZ', 'SPZ'],
+    towns: { WZ: 'wentzville', SPZ: 'st peters' },
+    weekDay: 6,
+    weekDayName: 'Saturday',
+    ratings: ['sales', 'labor', 'communication', 'speed', 'marketing', 'guest', 'training', 'tasks', 'admin', 'cleanliness', 'morale'],
+    required: ['exceeded', 'underperformed', 'commitment'],
+    optional: ['discussionTopics'],
+    columns: ['timestamp', 'name', 'weekEnding', 'sales', 'labor', 'communication', 'speed', 'marketing', 'guest', 'training', 'tasks', 'admin', 'cleanliness', 'morale', 'exceeded', 'underperformed', 'commitment', 'discussionTopics']
+  }
+};
+
+var SNAPSHOT_HEADERS_ = {
+  timestamp: 'timestamp', name: 'my name', weekEnding: 'week ending', email: 'email address',
+  sales: 'sales', labor: 'labor', communication: 'communication', speed: 'speed', marketing: 'marketing',
+  guest: 'guest satisfaction', training: 'training (multiplication)', tasks: 'task management',
+  financial: 'financial management', admin: 'store administration', cleanliness: 'cleanliness', morale: 'morale',
+  exceeded: 'honest reflection', underperformed: 'honest reflection', commitment: 'commitment',
+  storeTopics: 'store meeting topics', combinedTopics: 'combined meeting topics', discussionTopics: 'discussion topics'
+};
+
+function snapshotStores_(user) {
+  if (!user) return [];
+  return PHYSICAL_STORE_CODES.filter(function (code) { return userHasCapabilityAtStore_(user, code, 'snapshots'); });
+}
+
+function snapshotResultStores_(user) {
+  var stores = snapshotStores_(user);
+  if (isAdmin_(user)) return stores;
+  return stores.filter(function (code) { return roleAtStore_(user, code) === 'gm'; });
+}
+
+function snapshotBrandOf_(store) {
+  if (SNAPSHOT_BRANDS_.PR.stores.indexOf(store) !== -1) return 'PR';
+  if (SNAPSHOT_BRANDS_.Z.stores.indexOf(store) !== -1) return 'Z';
+  return '';
+}
+
+function snapshotBrandsFor_(stores) {
+  var out = [];
+  stores.forEach(function (code) {
+    var b = snapshotBrandOf_(code);
+    if (b && out.indexOf(b) === -1) out.push(b);
+  });
+  return out;
+}
+
+function snapshotSnapWeek_(brandId, key) {
+  var day = recapWeekday_(key);
+  if (day < 0) return '';
+  var diff = (SNAPSHOT_BRANDS_[brandId].weekDay - day + 7) % 7;
+  if (diff > 3) diff -= 7;
+  return recapShift_(key, diff);
+}
+
+function snapshotNameKey_(name) {
+  return String(name == null ? '' : name).toLowerCase().replace(/[.,]/g, ' ').replace(/\s+/g, ' ').trim();
+}
+
+// "Pat Q" and "Pat Quinn" are the same person.
+function snapshotSamePerson_(a, b) {
+  var x = snapshotNameKey_(a);
+  var y = snapshotNameKey_(b);
+  if (!x || !y) return false;
+  if (x === y) return true;
+  var p = x.split(' ');
+  var q = y.split(' ');
+  if (p.length < 2 || q.length < 2 || p[0] !== q[0]) return false;
+  var l1 = p[p.length - 1];
+  var l2 = q[q.length - 1];
+  if (l1.length === 1) return l2.charAt(0) === l1;
+  if (l2.length === 1) return l1.charAt(0) === l2;
+  return false;
+}
+
+function snapshotUserName_(user) {
+  return String((user && (user.name || user.username)) || '').replace(/\s+/g, ' ').trim();
+}
+
+function snapshotBook_(brandId) {
+  var spec = SNAPSHOT_BRANDS_[brandId];
+  var id = tuesdayProp_(spec.prop);
+  if (!id) throw fail_('Store Snapshot is not connected to the ' + spec.label + ' sheet yet. Ask an admin to finish setup.', 'snapshot-not-configured');
+  var book;
+  try {
+    book = SpreadsheetApp.openById(id);
+  } catch (err) {
+    throw fail_('The app could not open the ' + spec.label + ' Store Snapshot sheet. Ask an admin to share it with the app account as an Editor.', 'snapshot-sheet-access');
+  }
+  var sheet = book.getSheetByName(SNAPSHOT_TAB_);
+  if (!sheet) throw fail_('The ' + spec.label + ' Store Snapshot sheet has no "' + SNAPSHOT_TAB_ + '" tab.', 'snapshot-sheet-tab');
+  var tz = 'America/Chicago';
+  try { tz = book.getSpreadsheetTimeZone() || tz; } catch (err) {}
+  var width = spec.columns.length;
+  var lastRow = Math.max(sheet.getLastRow(), 1);
+  var values = sheet.getRange(1, 1, lastRow, width).getValues();
+  var headers = values[0] || [];
+  spec.columns.forEach(function (key, i) {
+    var raw = String(headers[i] == null ? '' : headers[i]);
+    var first = raw.split('\n')[0].replace(/\s+/g, ' ').trim().toLowerCase();
+    var ok = first === SNAPSHOT_HEADERS_[key];
+    if (ok && key === 'exceeded' && /underperform/i.test(raw)) ok = false;
+    if (ok && key === 'underperformed' && /exceed/i.test(raw) && !/underperform/i.test(raw)) ok = false;
+    if (!ok) throw fail_('The ' + spec.label + ' "' + SNAPSHOT_TAB_ + '" columns are not in the expected order.', 'snapshot-layout');
+  });
+  return { brand: brandId, spec: spec, book: book, sheet: sheet, tz: tz, values: values, gms: snapshotGmTable_(book, spec) };
+}
+
+// The overview tab keeps a small Store / GM table that ties each name to a store.
+function snapshotGmTable_(book, spec) {
+  var out = [];
+  var tab = null;
+  try { tab = book.getSheetByName(SNAPSHOT_OVERVIEW_TAB_); } catch (err) { tab = null; }
+  if (!tab) return out;
+  var rows = Math.min(Math.max(tab.getLastRow(), 1), 120);
+  var grid = tab.getRange(1, 1, rows, 2).getValues();
+  for (var i = 0; i < grid.length; i++) {
+    if (snapshotNameKey_(grid[i][0]) !== 'store' || snapshotNameKey_(grid[i][1]) !== 'gm') continue;
+    for (var j = i + 1; j < grid.length; j++) {
+      var town = snapshotNameKey_(grid[j][0]);
+      var gm = String(grid[j][1] == null ? '' : grid[j][1]).replace(/\s+/g, ' ').trim();
+      if (!town) break;
+      var code = '';
+      spec.stores.forEach(function (c) {
+        if (town === spec.towns[c] || town === c.toLowerCase()) code = c;
+      });
+      if (code && gm && gm !== '--') out.push({ store: code, name: gm });
+    }
+    break;
+  }
+  return out;
+}
+
+function snapshotPeople_() {
+  var people = [];
+  try {
+    listUsers().forEach(function (u) {
+      if (!u || isAdmin_(u)) return;
+      var name = snapshotUserName_(u);
+      if (!name) return;
+      var map = explicitStoreRoleMap_(u) || legacyStoreRoleMap_(u);
+      people.push({ name: name, roles: map });
+    });
+  } catch (err) {}
+  return people;
+}
+
+function snapshotStoreForName_(ctx, name, people) {
+  var key = snapshotNameKey_(name);
+  var i;
+  for (i = 0; i < ctx.gms.length; i++) if (snapshotNameKey_(ctx.gms[i].name) === key) return ctx.gms[i].store;
+  for (i = 0; i < ctx.gms.length; i++) if (snapshotSamePerson_(ctx.gms[i].name, name)) return ctx.gms[i].store;
+  var found = [];
+  (people || []).forEach(function (p) {
+    if (!snapshotSamePerson_(p.name, name)) return;
+    ctx.spec.stores.forEach(function (code) {
+      if (p.roles[code] === 'gm' && found.indexOf(code) === -1) found.push(code);
+    });
+  });
+  return found.length === 1 ? found[0] : '';
+}
+
+function snapshotStampCell_(value, tz) {
+  if (recapIsDate_(value)) return isNaN(value.getTime()) ? '' : Utilities.formatDate(value, tz, 'yyyy-MM-dd HH:mm:ss');
+  if (typeof value === 'number' && value > 20000) {
+    return new Date(Date.UTC(1899, 11, 30) + Math.round(value * 86400) * 1000).toISOString().slice(0, 19).replace('T', ' ');
+  }
+  var m = /^(\d{1,2})\/(\d{1,2})\/(\d{4})(?:\s+(\d{1,2}):(\d{2})(?::(\d{2}))?)?/.exec(String(value == null ? '' : value).trim());
+  if (!m) return '';
+  function two(v) { return ('0' + (v || '0')).slice(-2); }
+  return m[3] + '-' + two(m[1]) + '-' + two(m[2]) + ' ' + two(m[4]) + ':' + two(m[5]) + ':' + two(m[6]);
+}
+
+function snapshotCellText_(value) {
+  if (value == null) return '';
+  if (recapIsDate_(value)) return Utilities.formatDate(value, 'America/Chicago', 'yyyy-MM-dd');
+  var text = String(value).replace(/\r\n/g, '\n');
+  if (text.charAt(0) === "'") text = text.slice(1);
+  return text.trim();
+}
+
+function snapshotNotes_(ctx) {
+  var count = ctx.values.length - 1;
+  if (count < 1) return [];
+  try {
+    var range = ctx.sheet.getRange(2, 1, count, 1);
+    if (!range.getNotes) return [];
+    return range.getNotes().map(function (r) { return String(r[0] || ''); });
+  } catch (err) {
+    return [];
+  }
+}
+
+function snapshotRows_(ctx, people) {
+  var notes = snapshotNotes_(ctx);
+  var out = [];
+  for (var r = 1; r < ctx.values.length; r++) {
+    var row = ctx.values[r];
+    var name = snapshotCellText_(row[1]);
+    var week = recapDateCell_(row[2], ctx.tz);
+    if (!name || !recapUtc_(week)) continue;
+    var note = notes[r - 1] || '';
+    var store = '';
+    if (note.indexOf(SNAPSHOT_NOTE_PREFIX_) === 0) {
+      var tagged = note.slice(SNAPSHOT_NOTE_PREFIX_.length).split(/\s/)[0];
+      if (ctx.spec.stores.indexOf(tagged) !== -1) store = tagged;
+    }
+    if (!store) store = snapshotStoreForName_(ctx, name, people);
+    var scores = {};
+    var answers = {};
+    ctx.spec.columns.forEach(function (key, i) {
+      if (ctx.spec.ratings.indexOf(key) !== -1) {
+        var n = recapNumber_(row[i]);
+        scores[key] = n != null && n >= 1 && n <= 10 ? n : null;
+      } else if (ctx.spec.required.indexOf(key) !== -1 || ctx.spec.optional.indexOf(key) !== -1) {
+        answers[key] = snapshotCellText_(row[i]);
+      }
+    });
+    out.push({ brand: ctx.brand, store: store, name: name, weekEnding: week, submittedAt: snapshotStampCell_(row[0], ctx.tz), scores: scores, answers: answers });
+  }
+  snapshotInferStores_(ctx, out);
+  return out;
+}
+
+// Older names that are no longer in the Store / GM table belong to whichever
+// store was left open in the weeks they submitted.
+function snapshotInferStores_(ctx, rows) {
+  var taken = {};
+  rows.forEach(function (row) {
+    if (!row.store) return;
+    var week = snapshotSnapWeek_(ctx.brand, row.weekEnding);
+    taken[week] = taken[week] || {};
+    taken[week][row.store] = true;
+  });
+  var votes = {};
+  rows.forEach(function (row) {
+    if (row.store) return;
+    var key = snapshotNameKey_(row.name);
+    var week = snapshotSnapWeek_(ctx.brand, row.weekEnding);
+    var open = ctx.spec.stores.filter(function (code) { return !(taken[week] && taken[week][code]); });
+    votes[key] = votes[key] || {};
+    if (open.length === 1) votes[key][open[0]] = true;
+  });
+  rows.forEach(function (row) {
+    if (row.store) return;
+    var picks = Object.keys(votes[snapshotNameKey_(row.name)] || {});
+    if (picks.length !== 1) return;
+    var week = snapshotSnapWeek_(ctx.brand, row.weekEnding);
+    if (taken[week] && taken[week][picks[0]]) return;
+    row.store = picks[0];
+  });
+}
+
+// What gets written in "My Name". The overview sheet looks rows up by the GM
+// name in its Store / GM table, so the same person keeps that spelling.
+function snapshotSheetName_(ctx, user, store) {
+  var name = snapshotUserName_(user);
+  for (var i = 0; i < ctx.gms.length; i++) {
+    if (ctx.gms[i].store === store && snapshotSamePerson_(ctx.gms[i].name, name)) return ctx.gms[i].name;
+  }
+  return name;
+}
+
+function getSnapshotForm_(body, user) {
+  var stores = snapshotStores_(user);
+  if (!stores.length) throw fail_('Store Snapshot is for Senior Management.', 'forbidden');
+  var people = snapshotPeople_();
+  var existing = [];
+  var names = {};
+  var unavailable = {};
+  snapshotBrandsFor_(stores).forEach(function (brandId) {
+    var mine = SNAPSHOT_BRANDS_[brandId].stores.filter(function (c) { return stores.indexOf(c) !== -1; });
+    var ctx;
+    try {
+      ctx = snapshotBook_(brandId);
+    } catch (err) {
+      mine.forEach(function (c) { unavailable[c] = err.message; });
+      return;
+    }
+    mine.forEach(function (c) { names[c] = snapshotSheetName_(ctx, user, c); });
+    var cutoff = recapShift_(recapToday_(), -120);
+    snapshotRows_(ctx, people).forEach(function (row) {
+      if (mine.indexOf(row.store) !== -1 && row.weekEnding >= cutoff) {
+        existing.push({ store: row.store, weekEnding: row.weekEnding, submittedAt: row.submittedAt, name: row.name });
+      }
+    });
+  });
+  return { ok: true, stores: stores, resultStores: snapshotResultStores_(user), name: snapshotUserName_(user), sheetNames: names, today: recapToday_(), existing: existing, unavailable: unavailable };
+}
+
+function getSnapshotResults_(body, user) {
+  var stores = snapshotResultStores_(user);
+  if (!stores.length) throw fail_('Store Snapshot results are for Admins and Senior Management.', 'forbidden');
+  var people = snapshotPeople_();
+  var responses = [];
+  var unavailable = {};
+  snapshotBrandsFor_(stores).forEach(function (brandId) {
+    var spec = SNAPSHOT_BRANDS_[brandId];
+    var mine = spec.stores.filter(function (c) { return stores.indexOf(c) !== -1; });
+    var ctx;
+    try {
+      ctx = snapshotBook_(brandId);
+    } catch (err) {
+      mine.forEach(function (c) { unavailable[c] = err.message; });
+      return;
+    }
+    var wholeBrand = mine.length === spec.stores.length;
+    snapshotRows_(ctx, people).forEach(function (row) {
+      if (mine.indexOf(row.store) !== -1 || (!row.store && wholeBrand)) responses.push(row);
+    });
+  });
+  return { ok: true, stores: stores, today: recapToday_(), responses: responses, unavailable: unavailable };
+}
+
+function snapshotCell_(text) {
+  var value = String(text == null ? '' : text);
+  return value ? "'" + value : '';
+}
+
+function submitSnapshot_(body, user) {
+  var stores = snapshotStores_(user);
+  if (!stores.length) throw fail_('Store Snapshot is for Senior Management.', 'forbidden');
+  var store = String(body.store || '').toUpperCase().trim();
+  if (!store && stores.length === 1) store = stores[0];
+  var brandId = snapshotBrandOf_(store);
+  if (!brandId) throw fail_('Pick a store.', 'bad-request');
+  if (stores.indexOf(store) === -1) throw fail_('Your account cannot submit a Store Snapshot for ' + store + '.', 'forbidden');
+  var spec = SNAPSHOT_BRANDS_[brandId];
+  var week = String(body.weekEnding || '').trim();
+  if (!recapUtc_(week)) throw fail_('Pick the Week Ending date.', 'bad-request');
+  if (recapWeekday_(week) !== spec.weekDay) throw fail_('Week Ending must be a ' + spec.weekDayName + '.', 'bad-request');
+  if (week > recapToday_()) throw fail_("Week Ending can't be in the future.", 'bad-request');
+  if (!snapshotUserName_(user)) throw fail_('Your account has no name. Ask an admin to add one.', 'bad-request');
+
+  var scoresIn = body.scores && typeof body.scores === 'object' ? body.scores : {};
+  var answersIn = body.answers && typeof body.answers === 'object' ? body.answers : {};
+  var cells = {};
+  spec.ratings.forEach(function (key) {
+    var n = recapNumber_(scoresIn[key]);
+    if (n == null || Math.floor(n) !== n || n < 1 || n > 10) throw fail_('Rate every area from 1 to 10.', 'bad-request');
+    cells[key] = n;
+  });
+  spec.required.concat(spec.optional).forEach(function (key) {
+    var text = recapText_(answersIn[key]);
+    if (!text && spec.required.indexOf(key) !== -1) throw fail_('Fill in Exceeded, Underperformed, and Commitment.', 'bad-request');
+    if (text.length > SNAPSHOT_TEXT_LIMIT_) throw fail_('Keep each answer under ' + SNAPSHOT_TEXT_LIMIT_ + ' characters.', 'bad-request');
+    cells[key] = snapshotCell_(text);
+  });
+
+  var ctx = snapshotBook_(brandId);
+  var name = snapshotSheetName_(ctx, user, store);
+  var duplicate = snapshotRows_(ctx, snapshotPeople_()).filter(function (row) {
+    return row.store === store && snapshotSnapWeek_(brandId, row.weekEnding) === week;
+  })[0];
+  if (duplicate && body.allowDuplicate !== true) {
+    throw fail_(store + ' already has a Store Snapshot for that week.', 'snapshot-duplicate');
+  }
+
+  var p = week.split('-').map(Number);
+  cells.timestamp = tuesdayTimestamp_(ctx.book);
+  cells.name = snapshotCell_(name);
+  cells.weekEnding = p[1] + '/' + p[2] + '/' + p[0];
+  cells.email = '';
+  var row = spec.columns.map(function (key) { return cells[key] == null ? '' : cells[key]; });
+  try {
+    ctx.sheet.appendRow(row);
+  } catch (err) {
+    throw fail_('The app could not save to the ' + spec.label + ' Store Snapshot sheet. Ask an admin to share it with the app account as an Editor.', 'snapshot-sheet-access');
+  }
+  // The sheet has no store column. A note on the timestamp remembers which store this row is for.
+  try {
+    var cell = ctx.sheet.getRange(ctx.sheet.getLastRow(), 1);
+    if (cell.setNote) cell.setNote(SNAPSHOT_NOTE_PREFIX_ + store);
+  } catch (err) {}
+  return { ok: true, store: store, weekEnding: week, name: name, submittedAt: snapshotStampCell_(cells.timestamp, ctx.tz) };
 }
