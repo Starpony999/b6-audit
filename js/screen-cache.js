@@ -162,5 +162,5 @@ export const READ_ONLY_ACTIONS = new Set([
   "listEquipment", "getEquipment", "getLogForm", "openLog", "listLogReport", "listLogTemplates",
   "getSalesDashboard", "getGuestComments", "getHomeLayoutConfig", "listPausedAudits", "listLogsToday",
   "batch",
-  "listTodoReassignChoices", "billsDirectory", "getInventoryHome", "getInventorySession", "listInventoryHistory", "getZiggisInventory", "getZiggisSession", "getZiggisOrderJob", "getQuizData", "getDailyRecap", "getDailyRecapStatus", "getSnapshotForm", "getSnapshotResults",
+  "listTodoReassignChoices", "billsDirectory", "getInventoryHome", "getInventorySession", "listInventoryHistory", "getZiggisInventory", "getZiggisSession", "getZiggisOrderJob", "getQuizData", "getDailyRecap", "getDailyRecapStatus", "getSnapshotForm", "getSnapshotResults", "getFaqData",
 ]);

@@ -20,8 +20,9 @@
   </style>
   <script>
     (function () {
-      // Hide the page until js/faq.js confirms a live sign-in. A missing
-      // token can leave immediately, before any FAQ markup is painted.
+      // Hide the page until js/faq.js confirms a live sign-in and loads the
+      // FAQ copy. A missing token can leave immediately, before any FAQ
+      // markup is painted.
       try {
         var token = localStorage.getItem("b6audit.token") || "";
         if (!token) {
