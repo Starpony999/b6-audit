@@ -1640,7 +1640,7 @@ export function renderSalesDashboard(host, options) {
         return;
       }
       state.refreshError = isTransientError(err)
-        ? "Couldn't refresh right now. Check your connection and tap Refresh now again."
+        ? "Couldn't refresh right now. Check your connection and tap Refresh again."
         : (err && err.message) || "Couldn't refresh Sales & Labor right now.";
     } finally {
       if (!destroyed && seq === loadSeq) {
@@ -1654,10 +1654,14 @@ export function renderSalesDashboard(host, options) {
     const row = el("div", "sales-dash-freshness-row");
     row.appendChild(el("p", "sales-dash-freshness", updatedLabel));
     if (typeof opts.api === "function") {
-      const btn = el("button", "secondary sales-dash-refresh", state.refreshing ? "Refreshing..." : "Refresh now");
+      // Quiet inline "· Refresh" link: an optional exception, not a step to take first.
+      const sep = el("span", "sales-dash-refresh-sep", "·");
+      sep.setAttribute("aria-hidden", "true");
+      row.appendChild(sep);
+      const btn = el("button", "sales-dash-refresh", state.refreshing ? "Refreshing…" : "Refresh");
       btn.type = "button";
       btn.disabled = state.refreshing;
-      btn.setAttribute("aria-label", "Refresh Sales & Labor now");
+      btn.setAttribute("aria-label", "Refresh Sales & Labor");
       if (state.refreshing) btn.setAttribute("aria-busy", "true");
       btn.addEventListener("click", () => { refreshNow(); });
       row.appendChild(btn);
@@ -1756,7 +1760,7 @@ export function renderSalesDashboard(host, options) {
     ensureStoreSelected();
 
     const updatedLabel = d.updatedAt
-      ? "Last updated " + formatUpdatedAtCT(d.updatedAt)
+      ? "Updated " + formatUpdatedAtCT(d.updatedAt)
       : "Waiting for first daily refresh";
     titleWrap.appendChild(buildFreshnessRow(updatedLabel));
     head.appendChild(titleWrap);

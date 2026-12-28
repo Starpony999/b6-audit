@@ -20,7 +20,7 @@ let autoSend = "";
 const workflowOf = (id) => ZIGGIS_WORKFLOWS.find((w) => w.id === id) || { id, label: id, vendor: "" };
 
 export function resetZiggisInventory() {
-  B = null; loader = null; data = null; autoSend = "";
+  B = null; loader = null; data = null; autoSend = ""; parDraft = null;
 }
 
 export async function renderZiggisInventory(bridge) {
@@ -83,7 +83,7 @@ function numberInput(value, onchange, attrs) {
   const input = B.el("input", Object.assign({ type: "text", inputmode: "decimal", autocomplete: "off", value: value === null || value === undefined ? "" : String(value), disabled: B.readOnly() }, attrs || {}));
   input.addEventListener("input", () => {
     const raw = input.value.trim();
-    const ok = raw === "" || /^(\d+\.?\d*|\.\d+)$/.test(raw);
+    const ok = raw === "" || (attrs && attrs.allowNegative ? /^-?(\d+\.?\d*|\.\d+)$/ : /^(\d+\.?\d*|\.\d+)$/).test(raw);
     input.setAttribute("aria-invalid", String(!ok));
     if (ok) onchange(raw === "" ? null : Number(raw));
   });
@@ -954,51 +954,162 @@ async function openRecord(id) {
 
 // ---- daily usage ----------------------------------------------------------
 
+// The Par Sheet workspace. It always shows the store's Dry Order items with the
+// Par Sheet inputs (from the store sheet's "Par Sheet to Find Daily Usage" tab,
+// or saved in the app), so it works before any count is saved in the app.
+let parDraft = null;
+
+function parSheetState() {
+  const saved = data.parSheet || {};
+  return {
+    startDate: saved.startDate || "",
+    endDate: saved.endDate || "",
+    days: Z.num(saved.days) || Z.DEFAULT_PAR_SHEET_DAYS,
+    rows: JSON.parse(JSON.stringify(saved.rows || {})),
+  };
+}
+
 function paintUsage() {
   const { el, button } = B;
-  const counts = data.dryCounts || [];
+  const items = (data.catalog && data.catalog.dry) || [];
+  // Unsaved typing survives leaving and coming back; otherwise show the latest saved Par Sheet.
+  if (!parDraft || parDraft.store !== store() || !parDraft.dirty) parDraft = Object.assign({ store: store(), dirty: false }, parSheetState());
+  const draft = parDraft;
   const parts = [B.pageTop("Daily Usage / Par Calculator", back())];
-  if (counts.length < 2) {
-    parts.push(B.notice("Save at least two Dry Order counts, 7 or more days apart, to work out daily usage."));
+  parts.push(el("p", { class: "muted inv-hint", text: "Works like the store sheet's \"Par Sheet to Find Daily Usage\" tab. Enter the count after the order arrived (Start), anything received in between, and the count before the next order (End). Daily usage is (Start + Received − End) ÷ days, and the suggested Par is " + Z.PAR_DAYS + " days of usage." }));
+  if (!items.length) {
+    parts.push(B.notice("No Dry Order items yet. Add this store's item list in Inventory Settings."));
     B.paint(parts);
     return;
   }
-  const pick = (id, chosen) => {
-    const sel = el("select", { id, onchange: () => draw() }, counts.map((c) => el("option", { value: c.id, text: formatChicagoWhen(c.at) + " CT" })));
-    sel.value = chosen;
-    return sel;
-  };
-  const older = counts.find((c) => Z.daysBetween(c.at, counts[0].at) >= Z.MIN_USAGE_DAYS) || counts[counts.length - 1];
-  const a = pick("zigUsageA", older.id);
-  const b = pick("zigUsageB", counts[0].id);
-  const recv = el("input", { type: "checkbox", checked: true, onchange: () => draw() });
-  const out = el("div");
-  parts.push(el("div", { class: "card zig-grid" }, [field("First count", a), field("Second count", b),
-    el("label", { class: "zig-check" }, [recv, el("span", { text: "Add what was ordered on the first count" })])]), out);
-  function draw() {
-    out.textContent = "";
-    try {
-      const res = Z.dailyUsageFromCounts(data.catalog.dry, counts.find((c) => c.id === a.value), counts.find((c) => c.id === b.value), { includeReceived: recv.checked });
-      const status = el("div", { "aria-live": "polite" });
-      const apply = (withPar) => async () => {
-        if (!window.confirm("Update " + res.rows.length + " items?")) return;
-        try {
-          const reply = await api("saveZiggisItems", { store: store(), changes: res.rows.map((r) => Object.assign({ id: r.id, dailyUsage: r.dailyUsage }, withPar ? { par: r.par } : {})) });
-          remember({ catalog: reply.catalog });
-          status.textContent = "";
-          status.append(B.notice("Updated.", "good"));
-        } catch (err) { status.append(B.notice(err.message, "error")); }
-      };
-      out.append(el("p", { text: res.days + " days between counts. Suggested Par is " + Z.PAR_DAYS + " days of usage." }),
-        el("div", { class: "inv-row" }, [button("Apply daily usage", apply(false), null, { disabled: B.readOnly() }), button("Apply usage and Par", apply(true), "secondary", { disabled: B.readOnly() })]),
-        status,
-        el("div", { class: "card zig-scroll" }, [el("table", { class: "zig-table" }, [
-          el("thead", {}, [el("tr", {}, ["Item", "Now/day", "New/day", "New Par"].map((t) => el("th", { text: t })))]),
-          el("tbody", {}, res.rows.map((r) => el("tr", {}, [r.name, shortQty(r.currentUsage), shortQty(r.dailyUsage), shortQty(r.par)].map((t) => el("td", { text: t }))))),
-        ])]));
-    } catch (err) { out.append(B.notice(err.message, "warn")); }
+
+  const startDate = el("input", { type: "date", id: "zigParStart", value: draft.startDate, disabled: B.readOnly() });
+  const endDate = el("input", { type: "date", id: "zigParEnd", value: draft.endDate, disabled: B.readOnly() });
+  const daysInput = numberInput(draft.days, (v) => { draft.days = v; draft.dirty = true; recalc(); }, { id: "zigParDays", "aria-label": "Days between counts" });
+  const daysField = field("Days between counts", daysInput, "From the store sheet");
+  const daysNote = el("p", { class: "muted", id: "zigParDaysNote", "aria-live": "polite" });
+  const onDate = () => { draft.startDate = startDate.value || ""; draft.endDate = endDate.value || ""; draft.dirty = true; recalc(); };
+  startDate.addEventListener("change", onDate);
+  endDate.addEventListener("change", onDate);
+  parts.push(el("div", { class: "card zig-grid zig-par-dates" }, [field("Start date", startDate), field("End date", endDate), daysField, daysNote]));
+
+  const counts = data.dryCounts || [];
+  if (counts.length >= 2) {
+    const pick = (id, chosen) => {
+      const sel = el("select", { id }, counts.map((c) => el("option", { value: c.id, text: formatChicagoWhen(c.at) + " CT" })));
+      sel.value = chosen;
+      return sel;
+    };
+    const older = counts.find((c) => Z.daysBetween(c.at, counts[0].at) >= Z.MIN_USAGE_DAYS) || counts[counts.length - 1];
+    const a = pick("zigUsageA", older.id);
+    const b = pick("zigUsageB", counts[0].id);
+    const fill = button("Fill from saved Dry Order counts", () => {
+      try {
+        const got = Z.parSheetFromCounts(items, counts.find((c) => c.id === a.value), counts.find((c) => c.id === b.value));
+        draft.rows = got.rows;
+        draft.startDate = got.startDate;
+        draft.endDate = got.endDate;
+        draft.dirty = true;
+        paintUsage();
+      } catch (err) { status.textContent = ""; status.append(B.notice(err.message, "warn")); }
+    }, "secondary", { disabled: B.readOnly() });
+    parts.push(el("div", { class: "card zig-par-fill" }, [el("strong", { text: "Optional: fill from saved Dry Order counts" }),
+      el("div", { class: "zig-grid" }, [field("First count", a), field("Second count", b)]), el("div", { class: "inv-row" }, [fill])]));
   }
-  draw();
+
+  const status = el("div", { "aria-live": "polite", id: "zigParStatus" });
+  const cells = {};
+  const body = el("tbody");
+  items.forEach((item) => {
+    const row = draft.rows[item.id] || (draft.rows[item.id] = { start: null, received: null, end: null });
+    const input = (key, label) => {
+      const box = numberInput(row[key], (v) => { row[key] = v; draft.dirty = true; recalcRow(item.id); }, { "aria-label": label + " for " + item.name, ["data-par-" + key]: item.id, allowNegative: true });
+      box.className = "zig-par-input";
+      return box;
+    };
+    const now = el("td", { class: "zig-par-now" });
+    const usage = el("td", { "data-par-usage": item.id });
+    const par = el("td", { "data-par-par": item.id });
+    cells[item.id] = { now, usage, par };
+    body.append(el("tr", { "data-par-row": item.id }, [
+      el("td", { text: item.name }), now,
+      el("td", {}, [input("start", "Start count")]),
+      el("td", {}, [input("received", "Received")]),
+      el("td", {}, [input("end", "End count")]),
+      usage, par,
+    ]));
+  });
+  const head = ["Item", "Current / day · Par", "Start count", "Received", "End count", "New / day", "Suggested Par (" + Z.PAR_DAYS + " days)"];
+  parts.push(el("div", { class: "card zig-scroll" }, [el("table", { class: "zig-table zig-par-table" }, [
+    el("thead", {}, [el("tr", {}, head.map((t) => el("th", { text: t })))]), body,
+  ])]));
+
+  const save = button("Save Par Sheet", async () => {
+    save.disabled = true;
+    status.textContent = "";
+    try {
+      const reply = await api("saveZiggisParSheet", { store: store(), parSheet: { startDate: draft.startDate, endDate: draft.endDate, days: draft.days, rows: draft.rows } });
+      remember({ parSheet: reply.parSheet });
+      draft.dirty = false;
+      status.append(B.notice("Par Sheet saved.", "good"));
+    } catch (err) { status.append(B.notice(err.message, "error")); }
+    save.disabled = false;
+  }, null, { disabled: B.readOnly() });
+  const apply = button("Apply New Usage & Pars", async () => {
+    const days = Z.parSheetDays(draft);
+    const changes = items.map((item) => Object.assign({ id: item.id }, Z.parSheetRow(draft.rows[item.id], days)))
+      .filter((c) => c.dailyUsage !== null)
+      .map((c) => ({ id: c.id, dailyUsage: c.dailyUsage, par: c.par }));
+    if (!changes.length) { status.textContent = ""; status.append(B.notice("Enter a Start count and an End count for at least one item first.", "warn")); return; }
+    if (!window.confirm("Update daily usage and Par for " + changes.length + " items?")) return;
+    apply.disabled = true;
+    status.textContent = "";
+    try {
+      if (draft.dirty) {
+        const savedSheet = await api("saveZiggisParSheet", { store: store(), parSheet: { startDate: draft.startDate, endDate: draft.endDate, days: draft.days, rows: draft.rows } });
+        remember({ parSheet: savedSheet.parSheet });
+        draft.dirty = false;
+      }
+      const reply = await api("saveZiggisItems", { store: store(), changes });
+      remember({ catalog: reply.catalog });
+      items.forEach((item) => {
+        const fresh = (reply.catalog.dry || []).find((d) => d.id === item.id);
+        if (fresh) { item.dailyUsage = fresh.dailyUsage; item.par = fresh.par; }
+      });
+      recalc();
+      status.append(B.notice("Updated daily usage and Par for " + changes.length + " items.", "good"));
+    } catch (err) { status.append(B.notice(err.message, "error")); }
+    apply.disabled = false;
+  }, "secondary", { disabled: B.readOnly() });
+  parts.push(el("div", { class: "inv-row zig-par-actions" }, [save, apply]), status);
+
+  function recalcRow(id) {
+    const item = items.find((i) => i.id === id);
+    const c = cells[id];
+    const calc = Z.parSheetRow(draft.rows[id], Z.parSheetDays(draft));
+    c.now.textContent = shortQty(Z.num(item.dailyUsage)) + " · " + shortQty(Z.num(item.par));
+    c.usage.textContent = calc.dailyUsage === null ? "—" : shortQty(calc.dailyUsage);
+    c.par.textContent = calc.par === null ? "—" : shortQty(calc.par);
+  }
+  function recalc() {
+    const bothDates = !!(draft.startDate && draft.endDate);
+    const days = Z.parSheetDays(draft);
+    daysInput.disabled = bothDates || B.readOnly();
+    if (bothDates) daysInput.value = days ? String(days) : "";
+    daysNote.textContent = "";
+    daysNote.className = "muted";
+    if (bothDates && Z.daysBetween(draft.startDate, draft.endDate) <= 0) {
+      daysNote.textContent = "The end date should be after the start date.";
+      daysNote.className = "zig-par-warn";
+    } else if (days > 0 && days < Z.MIN_USAGE_DAYS) {
+      daysNote.textContent = "Only " + days + " days between counts. " + Z.MIN_USAGE_DAYS + " or more gives a steadier daily usage.";
+      daysNote.className = "zig-par-warn";
+    } else if (days > 0) {
+      daysNote.textContent = days + " days between counts.";
+    }
+    items.forEach((item) => recalcRow(item.id));
+  }
+  recalc();
   B.paint(parts);
 }
 

@@ -159,11 +159,12 @@ import {
 import { detectPhotoEnvironment, mountRequiredPhoto } from "./profile-photo.js";
 import { bindPhotoModal, renderSettings } from "./settings.js";
 import { renderFeedback } from "./feedback.js";
-import { canUseTeamMemberTuesday, renderTeamMemberTuesday } from "./team-member-tuesday.js";
+import { renderTeamMemberTuesday, showTeamMemberTuesdayMenu } from "./team-member-tuesday.js";
 import { renderBillsPage, resetBillsPage } from "./bills-page.js";
 import { renderInventoryPage, resetInventoryPage } from "./inventory-page.js";
 import { renderZiggisQuizPage, resetZiggisQuizPage } from "./ziggis-quiz-page.js";
 import { renderDailyRecapPage, resetDailyRecapPage, refreshRecapIndicator } from "./daily-recap.js";
+import { renderSnapshotsPage, resetSnapshotsPage } from "./store-snapshots.js";
 import {
   clearScreenCaches,
   readMeCache,
@@ -191,7 +192,7 @@ import {
 } from "./login-submit.js";
 import { bindForgotPassword, isResetRoute, resetParamsFromHash } from "./forgot-password.js";
 
-const VIEWS = ["login", "password", "photo", "settings", "feedback", "home", "links", "templates", "users", "audit", "todos", "mytodos", "pastdue", "start", "builder", "builder-detail", "builder-checklists", "certs", "cert-builder", "logs", "bills", "inventory", "ziggis-quiz", "daily-recap", "team-member-tuesday"];
+const VIEWS = ["login", "password", "photo", "settings", "feedback", "home", "links", "templates", "users", "audit", "todos", "mytodos", "pastdue", "start", "builder", "builder-detail", "builder-checklists", "certs", "cert-builder", "logs", "bills", "inventory", "ziggis-quiz", "daily-recap", "snapshots", "team-member-tuesday"];
 
 let photoModal = { open() {}, close() {}, isOpen() { return false; } };
 let photoGate = null;
@@ -555,6 +556,17 @@ function applyRoute(route) {
   }
   if (route.name === "daily-recap") {
     renderDailyRecapPage(document.getElementById("dailyRecapRoot"), route, {
+      user: state.user,
+      viewingAs: state.viewingAs,
+      go,
+      api,
+      onAuthError: (err) => {
+        if (err && (err.code === "unauthorized" || err.code === "session-expired")) showView("login");
+      },
+    });
+  }
+  if (route.name === "snapshots") {
+    renderSnapshotsPage(document.getElementById("snapshotsRoot"), route, {
       user: state.user,
       viewingAs: state.viewingAs,
       go,
@@ -1045,6 +1057,7 @@ function invalidateSignedInViews() {
   resetInventoryPage();
   resetZiggisQuizPage();
   resetDailyRecapPage();
+  resetSnapshotsPage();
   myTodosRequest += 1;
   const todosBox = document.getElementById("myTodosList");
   const todosBar = document.getElementById("myTodosStore");
@@ -1114,12 +1127,16 @@ function paintHome() {
   document.querySelectorAll('a[data-nav="ziggis-quiz"]').forEach((quizLink) => {
     quizLink.hidden = !canOpenScreen(state.user, "ziggis-quiz");
   });
-  // Team Member Tuesday sits in the top menu for Pizza Ranch users, Senior Management, and admins.
+  // Team Member Tuesday is Pizza Ranch only: hidden for Ziggi's-only people,
+  // and while an Admin or multi-brand person is viewing Ziggi's.
   document.querySelectorAll('a[data-nav="team-member-tuesday"]').forEach((tuesdayLink) => {
-    tuesdayLink.hidden = !state.user || !canUseTeamMemberTuesday(state.user, state.stores || []);
+    tuesdayLink.hidden = !state.user || !showTeamMemberTuesdayMenu(state.user, viewingStores());
   });
   document.querySelectorAll('a[data-nav="daily-recap"]').forEach((recapLink) => {
     recapLink.hidden = !canOpenScreen(state.user, "daily-recap");
+  });
+  document.querySelectorAll('a[data-nav="snapshots"]').forEach((snapshotLink) => {
+    snapshotLink.hidden = !canOpenScreen(state.user, "snapshots");
   });
   refreshRecapIndicator(state.user && !state.user.mustChangePassword && (state.viewingAs || !needsProfilePhoto(state.user)) ? state.user : null, api);
   syncPrimaryNavVisibility();
@@ -3685,6 +3702,7 @@ async function logout() {
   resetInventoryPage();
   resetZiggisQuizPage();
   resetDailyRecapPage();
+  resetSnapshotsPage();
   clearDraft(localStorage);
   clearDestination();
   if (photoGate) {

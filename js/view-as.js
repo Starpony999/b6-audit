@@ -62,6 +62,8 @@ export const VIEW_AS_READ_ACTIONS = [
   "getQuizData",
   "getDailyRecap",
   "getDailyRecapStatus",
+  "getSnapshotForm",
+  "getSnapshotResults",
 ];
 
 const OPEN_ACTIONS = { login: true, logout: true, bootstrapAdmin: true, ping: true, listHomeTips: true };

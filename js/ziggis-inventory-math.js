@@ -305,6 +305,65 @@ export function dailyUsageFromCounts(items, first, second, options) {
   return { days, from: a.at, to: b.at, rows };
 }
 
+// The store's "Par Sheet to Find Daily Usage" tab: days between the two counts
+// (F2), and per item the count after the order arrived (E) and the count before
+// the next order (F). Daily usage = MAX((start + received - end) / days, 0).
+// The sheet has no Received column, so received is blank (0) unless filled in.
+export const DEFAULT_PAR_SHEET_DAYS = 7;
+
+export function parSheetDays(sheet) {
+  const s = sheet || {};
+  if (s.startDate && s.endDate) {
+    const days = daysBetween(s.startDate, s.endDate);
+    return days > 0 ? days : 0;
+  }
+  const days = num(s.days);
+  return days !== null && days > 0 ? days : DEFAULT_PAR_SHEET_DAYS;
+}
+
+export function parSheetRow(row, days, parDays) {
+  const r = row || {};
+  const start = num(r.start);
+  const end = num(r.end);
+  const received = num(r.received);
+  const span = num(days);
+  if (start === null || end === null || span === null || span <= 0) return { dailyUsage: null, par: null };
+  const usage = round6(Math.max(0, (start + (received || 0) - end) / span));
+  return { dailyUsage: usage, par: round6(usage * (num(parDays) || PAR_DAYS)) };
+}
+
+// Every Dry Order item, with its saved Par Sheet inputs (blank when the sheet had none).
+export function parSheetRows(items, sheet, options) {
+  const s = sheet || {};
+  const days = parSheetDays(s);
+  const saved = s.rows || {};
+  return (items || []).map((item) => {
+    const row = saved[item.id] || {};
+    const calc = parSheetRow(row, days, options && options.parDays);
+    return {
+      id: item.id, name: item.name, type: item.type || "",
+      start: num(row.start), received: num(row.received), end: num(row.end),
+      dailyUsage: calc.dailyUsage, par: calc.par,
+      currentUsage: num(item.dailyUsage), currentPar: num(item.par),
+    };
+  });
+}
+
+// Fills Start / Received / End from two saved Dry Order counts.
+export function parSheetFromCounts(items, first, second) {
+  let [a, b] = [first, second];
+  if (!a || !b || a.id === b.id) throw new Error("Pick two different saved counts.");
+  if (daysBetween(a.at, b.at) < 0) [a, b] = [b, a];
+  const rows = {};
+  (items || []).forEach((item) => {
+    const start = num((a.counts || {})[item.id]);
+    const end = num((b.counts || {})[item.id]);
+    if (start === null && end === null) return;
+    rows[item.id] = { start, received: num((a.received || {})[item.id]), end };
+  });
+  return { startDate: calendarDayKey(a.at), endDate: calendarDayKey(b.at), rows };
+}
+
 // ---- frozen ---------------------------------------------------------------
 
 export function frozenItems(catalog, store) {

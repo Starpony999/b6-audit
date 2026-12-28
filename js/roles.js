@@ -32,14 +32,14 @@ export const LEVEL_CAPABILITIES = {
   team: ["home", "links", "profile"],
   trainer: ["home", "links", "profile", "certs", "logs"],
   manager: ["home", "links", "profile", "certs", "certs.override", "certs.export", "audits", "todos", "logs", "logs.report", "sales", "inventory"],
-  gm: ["home", "links", "profile", "certs", "certs.override", "certs.export", "audits", "todos", "people", "logs", "logs.report", "logs.edit", "sales", "bills", "inventory"],
+  gm: ["home", "links", "profile", "certs", "certs.override", "certs.export", "audits", "todos", "people", "logs", "logs.report", "logs.edit", "sales", "bills", "inventory", "snapshots"],
 };
 
 export const ADMIN_CAPABILITIES = [
   "home", "links", "profile", "certs", "certs.override", "certs.export",
   "audits", "todos", "people",
   "builder", "pastdue", "certs.edit",
-  "logs", "logs.report", "logs.edit", "sales", "bills", "inventory",
+  "logs", "logs.report", "logs.edit", "sales", "bills", "inventory", "snapshots",
 ];
 
 // Always on. A custom permission cannot take these away.
@@ -67,6 +67,7 @@ export const CAPABILITY_COPY = {
   sales: { label: "Sales & Labor", description: "See daily and weekly sales, labor, and guest sentiment for their stores." },
   bills: { label: "Bills", description: "Submit, approve, and track bills and reimbursements for their stores." },
   inventory: { label: "Inventory / Order", description: "Count inventory and build truck orders for their stores." },
+  snapshots: { label: "Store Snapshot", description: "Submit the weekly Store Snapshot for their stores." },
 };
 
 // Screens that need a capability. Home, Links, Settings, and password
@@ -314,7 +315,24 @@ export function dailyRecapStoresFor(user) {
     (rankAtStore(user, store.code) >= ROLE_RANK.manager && hasCapabilityAtStore(user, store.code, "sales")))).map((store) => store.code);
 }
 
+// Store Snapshot is for Senior Management at their stores, Admins, and anyone
+// given the Store Snapshot permission. Keep in step with snapshotStores_ in apps-script/Code.gs.
+export function snapshotStoresFor(user) {
+  if (!user) return [];
+  return STORE_CHOICES.filter((store) => hasCapabilityAtStore(user, store.code, "snapshots")).map((store) => store.code);
+}
+
+// Admin Results: Admins see every store; Senior Management sees the stores they lead.
+export function snapshotResultStoresFor(user) {
+  if (!user) return [];
+  const stores = snapshotStoresFor(user);
+  if (isAdmin(user)) return stores;
+  const roles = user.storeRoles && typeof user.storeRoles === "object" ? user.storeRoles : {};
+  return stores.filter((code) => String(roles[code] || "").toLowerCase() === "gm");
+}
+
 export function canOpenScreen(user, name) {
+  if (name === "snapshots") return snapshotStoresFor(user).length > 0;
   if (name === "daily-recap") return dailyRecapStoresFor(user).length > 0;
   if (name === "ziggis-quiz") return canUseDrinkQuiz(user);
   const cap = SCREEN_CAPABILITIES[name];

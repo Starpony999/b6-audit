@@ -1,4 +1,4 @@
-// Last loaded / Load now for every Inventory / Order store.
+// "Updated … · Refresh" for every Inventory / Order store.
 import { formatChicagoWhen } from "./dates.js";
 
 const PREFIX = "b6inventory.load.v1:";
@@ -49,7 +49,7 @@ export function clearLoaded(given) {
 
 export function lastLoadedText(loadedAt) {
   const when = loadedAt ? formatChicagoWhen(loadedAt) : "";
-  return "Last loaded: " + (when ? when + " CT" : "not yet");
+  return "Updated " + (when ? when + " CT" : "not yet");
 }
 
 // One store's loader. open() shows the saved copy at once and checks for news;

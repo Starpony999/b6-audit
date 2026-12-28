@@ -176,17 +176,22 @@ function ziggisBridge(stores, mine) {
 
 function loadBar(loader) {
   const stamp = el("span", { class: "inv-loaded", role: "status", text: lastLoadedText(loader.state.data && loader.state.data.loadedAt) });
-  const refresh = button("Load now", async () => {
+  // Quiet inline "Refresh" link: an optional exception, not a step to take first.
+  const refresh = button("Refresh", async () => {
+    if (refresh.disabled) return;
     refresh.disabled = true;
-    refresh.textContent = "Loading…";
+    refresh.textContent = "Refreshing…";
+    refresh.setAttribute("aria-busy", "true");
     try { await loader.loadNow(); }
     catch (err) {
       refresh.disabled = false;
-      refresh.textContent = "Load now";
+      refresh.textContent = "Refresh";
+      refresh.removeAttribute("aria-busy");
       stamp.textContent = err.message || "That did not load.";
     }
-  }, "secondary inv-load-now", { disabled: readOnly() });
-  return el("div", { class: "inv-load-bar" }, [stamp, refresh]);
+  }, "inv-load-now inv-refresh-link", { disabled: readOnly(), "aria-label": "Refresh inventory data" });
+  const sep = el("span", { class: "inv-refresh-sep", "aria-hidden": "true", text: "·" });
+  return el("div", { class: "inv-load-bar" }, [stamp, sep, refresh]);
 }
 
 export function resetInventory() {

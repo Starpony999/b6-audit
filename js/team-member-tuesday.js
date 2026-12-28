@@ -39,15 +39,17 @@ function storeRoles(user) {
   return user && user.storeRoles && typeof user.storeRoles === "object" ? user.storeRoles : null;
 }
 
-// Same people as the backend: Pizza Ranch users, Senior Management, and Admins.
+// Same people as the backend: Admins, and anyone assigned to a Pizza Ranch
+// store (WPR or CPR). Ziggi's-only people, including Ziggi's Senior
+// Management, cannot use it. This is about the person's own stores, not the
+// company filter on screen.
 export function canUseTeamMemberTuesday(user, stores) {
   if (!user) return false;
   if (isAdmin(user)) return true;
+  const assigned = assignedCodes(user);
+  if (assigned.length) return assigned.some((code) => RANCH.indexOf(code) !== -1);
   const access = accessForLinks(user, stores);
-  if (access.codes.some((code) => RANCH.indexOf(code) !== -1)) return true;
-  const roles = storeRoles(user);
-  if (roles) return Object.keys(roles).some((code) => String(roles[code] || "").toLowerCase() === "gm");
-  return String(user.role || "").toLowerCase() === "gm";
+  return access.codes.some((code) => RANCH.indexOf(code) !== -1);
 }
 
 // The stores this person is actually assigned to, from their own account
@@ -69,6 +71,23 @@ function assignedCodes(user) {
     add.forEach((code) => { if (out.indexOf(code) === -1) out.push(code); });
   });
   return out;
+}
+
+function viewedCodes(stores) {
+  return (Array.isArray(stores) ? stores : [])
+    .map((store) => String(store && typeof store === "object" ? store.code || "" : store || "").trim().toUpperCase())
+    .filter(Boolean);
+}
+
+// Main-menu visibility. People who cannot use it never see it. Admins and
+// people who cover both brands also lose it while the company filter (the
+// brand theme) is set to Ziggi's, the same way FunZone Inventory and 7shifts
+// follow the stores on screen. The direct address still works for them.
+export function showTeamMemberTuesdayMenu(user, viewedStores) {
+  if (!canUseTeamMemberTuesday(user, viewedStores)) return false;
+  const codes = viewedCodes(viewedStores);
+  if (!codes.length) return true;
+  return codes.some((code) => RANCH.indexOf(code) !== -1);
 }
 
 function isSeniorManagement(user) {
