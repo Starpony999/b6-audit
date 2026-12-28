@@ -1109,6 +1109,7 @@ function unusedTray(model, nameInput, redraw) {
   const unused = unusedWidgets(editorWidgetList(model), model);
   if (!unused.length) {
     tray.appendChild(el("p", "muted", "Every available widget is on the page."));
+    bindUnusedDrop(tray, nameInput, redraw);
     return tray;
   }
   const list = el("div", "home-unused-list");
@@ -1138,7 +1139,32 @@ function unusedTray(model, nameInput, redraw) {
     list.appendChild(chip);
   });
   tray.appendChild(list);
+  bindUnusedDrop(tray, nameInput, redraw);
   return tray;
+}
+
+function bindUnusedDrop(tray, nameInput, redraw) {
+  tray.addEventListener("dragover", (event) => {
+    const fromId = dragWidgetId(event) || draggingWidgetId;
+    if (!fromId || isPinnedWidget(fromId)) return;
+    event.preventDefault();
+    tray.classList.add("is-drop-target");
+  });
+  tray.addEventListener("dragleave", () => {
+    tray.classList.remove("is-drop-target");
+  });
+  tray.addEventListener("drop", (event) => {
+    event.preventDefault();
+    tray.classList.remove("is-drop-target");
+    const fromId = dragWidgetId(event);
+    draggingWidgetId = "";
+    if (!fromId || !layoutEditor || isPinnedWidget(fromId)) return;
+    const placed = placedWidgets(layoutEditor.widgets).some((item) => item.id === fromId);
+    if (!placed) return;
+    if (nameInput) layoutEditor.name = nameInput.value;
+    layoutEditor.widgets = removeWidget(layoutEditor.widgets, fromId);
+    redraw();
+  });
 }
 
 function layoutEditorView(model, ctx, redraw) {

@@ -2067,6 +2067,11 @@ button.cert-picked { outline: 3px solid var(--accent); }
   padding: 10px;
   min-width: 0;
 }
+.home-unused-tray.is-drop-target {
+  outline: 2px solid var(--maroon);
+  outline-offset: 2px;
+  background: var(--cream);
+}
 .home-unused-tray h3 { margin: 0 0 8px; }
 .home-unused-list {
   display: flex;
@@ -2087,10 +2092,10 @@ button.cert-picked { outline: 3px solid var(--accent); }
   min-height: 44px;
 }
 .home-unused-widget.is-dragging { opacity: 0.7; }
-.home-unused-add { margin: 0; min-height: 36px; }
+.home-unused-add { margin: 0; min-height: 36px; white-space: nowrap; }
 .home-custom {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-columns: 1fr;
   grid-auto-flow: dense;
   align-items: start;
   gap: 16px;
@@ -2100,8 +2105,10 @@ button.cert-picked { outline: 3px solid var(--accent); }
 .home-custom-widget {
   min-width: 0;
   grid-column: 1 / -1;
+  container-type: inline-size;
+  container-name: home-widget;
 }
-.home-custom-widget.is-half { grid-column: span 1; }
+.home-custom-widget.is-half { grid-column: 1 / -1; }
 .home-custom-widget.is-editing {
   background: var(--card);
   border: 1px dashed var(--maroon);
@@ -2132,11 +2139,12 @@ button.cert-picked { outline: 3px solid var(--accent); }
 }
 .home-widget-sizes {
   display: inline-flex;
-  flex: 0 0 auto;
+  flex: 1 1 100%;
+  flex-wrap: wrap;
   max-width: 100%;
   border: 1px solid var(--line);
-  border-radius: 999px;
-  overflow-x: auto;
+  border-radius: 12px;
+  overflow: visible;
 }
 .home-widget-size {
   margin: 0;
@@ -2170,21 +2178,65 @@ button.cert-picked { outline: 3px solid var(--accent); }
 .home-sales-shell.is-collapsed .home-sales-collapse { margin-bottom: 0; }
 .home-sales-shell.is-collapsed .sales-dash-panel { display: none; }
 .home-sales-shell .sales-dash-title-wrap h2 { display: none; }
-.home-custom-widget.is-half .home-tiles,
-.home-custom-widget.is-one .home-tiles {
+.home-custom-widget .home-tile span,
+.home-custom-widget .sales-kpi-label,
+.home-custom-widget .sales-kpi-value {
+  overflow-wrap: break-word;
+}
+.home-custom-widget .sales-dash-seg,
+.home-custom-widget .sales-dash-stores,
+.home-custom-widget .sales-dash-controls {
+  flex-wrap: wrap;
+  max-width: 100%;
+}
+.home-custom-widget .home-tiles,
+.home-custom-widget .score-cards,
+.home-custom-widget .home-actions,
+.home-custom-widget .sales-kpi-grid {
   grid-template-columns: 1fr;
 }
-.home-custom-widget .home-tile span { overflow-wrap: break-word; }
-@media (min-width: 800px) {
-  .home-custom-widget.is-one .home-tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .home-custom-widget.is-two .home-tiles { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+@container home-widget (max-width: 279px) {
+  .home-custom-widget .home-tiles,
+  .home-custom-widget .score-cards,
+  .home-custom-widget .home-actions,
+  .home-custom-widget .sales-kpi-grid {
+    grid-template-columns: 1fr;
+  }
+  .sales-kpi-card,
+  .score-card,
+  .home-action {
+    padding: 12px;
+  }
 }
-.home-sales-collapse-btn { margin: 0; min-height: 36px; }
+@container home-widget (min-width: 280px) and (max-width: 519px) {
+  .home-custom-widget .home-tiles,
+  .home-custom-widget .score-cards,
+  .home-custom-widget .home-actions,
+  .home-custom-widget .sales-kpi-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+@container home-widget (min-width: 520px) {
+  .home-custom-widget .home-tiles,
+  .home-custom-widget .score-cards,
+  .home-custom-widget .sales-kpi-grid {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+  .home-custom-widget .home-actions {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+}
+@container home-widget (min-width: 760px) {
+  .home-custom-widget .home-actions {
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+  }
+}
+.home-sales-collapse {
+  flex-wrap: wrap;
+}
+.home-sales-collapse strong { min-width: 0; }
+.home-sales-collapse-btn { margin: 0; min-height: 36px; white-space: nowrap; }
 .home-custom .home-sales-collapse { margin-top: 0; }
-@media (max-width: 420px) {
-  .home-custom { grid-template-columns: 1fr; }
-  .home-custom-widget.is-half { grid-column: 1 / -1; }
-}
 @media (min-width: 800px) {
   .home-starter-list { grid-template-columns: 1fr 1fr; }
   .home-layout-workspace {

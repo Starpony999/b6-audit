@@ -150,6 +150,7 @@ test("normalization always keeps Sales & Labor on scratch, starters, and legacy 
   const sales = parsed.layouts[0].widgets.find((item) => item.id === "salesLabor");
   assert.equal(sales.enabled, true);
   assert.equal(sales.column, "two");
+  assert.equal(parsed.layouts[0].widgets[0].id, "salesLabor");
   const disabled = parseHomeLayoutConfig({
     activeId: "custom-off",
     layouts: [{
@@ -337,13 +338,76 @@ test("View as cannot edit or save Home layouts", () => {
   assert.equal(readHomeLayoutConfig(storage, user).layouts[0].name, "My week");
 });
 
-test("desktop Home grid CSS uses 4 tracks and phone keeps half-width widgets from overflowing", () => {
+test("desktop Home grid CSS uses 4 tracks and phones stack widgets in one column", () => {
   const css = fs.readFileSync(new URL("../css/app.css", import.meta.url), "utf8");
-  assert.match(css, /\.home-custom\s*\{[^}]*grid-template-columns:\s*repeat\(2,\s*minmax\(0,\s*1fr\)\)/);
+  const salesCss = fs.readFileSync(new URL("../css/sales-dashboard.css", import.meta.url), "utf8");
+  assert.match(css, /\.home-custom\s*\{[^}]*grid-template-columns:\s*1fr;/);
+  assert.equal(css.includes(".home-custom { grid-template-columns: 1fr; }") || /\.home-custom\s*\{[^}]*grid-template-columns:\s*1fr;/.test(css), true);
+  assert.equal(/@media \(max-width: 420px\) \{\s*\.home-custom/.test(css), false);
   assert.match(css, /@media \(min-width: 800px\)[\s\S]*\.home-custom\s*\{[^}]*grid-template-columns:\s*repeat\(4,\s*minmax\(0,\s*1fr\)\)/);
-  assert.match(css, /\.home-custom-widget\.is-half\s*\{\s*grid-column:\s*span 1;/);
+  assert.match(css, /\.home-custom-widget\.is-half\s*\{\s*grid-column:\s*1 \/ -1;/);
+  assert.match(css, /@media \(min-width: 800px\)[\s\S]*\.home-custom-widget\.is-half\s*\{\s*grid-column:\s*span 1;/);
   assert.match(css, /\.home-custom-widget\.is-one\s*\{\s*grid-column:\s*span 2;/);
   assert.match(css, /\.home-custom-widget\.is-two\s*\{\s*grid-column:\s*span 4;/);
+  assert.match(css, /\.home-custom-widget\s*\{[^}]*container-type:\s*inline-size/);
+  assert.match(css, /@container home-widget \(max-width: 279px\)[\s\S]*\.sales-kpi-grid[\s\S]*grid-template-columns:\s*1fr/);
+  assert.match(css, /@container home-widget \(min-width: 280px\) and \(max-width: 519px\)[\s\S]*repeat\(2,\s*minmax\(0,\s*1fr\)\)/);
+  assert.match(css, /@container home-widget \(min-width: 520px\)[\s\S]*repeat\(4,\s*minmax\(0,\s*1fr\)\)/);
+  assert.match(css, /\.home-custom-widget \.score-cards[\s\S]*grid-template-columns:\s*1fr/);
+  assert.match(css, /\.home-sales-collapse-btn[\s\S]*white-space:\s*nowrap/);
   assert.match(css, /\.home-unused-tray[\s\S]*position:\s*sticky/);
   assert.match(css, /\.home-unused-list[\s\S]*overflow-x:\s*auto/);
+  assert.match(css, /\.home-unused-tray\.is-drop-target/);
+  assert.match(salesCss, /\.sales-kpi-label[\s\S]*overflow-wrap:\s*break-word/);
+});
+
+test("dragging a removable widget onto Unused widgets removes it, and Sales & Labor cannot be dropped there", () => {
+  const user = managerUser();
+  const storage = memory();
+  writeHomeLayoutConfig(storage, user.email, {
+    activeId: "custom-drop",
+    layouts: [{
+      id: "custom-drop",
+      name: "Drop board",
+      starter: "today",
+      widgets: starterWidgets("today"),
+    }],
+  });
+  const { root } = paint(user, { canSales: true }, { storage, user, layout: "custom-drop", canSales: true });
+  openMenu(root);
+  clickText(root, "Edit");
+  const tray = root.querySelector(".home-unused-tray");
+  const week = widgetCard(root, "weekTodos");
+  week.dispatchEvent({
+    type: "dragstart",
+    preventDefault() {},
+    dataTransfer: { setData() {}, getData() { return "weekTodos"; } },
+  });
+  tray.dispatchEvent({
+    type: "dragover",
+    preventDefault() {},
+    dataTransfer: { getData() { return "weekTodos"; } },
+  });
+  assert.equal(tray.classList.contains("is-drop-target"), true);
+  tray.dispatchEvent({
+    type: "drop",
+    preventDefault() {},
+    dataTransfer: { getData() { return "weekTodos"; } },
+  });
+  assert.equal(widgetCard(root, "weekTodos"), undefined);
+  assert.equal(Array.from(root.querySelectorAll(".home-unused-widget")).some((node) => node.dataset.widget === "weekTodos"), true);
+
+  const sales = widgetCard(root, "salesLabor");
+  sales.dispatchEvent({
+    type: "dragstart",
+    preventDefault() {},
+    dataTransfer: { setData() {}, getData() { return "salesLabor"; } },
+  });
+  root.querySelector(".home-unused-tray").dispatchEvent({
+    type: "drop",
+    preventDefault() {},
+    dataTransfer: { getData() { return "salesLabor"; } },
+  });
+  assert.ok(widgetCard(root, "salesLabor"));
+  assert.equal(Array.from(root.querySelectorAll(".home-unused-widget")).some((node) => node.dataset.widget === "salesLabor"), false);
 });

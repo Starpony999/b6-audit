@@ -264,8 +264,9 @@ function mergeWidgets(saved, starter) {
     ordered.push(widget);
   });
   starterWidgets(starter).forEach((item) => {
+    if (isPinnedWidget(item.id)) return;
     if (!ordered.some((row) => row.id === item.id)) {
-      ordered.push(Object.assign({}, item, { enabled: isPinnedWidget(item.id) }));
+      ordered.push(Object.assign({}, item, { enabled: false }));
     }
   });
   return ensurePinnedWidgets(ordered);
