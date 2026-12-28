@@ -120,6 +120,8 @@ import {
   todoStillOpenOnList,
   todoTabCounts,
   todosForTab,
+  recurringBadgeCount,
+  todosListStillLoading,
   createTodoStatusControl,
   MISSING_SCHEDULE_MESSAGE,
   MISSING_TODO_MESSAGE,
@@ -154,6 +156,9 @@ import {
   paintReportsHeader,
   paintTodoCreateForm,
   readTodoCreateForm,
+  resetTodoCreateForm,
+  restoreTodoCreateDraft,
+  captureTodoCreateDraft,
   schedulePayloadFromTodoCreate,
   mountTodoAssigneePicker,
   storesForTodoCreate,
@@ -215,6 +220,7 @@ const state = {
   builderQuestionIds: [],
   saveAllBusy: false,
   ready: false,
+  pendingHashRoute: false,
   focusedStore: "",
   storeFocusSet: false,
   viewingAs: null,
@@ -247,6 +253,35 @@ function viewingStores() {
   if (!state.user) return [];
   if (currentCompany() === "all") return accountStores();
   return visibleStores(localStorage, state.user.email, accountStores());
+}
+
+function storeCodeOf(store) {
+  if (store && store.code != null) return String(store.code || "").trim().toUpperCase();
+  return String(store || "").trim().toUpperCase();
+}
+
+function reportsRouteStore() {
+  const route = routeFromHash(location.hash || "");
+  return route && route.name === "pastdue" ? String(route.store || "").toUpperCase() : "";
+}
+
+function reportsVisibleStores() {
+  const code = reportsRouteStore();
+  if (!code) return viewingStores();
+  const allowed = accountStores().filter((store) => storeCodeOf(store) === code);
+  return allowed.length ? allowed : viewingStores();
+}
+
+function reportsSourceItems(report) {
+  const code = reportsRouteStore();
+  if (code) return filterToStores(pastDueItems(report), reportsVisibleStores());
+  const company = currentCompany();
+  return company === "all" ? pastDueItems(report) : filterToStores(pastDueItems(report), viewingStores());
+}
+
+function pastDueFiltersPanelVisible() {
+  const host = document.getElementById("pastDueFilters");
+  return !!(host && host.querySelector && host.querySelector(".saved-views"));
 }
 
 function auditStoreCode(route) {
@@ -477,6 +512,12 @@ function rewriteLegacySchedulesHash() {
   const canonical = canonicalSchedulesHash(current);
   if (!canonical || current === canonical) return;
   history.replaceState(null, "", canonical);
+}
+
+function rewriteLegacyHashes() {
+  rewriteLegacyReportsHash();
+  rewriteLegacySchedulesHash();
+  rewriteLegacyIssuesHash();
 }
 
 function rewriteLegacyIssuesHash() {
@@ -1956,15 +1997,17 @@ async function loadMyTodos(route) {
   const bar = document.getElementById("myTodosStore");
   const tabs = document.getElementById("myTodosTabs");
   const statusBar = document.getElementById("myTodosStatus");
+  if (!box) return;
   const request = ++myTodosRequest;
-  pendingTodoFocus = String(route && route.todoId || "").trim();
-  pendingScheduleFocus = String(route && route.scheduleId || "").trim();
-  if (route && route.tab) myTodosTab = route.tab;
+  const current = route || routeFromHash(location.hash || "#/my-todos");
+  pendingTodoFocus = String(current && current.todoId || "").trim();
+  pendingScheduleFocus = String(current && current.scheduleId || "").trim();
+  if (current && current.tab) myTodosTab = current.tab;
   else if (pendingScheduleFocus) myTodosTab = "recurring";
+  else myTodosTab = "mine";
   paintMyTodosHeader(state.user);
-  if (bar) bar.textContent = "";
-  if (tabs) tabs.textContent = "";
-  if (statusBar) statusBar.textContent = "";
+  const cachedSchedules = canSeeRecurringTodos(state.user) ? readScreenCache(state.user, "schedules") : null;
+  myRecurringCount = recurringBadgeCount(cachedSchedules, null, myRecurringCount);
   // Repeat visits draw the last to-do list right away and refresh quietly.
   let todosPainted = false;
   const cachedTodos = myTodosTab === "recurring" ? null : readScreenCache(state.user, "myTodos");
@@ -1974,12 +2017,16 @@ async function loadMyTodos(route) {
       renderMyTodos(myTodosCache);
       todosPainted = true;
     } catch (err) { todosPainted = false; }
+  } else if (myTodosTab === "recurring" && cachedSchedules && Array.isArray(cachedSchedules.schedules)) {
+    try {
+      renderMyTodos(myTodosCache);
+      todosPainted = true;
+    } catch (err) { todosPainted = false; }
   }
   if (!todosPainted) box.innerHTML = skeletonHtml("Loading…", 3);
   try {
-    // My to-dos and the recurring count load together.
-    // On the Recurring tab the recurring list loads the schedules itself.
-    const wantsRecurring = canSeeRecurringTodos(state.user) && myTodosTab !== "recurring";
+    // My to-dos and the recurring count load together, including on #/todos.
+    const wantsRecurring = canSeeRecurringTodos(state.user);
     const reads = [{ action: "listMyTodos" }];
     if (wantsRecurring) reads.push({ action: "listSchedules" });
     const results = await apiBatch(reads);
@@ -1987,9 +2034,13 @@ async function loadMyTodos(route) {
     const data = batchResult(results[0]);
     myTodosCache = data.todos || [];
     writeScreenCache(state.user, "myTodos", { todos: myTodosCache });
+    const listed = wantsRecurring && results[1] && results[1].ok !== false ? results[1] : null;
+    if (listed) writeScreenCache(state.user, "schedules", listed);
+    myRecurringCount = recurringBadgeCount(cachedSchedules, listed, myRecurringCount);
     const todoModal = document.getElementById("todoCreateModal");
     const todoBusy = !!(todoModal && !todoModal.hidden) || !!focusedControl(box);
     const todoUnchanged = !!(todosPainted && cachedTodos && sameJson(cachedTodos.todos, myTodosCache));
+    const stillLoading = todosListStillLoading(box);
     const redrawTodos = () => {
       const todoDrafts = {};
       if (box) {
@@ -2006,18 +2057,11 @@ async function loadMyTodos(route) {
         if (again && again.focus) again.focus();
       }
     };
-    if (!(todosPainted && (todoBusy || todoUnchanged))) redrawTodos();
-    if (!wantsRecurring) {
-      myRecurringCount = 0;
-    } else {
-      const listed = results[1] && results[1].ok !== false ? results[1] : null;
-      if (listed) writeScreenCache(state.user, "schedules", listed);
-      myRecurringCount = listed ? (listed.schedules || []).length : 0;
-      // The recurring tab already lists schedules itself; only refresh the tab count here.
-      if (myTodosTab !== "recurring" && tabs && tabs.isConnected !== false && !todoBusy) redrawTodos();
-    }
+    if (stillLoading || !(todosPainted && (todoBusy || todoUnchanged))) redrawTodos();
+    else if (myTodosTab !== "recurring" && tabs && tabs.isConnected !== false && !todoBusy) redrawTodos();
   } catch (err) {
-    if (request !== myTodosRequest || todosPainted) return;
+    if (request !== myTodosRequest) return;
+    if (todosPainted && !todosListStillLoading(box)) return;
     if (bar) bar.textContent = "";
     if (tabs) tabs.textContent = "";
     if (statusBar) statusBar.textContent = "";
@@ -2372,6 +2416,7 @@ function buildMyTodoCard(todo, all) {
 }
 
 let todoCreateFormData = null;
+let todoCreateOpenId = 0;
 
 function todoCreateModal() {
   return document.getElementById("todoCreateModal");
@@ -2394,13 +2439,19 @@ async function openTodoCreateModal() {
   const form = document.getElementById("todoCreateForm");
   const status = document.getElementById("todoCreateStatus");
   if (!modal || !form) return;
+  const openId = ++todoCreateOpenId;
+  resetTodoCreateForm(form);
   if (status) {
     status.textContent = "Loading…";
     status.className = "muted";
   }
   modal.hidden = false;
+  const title = document.getElementById("todoCreateTitleInput");
+  if (title && title.focus) title.focus();
   try {
     const payload = await api("listTodoCreateForm");
+    if (openId !== todoCreateOpenId || modal.hidden) return;
+    const draft = captureTodoCreateDraft(form);
     const stores = storesForTodoCreate(state.user, payload.stores || viewingStores());
     todoCreateFormData = {
       stores,
@@ -2411,11 +2462,12 @@ async function openTodoCreateModal() {
       stores,
       assigneesByStore: todoCreateFormData.assigneesByStore,
       templates: payload.templates || [],
+      preserve: true,
     });
+    restoreTodoCreateDraft(form, draft);
     if (status) status.textContent = stores.length ? "" : "Your account cannot add a to-do at any store.";
-    const title = document.getElementById("todoCreateTitleInput");
-    if (title) title.focus();
   } catch (err) {
+    if (openId !== todoCreateOpenId) return;
     if (status) {
       status.textContent = err.message;
       status.className = "error";
@@ -2925,6 +2977,8 @@ function applyMyTodoStatusInPlace(todo, previousStatus, saved) {
 }
 
 function pastDueCompanyNote() {
+  const store = reportsRouteStore();
+  if (store) return "Showing " + store + ". ";
   const company = currentCompany();
   return company === "all" ? "" : ("Showing " + companyLabel(company) + ". ");
 }
@@ -2997,7 +3051,7 @@ function applyPastDueStatusInPlace(todo, previousStatus, saved) {
   }
   const report = pastDueReport || {};
   const company = currentCompany();
-  const sourceItems = company === "all" ? pastDueItems(report) : filterToStores(pastDueItems(report), viewingStores());
+  const sourceItems = reportsSourceItems(report);
   const items = filterPastDueItems(sourceItems, pastDueFilters, today);
   setStatus("pastDueAuth", pastDueResultSummary(items.length, today, report.timezone, pastDueCompanyNote()));
   refreshPastDueExportPayload();
@@ -3057,7 +3111,7 @@ function pastDueItems(report) {
 
 function rememberPastDueFilters() {
   if (!state.user) return;
-  savePastDueFilters(localStorage, state.user.email, pastDueFilters);
+  savePastDueFilters(localStorage, pastDueFiltersEmail(), pastDueFilters);
 }
 
 function changePastDueFilters(next) {
@@ -3078,6 +3132,10 @@ function blockPastDueViewAsWrite() {
   return true;
 }
 
+function pastDueFiltersEmail() {
+  return String((state.user && state.user.email) || "");
+}
+
 async function loadPastDue() {
   paintReportsHeader(state.user);
   // Repeat visits draw the last report right away and refresh quietly.
@@ -3087,7 +3145,7 @@ async function loadPastDue() {
     try {
       pastDueReport = cachedReport.report;
       pastDueViews = Array.isArray(cachedReport.views) ? cachedReport.views : [];
-      pastDueFilters = loadPastDueFilters(localStorage, state.user && state.user.email);
+      pastDueFilters = loadPastDueFilters(localStorage, pastDueFiltersEmail());
       pastDueUndos = [];
       renderPastDuePage();
       pastDuePainted = true;
@@ -3095,10 +3153,10 @@ async function loadPastDue() {
   }
   if (!pastDuePainted) {
     setStatus("pastDueAuth", "Loading Reports…");
-    document.getElementById("pastDueBox").innerHTML = skeletonHtml("Loading Reports…", 3);
+    const box = document.getElementById("pastDueBox");
+    if (box) box.innerHTML = skeletonHtml("Loading Reports…", 3);
+    if (!pastDueFiltersPanelVisible()) renderPastDueFilters(pastDueReport || {}, 0);
   }
-  const filters = document.getElementById("pastDueFilters");
-  if (filters) filters.innerHTML = "";
   try {
     const results = await apiBatch([
       { action: "getPastDueReport" },
@@ -3106,16 +3164,22 @@ async function loadPastDue() {
     ]);
     pastDueReport = batchResult(results[0]);
     const listed = results[1];
-    pastDueViews = listed && listed.ok !== false && Array.isArray(listed.views) ? listed.views : [];
-    pastDueFilters = loadPastDueFilters(localStorage, state.user && state.user.email);
+    if (listed && listed.ok !== false && Array.isArray(listed.views)) pastDueViews = listed.views;
+    else if (!Array.isArray(pastDueViews)) pastDueViews = [];
+    pastDueFilters = loadPastDueFilters(localStorage, pastDueFiltersEmail());
     pastDueUndos = [];
     writeScreenCache(state.user, "pastDue", { report: pastDueReport, views: pastDueViews });
     const reportRoot = document.getElementById("view-pastdue");
-    if (!(pastDuePainted && (focusedControl(reportRoot) || (cachedReport && sameJson(cachedReport.report, pastDueReport) && sameJson(cachedReport.views, pastDueViews))))) {
+    const unchanged = !!(pastDuePainted && (focusedControl(reportRoot) || (cachedReport && sameJson(cachedReport.report, pastDueReport) && sameJson(cachedReport.views, pastDueViews))));
+    if (!unchanged || !pastDueFiltersPanelVisible()) {
       renderPastDuePage();
     }
   } catch (err) {
-    if (pastDuePainted) return;
+    if (pastDuePainted && pastDueFiltersPanelVisible()) return;
+    if (pastDueReport) {
+      renderPastDuePage();
+      return;
+    }
     setStatus("pastDueAuth", err.message, true);
   }
 }
@@ -3170,10 +3234,11 @@ function activeSavedReportViewName() {
 
 function reportsExportOptions() {
   const company = currentCompany();
+  const store = reportsRouteStore();
   return {
     company,
-    stores: viewingStores(),
-    storeLabel: company === "all" ? "" : companyLabel(company),
+    stores: reportsVisibleStores(),
+    storeLabel: store || (company === "all" ? "" : companyLabel(company)),
     savedViewName: activeSavedReportViewName(),
   };
 }
@@ -3182,12 +3247,13 @@ function renderPastDuePage() {
   const report = pastDueReport || {};
   const today = report.today || "";
   const company = currentCompany();
-  const sourceItems = company === "all" ? pastDueItems(report) : filterToStores(pastDueItems(report), viewingStores());
+  const sourceItems = reportsSourceItems(report);
   const items = filterPastDueItems(sourceItems, pastDueFilters, today);
   const groups = groupPastDueItems(items);
   pastDueExportPayload = buildReportsExport(report, pastDueFilters, reportsExportOptions());
   renderPastDueFilters(report, items.length);
-  const companyNote = company === "all" ? "" : ("Showing " + companyLabel(company) + ". ");
+  const storeNote = reportsRouteStore() ? ("Showing " + reportsRouteStore() + ". ") : "";
+  const companyNote = storeNote || (company === "all" ? "" : ("Showing " + companyLabel(company) + ". "));
   setStatus("pastDueAuth", companyNote + "As of " + (today || "") + " (" + (report.timezone || "America/Chicago") + "). " +
     items.length + " result" + (items.length === 1 ? "" : "s") + ".");
   const box = document.getElementById("pastDueBox");
@@ -3808,8 +3874,7 @@ async function logout() {
 }
 
 function openCurrentRoute() {
-  rewriteLegacyReportsHash();
-  rewriteLegacyIssuesHash();
+  rewriteLegacyHashes();
   const route = routeFromHash(location.hash || "#/home");
   if (!location.hash) {
     history.replaceState(null, "", hashForRoute(route));
@@ -3827,8 +3892,7 @@ function leaveForFaqPage() {
 
 async function init() {
   if (leaveForFaqPage()) return;
-  rewriteLegacyReportsHash();
-  rewriteLegacyIssuesHash();
+  rewriteLegacyHashes();
   startInstallOffer(window);
   bindHeaderChrome({
     onOpenDrawer: () => closeAccountMenu(),
@@ -3861,10 +3925,12 @@ async function init() {
   });
   window.addEventListener("hashchange", () => {
     if (leaveForFaqPage()) return;
-    rewriteLegacyReportsHash();
-    rewriteLegacyIssuesHash();
-    if (!state.ready) return;
-    applyRoute(routeFromHash(location.hash));
+    rewriteLegacyHashes();
+    if (!state.ready) {
+      state.pendingHashRoute = true;
+      return;
+    }
+    applyRoute(routeFromHash(location.hash || "#/home"));
   });
   window.addEventListener("b6-needs-photo", () => {
     if (!state.ready || !state.user || state.viewingAs || state.user.mustChangePassword) return;
@@ -4101,6 +4167,13 @@ function reconcileEarlyPaint(cachedMe, me) {
   }
 }
 
+function applyPendingHashRoute() {
+  if (!state.pendingHashRoute) return false;
+  state.pendingHashRoute = false;
+  openCurrentRoute();
+  return true;
+}
+
 function enterSignedIn(me) {
   applyMe(me);
   state.ready = true;
@@ -4137,6 +4210,7 @@ function enterSignedIn(me) {
     go({ name: "home" }, { replace: true });
     return;
   }
+  if (applyPendingHashRoute()) return;
   openCurrentRoute();
 }
 

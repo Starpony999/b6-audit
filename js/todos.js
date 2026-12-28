@@ -131,6 +131,20 @@ export function todoTabCounts(todos, email, recurringCount) {
   };
 }
 
+export function recurringBadgeCount(cached, listed, previous) {
+  if (listed && Array.isArray(listed.schedules)) return listed.schedules.length;
+  if (cached && Array.isArray(cached.schedules)) return cached.schedules.length;
+  const prior = Number(previous);
+  return Number.isFinite(prior) && prior > 0 ? prior : 0;
+}
+
+export function todosListStillLoading(box) {
+  if (!box) return true;
+  if (box.querySelector && box.querySelector(".screen-skeleton")) return true;
+  const text = String(box.textContent || "").replace(/\s+/g, " ").trim();
+  return text === "Loading…" || text === "Loading...";
+}
+
 export function emptyTodoTabMessage(tab, fallback, tabCount) {
   if (String(tab || "") === "other" && !tabCount) return "No other to-dos.";
   if (String(tab || "") === "recurring" && !tabCount) return "No recurring to-dos or scheduled audits.";

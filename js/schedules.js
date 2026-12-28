@@ -36,6 +36,19 @@ export function canManageRecurring(user) {
   return hasCapability(user, "todos");
 }
 
+export function generateNowNotice(result) {
+  const info = result || {};
+  const count = Number(info.created) || 0;
+  if (count && info.restored) {
+    return "Restored " + count + " missing item" + (count === 1 ? "" : "s") + " for this period.";
+  }
+  if (count) return "Created " + count + " item" + (count === 1 ? "" : "s") + ".";
+  if (info.alreadyPresent) return "This period's task is already on To-Dos.";
+  if (info.alreadyDone) return "This one-time item already created its task.";
+  if (info.nextRunDate) return "Nothing is due until " + info.nextRunDate + ".";
+  return "Nothing is due yet.";
+}
+
 export async function renderRecurringTodos(root, user, spec) {
   const info = spec || {};
   scheduleRoot = root || null;
@@ -51,6 +64,7 @@ export async function renderRecurringTodos(root, user, spec) {
     scheduleUser = user || null;
     paint(scheduleRoot, cached, info.editing || null);
     painted = true;
+    if (scheduleOnChange) scheduleOnChange(cached);
   } else {
     scheduleRoot.innerHTML = "<p class=\"muted\">Loading…</p>";
   }
@@ -324,10 +338,7 @@ function scheduleCard(data, row, editing, source) {
     button("Generate now", "", () => run(note, async () => {
       const result = await api("generateSchedules", { scheduleId: row.scheduleId });
       const fresh = await api("listSchedules");
-      const count = result.created || 0;
-      fresh.notice = count
-        ? ("Created " + count + " item" + (count === 1 ? "" : "s") + ".")
-        : (result.alreadyDone ? "This one-time item already created its task." : "Nothing was due yet.");
+      fresh.notice = generateNowNotice(result);
       return fresh;
     })),
   );

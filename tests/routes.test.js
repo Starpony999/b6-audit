@@ -113,6 +113,11 @@ test("every screen has a stable hash and parses back", () => {
   assert.equal(canonicalReportsHash("#/past-due"), "#/reports");
   assert.equal(canonicalReportsHash("#/pastdue"), "#/reports");
   assert.equal(canonicalReportsHash("#/reports"), "#/reports");
+  assert.equal(canonicalReportsHash("#/past-due?store=WPR"), "#/reports?store=WPR");
+  assert.equal(canonicalReportsHash("#/reports?store=WPR"), "#/reports?store=WPR");
+  assert.equal(routeFromHash("#/past-due?store=WPR").store, "WPR");
+  assert.equal(routeFromHash("#/reports?store=WPR").store, "WPR");
+  assert.equal(hashForRoute(routeFromHash("#/reports?store=WPR")), "#/reports?store=WPR");
   assert.equal(canonicalReportsHash("#/report"), "#/report");
   assert.equal(
     hashForRoute({ name: "logs-fill", templateId: "tpl-1", store: "WPR", dayKey: "2026-12-21T00:00:00.000Z", slotKey: "daily" }),

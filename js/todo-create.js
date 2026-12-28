@@ -1081,8 +1081,78 @@ export function schedulePayloadFromTodoCreate(fields, editing) {
   };
 }
 
+export function captureTodoCreateDraft(form) {
+  if (!form) return null;
+  const active = typeof document !== "undefined" ? document.activeElement : null;
+  const focused = !!(active && form.contains && form.contains(active));
+  return {
+    title: String((form.querySelector("#todoCreateTitleInput") || {}).value || ""),
+    details: String((form.querySelector("#todoCreateDetails") || {}).value || ""),
+    due: String((form.querySelector("#todoCreateDue") || {}).value || ""),
+    dueLocked: !!(form.querySelector("#todoCreateDueLocked") || {}).checked,
+    kind: String((form.querySelector("#todoCreateKind") || {}).value || "task"),
+    frequency: String((form.querySelector("#todoCreateFrequency") || {}).value || "once"),
+    weekday: String((form.querySelector("#todoCreateWeekday") || {}).value || ""),
+    monthDay: String((form.querySelector("#todoCreateMonthDay") || {}).value || ""),
+    start: String((form.querySelector("#todoCreateStart") || {}).value || ""),
+    dueIn: String((form.querySelector("#todoCreateDueInDays") || {}).value || ""),
+    templateId: String((form.querySelector("#todoCreateTemplate") || {}).value || ""),
+    stores: selectedTodoCreateStores(form),
+    assignees: selectedTodoCreateAssignees(form),
+    focusId: focused && active.id ? active.id : "",
+    selectionStart: focused && typeof active.selectionStart === "number" ? active.selectionStart : null,
+    selectionEnd: focused && typeof active.selectionEnd === "number" ? active.selectionEnd : null,
+  };
+}
+
+export function restoreTodoCreateDraft(form, draft) {
+  if (!form || !draft) return;
+  const title = form.querySelector("#todoCreateTitleInput");
+  const details = form.querySelector("#todoCreateDetails");
+  const due = form.querySelector("#todoCreateDue");
+  const dueLocked = form.querySelector("#todoCreateDueLocked");
+  const kind = form.querySelector("#todoCreateKind");
+  const frequency = form.querySelector("#todoCreateFrequency");
+  const weekday = form.querySelector("#todoCreateWeekday");
+  const monthDay = form.querySelector("#todoCreateMonthDay");
+  const start = form.querySelector("#todoCreateStart");
+  const dueIn = form.querySelector("#todoCreateDueInDays");
+  const template = form.querySelector("#todoCreateTemplate");
+  if (title && draft.title) title.value = draft.title;
+  if (details && draft.details) details.value = draft.details;
+  if (due && draft.due) due.value = draft.due;
+  if (dueLocked) dueLocked.checked = !!draft.dueLocked;
+  if (kind && draft.kind) kind.value = draft.kind;
+  if (frequency && draft.frequency) frequency.value = draft.frequency;
+  if (weekday && draft.weekday) weekday.value = draft.weekday;
+  if (monthDay && draft.monthDay) monthDay.value = draft.monthDay;
+  if (start && draft.start) start.value = draft.start;
+  if (dueIn && draft.dueIn !== "") dueIn.value = draft.dueIn;
+  if (template && draft.templateId) template.value = draft.templateId;
+  refreshTodoCreateRepeat(form);
+  if (draft.focusId) {
+    const focus = form.querySelector("#" + draft.focusId);
+    if (focus && focus.focus) {
+      focus.focus();
+      if (draft.selectionStart != null && typeof focus.setSelectionRange === "function") {
+        try { focus.setSelectionRange(draft.selectionStart, draft.selectionEnd); } catch (err) {}
+      }
+    }
+  }
+}
+
+export function resetTodoCreateForm(form) {
+  if (!form) return;
+  const title = form.querySelector("#todoCreateTitleInput");
+  const details = form.querySelector("#todoCreateDetails");
+  if (title) title.value = "";
+  if (details) details.value = "";
+}
+
 export function paintTodoCreateForm(form, spec) {
   const info = spec || {};
+  const preserve = !!info.preserve;
+  const draft = preserve ? captureTodoCreateDraft(form) : null;
   const stores = info.stores || [];
   const storeRoot = form.querySelector("#todoCreateStore");
   const storeStatic = form.querySelector("#todoCreateStoreStatic");
@@ -1098,26 +1168,34 @@ export function paintTodoCreateForm(form, spec) {
   const monthDay = form.querySelector("#todoCreateMonthDay");
   const start = form.querySelector("#todoCreateStart");
   const dueIn = form.querySelector("#todoCreateDueInDays");
-  if (title) title.value = "";
-  if (details) details.value = "";
-  if (due) due.value = info.dueDate || defaultDueDate();
-  if (dueLocked) dueLocked.checked = false;
-  if (kind) kind.value = "task";
-  if (frequency) frequency.value = "once";
-  if (weekday) weekday.value = "1";
-  fillMonthDayOptions(monthDay);
-  if (monthDay) monthDay.value = "1";
-  if (start) start.value = "";
-  if (dueIn) dueIn.value = "0";
-  fillTemplateOptions(form.querySelector("#todoCreateTemplate"), info.templates || [], "");
+  if (!preserve) {
+    if (title) title.value = "";
+    if (details) details.value = "";
+    if (due) due.value = info.dueDate || defaultDueDate();
+    if (dueLocked) dueLocked.checked = false;
+    if (kind) kind.value = "task";
+    if (frequency) frequency.value = "once";
+    if (weekday) weekday.value = "1";
+    fillMonthDayOptions(monthDay);
+    if (monthDay) monthDay.value = "1";
+    if (start) start.value = "";
+    if (dueIn) dueIn.value = "0";
+  } else {
+    fillMonthDayOptions(monthDay);
+    if (due && !due.value) due.value = info.dueDate || defaultDueDate();
+  }
+  fillTemplateOptions(form.querySelector("#todoCreateTemplate"), info.templates || [], preserve && draft ? draft.templateId : "");
   if (form) form._todoCreateSpec = info;
   if (form) form._todoCreateEditing = info.editing || null;
   const only = stores.length === 1 ? stores[0] : null;
   const storePicker = ensureStorePicker(storeRoot);
   if (storeRoot) storeRoot.hidden = !!only;
+  const keptStores = preserve && draft && draft.stores && draft.stores.length
+    ? draft.stores
+    : (only ? [] : (stores[0] ? [storeCode(stores[0])] : []));
   if (storePicker) {
     closeTodoCreateStorePicker(form);
-    paintStorePicker(storePicker, only ? [] : stores, only ? [] : (stores[0] ? [storeCode(stores[0])] : []));
+    paintStorePicker(storePicker, only ? [] : stores, only ? [] : keptStores);
   }
   if (storeStatic) {
     storeStatic.hidden = !only;
@@ -1133,9 +1211,10 @@ export function paintTodoCreateForm(form, spec) {
     if (search) search.value = "";
     closeTodoCreatePeoplePicker(form);
   }
-  paintPeoplePicker(assign, people, []);
+  paintPeoplePicker(assign, people, preserve && draft ? draft.assignees : []);
   refreshTodoCreateModes(form);
   refreshTodoCreateRepeat(form);
+  if (preserve && draft) restoreTodoCreateDraft(form, draft);
   return selectedStores[0] || "";
 }
 
