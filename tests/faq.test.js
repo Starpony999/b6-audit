@@ -266,6 +266,11 @@ test("top bar, footer, seams, and the app FAQ link are wired", () => {
   assert.match(foot, /Ziggi's Coffee: St\. Peters, Wentzville/);
   assert.equal(/\b(WPR|CPR|WZ|SPZ)\b/.test(foot), false);
   assert.equal(doc.querySelector(".faq-link").getAttribute("href"), "faq.html");
+  const faqLinks = Array.from(doc.querySelectorAll(".faq-link")).map((link) => link.textContent);
+  assert.deepEqual(faqLinks, ["FAQ", "Feedback"]);
+  const footText = doc.querySelector("footer").textContent;
+  assert.ok(footText.indexOf("FAQ") < footText.indexOf("Need help? Ask your manager or an admin."));
+  assert.ok(footText.indexOf("Feedback") < footText.indexOf("Need help? Ask your manager or an admin."));
   assert.match(doc.querySelector('[data-seam="pizza-ranch"] .seam-d').getAttribute("src"), /pr-torn-d\.svg/);
   assert.match(doc.querySelector('[data-seam="pizza-ranch"] .seam-p').getAttribute("src"), /pr-torn-p\.svg/);
   assert.match(doc.querySelector('[data-seam="ziggis"] .seam-d').getAttribute("src"), /zg-curve-d\.svg/);
@@ -282,7 +287,11 @@ test("top bar, footer, seams, and the app FAQ link are wired", () => {
   assert.equal(html.includes('href="#faq"'), false);
   assert.equal(html.includes('class="gh-faq"'), false);
   assert.doesNotMatch(read("css/guest-home.css"), /gh-faq/);
-  assert.match(read("css/app.css"), /\.site-footer \{[^}]*display:\s*flex/);
+  assert.match(read("css/app.css"), /\.site-footer-inner \{[^}]*display:\s*flex/);
+  assert.match(read("css/app.css"), /body \{[^}]*min-height:\s*100dvh/);
+  assert.equal(html.includes('class="gh-foot"'), false);
+  assert.match(footer, /For B6 team members/);
+  assert.match(footer, /Need help\? Ask your manager or an admin\./);
   assert.match(read("js/app.js"), /location\.replace\("faq\.html"\)/);
   const page = read("faq.html");
   assert.match(page, /css\/faq\.css/);

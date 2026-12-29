@@ -1054,7 +1054,13 @@ function paintAccount() {
 function paintSiteFooter() {
   const footer = document.getElementById("siteFooter");
   if (!footer) return;
-  footer.hidden = !state.user;
+  footer.hidden = false;
+  const signedIn = !!state.user;
+  footer.querySelectorAll(".site-footer-links a").forEach((link) => {
+    link.hidden = !signedIn;
+  });
+  const links = footer.querySelector(".site-footer-links");
+  if (links) links.hidden = !signedIn;
 }
 
 function renderFeedbackPage() {
