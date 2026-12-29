@@ -220,6 +220,8 @@ test("editor toolbar uses Move up, Move down, and Drag to move icon buttons with
   moved.querySelector(".home-widget-handle").dispatchEvent({ type: "keydown", key: "ArrowDown", preventDefault() {} });
   const afterKey = Array.from(root.querySelectorAll(".home-custom-widget")).map((node) => node.dataset.widget);
   assert.equal(afterKey[1], before[1]);
+  const focused = Array.from(root.querySelectorAll(".home-custom-widget")).find((node) => node.dataset.widget === before[1]);
+  assert.equal(document.activeElement, focused.querySelector(".home-widget-handle"));
   const css = fs.readFileSync(new URL("../css/app.css", import.meta.url), "utf8");
   assert.match(css, /\.home-widget-handle[\s\S]*border:\s*2px solid var\(--maroon\)/);
 });

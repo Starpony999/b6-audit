@@ -55,6 +55,9 @@ let layoutEditor = null;
 let layoutNotice = null;
 let renameLayoutId = "";
 let draggingWidgetId = "";
+let homeWidgetScaleObserver = null;
+let homeWidgetScaleResize = null;
+let editorFocusRestore = null;
 
 export function invalidateHome() {
   homeEpoch += 1;
@@ -62,6 +65,8 @@ export function invalidateHome() {
   layoutEditor = null;
   layoutNotice = null;
   renameLayoutId = "";
+  editorFocusRestore = null;
+  clearHomeWidgetScaleWatch();
   clearHomeBundleCache();
   panelMemo.clear();
 }
@@ -1020,10 +1025,40 @@ function bindCanvasDrop(node, targetId, model, redraw) {
   });
 }
 
-function moveEditedWidget(item, delta, nameInput, redraw) {
+function moveEditedWidget(item, delta, nameInput, redraw, focusControl) {
   if (nameInput) layoutEditor.name = nameInput.value;
   layoutEditor.widgets = movePlacedWidget(layoutEditor.widgets, item.id, delta);
+  editorFocusRestore = { widget: item.id, control: focusControl || "handle" };
   redraw();
+}
+
+function restoreEditorFocus(root) {
+  if (!editorFocusRestore || !root || typeof root.querySelectorAll !== "function") return;
+  const card = Array.from(root.querySelectorAll(".home-custom-widget")).find((node) => node.dataset.widget === editorFocusRestore.widget);
+  const selector = editorFocusRestore.control === "up"
+    ? ".home-widget-move-up"
+    : editorFocusRestore.control === "down"
+      ? ".home-widget-move-down"
+      : ".home-widget-handle";
+  const node = card && card.querySelector(selector);
+  editorFocusRestore = null;
+  if (node && !node.disabled && typeof node.focus === "function") {
+    node.focus();
+    return;
+  }
+  const handle = card && card.querySelector(".home-widget-handle");
+  if (handle && typeof handle.focus === "function") handle.focus();
+}
+
+function clearHomeWidgetScaleWatch() {
+  if (homeWidgetScaleObserver) {
+    homeWidgetScaleObserver.disconnect();
+    homeWidgetScaleObserver = null;
+  }
+  if (homeWidgetScaleResize && typeof window !== "undefined" && window.removeEventListener) {
+    window.removeEventListener("resize", homeWidgetScaleResize);
+    homeWidgetScaleResize = null;
+  }
 }
 
 function widgetEditBar(item, index, total, nameInput, redraw) {
@@ -1038,10 +1073,10 @@ function widgetEditBar(item, index, total, nameInput, redraw) {
     if (!event) return;
     if (event.key === "ArrowUp" && index > 0) {
       if (event.preventDefault) event.preventDefault();
-      moveEditedWidget(item, -1, nameInput, redraw);
+      moveEditedWidget(item, -1, nameInput, redraw, "handle");
     } else if (event.key === "ArrowDown" && index < total - 1) {
       if (event.preventDefault) event.preventDefault();
-      moveEditedWidget(item, 1, nameInput, redraw);
+      moveEditedWidget(item, 1, nameInput, redraw, "handle");
     }
   });
   const title = el("strong", "home-widget-edit-title", widgetTitle(item.id));
@@ -1052,7 +1087,7 @@ function widgetEditBar(item, index, total, nameInput, redraw) {
   up.setAttribute("title", "Move up");
   up.appendChild(toolbarIcon("up"));
   up.addEventListener("click", () => {
-    moveEditedWidget(item, -1, nameInput, redraw);
+    moveEditedWidget(item, -1, nameInput, redraw, "up");
   });
   const down = el("button", "home-widget-move home-widget-move-down");
   down.type = "button";
@@ -1061,7 +1096,7 @@ function widgetEditBar(item, index, total, nameInput, redraw) {
   down.setAttribute("title", "Move down");
   down.appendChild(toolbarIcon("down"));
   down.addEventListener("click", () => {
-    moveEditedWidget(item, 1, nameInput, redraw);
+    moveEditedWidget(item, 1, nameInput, redraw, "down");
   });
   const sizes = el("div", "home-widget-sizes");
   sizes.setAttribute("role", "group");
@@ -1154,6 +1189,7 @@ function customLayoutView(model, ctx, layout, options) {
 }
 
 function bindHomeWidgetScale(page) {
+  clearHomeWidgetScaleWatch();
   if (!page || typeof page.querySelectorAll !== "function") return;
   const apply = () => {
     const viewport = typeof window !== "undefined" && window.innerWidth ? window.innerWidth : HOME_DESKTOP_FALLBACK;
@@ -1192,11 +1228,12 @@ function bindHomeWidgetScale(page) {
   };
   apply();
   if (typeof ResizeObserver === "function") {
-    const observer = new ResizeObserver(apply);
-    observer.observe(page);
-    Array.from(page.querySelectorAll(".home-custom-widget-body")).forEach((body) => observer.observe(body));
+    homeWidgetScaleObserver = new ResizeObserver(apply);
+    homeWidgetScaleObserver.observe(page);
+    Array.from(page.querySelectorAll(".home-custom-widget-body")).forEach((body) => homeWidgetScaleObserver.observe(body));
   } else if (typeof window !== "undefined" && window.addEventListener) {
-    window.addEventListener("resize", apply);
+    homeWidgetScaleResize = apply;
+    window.addEventListener("resize", homeWidgetScaleResize);
   }
 }
 
@@ -1484,6 +1521,7 @@ export function paintHome(root, model, ctx) {
   viewState.filter = settleHomeStore(pageCtx.storage, pageCtx.user && pageCtx.user.email, model.stores);
   const redraw = () => paintHome(root, model, pageCtx);
   pageCtx._redraw = redraw;
+  clearHomeWidgetScaleWatch();
   root.innerHTML = "";
   clearNode(root);
   const page = el("div", "home");
@@ -1496,6 +1534,7 @@ export function paintHome(root, model, ctx) {
     if (!pageCtx.canSales) mountTopPanel(page, pageCtx);
     page.appendChild(layoutEditorView(model, pageCtx, redraw));
     root.appendChild(page);
+    restoreEditorFocus(root);
     return;
   }
   if (customActive) {
@@ -1511,6 +1550,7 @@ export function paintHome(root, model, ctx) {
       page.appendChild(custom ? customLayoutView(model, pageCtx, custom) : scoreView(model, pageCtx));
     }
     root.appendChild(page);
+    restoreEditorFocus(root);
     return;
   }
   mountTopPanel(page, pageCtx);
@@ -1530,6 +1570,7 @@ export function paintHome(root, model, ctx) {
     page.appendChild(custom ? customLayoutView(model, pageCtx, custom) : scoreView(model, pageCtx));
   }
   root.appendChild(page);
+  restoreEditorFocus(root);
 }
 
 async function loadHomeBundle(ctx) {
