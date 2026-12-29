@@ -171,7 +171,9 @@ test("creating a custom layout requires a trimmed name and can start from each t
   clickText(root, "New custom layout");
   assert.equal(root.querySelector(".home-layout-editor h2").textContent, "New custom layout");
   const starters = Array.from(root.querySelectorAll(".home-starter-list strong")).map((node) => node.textContent);
-  assert.deepEqual(starters, ["Start from scratch", "Today Dashboard", "Action-First Launcher", "Alert Feed", "Store Scorecard"]);
+  assert.deepEqual(starters, ["Store Scorecard", "Today Dashboard", "Action-First Launcher", "Alert Feed", "Start from scratch"]);
+  const selected = root.querySelector(".home-starter-list .home-layout-choice.is-current strong");
+  assert.equal(selected && selected.textContent, "Store Scorecard");
   clickText(root, "Save");
   assert.equal(root.querySelector(".home-layout-error").hidden, false);
   assert.match(root.querySelector(".home-layout-error").textContent, /name/i);
@@ -241,7 +243,7 @@ test("edit, rename, and delete keep Store Scorecard as the fallback", () => {
   const reset = Array.from(view.root.querySelectorAll("button")).find((node) => node.textContent === "Reset to starter template");
   assert.ok(reset);
   const first = view.root.querySelector(".home-custom-widget");
-  const down = Array.from(first.querySelectorAll("button")).find((node) => node.textContent === "Down");
+  const down = Array.from(first.querySelectorAll("button")).find((node) => node.getAttribute("aria-label") === "Move down");
   down.click();
   clickText(view.root, "Cancel");
   assert.equal(readHomeLayoutConfig(storage, user).layouts[0].widgets[0].id, starterWidgets("launcher")[0].id);
