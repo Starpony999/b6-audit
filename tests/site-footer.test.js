@@ -47,6 +47,8 @@ test("the footer sticks to the bottom of short pages and follows long pages", ()
   assert.doesNotMatch(css, /\.site-footer-logo \{[^}]*background:\s*#F0E5D1/);
   assert.match(css, /\.site-footer-links \{[^}]*flex-direction:\s*column/);
   assert.match(css, /\[data-theme="ziggis"\] \.site-footer \{ --footer-line: #441F20; \}/);
+  assert.match(css, /@media \(max-width: 699px\) \{\s*\.site-footer-brand \{ display: none; \}/);
+  assert.doesNotMatch(css, /@media \(max-width: 699px\) \{\s*\.site-footer-help \{ display: none; \}/);
 });
 
 test("the pre-login page keeps the B6 footer and hides FAQ and Feedback", () => {
@@ -69,6 +71,8 @@ test("the FAQ page footer matches the site footer content and accent line", () =
   assert.match(css, /html\[data-brand="ziggis"\] \{[\s\S]*--foot-bg: #4B96AB;/);
   assert.match(css, /html\[data-brand="ziggis"\] \{[\s\S]*--foot-fg: #FFFFFF;/);
   assert.match(css, /\.foot-links \{[^}]*flex-direction:\s*column/);
+  assert.match(css, /@media \(max-width: 699px\) \{\s*\.foot-l \{ display: none; \}/);
+  assert.doesNotMatch(css, /@media \(max-width: 699px\) \{\s*\.foot-r \{ display: none; \}/);
   assert.match(read("js/faq.js"), /feedbackLink\.textContent = "Feedback"/);
   assert.match(read("js/faq.js"), /right\.appendChild\(links\);\s*right\.appendChild\(need\);/);
 });

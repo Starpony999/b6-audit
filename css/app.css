@@ -696,6 +696,9 @@ form {
 [data-theme="ziggis"] .site-footer a:focus-visible {
   outline-color: #F0E5D1;
 }
+@media (max-width: 699px) {
+  .site-footer-brand { display: none; }
+}
 @media (min-width: 700px) {
   .site-footer-inner {
     flex-direction: row;
