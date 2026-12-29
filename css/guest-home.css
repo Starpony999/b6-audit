@@ -6,18 +6,30 @@ html.is-guest body {
   overflow-x: hidden;
 }
 html.is-guest .site-header,
-html.is-guest #viewAsBanner,
-html.is-guest .site-footer {
+html.is-guest #viewAsBanner {
   display: none !important;
+}
+html.is-guest .site-footer {
+  --footer-bg: #451C1D;
+  --footer-fg: #F0E5D1;
+  --footer-line: #ECA83A;
+}
+html.is-guest .site-footer-links {
+  display: none;
 }
 html.is-guest main#app {
   max-width: none;
   width: 100%;
   margin: 0;
   padding: 0;
+  display: flex;
+  flex-direction: column;
+  flex: 1 0 auto;
 }
 html.is-guest #view-login.view {
-  display: block;
+  display: flex;
+  flex-direction: column;
+  flex: 1 0 auto;
 }
 
 #view-login {
@@ -465,28 +477,6 @@ html.is-guest #view-login.view {
 }
 .gh-help p { font-size: 15.5px; line-height: 1.5; margin-top: 6px; color: #4C2310; }
 
-.gh-foot {
-  position: relative;
-  background: var(--gh-cream);
-  color: #4a3a2c;
-  padding: 34px 0;
-  font-size: 13px;
-  line-height: 1.6;
-  border-top: 5px solid var(--gh-gold);
-}
-.gh-foot::before {
-  content: "";
-  position: absolute;
-  left: 0;
-  right: 0;
-  top: -14px;
-  height: 2px;
-  background: var(--gh-gold);
-}
-.gh-foot-logo { height: 60px; width: auto; display: block; }
-.gh-foot-small { margin-top: 14px; }
-.gh-foot-copy { margin-top: 14px; color: var(--gh-muted); }
-
 @media (min-width: 900px) {
   .gh-wrap { padding: 0 56px; }
   .gh-bar { min-height: 84px; height: auto; }
@@ -531,10 +521,6 @@ html.is-guest #view-login.view {
   #view-login .gh-help h2 { font-size: 36px; }
   .gh-help .gh-help-copy { flex: 1; }
   .gh-help p { font-size: 18px; }
-  .gh-foot { padding: 46px 0 44px; }
-  .gh-foot .gh-wrap { display: flex; justify-content: space-between; align-items: flex-end; }
-  .gh-foot-logo { height: 72px; }
-  .gh-foot-copy { margin-top: 0; text-align: right; }
 }
 
 /* Forgot password link and the reset-password steps inside the sign-in card. */
