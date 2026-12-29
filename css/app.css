@@ -2122,6 +2122,7 @@ button.cert-picked { outline: 3px solid var(--accent); }
   outline-offset: 2px;
 }
 .home-custom-widget-body { min-width: 0; }
+.home-custom-widget-scale { min-width: 0; }
 .home-custom.is-editing .home-custom-widget-body { pointer-events: none; }
 .home-widget-edit {
   display: flex;
@@ -2132,10 +2133,34 @@ button.cert-picked { outline: 3px solid var(--accent); }
 }
 .home-widget-edit button { margin: 0; }
 .home-widget-edit-title { flex: 1 1 8rem; min-width: 0; }
-.home-widget-handle {
-  cursor: grab;
+.home-widget-handle,
+.home-widget-move {
+  cursor: pointer;
   min-width: 44px;
   min-height: 44px;
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 auto;
+  background: transparent;
+  color: var(--brand-text);
+  border: 2px solid var(--maroon);
+  border-radius: 10px;
+}
+.home-widget-handle { cursor: grab; }
+.home-widget-handle:active { cursor: grabbing; }
+.home-widget-handle svg,
+.home-widget-move svg,
+.home-widget-icon {
+  width: 20px;
+  height: 20px;
+  display: block;
+}
+.home-widget-move:disabled {
+  opacity: 0.45;
 }
 .home-widget-sizes {
   display: inline-flex;
@@ -2163,21 +2188,53 @@ button.cert-picked { outline: 3px solid var(--accent); }
 }
 .home-widget-remove { margin: 0; }
 .home-widget-pinned { font-size: 0.85rem; }
-.home-sales-shell { min-width: 0; }
+.home-sales-shell {
+  min-width: 0;
+  margin: 16px 0;
+  padding: 12px 14px 14px;
+}
+.home-custom .home-sales-shell,
+.home-custom-widget .home-sales-shell { margin: 0; }
 .home-sales-collapse {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  background: var(--card);
-  border: 1px solid var(--line);
-  border-radius: 12px;
-  padding: 8px 12px;
-  margin: 16px 0 0;
+  margin: 0 0 10px;
 }
+.home-sales-title { min-width: 0; }
 .home-sales-shell.is-collapsed .home-sales-collapse { margin-bottom: 0; }
 .home-sales-shell.is-collapsed .sales-dash-panel { display: none; }
+.home-sales-shell .sales-dash-panel {
+  margin: 0;
+  padding: 0;
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+}
 .home-sales-shell .sales-dash-title-wrap h2 { display: none; }
+.home-sales-collapse-btn {
+  margin: 0;
+  width: 44px;
+  height: 44px;
+  min-width: 44px;
+  min-height: 44px;
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 auto;
+  background: transparent;
+  color: var(--brand-text);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+}
+.home-sales-collapse-btn svg,
+.home-sales-collapse-icon {
+  width: 22px;
+  height: 22px;
+  display: block;
+}
 .home-custom-widget .home-tile span,
 .home-custom-widget .sales-kpi-label,
 .home-custom-widget .sales-kpi-value {
@@ -2195,48 +2252,45 @@ button.cert-picked { outline: 3px solid var(--accent); }
 .home-custom-widget .sales-kpi-grid {
   grid-template-columns: 1fr;
 }
-@container home-widget (max-width: 279px) {
-  .home-custom-widget .home-tiles,
-  .home-custom-widget .score-cards,
-  .home-custom-widget .home-actions,
-  .home-custom-widget .sales-kpi-grid {
-    grid-template-columns: 1fr;
+@media (max-width: 799px) {
+  @container home-widget (max-width: 279px) {
+    .home-custom-widget .home-tiles,
+    .home-custom-widget .score-cards,
+    .home-custom-widget .home-actions,
+    .home-custom-widget .sales-kpi-grid {
+      grid-template-columns: 1fr;
+    }
+    .sales-kpi-card,
+    .score-card,
+    .home-action {
+      padding: 12px;
+    }
   }
-  .sales-kpi-card,
-  .score-card,
-  .home-action {
-    padding: 12px;
+  @container home-widget (min-width: 280px) and (max-width: 519px) {
+    .home-custom-widget .home-tiles,
+    .home-custom-widget .score-cards,
+    .home-custom-widget .home-actions,
+    .home-custom-widget .sales-kpi-grid {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
   }
-}
-@container home-widget (min-width: 280px) and (max-width: 519px) {
-  .home-custom-widget .home-tiles,
-  .home-custom-widget .score-cards,
-  .home-custom-widget .home-actions,
-  .home-custom-widget .sales-kpi-grid {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
+  @container home-widget (min-width: 520px) {
+    .home-custom-widget .home-tiles,
+    .home-custom-widget .score-cards,
+    .home-custom-widget .sales-kpi-grid {
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+    }
+    .home-custom-widget .home-actions {
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+    }
   }
-}
-@container home-widget (min-width: 520px) {
-  .home-custom-widget .home-tiles,
-  .home-custom-widget .score-cards,
-  .home-custom-widget .sales-kpi-grid {
-    grid-template-columns: repeat(4, minmax(0, 1fr));
+  @container home-widget (min-width: 760px) {
+    .home-custom-widget .home-actions {
+      grid-template-columns: repeat(5, minmax(0, 1fr));
+    }
   }
-  .home-custom-widget .home-actions {
-    grid-template-columns: repeat(4, minmax(0, 1fr));
-  }
-}
-@container home-widget (min-width: 760px) {
-  .home-custom-widget .home-actions {
-    grid-template-columns: repeat(5, minmax(0, 1fr));
-  }
-}
-.home-sales-collapse {
-  flex-wrap: wrap;
 }
 .home-sales-collapse strong { min-width: 0; }
-.home-sales-collapse-btn { margin: 0; min-height: 36px; white-space: nowrap; }
-.home-custom .home-sales-collapse { margin-top: 0; }
 @media (min-width: 800px) {
   .home-starter-list { grid-template-columns: 1fr 1fr; }
   .home-layout-workspace {
@@ -2258,6 +2312,24 @@ button.cert-picked { outline: 3px solid var(--accent); }
   .home-custom-widget.is-half { grid-column: span 1; }
   .home-custom-widget.is-one { grid-column: span 2; }
   .home-custom-widget.is-two { grid-column: span 4; }
+  .home-custom-widget {
+    --home-widget-ref: 440px;
+  }
+  .home-custom-widget-body {
+    container-type: inline-size;
+    container-name: home-widget-body;
+    overflow: hidden;
+  }
+  .home-custom-widget-scale {
+    width: var(--home-widget-ref);
+    zoom: calc(100cqw / var(--home-widget-ref));
+  }
+  .home-custom-widget .home-tiles,
+  .home-custom-widget .score-cards,
+  .home-custom-widget .home-actions,
+  .home-custom-widget .sales-kpi-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
 }
 .home-chips { flex-wrap: wrap; }
 .home-chip {

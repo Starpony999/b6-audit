@@ -173,37 +173,37 @@ test("editor add, remove, reorder, and resize update the live canvas and unused 
   assert.ok(root.querySelector(".home-custom.is-editing"));
   root.querySelector("#homeLayoutName").value = "Live board";
   const unusedBefore = Array.from(root.querySelectorAll(".home-unused-widget")).map((node) => node.dataset.widget);
-  assert.equal(unusedBefore.includes("weekTodos"), true);
+  assert.equal(unusedBefore.includes("checklists"), true);
   assert.equal(unusedBefore.includes("salesLabor"), false);
-  const addWeek = Array.from(root.querySelectorAll(".home-unused-widget")).find((node) => node.dataset.widget === "weekTodos");
-  addWeek.querySelector(".home-unused-add").click();
-  assert.ok(widgetCard(root, "weekTodos"));
-  assert.equal(widgetCard(root, "weekTodos").textContent.includes("This Week's To-Do's"), true);
-  assert.equal(Array.from(root.querySelectorAll(".home-unused-widget")).some((node) => node.dataset.widget === "weekTodos"), false);
+  const addChecklists = Array.from(root.querySelectorAll(".home-unused-widget")).find((node) => node.dataset.widget === "checklists");
+  addChecklists.querySelector(".home-unused-add").click();
+  assert.ok(widgetCard(root, "checklists"));
+  assert.equal(Array.from(root.querySelectorAll(".home-unused-widget")).some((node) => node.dataset.widget === "checklists"), false);
 
-  const addLinks = Array.from(root.querySelectorAll(".home-unused-widget")).find((node) => node.dataset.widget === "links");
-  addLinks.querySelector(".home-unused-add").click();
-  const week = widgetCard(root, "weekTodos");
-  Array.from(week.querySelectorAll("button")).find((node) => node.textContent === "Down").click();
+  const addAudits = Array.from(root.querySelectorAll(".home-unused-widget")).find((node) => node.dataset.widget === "audits");
+  addAudits.querySelector(".home-unused-add").click();
+  const checklists = widgetCard(root, "checklists");
+  Array.from(checklists.querySelectorAll("button")).find((node) => node.getAttribute("aria-label") === "Move down").click();
   const order = Array.from(root.querySelectorAll(".home-custom-widget")).map((node) => node.dataset.widget);
-  assert.ok(order.indexOf("links") < order.indexOf("weekTodos"));
+  assert.ok(order.indexOf("audits") < order.indexOf("checklists"));
 
-  const sizeBtn = Array.from(widgetCard(root, "weekTodos").querySelectorAll(".home-widget-size")).find((node) => node.textContent === "1/2 col");
+  const sizeBtn = Array.from(widgetCard(root, "checklists").querySelectorAll(".home-widget-size")).find((node) => node.textContent === "Small");
   sizeBtn.click();
-  assert.equal(widgetCard(root, "weekTodos").dataset.size, "half");
-  Array.from(widgetCard(root, "weekTodos").querySelectorAll(".home-widget-size")).find((node) => node.textContent === "2 cols").click();
-  assert.equal(widgetCard(root, "weekTodos").dataset.size, "two");
+  assert.equal(widgetCard(root, "checklists").dataset.size, "half");
+  Array.from(widgetCard(root, "checklists").querySelectorAll(".home-widget-size")).find((node) => node.textContent === "Large").click();
+  assert.equal(widgetCard(root, "checklists").dataset.size, "two");
 
-  Array.from(widgetCard(root, "links").querySelectorAll("button")).find((node) => node.textContent === "Remove").click();
-  assert.equal(widgetCard(root, "links"), undefined);
-  assert.equal(Array.from(root.querySelectorAll(".home-unused-widget")).some((node) => node.dataset.widget === "links"), true);
+  Array.from(widgetCard(root, "audits").querySelectorAll("button")).find((node) => node.textContent === "Remove").click();
+  assert.equal(widgetCard(root, "audits"), undefined);
+  assert.equal(Array.from(root.querySelectorAll(".home-unused-widget")).some((node) => node.dataset.widget === "audits"), true);
 
   clickText(root, "Save");
   const saved = readHomeLayoutConfig(storage, user);
   assert.equal(saved.layouts[0].name, "Live board");
-  assert.equal(saved.layouts[0].widgets.find((item) => item.id === "weekTodos").enabled, true);
-  assert.equal(saved.layouts[0].widgets.find((item) => item.id === "weekTodos").column, "two");
-  assert.equal(saved.layouts[0].widgets.find((item) => item.id === "links").enabled, false);
+  assert.equal(saved.layouts[0].widgets.find((item) => item.id === "checklists").enabled, true);
+  assert.equal(saved.layouts[0].widgets.find((item) => item.id === "checklists").column, "two");
+  assert.equal(saved.layouts[0].starter, "scorecard");
+  assert.equal(saved.layouts[0].widgets.find((item) => item.id === "audits").enabled, false);
   assert.equal(saved.layouts[0].widgets.find((item) => item.id === "salesLabor").enabled, true);
 });
 
@@ -299,10 +299,10 @@ test("Sales & Labor collapse stays for the local calendar day and expands the ne
   });
   const collapse = root.querySelector(".home-sales-collapse-btn");
   assert.ok(collapse);
-  assert.equal(collapse.textContent, "Collapse");
+  assert.equal(collapse.getAttribute("aria-label"), "Collapse");
   collapse.click();
   assert.equal(root.querySelector(".home-sales-shell").classList.contains("is-collapsed"), true);
-  assert.equal(root.querySelector(".home-sales-collapse-btn").textContent, "Expand");
+  assert.equal(root.querySelector(".home-sales-collapse-btn").getAttribute("aria-label"), "Expand");
   assert.equal(root.querySelector("#homeSalesDashboard").hidden, true);
   assert.equal(isSalesLaborCollapsed(storage, user, null, today), true);
 
@@ -314,7 +314,7 @@ test("Sales & Labor collapse stays for the local calendar day and expands the ne
     now: tomorrow,
     salesData: { ok: true, configured: false, stores: {}, comments: [] },
   });
-  assert.equal(root.querySelector(".home-sales-collapse-btn").textContent, "Collapse");
+  assert.equal(root.querySelector(".home-sales-collapse-btn").getAttribute("aria-label"), "Collapse");
   assert.equal(root.querySelector("#homeSalesDashboard").hidden, false);
 });
 
@@ -350,11 +350,15 @@ test("desktop Home grid CSS uses 4 tracks and phones stack widgets in one column
   assert.match(css, /\.home-custom-widget\.is-one\s*\{\s*grid-column:\s*span 2;/);
   assert.match(css, /\.home-custom-widget\.is-two\s*\{\s*grid-column:\s*span 4;/);
   assert.match(css, /\.home-custom-widget\s*\{[^}]*container-type:\s*inline-size/);
-  assert.match(css, /@container home-widget \(max-width: 279px\)[\s\S]*\.sales-kpi-grid[\s\S]*grid-template-columns:\s*1fr/);
+  assert.match(css, /@media \(max-width: 799px\)[\s\S]*@container home-widget \(max-width: 279px\)[\s\S]*\.sales-kpi-grid[\s\S]*grid-template-columns:\s*1fr/);
   assert.match(css, /@container home-widget \(min-width: 280px\) and \(max-width: 519px\)[\s\S]*repeat\(2,\s*minmax\(0,\s*1fr\)\)/);
   assert.match(css, /@container home-widget \(min-width: 520px\)[\s\S]*repeat\(4,\s*minmax\(0,\s*1fr\)\)/);
+  assert.match(css, /@media \(min-width: 800px\)[\s\S]*\.home-custom-widget-scale[\s\S]*zoom:\s*calc\(100cqw \/ var\(--home-widget-ref\)\)/);
+  assert.match(css, /@media \(min-width: 800px\)[\s\S]*\.home-custom-widget \.sales-kpi-grid[\s\S]*repeat\(2,\s*minmax\(0,\s*1fr\)\)/);
   assert.match(css, /\.home-custom-widget \.score-cards[\s\S]*grid-template-columns:\s*1fr/);
-  assert.match(css, /\.home-sales-collapse-btn[\s\S]*white-space:\s*nowrap/);
+  assert.match(css, /\.home-sales-collapse-btn[\s\S]*min-width:\s*44px/);
+  assert.match(css, /\.home-widget-handle[\s\S]*min-width:\s*44px/);
+  assert.match(css, /\.home-widget-move[\s\S]*min-height:\s*44px/);
   assert.match(css, /\.home-unused-tray[\s\S]*position:\s*sticky/);
   assert.match(css, /\.home-unused-list[\s\S]*overflow-x:\s*auto/);
   assert.match(css, /\.home-unused-tray\.is-drop-target/);

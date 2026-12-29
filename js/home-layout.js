@@ -28,19 +28,23 @@ export const CUSTOM_LAYOUT_CAP_MESSAGE = "You can save up to 3 custom layouts. D
 export const HOME_WIDGET_SIZES = ["half", "one", "two"];
 export const HOME_WIDGET_COLUMNS = HOME_WIDGET_SIZES;
 export const HOME_WIDGET_SIZE_LABELS = {
-  half: "1/2 col",
-  one: "1 col",
-  two: "2 cols",
+  half: "Small",
+  one: "Medium",
+  two: "Large",
 };
 export const DEFAULT_WIDGET_STYLE = "default";
+export const DEFAULT_CUSTOM_STARTER = "scorecard";
 export const PINNED_HOME_WIDGETS = ["salesLabor"];
 export const HOME_STARTERS = [
-  { id: "scratch", title: "Start from scratch", blurb: "Turn on only the widgets you want." },
+  { id: "scorecard", title: "Store Scorecard", blurb: "A card for each store, This Week's To-Do's, and certification progress." },
   { id: "today", title: "Today Dashboard", blurb: "See today's checklists, This Week's To-Do's, audits, and past due work." },
   { id: "launcher", title: "Action-First Launcher", blurb: "Large buttons for audits, certifications, past due, and links." },
   { id: "feed", title: "Alert Feed", blurb: "One list sorted by what is most urgent, with a store filter." },
-  { id: "scorecard", title: "Store Scorecard", blurb: "A card for each store, This Week's To-Do's, and certification progress." },
+  { id: "scratch", title: "Start from scratch", blurb: "Turn on only the widgets you want." },
 ];
+export const HOME_WIDGET_DESIGN_WIDTH = 440;
+export const HOME_DESKTOP_MIN_WIDTH = 800;
+export const HOME_WIDGET_SIZE_SCALE = { half: 0.5, one: 1, two: 2 };
 export const HOME_WIDGETS = [
   { id: "salesLabor", title: "Sales & Labor" },
   { id: "scorecards", title: "Store Scorecards" },
@@ -193,10 +197,37 @@ export function validateLayoutName(name) {
 
 export function cleanColumn(value) {
   const column = String(value || "").trim().toLowerCase();
-  if (column === "left" || column === "right" || column === "1" || column === "1 col" || column === "col" || column === "one") return "one";
-  if (column === "full" || column === "2" || column === "2 cols" || column === "two") return "two";
-  if (column === "half" || column === "1/2" || column === "1/2 col") return "half";
+  if (column === "left" || column === "right" || column === "1" || column === "1 col" || column === "col" || column === "one" || column === "medium") return "one";
+  if (column === "full" || column === "2" || column === "2 cols" || column === "two" || column === "large") return "two";
+  if (column === "half" || column === "1/2" || column === "1/2 col" || column === "small") return "half";
   return "two";
+}
+
+export function homeWidgetDesignWidth() {
+  return HOME_WIDGET_DESIGN_WIDTH;
+}
+
+export function homeWidgetScale(actualWidth, options) {
+  const opts = options || {};
+  const viewport = opts.viewportWidth;
+  if (viewport != null && Number(viewport) < HOME_DESKTOP_MIN_WIDTH) return 1;
+  const width = Number(actualWidth);
+  const design = Number(opts.designWidth) > 0 ? Number(opts.designWidth) : HOME_WIDGET_DESIGN_WIDTH;
+  if (!Number.isFinite(width) || width <= 0 || !design) return 1;
+  return width / design;
+}
+
+export function homeWidgetScaledHeight(designHeight, scale) {
+  const height = Number(designHeight);
+  const factor = Number(scale);
+  if (!Number.isFinite(height) || height < 0) return 0;
+  if (!Number.isFinite(factor) || factor <= 0) return height;
+  return height * factor;
+}
+
+export function homeWidgetScaleForSize(size) {
+  const key = cleanColumn(size);
+  return HOME_WIDGET_SIZE_SCALE[key] || 1;
 }
 
 export function cleanStyle(value) {
