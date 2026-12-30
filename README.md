@@ -58,6 +58,8 @@ https://app.b6management.com/
 | `.github/workflows/pages.yml` | GitHub Actions. Publishes the site when `main` changes. Do not paste this into Apps Script. |
 | `apps-script/Code.gs` | **Apps Script only.** Extensions → Apps Script on the audit spreadsheet → select all of `Code.gs` → paste this whole file. |
 | `apps-script/FaqData.gs` | **Apps Script only.** The signed-in FAQ copy. Paste it as a second script file named `FaqData.gs`. The website does not load this file. |
+| `apps-script/EmailParse.gs` | **Apps Script only.** Parsers for Pizza Ranch request forms and brand newsletters. |
+| `apps-script/EmailIngest.gs` | **Apps Script only.** Gmail ingest, News storage, and the News page actions. |
 | `apps-script/appsscript.json` | **Apps Script only.** The manifest (timezone, "run as me", "anyone"). |
 | `tests/` | Stays in the repo. These are automatic checks. Do not paste them into Apps Script and do not upload them to the sheet. |
 | `package.json` | Stays in the repo so `node --test` can run. There is no build step. |
@@ -227,6 +229,22 @@ python3 -m http.server 4173
 ```
 
 Open http://127.0.0.1:4173 . Sign-in still needs the deployed `/exec` URL in `js/config.js`.
+
+### 8b. Store request emails and News (once)
+
+Forward Pizza Ranch request forms and the Weekly Buzz / Pizza Ranch News issues to **`noreply.b6ranch@gmail.com`**, the Google account that owns the script. After the Apps Script deploy:
+
+1. Sign in to Google as `noreply.b6ranch@gmail.com`.
+2. Open the audit spreadsheet, then **Extensions → Apps Script**.
+3. Run **authorizeGmail** and allow Gmail when Google asks.
+4. Run **installEmailIngestTriggers**. Running it again is safe.
+
+The ingest job searches Gmail every 15 minutes:
+
+- `(subject:"Donation / Sponsorship Request Form Submission" OR subject:"Fundraiser Request Form Submission" OR subject:"Catering Request Form Submission") -label:B6/Processed`
+- `(subject:"Weekly Buzz" OR subject:"Pizza Ranch News") -label:B6/Processed`
+
+News stays admin-only until an admin turns on **News visible to managers** in Settings.
 
 ### 9. Daily reminder email (once)
 

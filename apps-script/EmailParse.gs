@@ -1,0 +1,586 @@
+/**
+ * Email parsers for store request forms and brand newsletters.
+ * Pure functions only: no Gmail, Sheets, or XmlService. Node tests load this
+ * file the same way Apps Script does.
+ */
+
+var REQUEST_FORM_SENDER_ = 'no-reply@mailgun.clickrain.net';
+var REQUEST_SUBJECTS_ = {
+  donation: 'Donation / Sponsorship Request Form Submission',
+  fundraiser: 'Fundraiser Request Form Submission',
+  catering: 'Catering Request Form Submission'
+};
+var NEWS_CELL_MAX_ = 49000;
+var NEWS_DEFAULT_WEEKS_ = 4;
+
+function decodeHtmlEntities_(text) {
+  var s = String(text == null ? '' : text);
+  s = s.replace(/&nbsp;/gi, ' ');
+  s = s.replace(/&amp;/gi, '&');
+  s = s.replace(/&lt;/gi, '<');
+  s = s.replace(/&gt;/gi, '>');
+  s = s.replace(/&quot;/gi, '"');
+  s = s.replace(/&#39;|&apos;/gi, "'");
+  s = s.replace(/&#(\d+);/g, function (_, n) {
+    var code = Number(n);
+    return code ? String.fromCharCode(code) : '';
+  });
+  s = s.replace(/&#x([0-9a-f]+);/gi, function (_, n) {
+    var code = parseInt(n, 16);
+    return code ? String.fromCharCode(code) : '';
+  });
+  return s;
+}
+
+function stripTags_(html) {
+  return decodeHtmlEntities_(String(html || '').replace(/<script[\s\S]*?<\/script>/gi, ' ')
+    .replace(/<style[\s\S]*?<\/style>/gi, ' ')
+    .replace(/<[^>]+>/g, ' '))
+    .replace(/\u00a0/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function collapseSpace_(text) {
+  return String(text || '').replace(/\u00a0/g, ' ').replace(/\s+/g, ' ').trim();
+}
+
+function cleanEmailSubject_(subject) {
+  var s = collapseSpace_(subject);
+  var reply = false;
+  while (/^(fw|fwd|re)\s*:/i.test(s)) {
+    if (/^re\s*:/i.test(s)) reply = true;
+    s = collapseSpace_(s.replace(/^(fw|fwd|re)\s*:\s*/i, ''));
+  }
+  return { reply: reply, subject: s };
+}
+
+function stripForwardingChrome_(raw) {
+  var html = String(raw || '');
+  html = html.replace(/<!--[\s\S]*?-->/g, ' ');
+  var markers = [
+    /-{2,}\s*Forwarded message\s*-{2,}/i,
+    /Begin forwarded message:/i,
+    /-----Original Message-----/i,
+    /________________________________/,
+    /From:\s*.+\nSent:\s*.+\nTo:\s*.+\nSubject:\s*.+/i
+  ];
+  var cut = -1;
+  for (var i = 0; i < markers.length; i++) {
+    var m = html.search(markers[i]);
+    if (m !== -1 && (cut === -1 || m < cut)) cut = m;
+  }
+  if (cut !== -1) {
+    var after = html.slice(cut);
+    var htmlStart = after.search(/<html|<body|<p\b|<h2\b|<div\b/i);
+    if (htmlStart !== -1) html = after.slice(htmlStart);
+    else {
+      var blank = after.search(/\n\s*\n/);
+      html = blank !== -1 ? after.slice(blank) : after;
+    }
+  }
+  html = html.replace(/<div[^>]*class="[^"]*gmail_signature[\s\S]*$/i, '');
+  return html;
+}
+
+function extractEmailAddress_(value) {
+  var s = String(value || '');
+  var angle = s.match(/<([^>]+@[^>]+)>/);
+  if (angle) return angle[1].toLowerCase().trim();
+  var plain = s.match(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/i);
+  return plain ? plain[0].toLowerCase() : '';
+}
+
+function storeFromRestaurantName_(value) {
+  var t = String(value || '').toLowerCase().replace(/pizza\s*ranch/g, ' ');
+  if (t.indexOf('cottleville') !== -1) return 'CPR';
+  if (t.indexOf('wentzville') !== -1) return 'WPR';
+  return '';
+}
+
+function storeFromMailboxBlob_(blob) {
+  var t = String(blob || '').toLowerCase();
+  if (t.indexOf('cottleville@pizzaranch.com') !== -1) return 'CPR';
+  if (t.indexOf('wentzville@pizzaranch.com') !== -1) return 'WPR';
+  if (/\bcottleville\b/.test(t) && t.indexOf('pizza') !== -1) return 'CPR';
+  if (/\bwentzville\b/.test(t) && t.indexOf('pizza ranch') !== -1) return 'WPR';
+  return '';
+}
+
+function parseRequestDateTime_(value) {
+  var s = collapseSpace_(value);
+  var iso = s.match(/\b(\d{4})-(\d{2})-(\d{2})(?:[ T](\d{1,2}):(\d{2}))?/);
+  if (iso) {
+    return {
+      key: iso[1] + '-' + iso[2] + '-' + iso[3],
+      time: iso[4] ? ((iso[4].length < 2 ? '0' : '') + iso[4] + ':' + iso[5]) : '',
+      label: iso[1] + '-' + iso[2] + '-' + iso[3] + (iso[4] ? ' ' + iso[4] + ':' + iso[5] : '')
+    };
+  }
+  var us = s.match(/\b(\d{1,2})-(\d{1,2})-(\d{4})(?:[ T](\d{1,2}):(\d{2}))?/);
+  if (us) {
+    var mm = (us[1].length < 2 ? '0' : '') + us[1];
+    var dd = (us[2].length < 2 ? '0' : '') + us[2];
+    return {
+      key: us[3] + '-' + mm + '-' + dd,
+      time: us[4] ? ((us[4].length < 2 ? '0' : '') + us[4] + ':' + us[5]) : '',
+      label: mm + '-' + dd + '-' + us[3] + (us[4] ? ' ' + us[4] + ':' + us[5] : '')
+    };
+  }
+  return null;
+}
+
+function emptyIfNoResponse_(value) {
+  var s = collapseSpace_(value);
+  if (!s || /^no response\.?$/i.test(s)) return '';
+  return s;
+}
+
+function parseRequestFieldsFromHtml_(html) {
+  var fields = [];
+  var re = /<p\b[^>]*>\s*<strong\b[^>]*>([\s\S]*?)<\/strong>\s*<br\s*\/?>\s*([\s\S]*?)<\/p>/gi;
+  var match;
+  while ((match = re.exec(html))) {
+    var label = collapseSpace_(stripTags_(match[1])).replace(/:$/, '');
+    var valueHtml = match[2];
+    var after = html.slice(match.index + match[0].length);
+    var list = after.match(/^\s*<ul\b[^>]*>([\s\S]*?)<\/ul>/i);
+    if (list && (!collapseSpace_(stripTags_(valueHtml)) || /desired menu items/i.test(label))) {
+      var items = [];
+      list[1].replace(/<li\b[^>]*>([\s\S]*?)<\/li>/gi, function (_, item) {
+        var text = emptyIfNoResponse_(stripTags_(item));
+        if (text) items.push(text);
+        return '';
+      });
+      if (items.length) valueHtml = items.join(', ');
+    }
+    fields.push({ label: label, value: emptyIfNoResponse_(stripTags_(valueHtml)) });
+  }
+  return fields;
+}
+
+function parseRequestFieldsFromText_(text) {
+  var lines = String(text || '').split(/\r?\n/).map(function (line) { return collapseSpace_(line); });
+  var fields = [];
+  var i = 0;
+  while (i < lines.length) {
+    if (!lines[i]) { i++; continue; }
+    var label = lines[i].replace(/:$/, '');
+    var value = '';
+    if (i + 1 < lines.length) value = lines[i + 1];
+    if (label && value && label.length < 90 && !/^source store:|^from:|^subject:|^received:/i.test(label)) {
+      fields.push({ label: label, value: emptyIfNoResponse_(value) });
+      i += 2;
+      continue;
+    }
+    i++;
+  }
+  return fields;
+}
+
+function fieldValue_(fields, names) {
+  var wanted = (names || []).map(function (n) { return String(n).toLowerCase(); });
+  for (var i = 0; i < fields.length; i++) {
+    var label = String(fields[i].label || '').toLowerCase();
+    for (var j = 0; j < wanted.length; j++) {
+      if (label === wanted[j] || label.indexOf(wanted[j]) !== -1) return fields[i].value;
+    }
+  }
+  return '';
+}
+
+function requestKindFromSubject_(subject) {
+  var s = cleanEmailSubject_(subject).subject.toLowerCase();
+  if (s.indexOf('donation') !== -1 && s.indexOf('sponsorship') !== -1) return 'donation';
+  if (s.indexOf('fundraiser request') !== -1) return 'fundraiser';
+  if (s.indexOf('catering request') !== -1) return 'catering';
+  return '';
+}
+
+function looksLikeRequestForm_(msg) {
+  var from = extractEmailAddress_(msg && msg.from);
+  var blob = [msg && msg.from, msg && msg.html, msg && msg.text, msg && msg.body].join('\n').toLowerCase();
+  var senderOk = from === REQUEST_FORM_SENDER_ || blob.indexOf(REQUEST_FORM_SENDER_) !== -1;
+  var kind = requestKindFromSubject_(msg && msg.subject);
+  return !!(senderOk && kind);
+}
+
+function shouldIgnoreRequestEmail_(msg) {
+  var cleaned = cleanEmailSubject_(msg && msg.subject);
+  if (cleaned.reply) return true;
+  var from = extractEmailAddress_(msg && msg.from);
+  var blob = [msg && msg.from, msg && msg.subject, msg && msg.html, msg && msg.text].join('\n').toLowerCase();
+  if (from.indexOf('ezcater.com') !== -1 || blob.indexOf('ezcater') !== -1) return true;
+  if (!looksLikeRequestForm_(msg) && !requestKindFromSubject_(msg && msg.subject)) return true;
+  return false;
+}
+
+function requestDueDateKey_(receivedKey, eventKey) {
+  var received = receivedKey || '';
+  var plus3 = received;
+  if (/^\d{4}-\d{2}-\d{2}$/.test(received)) {
+    var parts = received.split('-');
+    var dt = new Date(Date.UTC(Number(parts[0]), Number(parts[1]) - 1, Number(parts[2])));
+    dt.setUTCDate(dt.getUTCDate() + 3);
+    plus3 = dt.toISOString().slice(0, 10);
+  }
+  if (eventKey && /^\d{4}-\d{2}-\d{2}$/.test(eventKey) && eventKey < plus3) return eventKey;
+  return plus3;
+}
+
+function formatRequestDetails_(parsed) {
+  var lines = [];
+  if (parsed.needsReview) lines.push('Needs review');
+  lines.push('Type: ' + (parsed.kindLabel || parsed.kind || 'Request'));
+  if (parsed.store) lines.push('Store: ' + parsed.store);
+  (parsed.fields || []).forEach(function (field) {
+    lines.push(field.label + ': ' + (field.value || '—'));
+  });
+  if (parsed.needsReview && parsed.rawText) {
+    lines.push('');
+    lines.push('Original message:');
+    lines.push(parsed.rawText);
+  }
+  return lines.join('\n');
+}
+
+function parseStoreRequestEmail_(msg) {
+  msg = msg || {};
+  var cleaned = cleanEmailSubject_(msg.subject);
+  if (cleaned.reply) return { ignore: true, reason: 'reply' };
+  var from = extractEmailAddress_(msg.from);
+  var combined = [msg.from, msg.to, msg.cc, msg.deliveredTo, msg.html, msg.text, msg.body].join('\n');
+  if (from.indexOf('ezcater.com') !== -1 || /ezcater/i.test(combined) && /ezcater order/i.test(String(msg.subject || ''))) {
+    return { ignore: true, reason: 'ezcater' };
+  }
+  var kind = requestKindFromSubject_(cleaned.subject);
+  var senderOk = from === REQUEST_FORM_SENDER_ || combined.toLowerCase().indexOf(REQUEST_FORM_SENDER_) !== -1;
+  if (!kind || !senderOk) return { ignore: true, reason: 'out-of-scope' };
+
+  var html = stripForwardingChrome_(msg.html || msg.body || '');
+  var text = stripForwardingChrome_(msg.text || '');
+  var fields = html.indexOf('<') !== -1 ? parseRequestFieldsFromHtml_(html) : [];
+  if (!fields.length) fields = parseRequestFieldsFromText_(text || stripTags_(html));
+
+  var restaurant = fieldValue_(fields, ['pizza ranch restaurant', 'restaurant', 'store']);
+  var store = storeFromRestaurantName_(restaurant) || storeFromMailboxBlob_(combined);
+  var first = fieldValue_(fields, ['first name']);
+  var last = fieldValue_(fields, ['last name']);
+  var name = collapseSpace_([first, last].filter(Boolean).join(' '));
+  var org = fieldValue_(fields, ['organization name', 'organization']);
+  var eventRaw = fieldValue_(fields, ['date & time of event', 'date and time of event', 'desired month/timeframe', 'event date']);
+  var event = parseRequestDateTime_(eventRaw);
+  var guests = fieldValue_(fields, ['estimated number of guests', 'guests']);
+  var receivedKey = '';
+  if (msg.date) {
+    var d = new Date(msg.date);
+    if (!isNaN(d.getTime())) receivedKey = d.toISOString().slice(0, 10);
+  }
+  if (!receivedKey && msg.receivedKey) receivedKey = msg.receivedKey;
+
+  var parsedOk = fields.length >= 4 && !!store;
+  var kindLabel = kind === 'donation' ? 'Donation' : (kind === 'fundraiser' ? 'Fundraiser' : 'Catering');
+  var title = '';
+  if (kind === 'donation') {
+    title = 'Donation request: ' + (org || name || 'Unknown') + (event ? ' (' + event.key + ')' : '');
+  } else if (kind === 'fundraiser') {
+    title = 'Fundraiser request: ' + (org || name || 'Unknown');
+  } else {
+    title = 'Catering request: ' + (name || org || 'Unknown') + (guests ? ', ' + guests + ' guests' : '') + (event ? ', ' + event.key : '');
+  }
+  if (!parsedOk) title = 'Needs review: ' + (kindLabel + ' request');
+
+  var rawText = stripTags_(html || text).slice(0, 3500);
+  var parsed = {
+    ignore: false,
+    kind: kind,
+    kindLabel: kindLabel,
+    store: store,
+    fields: fields,
+    title: title.slice(0, 140),
+    eventDate: event ? event.key : '',
+    dueDate: requestDueDateKey_(receivedKey, event ? event.key : ''),
+    needsReview: !parsedOk,
+    rawText: rawText
+  };
+  parsed.details = formatRequestDetails_(parsed).slice(0, 4000);
+  return parsed;
+}
+
+function newsContentHash_(text) {
+  var s = String(text || '');
+  var h = 2166136261;
+  for (var i = 0; i < s.length; i++) {
+    h ^= s.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return ('00000000' + (h >>> 0).toString(16)).slice(-8);
+}
+
+function normalizeNewsTitle_(title) {
+  return collapseSpace_(String(title || '')
+    .toLowerCase()
+    .replace(/[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}]/gu, ' ')
+    .replace(/[^a-z0-9\s]/g, ' ')
+    .replace(/\s+/g, ' '));
+}
+
+function normalizeNewsText_(html) {
+  return collapseSpace_(stripTags_(html).toLowerCase());
+}
+
+function sanitizeNewsHtml_(html) {
+  var s = String(html || '');
+  s = s.replace(/<script[\s\S]*?<\/script>/gi, '');
+  s = s.replace(/<style[\s\S]*?<\/style>/gi, '');
+  s = s.replace(/<iframe[\s\S]*?<\/iframe>/gi, '');
+  s = s.replace(/<object[\s\S]*?<\/object>/gi, '');
+  s = s.replace(/<embed\b[^>]*>/gi, '');
+  s = s.replace(/on[a-z]+\s*=\s*("[^"]*"|'[^']*'|[^\s>]+)/gi, '');
+  s = s.replace(/<\/?([a-z0-9]+)([^>]*)>/gi, function (full, tag, attrs) {
+    var name = String(tag || '').toLowerCase();
+    var allowed = {
+      p: 1, br: 1, strong: 1, b: 1, em: 1, i: 1, u: 1, ul: 1, ol: 1, li: 1,
+      a: 1, img: 1, h2: 1, h3: 1, span: 1, div: 1, table: 1, thead: 1, tbody: 1,
+      tr: 1, td: 1, th: 1, blockquote: 1
+    };
+    if (!allowed[name]) return '';
+    if (name === 'table' || name === 'thead' || name === 'tbody' || name === 'tr' || name === 'td' || name === 'th') return '';
+    if (full.charAt(1) === '/') return '</' + name + '>';
+    if (name === 'br') return '<br>';
+    var keep = '';
+    if (name === 'a') {
+      var href = String(attrs || '').match(/\bhref\s*=\s*("([^"]*)"|'([^']*)'|([^\s>]+))/i);
+      var url = href ? (href[2] || href[3] || href[4] || '') : '';
+      if (/^(https?:|mailto:)/i.test(url)) keep += ' href="' + url.replace(/"/g, '') + '"';
+      keep += ' rel="noopener noreferrer" target="_blank"';
+    }
+    if (name === 'img') {
+      var src = String(attrs || '').match(/\bsrc\s*=\s*("([^"]*)"|'([^']*)'|([^\s>]+))/i);
+      var img = src ? (src[2] || src[3] || src[4] || '') : '';
+      var alt = String(attrs || '').match(/\balt\s*=\s*("([^"]*)"|'([^']*)')/i);
+      if (!/^https?:/i.test(img)) return '';
+      keep += ' src="' + img.replace(/"/g, '') + '"';
+      keep += ' alt="' + String(alt ? (alt[2] || alt[3] || '') : '').replace(/"/g, '') + '"';
+    }
+    return '<' + name + keep + '>';
+  });
+  s = tidyNewsHtml_(s);
+  if (s.length > NEWS_CELL_MAX_) s = s.slice(0, NEWS_CELL_MAX_);
+  return s;
+}
+
+function tidyNewsHtml_(html) {
+  var s = String(html || '');
+  s = s.replace(/<img\b[^>]*src="[^"]*\/S\.gif"[^>]*>/gi, '');
+  var i;
+  for (i = 0; i < 10; i++) {
+    s = s.replace(/<table\b[^>]*>\s*(?:<tbody>\s*)?(?:<tr\b[^>]*>\s*)?(?:<td\b[^>]*>\s*<\/td>\s*)*(?:<\/tr>\s*)?(?:<\/tbody>\s*)?<\/table>/gi, '');
+    s = s.replace(/<(div|p|span|td|tr|tbody|thead|table)>\s*<\/\1>/gi, '');
+  }
+  s = s.replace(/(<br>\s*){3,}/gi, '<br><br>');
+  s = s.replace(/^(?:\s|<br>|<\/?(?:p|div)>)+/i, '');
+  s = s.replace(/(?:\s|<\/(?:p|div)>)+$/i, '');
+  return s.trim();
+}
+
+var MONTHS_ = {
+  january: 1, february: 2, march: 3, april: 4, may: 5, june: 6,
+  july: 7, august: 8, september: 9, october: 10, november: 11, december: 12,
+  jan: 1, feb: 2, mar: 3, apr: 4, jun: 6, jul: 7, aug: 8, sep: 9, sept: 9, oct: 10, nov: 11, dec: 12
+};
+
+function pad2_(n) {
+  return (n < 10 ? '0' : '') + n;
+}
+
+function inferYear_(month, day, issueKey) {
+  var issue = String(issueKey || '').match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  var year = issue ? Number(issue[1]) : 2026;
+  if (!issue) return year;
+  var issueMonth = Number(issue[2]);
+  var issueDay = Number(issue[3]);
+  if (month < issueMonth || (month === issueMonth && day < issueDay)) return year + 1;
+  return year;
+}
+
+function parseLooseDate_(text, issueKey) {
+  var s = collapseSpace_(text);
+  var iso = s.match(/\b(\d{4})-(\d{2})-(\d{2})\b/);
+  if (iso) return iso[1] + '-' + iso[2] + '-' + iso[3];
+  var named = s.match(/\b(January|February|March|April|May|June|July|August|September|October|November|December|Jan|Feb|Mar|Apr|Jun|Jul|Aug|Sep|Sept|Oct|Nov|Dec)\.?\s+(\d{1,2})(?:st|nd|rd|th)?(?:,?\s*(\d{4}))?/i);
+  if (named) {
+    var month = MONTHS_[named[1].toLowerCase()];
+    var day = Number(named[2]);
+    var year = named[3] ? Number(named[3]) : inferYear_(month, day, issueKey);
+    if (month && day) return year + '-' + pad2_(month) + '-' + pad2_(day);
+  }
+  var slash = s.match(/\b(\d{1,2})\/(\d{1,2})\/(\d{2,4})\b/);
+  if (slash) {
+    var y = Number(slash[3]);
+    if (y < 100) y += 2000;
+    return y + '-' + pad2_(Number(slash[1])) + '-' + pad2_(Number(slash[2]));
+  }
+  return '';
+}
+
+function extractNewsExpiry_(text, issueKey) {
+  var s = collapseSpace_(stripTags_(text));
+  var closes = s.match(/\bCloses:\s*([^.]{3,48})/i);
+  if (closes) {
+    var closeDate = parseLooseDate_(closes[1], issueKey);
+    if (closeDate) return { date: closeDate, source: 'phrase' };
+  }
+  var phrase = s.match(/\b(ends|expires|until|through|will close on)\s+((?:Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday),?\s+)?((?:January|February|March|April|May|June|July|August|September|October|November|December|Jan|Feb|Mar|Apr|Jun|Jul|Aug|Sep|Sept|Oct|Nov|Dec)\.?\s+\d{1,2}(?:st|nd|rd|th)?(?:,?\s*\d{4})?|\d{4}-\d{2}-\d{2}|\d{1,2}\/\d{1,2}\/\d{2,4})/i);
+  if (phrase) {
+    var dated = parseLooseDate_(phrase[0], issueKey);
+    if (dated) return { date: dated, source: 'phrase' };
+  }
+  return { date: '', source: '' };
+}
+
+function addDaysKey_(key, days) {
+  var parts = String(key || '').split('-');
+  if (parts.length !== 3) return '';
+  var dt = new Date(Date.UTC(Number(parts[0]), Number(parts[1]) - 1, Number(parts[2])));
+  dt.setUTCDate(dt.getUTCDate() + Number(days || 0));
+  return dt.toISOString().slice(0, 10);
+}
+
+function defaultNewsExpiry_(fromKey, weeks) {
+  var n = Number(weeks);
+  if (!n || n < 1) n = NEWS_DEFAULT_WEEKS_;
+  return addDaysKey_(fromKey, Math.round(n * 7));
+}
+
+function issueDateFromNewsSubject_(subject) {
+  var cleaned = cleanEmailSubject_(subject).subject;
+  var buzz = cleaned.match(/Weekly Buzz\s*[-–]\s*(\d{1,2})\/(\d{1,2})\/(\d{4})/i);
+  if (buzz) return buzz[3] + '-' + pad2_(Number(buzz[1])) + '-' + pad2_(Number(buzz[2]));
+  var pr = cleaned.match(/Pizza Ranch News\s+(\d{1,2})-(\d{1,2})-(\d{4})/i);
+  if (pr) return pr[3] + '-' + pad2_(Number(pr[1])) + '-' + pad2_(Number(pr[2]));
+  return '';
+}
+
+function newsBrandFromMessage_(msg) {
+  var cleaned = cleanEmailSubject_(msg && msg.subject);
+  var blob = [msg && msg.from, msg && msg.subject, msg && msg.html, msg && msg.text].join('\n').toLowerCase();
+  if (/weekly buzz/i.test(cleaned.subject) || blob.indexOf('ziggiscoffee.com') !== -1 || blob.indexOf('ziggi') !== -1 && /weekly buzz/i.test(blob)) {
+    return 'ziggis';
+  }
+  if (/pizza ranch news/i.test(cleaned.subject) || blob.indexOf('shared1.ccsend.com') !== -1 || blob.indexOf('andreas-pizzaranch.com') !== -1) {
+    return 'ranch';
+  }
+  return '';
+}
+
+function pizzaRanchTitleMatch_(html, fromIndex) {
+  var slice = html.slice(fromIndex);
+  var re = /<p\b[^>]*>([\s\S]*?)<\/p>/gi;
+  var match;
+  while ((match = re.exec(slice))) {
+    var inner = match[1] || '';
+    var span = inner.match(/<span\b([^>]*)>([\s\S]*?)<\/span>/i);
+    if (!span) continue;
+    var style = '';
+    var styleMatch = String(span[1] || '').match(/\bstyle\s*=\s*("([^"]*)"|'([^']*)')/i);
+    if (styleMatch) style = (styleMatch[2] || styleMatch[3] || '').toLowerCase();
+    var hasSize = /font-size\s*:\s*20px/.test(style);
+    var hasBold = /font-weight\s*:\s*bold/.test(style);
+    if (hasSize && hasBold) {
+      return {
+        index: fromIndex + match.index,
+        end: fromIndex + match.index + match[0].length,
+        title: collapseSpace_(stripTags_(span[2]))
+      };
+    }
+  }
+  return null;
+}
+
+function parsePizzaRanchNews_(html, issueDate) {
+  var body = stripForwardingChrome_(html);
+  var footer = body.search(/Pizza Ranch Inc\.\s*\|/i);
+  if (footer !== -1) body = body.slice(0, footer);
+  var articles = [];
+  var cursor = 0;
+  var first = pizzaRanchTitleMatch_(body, 0);
+  while (first) {
+    var next = pizzaRanchTitleMatch_(body, first.end);
+    var chunk = body.slice(first.end, next ? next.index : body.length);
+    var title = first.title;
+    if (title) {
+      var expiry = extractNewsExpiry_(title + ' ' + chunk, issueDate);
+      articles.push({
+        title: title,
+        html: sanitizeNewsHtml_(chunk),
+        text: normalizeNewsText_(chunk),
+        titleKey: normalizeNewsTitle_(title),
+        hash: newsContentHash_(normalizeNewsText_(title + ' ' + chunk)),
+        expiresOn: expiry.date,
+        expirySource: expiry.source
+      });
+    }
+    if (!next) break;
+    first = next;
+    cursor = first.end;
+  }
+  return articles;
+}
+
+function parseZiggisWeeklyBuzz_(html, issueDate) {
+  var body = stripForwardingChrome_(html);
+  var footer = body.search(/\*This information is for internal communications/i);
+  if (footer !== -1) body = body.slice(0, footer);
+  var articles = [];
+  var re = /<h2\b[^>]*class="[^"]*mc-toc-title[^"]*"[^>]*>([\s\S]*?)<\/h2>/gi;
+  var match;
+  var found = [];
+  while ((match = re.exec(body))) {
+    found.push({ index: match.index, end: match.index + match[0].length, title: collapseSpace_(stripTags_(match[1])) });
+  }
+  for (var i = 0; i < found.length; i++) {
+    var chunk = body.slice(found[i].end, i + 1 < found.length ? found[i + 1].index : body.length);
+    var title = found[i].title;
+    if (!title) continue;
+    var expiry = extractNewsExpiry_(title + ' ' + chunk, issueDate);
+    articles.push({
+      title: title,
+      html: sanitizeNewsHtml_(chunk),
+      text: normalizeNewsText_(chunk),
+      titleKey: normalizeNewsTitle_(title),
+      hash: newsContentHash_(normalizeNewsText_(title + ' ' + chunk)),
+      expiresOn: expiry.date,
+      expirySource: expiry.source
+    });
+  }
+  return articles;
+}
+
+function parseNewsEmail_(msg) {
+  msg = msg || {};
+  var cleaned = cleanEmailSubject_(msg.subject);
+  if (cleaned.reply) return { ignore: true, reason: 'reply', articles: [] };
+  var brand = newsBrandFromMessage_(msg);
+  if (!brand) return { ignore: true, reason: 'out-of-scope', articles: [] };
+  var html = msg.html || msg.body || msg.text || '';
+  var issueDate = issueDateFromNewsSubject_(cleaned.subject) || (msg.receivedKey || '');
+  var articles = brand === 'ziggis' ? parseZiggisWeeklyBuzz_(html, issueDate) : parsePizzaRanchNews_(html, issueDate);
+  return {
+    ignore: false,
+    brand: brand,
+    issueDate: issueDate,
+    subject: cleaned.subject,
+    articles: articles
+  };
+}
+
+function newsDedupeDecision_(existing, incoming) {
+  if (!incoming) return { action: 'skip' };
+  if (existing && (existing.expired === true || existing.expired === 'true' || existing.deleted === true || existing.deleted === 'true')) {
+    return { action: 'skip-expired' };
+  }
+  if (!existing) return { action: 'insert' };
+  if (String(existing.hash || '') === String(incoming.hash || '')) return { action: 'skip-unchanged' };
+  return { action: 'update' };
+}

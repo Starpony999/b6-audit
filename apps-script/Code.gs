@@ -162,6 +162,8 @@ var VIEW_AS_READ_ACTIONS_ = [
   'getSnapshotForm',
   'getSnapshotResults',
   'getFaqData',
+  'listNews',
+  'getNewsSettings',
   'batch'
 ];
 
@@ -405,6 +407,8 @@ var READ_ACTIONS_ = {
   getSnapshotForm: true,
   getSnapshotResults: true,
   getFaqData: true,
+  listNews: true,
+  getNewsSettings: true,
   batch: true
 };
 
@@ -528,6 +532,13 @@ function dispatch_(body) {
     // needs a new password or a profile photo. The page used to open after
     // "me", which is allowed at this same point.
     if (action === 'getFaqData') return getFaqData_(realUser, user, viewAs);
+    if (action === 'listNews') return listNews_(body, user);
+    if (action === 'getNewsSettings') return getNewsSettings_(user);
+    if (action === 'markNewsRead') return markNewsRead_(body, user);
+    if (action === 'hideNewsArticle') return hideNewsArticle_(body, user);
+    if (action === 'deleteNewsArticle') return deleteNewsArticle_(body, user);
+    if (action === 'updateNewsExpiry') return updateNewsExpiry_(body, user);
+    if (action === 'setNewsSettings') return setNewsSettings_(body, user);
     if (action === 'getHome') return getHome_(user);
     if (action === 'getHomeLayoutConfig') return getHomeLayoutConfig_(realUser);
     if (action === 'changeOwnPassword') return changeOwnPassword_(body, realUser);
@@ -2555,6 +2566,12 @@ function meFor_(realUser, user, viewAs) {
   };
   if (viewAs) payload.viewingAs = viewAs.public;
   payload.homeLayoutConfig = readHomeLayoutConfig_(realUser);
+  var news = newsAccessPayload_(user);
+  payload.canSeeNews = news.canSeeNews;
+  payload.newsVisibleToManagers = news.newsVisibleToManagers;
+  payload.newsDefaultLifetimeWeeks = news.newsDefaultLifetimeWeeks;
+  payload.newsBrands = news.newsBrands;
+  payload.newsAdmin = news.newsAdmin;
   return payload;
 }
 
@@ -2671,6 +2688,7 @@ function login_(body) {
     } catch (err) {}
   }
   var fresh = findUserById_(user.userId) || user;
+  var news = newsAccessPayload_(fresh);
   return {
     ok: true,
     token: session.token,
@@ -2678,7 +2696,12 @@ function login_(body) {
     mustChangePassword: isTruthyActive_(fresh.mustChangePassword),
     user: toPublicUser_(fresh),
     stores: listMyStores_(fresh),
-    homeLayoutConfig: readHomeLayoutConfig_(fresh)
+    homeLayoutConfig: readHomeLayoutConfig_(fresh),
+    canSeeNews: news.canSeeNews,
+    newsVisibleToManagers: news.newsVisibleToManagers,
+    newsDefaultLifetimeWeeks: news.newsDefaultLifetimeWeeks,
+    newsBrands: news.newsBrands,
+    newsAdmin: news.newsAdmin
   };
 }
 

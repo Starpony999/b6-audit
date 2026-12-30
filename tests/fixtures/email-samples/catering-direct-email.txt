@@ -1,0 +1,24 @@
+Sanitized sample
+Source store: Wentzville Outlook
+From: individual customer (corporate email domain)
+Subject: Catering Order
+Received: 2026-11-03
+
+You don't often get email from [email]. Learn why this is important<[url]
+Good afternoon,
+I would like to place a catering order for [organization redacted] for this coming Sunday, November 8, 2026, for an 11:15 am delivery. I was given [name redacted]’s name as a point of contact by [name redacted], after meeting [name redacted] at a leadership conference a few months ago. Thank you, [name redacted] for your direction.
+We are having a workshop with 22 people after church and I would like to order the following:
+One Tray chicken alfredo bake (serves 13)
+One Tray pasta bake with sausage and marinara (serves 13)
+Three Large pizzas: one sausage, one pepperoni and one with mushrooms
+Two Garden salads (serves 8)
+Two Chocolate Chip Cookies (serves 8)
+One Tray of 18 count breadsticks
+[name redacted] mentioned that churches receive a 10% discount, and I have also attached our tax-exempt certificate.
+Feel free to contact me on my cell phone at [phone].
+Thank you.
+[name redacted]
+Administrative Assistant
+[organization redacted]
+[address and signature redacted]
+ 

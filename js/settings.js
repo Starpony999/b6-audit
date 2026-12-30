@@ -19,6 +19,7 @@ import {
   readCompany,
 } from "./profile.js";
 import { renderAdminSettingsCard } from "./admin-nav.js";
+import { renderNewsSettingsCard } from "./news.js";
 import { VIEW_AS_BLOCKED_MESSAGE, renderViewAsCard } from "./view-as.js";
 import { captureFieldState, restoreFieldState } from "./refresh-guard.js";
 
@@ -104,6 +105,8 @@ export function renderSettings(root, ctx) {
   }
   const adminCard = renderAdminSettingsCard(user);
   if (adminCard) root.appendChild(adminCard);
+  const newsCard = renderNewsSettingsCard(user, ctx);
+  if (newsCard) root.appendChild(newsCard);
   root.appendChild(photoCard(user, ctx));
   root.appendChild(mobileCard(user, ctx));
   const companies = companyChoices(stores);

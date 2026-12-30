@@ -173,6 +173,7 @@ import { renderInventoryPage, resetInventoryPage } from "./inventory-page.js";
 import { renderZiggisQuizPage, resetZiggisQuizPage } from "./ziggis-quiz-page.js";
 import { renderDailyRecapPage, resetDailyRecapPage, refreshRecapIndicator } from "./daily-recap.js";
 import { renderSnapshotsPage, resetSnapshotsPage } from "./store-snapshots.js";
+import { canSeeNewsLink, renderNewsPage, renderNewsSettingsCard } from "./news.js";
 import {
   clearScreenCaches,
   readMeCache,
@@ -208,7 +209,7 @@ import {
 } from "./login-submit.js";
 import { bindForgotPassword, isResetRoute, resetParamsFromHash } from "./forgot-password.js";
 
-const VIEWS = ["login", "password", "photo", "settings", "feedback", "home", "links", "templates", "users", "audit", "todos", "mytodos", "pastdue", "start", "builder", "builder-detail", "builder-checklists", "certs", "cert-builder", "logs", "bills", "inventory", "ziggis-quiz", "daily-recap", "snapshots", "team-member-tuesday"];
+const VIEWS = ["login", "password", "photo", "settings", "feedback", "home", "links", "templates", "users", "audit", "todos", "mytodos", "pastdue", "start", "builder", "builder-detail", "builder-checklists", "certs", "cert-builder", "logs", "bills", "inventory", "ziggis-quiz", "daily-recap", "snapshots", "team-member-tuesday", "news"];
 
 let photoModal = { open() {}, close() {}, isOpen() { return false; } };
 let photoGate = null;
@@ -613,6 +614,15 @@ function applyRoute(route) {
       viewingAs: state.viewingAs,
       go,
       api,
+      onAuthError: (err) => {
+        if (err && (err.code === "unauthorized" || err.code === "session-expired")) showView("login");
+      },
+    });
+  }
+  if (route.name === "news") {
+    renderNewsPage(document.getElementById("newsRoot"), {
+      user: state.user,
+      viewingAs: state.viewingAs,
       onAuthError: (err) => {
         if (err && (err.code === "unauthorized" || err.code === "session-expired")) showView("login");
       },
@@ -1125,8 +1135,21 @@ function rememberHomeLayoutConfig(data) {
   }
 }
 
+function withNewsFlags(user, data) {
+  if (!user) return user;
+  const next = Object.assign({}, user);
+  if (data && Object.prototype.hasOwnProperty.call(data, "canSeeNews")) {
+    next.canSeeNews = data.canSeeNews === true;
+    next.newsVisibleToManagers = data.newsVisibleToManagers === true;
+    next.newsDefaultLifetimeWeeks = data.newsDefaultLifetimeWeeks || 4;
+    next.newsBrands = data.newsBrands || [];
+    next.newsAdmin = data.newsAdmin === true;
+  }
+  return next;
+}
+
 function applyMe(data) {
-  state.user = data.user;
+  state.user = withNewsFlags(data.user, data);
   state.stores = data.stores || [];
   // Home-screen icon follows this person's company (Pizza Ranch, Ziggi's, or B6).
   try {
@@ -1246,6 +1269,9 @@ function paintHome() {
   document.querySelectorAll('a[data-nav="snapshots"]').forEach((snapshotLink) => {
     snapshotLink.hidden = !canOpenScreen(state.user, "snapshots");
   });
+  document.querySelectorAll('a[data-nav="news"]').forEach((newsLink) => {
+    newsLink.hidden = !canSeeNewsLink(state.user);
+  });
   refreshRecapIndicator(state.user && !state.user.mustChangePassword && (state.viewingAs || !needsProfilePhoto(state.user)) ? state.user : null, api);
   syncPrimaryNavVisibility();
   paintMyTodosHeader(state.user);
@@ -1257,7 +1283,7 @@ function acceptSession(data) {
   clearMyTodosMemory();
   setToken(data.token);
   state.viewingAs = null;
-  state.user = data.user;
+  state.user = withNewsFlags(data.user, data);
   state.stores = data.stores || [];
   state.actorAdmin = !!(data.actorAdmin || isAdmin(data.user));
   rememberHomeLayoutConfig(data);

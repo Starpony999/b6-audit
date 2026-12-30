@@ -1,0 +1,19 @@
+Sanitized sample
+Source store: Wentzville Outlook
+From: ezCater Support <support@ezcater.com>
+Subject: ezCater Order # ABC-123 - Submitted
+Received: 2026-12-29
+
+[ezCater Logo]
+Submitted: ezCater Order # ABC-123
+Thu 01/07/27 at 11:00 AM -- (Delivery window 10:45-11:00 AM) -- 9.9 miles -- O'Fallon
+Please review this order and accept or reject it within 30 minutes during business hours. If your location is currently closed, respond within 30 minutes of your business opening.
+Review Order #ABC-123<[url]
+Link not working?
+Copy and paste this URL into your browser:
+[url]
+Questions about this order?
+We're here to help. Call us at [phone] and use this confirmation code: [redacted].
+To easily accept and manage orders on the go, download the ezCater for Restaurants app.<[url]
+Thank you for being an ezCater partner,
+– The ezCater Team

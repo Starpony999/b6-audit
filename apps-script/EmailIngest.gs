@@ -1,0 +1,657 @@
+/**
+ * Gmail ingestion for Pizza Ranch request forms and brand newsletters.
+ * Time-driven triggers call ingestEmailInbox and hideExpiredNews.
+ * Run installEmailIngestTriggers once from the Apps Script editor after
+ * authorizing Gmail.
+ */
+
+var EMAIL_PROCESSED_LABEL_ = 'B6/Processed';
+var EMAIL_REQUEST_QUERY_ = '(subject:"Donation / Sponsorship Request Form Submission" OR subject:"Fundraiser Request Form Submission" OR subject:"Catering Request Form Submission") -label:B6/Processed';
+var EMAIL_NEWS_QUERY_ = '(subject:"Weekly Buzz" OR subject:"Pizza Ranch News") -label:B6/Processed';
+var NEWS_VISIBLE_KEY_ = 'newsVisibleToManagers';
+var NEWS_LIFETIME_KEY_ = 'newsDefaultLifetimeWeeks';
+var NEWS_ARTICLES_SHEET_ = 'NewsArticles';
+var NEWS_READS_SHEET_ = 'NewsReads';
+var NEWS_EXPIRED_SHEET_ = 'NewsExpired';
+var EMAIL_LOG_SHEET_ = 'EmailIngestLog';
+var NEWS_ARTICLE_HEADERS_ = [
+  'articleId', 'brand', 'title', 'titleKey', 'html', 'textHash', 'issueDate',
+  'firstSeenAt', 'lastSeenAt', 'expiresOn', 'expirySource', 'hidden', 'deleted',
+  'expired', 'sourceMessageId', 'updatedAt'
+];
+var NEWS_READ_HEADERS_ = ['articleId', 'email', 'name', 'readAt'];
+var NEWS_EXPIRED_HEADERS_ = ['brand', 'titleKey', 'textHash', 'expiredAt', 'reason'];
+var EMAIL_LOG_HEADERS_ = ['messageId', 'kind', 'processedAt', 'result'];
+
+function newsVisibleToManagers_() {
+  try {
+    var row = findAppSettingRow_(NEWS_VISIBLE_KEY_);
+    if (!row) return false;
+    return isTruthyActive_(row.value);
+  } catch (err) {
+    return false;
+  }
+}
+
+function newsDefaultLifetimeWeeks_() {
+  try {
+    var row = findAppSettingRow_(NEWS_LIFETIME_KEY_);
+    var n = row ? Number(row.value) : NEWS_DEFAULT_WEEKS_;
+    if (!n || n < 1 || n > 52) return NEWS_DEFAULT_WEEKS_;
+    return n;
+  } catch (err) {
+    return NEWS_DEFAULT_WEEKS_;
+  }
+}
+
+function userIsManagerPlus_(user) {
+  if (!user) return false;
+  if (isAdmin_(user)) return true;
+  var stores = [];
+  try { stores = listMyStores_(user); } catch (err) { stores = []; }
+  for (var i = 0; i < stores.length; i++) {
+    var role = String(stores[i].role || '').toLowerCase();
+    if (role === 'manager' || role === 'gm' || role === 'admin') return true;
+  }
+  return false;
+}
+
+function userNewsBrands_(user) {
+  if (!user) return [];
+  if (isAdmin_(user)) return ['ranch', 'ziggis'];
+  var codes = [];
+  try {
+    codes = listMyStores_(user).map(function (store) { return String(store.code || '').toUpperCase(); });
+  } catch (err) {
+    codes = [];
+  }
+  var ranch = codes.some(function (code) { return RANCH_STORES.indexOf(code) !== -1; });
+  var ziggis = codes.some(function (code) { return ZIGGIS_STORES.indexOf(code) !== -1; });
+  var brands = [];
+  if (ranch) brands.push('ranch');
+  if (ziggis) brands.push('ziggis');
+  if (!brands.length && isAdmin_(user)) return ['ranch', 'ziggis'];
+  return brands;
+}
+
+function userCanSeeNews_(user) {
+  if (!user) return false;
+  if (isAdmin_(user)) return true;
+  if (!newsVisibleToManagers_()) return false;
+  return userIsManagerPlus_(user);
+}
+
+function newsAccessPayload_(user) {
+  return {
+    canSeeNews: userCanSeeNews_(user),
+    newsVisibleToManagers: newsVisibleToManagers_(),
+    newsDefaultLifetimeWeeks: newsDefaultLifetimeWeeks_(),
+    newsBrands: userNewsBrands_(user),
+    newsAdmin: isAdmin_(user)
+  };
+}
+
+function ensureNewsSheets_() {
+  ensureCertSheet_(NEWS_ARTICLES_SHEET_, NEWS_ARTICLE_HEADERS_);
+  ensureCertSheet_(NEWS_READS_SHEET_, NEWS_READ_HEADERS_);
+  ensureCertSheet_(NEWS_EXPIRED_SHEET_, NEWS_EXPIRED_HEADERS_);
+  ensureCertSheet_(EMAIL_LOG_SHEET_, EMAIL_LOG_HEADERS_);
+  ensureLogSheet_('AppSettings', APP_SETTINGS_HEADERS);
+}
+
+function newsArticleRows_() {
+  var sheet = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(NEWS_ARTICLES_SHEET_);
+  if (!sheet) return [];
+  return rowsToObjects_(sheet);
+}
+
+function newsReadRows_() {
+  var sheet = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(NEWS_READS_SHEET_);
+  if (!sheet) return [];
+  return rowsToObjects_(sheet);
+}
+
+function newsExpiredRows_() {
+  var sheet = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(NEWS_EXPIRED_SHEET_);
+  if (!sheet) return [];
+  return rowsToObjects_(sheet);
+}
+
+function emailAlreadyProcessed_(messageId) {
+  var id = String(messageId || '').trim();
+  if (!id) return false;
+  var sheet = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(EMAIL_LOG_SHEET_);
+  if (!sheet) return false;
+  var rows = rowsToObjects_(sheet);
+  for (var i = 0; i < rows.length; i++) {
+    if (String(rows[i].messageId) === id) return true;
+  }
+  return false;
+}
+
+function markEmailProcessed_(messageId, kind, result) {
+  ensureNewsSheets_();
+  appendRowByHeaders_(getSheet_(EMAIL_LOG_SHEET_), {
+    messageId: String(messageId || ''),
+    kind: String(kind || ''),
+    processedAt: now_().toISOString(),
+    result: String(result || '')
+  });
+}
+
+function findNewsByTitle_(brand, titleKey) {
+  var rows = newsArticleRows_();
+  for (var i = 0; i < rows.length; i++) {
+    if (String(rows[i].brand) === String(brand) && String(rows[i].titleKey) === String(titleKey)) return rows[i];
+  }
+  return null;
+}
+
+function newsTitleExpired_(brand, titleKey) {
+  var rows = newsExpiredRows_();
+  for (var i = 0; i < rows.length; i++) {
+    if (String(rows[i].brand) === String(brand) && String(rows[i].titleKey) === String(titleKey)) return true;
+  }
+  var article = findNewsByTitle_(brand, titleKey);
+  return !!(article && (isTruthyActive_(article.expired) || isTruthyActive_(article.deleted)));
+}
+
+function clipNewsHtml_(html) {
+  var s = String(html || '');
+  if (s.length > NEWS_CELL_MAX_) return s.slice(0, NEWS_CELL_MAX_);
+  return s;
+}
+
+function articleExpiryOn_(article, issueDate, lastSeenKey) {
+  if (article && article.expiresOn) return article.expiresOn;
+  return defaultNewsExpiry_(lastSeenKey || issueDate, newsDefaultLifetimeWeeks_());
+}
+
+function eligibleNewsManagers_(brand) {
+  return listUsers().filter(function (person) {
+    if (!isTruthyActive_(person.active)) return false;
+    if (!userIsManagerPlus_(person) && !isAdmin_(person)) return false;
+    if (isAdmin_(person)) return true;
+    var brands = userNewsBrands_(person);
+    return brands.indexOf(brand) !== -1;
+  });
+}
+
+function createNewsReadTodos_(article) {
+  if (!newsVisibleToManagers_()) return 0;
+  if (!article || isTruthyActive_(article.hidden) || isTruthyActive_(article.deleted) || isTruthyActive_(article.expired)) return 0;
+  ensureNamedColumns_('Todos', TODO_MARKER_COLUMNS.concat(TODO_CREATED_COLUMNS));
+  var created = 0;
+  var due = article.expiresOn || defaultNewsExpiry_(calendarTodayParts_().key, newsDefaultLifetimeWeeks_());
+  eligibleNewsManagers_(article.brand).forEach(function (person) {
+    if (isAdmin_(person)) return;
+    var email = String(person.email || '').trim();
+    if (!email) return;
+    var existing = rowsToObjects_(getSheet_('Todos')).some(function (todo) {
+      return String(todo.kind || '') === 'news_read' &&
+        String(todo.questionId || '') === String(article.articleId) &&
+        normalizeEmailKey_(todo.assignedTo) === normalizeEmailKey_(email) &&
+        !isClosedTodoStatus_(todo.status);
+    });
+    if (existing) return;
+    var store = '';
+    var stores = listMyStores_(person);
+    for (var i = 0; i < stores.length; i++) {
+      var code = stores[i].code;
+      if (article.brand === 'ranch' && RANCH_STORES.indexOf(code) !== -1) { store = code; break; }
+      if (article.brand === 'ziggis' && ZIGGIS_STORES.indexOf(code) !== -1) { store = code; break; }
+    }
+    appendRowByHeaders_(getSheet_('Todos'), {
+      todoId: Utilities.getUuid(),
+      auditId: '',
+      questionId: article.articleId,
+      title: 'Read: ' + String(article.title || '').slice(0, 130),
+      details: 'Open News and mark this article read.',
+      assignedTo: email,
+      assignedBy: 'news',
+      store: store,
+      dueDate: due,
+      due_date_locked: false,
+      status: 'todo',
+      mediaUrls: '',
+      createdAt: now_().toISOString(),
+      created_by: 'news',
+      created_by_name: 'News',
+      completedAt: '',
+      lastDueDateChange: '',
+      kind: 'news_read'
+    });
+    created++;
+  });
+  return created;
+}
+
+function closeNewsReadTodos_(articleId, reason) {
+  var sheet = SpreadsheetApp.getActiveSpreadsheet().getSheetByName('Todos');
+  if (!sheet) return;
+  var info = sheetIndex_(sheet);
+  if (info.map.todoId == null) return;
+  for (var i = 1; i < info.data.length; i++) {
+    var kind = info.map.kind != null ? String(info.data[i][info.map.kind] || '') : '';
+    var qid = info.map.questionId != null ? String(info.data[i][info.map.questionId] || '') : '';
+    if (kind !== 'news_read' || qid !== String(articleId)) continue;
+    if (isClosedTodoStatus_(info.data[i][info.map.status])) continue;
+    writeCell_(info, i, 'status', 'complete');
+    if (info.map.completedAt != null) writeCell_(info, i, 'completedAt', now_().toISOString());
+    if (info.map.cantDoReason != null && reason) writeCell_(info, i, 'cantDoReason', '');
+  }
+}
+
+function completeNewsReadTodoForUser_(articleId, user) {
+  var email = normalizeEmailKey_(user && user.email);
+  var todos = rowsToObjects_(getSheet_('Todos'));
+  todos.forEach(function (todo) {
+    if (String(todo.kind || '') !== 'news_read') return;
+    if (String(todo.questionId || '') !== String(articleId)) return;
+    if (normalizeEmailKey_(todo.assignedTo) !== email) return;
+    if (isClosedTodoStatus_(todo.status)) return;
+    setTodoFieldById_(todo.todoId, 'status', 'complete');
+    setTodoFieldById_(todo.todoId, 'completedAt', now_().toISOString());
+  });
+}
+
+function upsertNewsArticle_(brand, article, issueDate, messageId) {
+  ensureNewsSheets_();
+  if (newsTitleExpired_(brand, article.titleKey)) return { action: 'skip-expired' };
+  var existing = findNewsByTitle_(brand, article.titleKey);
+  var decision = newsDedupeDecision_(existing, { hash: article.hash });
+  var today = calendarTodayParts_().key;
+  var expiresOn = article.expiresOn || defaultNewsExpiry_(today, newsDefaultLifetimeWeeks_());
+  var expirySource = article.expiresOn ? 'phrase' : 'default';
+  if (decision.action === 'skip-unchanged') {
+    writeSheetFields_(NEWS_ARTICLES_SHEET_, 'articleId', existing.articleId, {
+      lastSeenAt: now_().toISOString(),
+      issueDate: issueDate || existing.issueDate,
+      expiresOn: article.expiresOn || existing.expiresOn || expiresOn,
+      updatedAt: now_().toISOString()
+    });
+    return { action: 'skip-unchanged', articleId: existing.articleId };
+  }
+  if (decision.action === 'update') {
+    writeSheetFields_(NEWS_ARTICLES_SHEET_, 'articleId', existing.articleId, {
+      title: article.title,
+      html: clipNewsHtml_(article.html),
+      textHash: article.hash,
+      issueDate: issueDate || existing.issueDate,
+      lastSeenAt: now_().toISOString(),
+      expiresOn: expiresOn,
+      expirySource: expirySource,
+      hidden: existing.hidden || '',
+      sourceMessageId: messageId || existing.sourceMessageId,
+      updatedAt: now_().toISOString()
+    });
+    var updated = findNewsByTitle_(brand, article.titleKey);
+    createNewsReadTodos_(updated);
+    return { action: 'update', articleId: existing.articleId };
+  }
+  var id = Utilities.getUuid();
+  appendRowByHeaders_(getSheet_(NEWS_ARTICLES_SHEET_), {
+    articleId: id,
+    brand: brand,
+    title: article.title,
+    titleKey: article.titleKey,
+    html: clipNewsHtml_(article.html),
+    textHash: article.hash,
+    issueDate: issueDate || today,
+    firstSeenAt: now_().toISOString(),
+    lastSeenAt: now_().toISOString(),
+    expiresOn: expiresOn,
+    expirySource: expirySource,
+    hidden: '',
+    deleted: '',
+    expired: '',
+    sourceMessageId: messageId || '',
+    updatedAt: now_().toISOString()
+  });
+  createNewsReadTodos_(findNewsByTitle_(brand, article.titleKey));
+  return { action: 'insert', articleId: id };
+}
+
+function createRequestTodo_(parsed, messageId) {
+  ensureNamedColumns_('Todos', TODO_MARKER_COLUMNS.concat(TODO_CREATED_COLUMNS));
+  var store = parsed.store || '';
+  if (!store) store = 'WPR';
+  var todoId = Utilities.getUuid();
+  appendRowByHeaders_(getSheet_('Todos'), {
+    todoId: todoId,
+    auditId: '',
+    questionId: String(messageId || ''),
+    title: parsed.title,
+    details: parsed.details,
+    assignedTo: '',
+    assignedBy: 'email',
+    store: store,
+    dueDate: parsed.dueDate || addCalendarDaysKey_(calendarTodayParts_(), 3).key,
+    due_date_locked: false,
+    status: 'todo',
+    mediaUrls: '',
+    createdAt: now_().toISOString(),
+    created_by: 'email',
+    created_by_name: 'Store request email',
+    completedAt: '',
+    lastDueDateChange: '',
+    kind: parsed.needsReview ? 'request_review' : 'request'
+  });
+  return todoId;
+}
+
+function gmailMessageToPayload_(message) {
+  var date = message.getDate();
+  return {
+    id: message.getId(),
+    from: message.getFrom(),
+    to: message.getTo(),
+    cc: message.getCc(),
+    subject: message.getSubject(),
+    html: message.getBody(),
+    text: message.getPlainBody(),
+    date: date ? date.toISOString() : '',
+    receivedKey: date ? Utilities.formatDate(date, Session.getScriptTimeZone() || 'America/Chicago', 'yyyy-MM-dd') : ''
+  };
+}
+
+function processedLabel_() {
+  var label = GmailApp.getUserLabelByName(EMAIL_PROCESSED_LABEL_);
+  if (!label) label = GmailApp.createLabel(EMAIL_PROCESSED_LABEL_);
+  return label;
+}
+
+function markGmailProcessed_(message) {
+  try {
+    var label = processedLabel_();
+    message.getThread().addLabel(label);
+  } catch (err) {}
+}
+
+function ingestOnePayload_(payload) {
+  var messageId = String(payload.id || '');
+  if (messageId && emailAlreadyProcessed_(messageId)) return { skipped: true, reason: 'duplicate' };
+  var news = parseNewsEmail_(payload);
+  if (!news.ignore) {
+    var saved = 0;
+    (news.articles || []).forEach(function (article) {
+      var result = upsertNewsArticle_(news.brand, article, news.issueDate, messageId);
+      if (result.action === 'insert' || result.action === 'update') saved++;
+    });
+    if (messageId) markEmailProcessed_(messageId, 'news', 'articles:' + saved);
+    return { kind: 'news', saved: saved };
+  }
+  var request = parseStoreRequestEmail_(payload);
+  if (!request.ignore) {
+    if (!request.store) {
+      request.needsReview = true;
+      request.title = 'Needs review: Store request';
+      request.details = formatRequestDetails_(request).slice(0, 4000);
+    }
+    var todoId = createRequestTodo_(request, messageId);
+    if (messageId) markEmailProcessed_(messageId, 'request', todoId);
+    return { kind: 'request', todoId: todoId, store: request.store };
+  }
+  if (messageId) markEmailProcessed_(messageId, 'ignored', request.reason || news.reason || 'ignored');
+  return { kind: 'ignored', reason: request.reason || news.reason };
+}
+
+function searchGmailMessages_(query) {
+  var threads = GmailApp.search(query, 0, 40);
+  var messages = [];
+  threads.forEach(function (thread) {
+    thread.getMessages().forEach(function (message) {
+      messages.push(message);
+    });
+  });
+  return messages;
+}
+
+function ingestEmailInbox() {
+  ensureNewsSheets_();
+  var processed = 0;
+  var queries = [EMAIL_REQUEST_QUERY_, EMAIL_NEWS_QUERY_];
+  queries.forEach(function (query) {
+    searchGmailMessages_(query).forEach(function (message) {
+      var payload = gmailMessageToPayload_(message);
+      if (emailAlreadyProcessed_(payload.id)) {
+        markGmailProcessed_(message);
+        return;
+      }
+      ingestOnePayload_(payload);
+      markGmailProcessed_(message);
+      processed++;
+    });
+  });
+  hideExpiredNews();
+  return 'Processed ' + processed + ' message(s).';
+}
+
+function hideExpiredNews() {
+  ensureNewsSheets_();
+  var today = calendarTodayParts_().key;
+  var rows = newsArticleRows_();
+  rows.forEach(function (row) {
+    if (isTruthyActive_(row.expired) || isTruthyActive_(row.deleted)) return;
+    var expires = String(row.expiresOn || '');
+    if (!expires || expires > today) return;
+    writeSheetFields_(NEWS_ARTICLES_SHEET_, 'articleId', row.articleId, {
+      expired: 'true',
+      hidden: 'true',
+      updatedAt: now_().toISOString()
+    });
+    appendRowByHeaders_(getSheet_(NEWS_EXPIRED_SHEET_), {
+      brand: row.brand,
+      titleKey: row.titleKey,
+      textHash: row.textHash,
+      expiredAt: now_().toISOString(),
+      reason: 'expired'
+    });
+    closeNewsReadTodos_(row.articleId, 'expired');
+  });
+  return 'Expired articles hidden.';
+}
+
+function installEmailIngestTriggers() {
+  var handlers = ScriptApp.getProjectTriggers();
+  handlers.forEach(function (tr) {
+    var name = tr.getHandlerFunction();
+    if (name === 'ingestEmailInbox' || name === 'hideExpiredNews') ScriptApp.deleteTrigger(tr);
+  });
+  ScriptApp.newTrigger('ingestEmailInbox').timeBased().everyMinutes(15).create();
+  ScriptApp.newTrigger('hideExpiredNews').timeBased().atHour(5).nearMinute(10).everyDays(1).create();
+  return 'Email ingest trigger installed (every 15 minutes) and daily news expiry around 5:10am.';
+}
+
+function removeEmailIngestTriggers() {
+  var handlers = ScriptApp.getProjectTriggers();
+  var removed = 0;
+  handlers.forEach(function (tr) {
+    var name = tr.getHandlerFunction();
+    if (name === 'ingestEmailInbox' || name === 'hideExpiredNews') {
+      ScriptApp.deleteTrigger(tr);
+      removed++;
+    }
+  });
+  return 'Removed ' + removed + ' email ingest trigger(s).';
+}
+
+function authorizeGmail() {
+  GmailApp.getInboxThreads(0, 1);
+  processedLabel_();
+  return 'Gmail access works for ' + Session.getEffectiveUser().getEmail();
+}
+
+function listNews_(body, user) {
+  if (!userCanSeeNews_(user)) throw fail_('News is not available for this account.', 'forbidden');
+  if (!SCHEMA_READONLY_) ensureNewsSheets_();
+  var brands = userNewsBrands_(user);
+  var wantBrand = String(body && body.brand || '').toLowerCase();
+  var reads = newsReadRows_();
+  var myEmail = normalizeEmailKey_(user.email);
+  var articles = newsArticleRows_().filter(function (row) {
+    if (isTruthyActive_(row.deleted) || isTruthyActive_(row.expired)) return false;
+    if (isTruthyActive_(row.hidden) && !isAdmin_(user)) return false;
+    if (brands.indexOf(String(row.brand)) === -1) return false;
+    if (wantBrand && wantBrand !== 'all' && String(row.brand) !== wantBrand) return false;
+    return true;
+  }).map(function (row) {
+    var readers = reads.filter(function (item) { return String(item.articleId) === String(row.articleId); });
+    var mine = readers.some(function (item) { return normalizeEmailKey_(item.email) === myEmail; });
+    var unread = [];
+    if (userIsManagerPlus_(user) || isAdmin_(user)) {
+      eligibleNewsManagers_(row.brand).forEach(function (person) {
+        if (isAdmin_(person)) return;
+        var key = normalizeEmailKey_(person.email);
+        var has = readers.some(function (item) { return normalizeEmailKey_(item.email) === key; });
+        if (!has) unread.push({ name: String(person.name || person.email), email: String(person.email || '') });
+      });
+    }
+    return {
+      articleId: String(row.articleId || ''),
+      brand: String(row.brand || ''),
+      title: String(row.title || ''),
+      html: String(row.html || ''),
+      issueDate: String(row.issueDate || ''),
+      expiresOn: String(row.expiresOn || ''),
+      expirySource: String(row.expirySource || ''),
+      lastSeenAt: String(row.lastSeenAt || ''),
+      hidden: isTruthyActive_(row.hidden),
+      read: mine,
+      unread: unread
+    };
+  });
+  articles.sort(function (a, b) {
+    return String(b.issueDate || b.lastSeenAt).localeCompare(String(a.issueDate || a.lastSeenAt));
+  });
+  return {
+    ok: true,
+    articles: articles,
+    brands: brands,
+    admin: isAdmin_(user),
+    newsVisibleToManagers: newsVisibleToManagers_(),
+    newsDefaultLifetimeWeeks: newsDefaultLifetimeWeeks_()
+  };
+}
+
+function markNewsRead_(body, user) {
+  if (!userCanSeeNews_(user)) throw fail_('News is not available for this account.', 'forbidden');
+  ensureNewsSheets_();
+  var id = String(body && body.articleId || '').trim();
+  if (!id) throw fail_('Article id is required.', 'bad-request');
+  var already = newsReadRows_().some(function (row) {
+    return String(row.articleId) === id && normalizeEmailKey_(row.email) === normalizeEmailKey_(user.email);
+  });
+  if (!already) {
+    appendRowByHeaders_(getSheet_(NEWS_READS_SHEET_), {
+      articleId: id,
+      email: String(user.email || ''),
+      name: String(user.name || ''),
+      readAt: now_().toISOString()
+    });
+  }
+  completeNewsReadTodoForUser_(id, user);
+  return listNews_(body, user);
+}
+
+function hideNewsArticle_(body, user) {
+  requireAdmin_(user);
+  ensureNewsSheets_();
+  var id = String(body && body.articleId || '').trim();
+  writeSheetFields_(NEWS_ARTICLES_SHEET_, 'articleId', id, { hidden: 'true', updatedAt: now_().toISOString() });
+  closeNewsReadTodos_(id, 'hidden');
+  return listNews_(body, user);
+}
+
+function deleteNewsArticle_(body, user) {
+  requireAdmin_(user);
+  ensureNewsSheets_();
+  var id = String(body && body.articleId || '').trim();
+  var row = newsArticleRows_().filter(function (item) { return String(item.articleId) === id; })[0];
+  if (!row) throw fail_('Article not found.', 'not-found');
+  writeSheetFields_(NEWS_ARTICLES_SHEET_, 'articleId', id, {
+    deleted: 'true',
+    hidden: 'true',
+    expired: 'true',
+    updatedAt: now_().toISOString()
+  });
+  appendRowByHeaders_(getSheet_(NEWS_EXPIRED_SHEET_), {
+    brand: row.brand,
+    titleKey: row.titleKey,
+    textHash: row.textHash,
+    expiredAt: now_().toISOString(),
+    reason: 'deleted'
+  });
+  closeNewsReadTodos_(id, 'deleted');
+  return listNews_(body, user);
+}
+
+function updateNewsExpiry_(body, user) {
+  requireAdmin_(user);
+  ensureNewsSheets_();
+  var id = String(body && body.articleId || '').trim();
+  var expires = String(body && body.expiresOn || '').trim();
+  if (expires && !/^\d{4}-\d{2}-\d{2}$/.test(expires)) throw fail_('Use a date like 2027-01-31.', 'bad-request');
+  writeSheetFields_(NEWS_ARTICLES_SHEET_, 'articleId', id, {
+    expiresOn: expires,
+    expirySource: expires ? 'admin' : 'default',
+    updatedAt: now_().toISOString()
+  });
+  return listNews_(body, user);
+}
+
+function getNewsSettings_(user) {
+  requireAdmin_(user);
+  return {
+    ok: true,
+    newsVisibleToManagers: newsVisibleToManagers_(),
+    newsDefaultLifetimeWeeks: newsDefaultLifetimeWeeks_()
+  };
+}
+
+function setNewsSettings_(body, user) {
+  requireAdmin_(user);
+  ensureNewsSheets_();
+  if (body && Object.prototype.hasOwnProperty.call(body, 'newsVisibleToManagers')) {
+    var enabled = !!(body.newsVisibleToManagers === true || String(body.newsVisibleToManagers).toLowerCase() === 'true');
+    var fields = {
+      value: enabled ? 'true' : 'false',
+      updatedAt: now_().toISOString(),
+      updatedBy: user && user.email ? String(user.email) : ''
+    };
+    if (findAppSettingRow_(NEWS_VISIBLE_KEY_)) writeSheetFields_('AppSettings', 'key', NEWS_VISIBLE_KEY_, fields);
+    else {
+      fields.key = NEWS_VISIBLE_KEY_;
+      appendRowByHeaders_(getSheet_('AppSettings'), fields);
+    }
+    if (enabled) {
+      newsArticleRows_().forEach(function (row) {
+        if (!isTruthyActive_(row.hidden) && !isTruthyActive_(row.deleted) && !isTruthyActive_(row.expired)) {
+          createNewsReadTodos_(row);
+        }
+      });
+    } else {
+      newsArticleRows_().forEach(function (row) { closeNewsReadTodos_(row.articleId, 'hidden-feature'); });
+    }
+  }
+  if (body && body.newsDefaultLifetimeWeeks != null && body.newsDefaultLifetimeWeeks !== '') {
+    var weeks = Number(body.newsDefaultLifetimeWeeks);
+    if (!weeks || weeks < 1 || weeks > 52) throw fail_('Default lifetime must be between 1 and 52 weeks.', 'bad-request');
+    var life = {
+      value: String(Math.round(weeks)),
+      updatedAt: now_().toISOString(),
+      updatedBy: user && user.email ? String(user.email) : ''
+    };
+    if (findAppSettingRow_(NEWS_LIFETIME_KEY_)) writeSheetFields_('AppSettings', 'key', NEWS_LIFETIME_KEY_, life);
+    else {
+      life.key = NEWS_LIFETIME_KEY_;
+      appendRowByHeaders_(getSheet_('AppSettings'), life);
+    }
+  }
+  return getNewsSettings_(user);
+}
+
+function ingestEmailPayloadForTests_(payload) {
+  ensureNewsSheets_();
+  return ingestOnePayload_(payload || {});
+}
