@@ -125,16 +125,18 @@ test("weekly goals come from WklySum", () => {
   assert.equal(r.targets.window, 90);
 });
 
-test("notes are written only to row 17 of that day", () => {
+test("notes are written to row 17 of that day, with the counted deposit in row 18", () => {
   const s = setup();
   const before = plain(s.wz[WEEK]._rows);
-  const r = s.call(s.mgr, "saveDailyRecapNotes", { store: "WZ", date: "2026-03-31", notes: "  Smooth morning rush  ", previous: "" });
+  const r = s.call(s.mgr, "saveDailyRecapNotes", { store: "WZ", date: "2026-03-31", countedDeposit: 200, notes: "  Smooth morning rush  ", previous: "" });
   assert.equal(r.ok, true, r.message);
   assert.equal(s.cell(17, 2), "'Smooth morning rush");
   const after = plain(s.wz[WEEK]._rows);
+  assert.equal(after[17][colIndex(2)], "'Bank / Counted Deposit: $200.00");
   after[16][colIndex(2)] = "";
+  after[17][colIndex(2)] = "";
   assert.deepEqual(after, before);
-  assert.equal(s.call(s.mgr, "saveDailyRecapNotes", { store: "WZ", date: "2026-03-31", notes: "Other", previous: "" }).error, "recap-conflict");
+  assert.equal(s.call(s.mgr, "saveDailyRecapNotes", { store: "WZ", date: "2026-03-31", countedDeposit: 200, notes: "Other", previous: "" }).error, "recap-conflict");
   assert.equal(s.call(s.mgr, "saveDailyRecapNotes", { store: "WZ", date: "2026-03-31", notes: " " }).error, "bad-request");
 });
 
@@ -147,13 +149,13 @@ test("variance answers are required in full and written to row 18", () => {
   assert.equal(s.cell(18, 0), "");
   const r = s.call(s.mgr, "saveDailyRecapVariance", Object.assign({}, body, { resolutions: [{ kind: "deposit", choice: "counted", explanation: "Drawer short." }] }));
   assert.equal(r.ok, true, r.message);
-  assert.equal(s.cell(18, 0), "'" + r.varianceText);
+  assert.equal(s.cell(18, 0), "'Bank / Counted Deposit: $180.00\n\n" + r.varianceText);
   assert.match(r.varianceText, /Correct figure: Bank \/ Counted Deposit \(\$180\.00\)/);
   assert.match(r.varianceText, /Explanation: Drawer short\./);
   assert.match(r.varianceText, /Resolved by: Test Manager on 4\/1\/2026 10:00 AM CT/);
   assert.equal(s.cell(16, 0), 25);
   assert.equal(s.cell(17, 0), "");
-  s.wz[WEEK]._rows[17][colIndex(0)] = r.varianceText;
+  s.wz[WEEK]._rows[17][colIndex(0)] = s.cell(18, 0).slice(1);
   const again = s.call(s.mgr, "getDailyRecap", { store: "WZ", date: "2026-03-29" });
   assert.equal(again.figures.countedDeposit, 180);
   assert.equal(again.figures.countedSource, "saved");
@@ -205,7 +207,8 @@ test("older weeks without the new rows are read-only", () => {
 test("the review flag clears once yesterday is answered", () => {
   const s = setup();
   assert.deepEqual(s.call(s.mgr, "getDailyRecapStatus", {}).pending, [{ store: "WZ", date: "2026-03-31" }]);
-  s.call(s.mgr, "saveDailyRecapNotes", { store: "WZ", date: "2026-03-31", notes: "All good" });
+  s.call(s.mgr, "saveDailyRecapNotes", { store: "WZ", date: "2026-03-31", countedDeposit: 200, notes: "All good" });
+  s.wz[WEEK]._rows[17][colIndex(2)] = s.cell(18, 2).slice(1);
   assert.equal(s.call(s.mgr, "getDailyRecapStatus", {}).needsReview, false);
   s.wz[WEEK]._rows[14][colIndex(3)] = 500;
   s.h.context.recapForgetStatus_("WZ");

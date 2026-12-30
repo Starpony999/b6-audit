@@ -91,6 +91,8 @@ test("nudges pre-fill and notes save to row 17", async () => {
   nudges[0].click();
   assert.match(t.$("drNotes").value, /^Sales down 20%/);
   t.$("drNotes").value += "rain all morning";
+  t.$("drCounted").value = "200";
+  t.fire(t.$("drCounted"), "input");
   t.$("drNotesSave").click();
   await settle();
   assert.equal(t.rows[16][colIndex(2)], "Sales down 20% vs. 4-week average: rain all morning");

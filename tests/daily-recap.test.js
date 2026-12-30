@@ -111,7 +111,7 @@ test("row 18 text holds the figure, explanation, name, and time", () => {
 
 test("row 17 notes are trimmed plain text and drive the review flag", () => {
   assert.equal(R.normalizeNotes("  Great rush\r\nThanks  "), "Great rush\nThanks");
-  const day = { hasData: true, notes: "", varianceText: "", figures: { revelCash: 200 } };
+  const day = { hasData: true, notes: "", varianceText: "", figures: { revelCash: 200, countedDeposit: 200 } };
   assert.equal(R.recapNeedsReview(day), true);
   assert.equal(R.recapNeedsReview(Object.assign({}, day, { notes: "Done" })), false);
   assert.equal(R.recapNeedsReview(Object.assign({}, day, { notes: "Done", figures: { revelCash: 200, countedDeposit: 150 } })), true);
