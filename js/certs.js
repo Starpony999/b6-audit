@@ -119,9 +119,9 @@ async function renderList(root, user) {
     if (statusSelect && filters.status) statusSelect.value = filters.status;
     if (nameInput && filters.name) {
       nameInput.value = filters.name;
-      nameInput.dispatchEvent({ type: "input" });
+      nameInput.dispatchEvent(new Event("input", { bubbles: true }));
     } else if (storeSelect || statusSelect) {
-      (storeSelect || statusSelect).dispatchEvent({ type: "change" });
+      (storeSelect || statusSelect).dispatchEvent(new Event("change", { bubbles: true }));
     }
   } catch (err) {
     if (epoch !== certListEpoch || painted) return;

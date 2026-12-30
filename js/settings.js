@@ -123,7 +123,7 @@ export function renderSettings(root, ctx) {
 
   restoreFieldState(root, draft);
   const search = root.querySelector("#viewAsSearch");
-  if (search && search.value) search.dispatchEvent({ type: "input" });
+  if (search && search.value) search.dispatchEvent(new Event("input", { bubbles: true }));
 
   if (draft.focusId || draft.focusName) return;
   if (ctx.section === "password") {
