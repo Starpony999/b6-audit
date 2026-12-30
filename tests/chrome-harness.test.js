@@ -14,3 +14,18 @@ test("headless Chrome DevTools commands time out and close cleanly", { skip: !ch
     chrome.close();
   }
 });
+
+test("two headless Chrome launches both reach DevTools", { skip: !chromePath && "Chrome is not installed" }, async () => {
+  const first = openChromePage("chrome-harness-a");
+  const second = openChromePage("chrome-harness-b");
+  const pages = await Promise.all([first, second]);
+  try {
+    for (const chrome of pages) {
+      await chrome.cdp("Runtime.enable");
+      const href = await chrome.cdp("Runtime.evaluate", { expression: "location.href", returnByValue: true });
+      assert.equal(href.result.value, "about:blank");
+    }
+  } finally {
+    pages.forEach((chrome) => chrome.close());
+  }
+});

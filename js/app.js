@@ -174,6 +174,7 @@ import { renderZiggisQuizPage, resetZiggisQuizPage } from "./ziggis-quiz-page.js
 import { renderDailyRecapPage, resetDailyRecapPage, refreshRecapIndicator } from "./daily-recap.js";
 import { renderSnapshotsPage, resetSnapshotsPage } from "./store-snapshots.js";
 import { canSeeNewsLink, renderNewsPage, renderNewsSettingsCard } from "./news.js";
+import { createCompletedRequestStore } from "./completed-requests.js";
 import {
   clearScreenCaches,
   readMeCache,
@@ -1280,6 +1281,7 @@ function paintHome() {
 
 function acceptSession(data) {
   clearViewAs(sessionStorage);
+  myTodosRequest += 1;
   clearMyTodosMemory();
   setToken(data.token);
   state.viewingAs = null;
@@ -2064,6 +2066,7 @@ async function loadMyTodos(route) {
   const statusBar = document.getElementById("myTodosStatus");
   if (!box) return;
   const request = ++myTodosRequest;
+  const requestScope = screenScope(state.user);
   myTodosLoadInFlight = request;
   const current = route || routeFromHash(location.hash || "#/my-todos");
   pendingTodoFocus = String(current && current.todoId || "").trim();
@@ -2119,7 +2122,7 @@ async function loadMyTodos(route) {
     if (request !== myTodosRequest) return;
     const data = batchResult(results[0]);
     rememberMyTodosFromServer(data.todos || []);
-    rememberCompletedRequests(data.completedRequests || []);
+    rememberCompletedRequests(data.completedRequests || [], requestScope);
     const listed = wantsRecurring && results[1] && results[1].ok !== false ? results[1] : null;
     if (listed) writeScreenCache(state.user, "schedules", listed);
     myRecurringCount = recurringBadgeCount(cachedSchedules, listed, myRecurringCount);
@@ -2173,6 +2176,8 @@ function clearMyTodosMemory() {
   myTodosReady = false;
   myTodosScope = "";
   myTodosPending = {};
+  completedRequests.clear();
+  paintCompletedRequests();
 }
 
 function rememberMyTodos(todos) {
@@ -2182,10 +2187,10 @@ function rememberMyTodos(todos) {
   if (state.user) writeScreenCache(state.user, "myTodos", { todos: myTodosCache });
 }
 
-let completedRequestsCache = [];
+const completedRequests = createCompletedRequestStore();
 
-function rememberCompletedRequests(rows) {
-  completedRequestsCache = Array.isArray(rows) ? rows : [];
+function rememberCompletedRequests(rows, loadedFor) {
+  completedRequests.remember(rows, loadedFor || screenScope(state.user), screenScope(state.user));
   paintCompletedRequests();
 }
 
@@ -2194,12 +2199,13 @@ function paintCompletedRequests() {
   const list = document.getElementById("completedRequestsList");
   if (!box || !list) return;
   list.textContent = "";
-  if (!completedRequestsCache.length) {
+  const visible = completedRequests.visible(screenScope(state.user));
+  if (!visible.length) {
     box.hidden = true;
     return;
   }
   box.hidden = false;
-  completedRequestsCache.forEach((todo) => {
+  visible.forEach((todo) => {
     const row = document.createElement("p");
     row.className = "muted";
     const when = formatChicagoWhen(todo.completedAt) || "";
@@ -4119,6 +4125,7 @@ async function logout() {
   try { await api("logout"); } catch (err) {}
   clearToken();
   clearScreenCaches();
+  myTodosRequest += 1;
   clearMyTodosMemory();
   resetBillsPage();
   resetInventoryPage();
