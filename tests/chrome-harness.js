@@ -6,9 +6,18 @@ import fs from "node:fs";
 
 export const chromePath = ["/usr/bin/google-chrome", "/usr/bin/google-chrome-stable", "/usr/bin/chromium"].find((p) => fs.existsSync(p));
 
-const START_MS = 20000;
+const START_MS = 45000;
 const PAGE_TRIES = 50;
 const CDP_MS = 15000;
+
+// node --test runs files in parallel. Several Chromes starting together on the
+// Actions runner often miss the DevTools URL before the startup wait ends.
+let launchChain = Promise.resolve();
+function withChromeLaunch(start) {
+  const run = launchChain.then(start, start);
+  launchChain = run.then(() => {}, () => {});
+  return run;
+}
 
 function delay(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
@@ -30,8 +39,10 @@ export function closeServer(server) {
 function waitForWsUrl(chrome) {
   return new Promise((resolve, reject) => {
     let buf = "";
-    const timer = setTimeout(() => reject(new Error("chrome did not start")), START_MS);
-    timer.unref();
+    const timer = setTimeout(() => {
+      const detail = buf.trim().split("\n").slice(-4).join(" ");
+      reject(new Error("chrome did not start" + (detail ? ": " + detail : "")));
+    }, START_MS);
     chrome.stderr.on("data", (chunk) => {
       buf += chunk;
       const match = buf.match(/listening on (ws:\S+)/);
@@ -118,13 +129,16 @@ function attachCdp(ws) {
   });
 }
 
-export async function openChromePage(dirPrefix) {
+async function openChromePageNow(dirPrefix) {
   if (!chromePath) throw new Error("Chrome is not installed");
   const dir = "/tmp/" + String(dirPrefix || "b6-chrome") + "-" + process.pid + "-" + Math.random().toString(36).slice(2);
   const chrome = spawn(chromePath, [
     "--headless=new",
     "--no-sandbox",
     "--disable-gpu",
+    "--disable-dev-shm-usage",
+    "--no-first-run",
+    "--disable-extensions",
     "--remote-debugging-port=0",
     "--user-data-dir=" + dir,
     "about:blank",
@@ -153,5 +167,13 @@ export async function openChromePage(dirPrefix) {
   } catch (err) {
     close();
     throw err;
+  }
+}
+
+export async function openChromePage(dirPrefix) {
+  try {
+    return await withChromeLaunch(() => openChromePageNow(dirPrefix));
+  } catch (err) {
+    return withChromeLaunch(() => openChromePageNow(dirPrefix));
   }
 }
