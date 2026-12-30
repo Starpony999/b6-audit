@@ -135,6 +135,45 @@ function emailAlreadyProcessed_(messageId) {
   return false;
 }
 
+function latestEmailLogByMessage_() {
+  var latest = {};
+  var sheet = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(EMAIL_LOG_SHEET_);
+  if (!sheet) return latest;
+  rowsToObjects_(sheet).forEach(function (row) {
+    var id = String(row.messageId || '').trim();
+    if (id) latest[id] = row;
+  });
+  return latest;
+}
+
+function emailLogIsRejected_(messageId) {
+  var row = latestEmailLogByMessage_()[String(messageId || '').trim()];
+  return !!(row && String(row.kind || '') === 'rejected');
+}
+
+function existingRequestTodoId_(messageId) {
+  var id = String(messageId || '').trim();
+  if (!id) return '';
+  var sheet = SpreadsheetApp.getActiveSpreadsheet().getSheetByName('Todos');
+  if (!sheet) return '';
+  var rows = rowsToObjects_(sheet);
+  for (var i = 0; i < rows.length; i++) {
+    var kind = String(rows[i].kind || '');
+    if ((kind === 'request' || kind === 'request_review') && String(rows[i].questionId || '') === id) {
+      return String(rows[i].todoId || '');
+    }
+  }
+  return '';
+}
+
+function newsAlreadyStoredForMessage_(messageId) {
+  var id = String(messageId || '').trim();
+  if (!id) return false;
+  return newsArticleRows_().some(function (row) {
+    return String(row.sourceMessageId || '') === id;
+  });
+}
+
 function markEmailProcessed_(messageId, kind, result) {
   ensureNewsSheets_();
   appendRowByHeaders_(getSheet_(EMAIL_LOG_SHEET_), {
@@ -395,6 +434,8 @@ function upsertNewsArticle_(brand, article, issueDate, messageId, sourceStores) 
 
 function createRequestTodo_(parsed, messageId) {
   ensureNamedColumns_('Todos', TODO_MARKER_COLUMNS.concat(TODO_CREATED_COLUMNS));
+  var existingId = existingRequestTodoId_(messageId);
+  if (existingId) return existingId;
   var store = parsed.store || '';
   if (!store) store = 'WPR';
   var todoId = Utilities.getUuid();
@@ -471,6 +512,9 @@ function ingestOnePayload_(payload) {
   if (messageId && emailAlreadyProcessed_(messageId)) return { skipped: true, reason: 'duplicate' };
   var news = parseNewsEmail_(payload);
   if (!news.ignore) {
+    if (messageId && newsAlreadyStoredForMessage_(messageId)) {
+      return { kind: 'news', saved: 0, skipped: true, reason: 'duplicate-article' };
+    }
     var saved = 0;
     var sourceStores = news.brand === 'ranch' ? newsSourceStoresFromPayload_(payload) : [];
     (news.articles || []).forEach(function (article) {
@@ -581,29 +625,17 @@ function removeEmailIngestTriggers() {
   return 'Removed ' + removed + ' email ingest trigger(s).';
 }
 
-function reprocessRejectedEmails() {
-  ensureNewsSheets_();
-  var label = GmailApp.getUserLabelByName(EMAIL_REJECTED_LABEL_);
-  if (!label) return 'No rejected mail.';
-  var threads = GmailApp.search('label:B6/Rejected', 0, 40);
-  var again = 0;
-  threads.forEach(function (thread) {
-    thread.removeLabel(label);
-    thread.getMessages().forEach(function (message) {
-      var payload = gmailMessageToPayload_(message);
-      var result = ingestOnePayloadAllowRejected_(payload);
-      if (result && result.kind === 'rejected') markGmailRejected_(message);
-      else markGmailProcessed_(message);
-      again++;
-    });
-  });
-  return 'Reprocessed ' + again + ' rejected message(s).';
+function threadStillHasRejected_(thread) {
+  var messages = thread.getMessages();
+  for (var i = 0; i < messages.length; i++) {
+    if (emailLogIsRejected_(messages[i].getId())) return true;
+  }
+  return false;
 }
 
-function ingestOnePayloadAllowRejected_(payload) {
+function retryRejectedMessage_(payload) {
   var messageId = String(payload.id || '');
-  var news = parseNewsEmail_(payload);
-  if (!news.ignore) return ingestOnePayload_(payload);
+  if (!messageId || !emailLogIsRejected_(messageId)) return { skipped: true, reason: 'not-rejected' };
   var request = parseStoreRequestEmail_(payload);
   if (!request.ignore) {
     if (!request.store) {
@@ -612,12 +644,30 @@ function ingestOnePayloadAllowRejected_(payload) {
       request.details = formatRequestDetails_(request).slice(0, 4000);
     }
     var todoId = createRequestTodo_(request, messageId);
-    if (messageId) markEmailProcessed_(messageId, 'request', todoId);
+    markEmailProcessed_(messageId, 'request', todoId);
     return { kind: 'request', todoId: todoId, store: request.store };
   }
   var reason = request.reason || 'ignored';
-  if (messageId) markEmailProcessed_(messageId, 'rejected', reason);
+  markEmailProcessed_(messageId, 'rejected', reason);
   return { kind: 'rejected', reason: reason };
+}
+
+function reprocessRejectedEmails() {
+  ensureNewsSheets_();
+  var label = GmailApp.getUserLabelByName(EMAIL_REJECTED_LABEL_);
+  if (!label) return 'No rejected mail.';
+  var threads = GmailApp.search('label:B6/Rejected', 0, 40);
+  var again = 0;
+  threads.forEach(function (thread) {
+    thread.getMessages().forEach(function (message) {
+      var messageId = String(message.getId() || '');
+      if (!emailLogIsRejected_(messageId)) return;
+      retryRejectedMessage_(gmailMessageToPayload_(message));
+      again++;
+    });
+    if (!threadStillHasRejected_(thread)) thread.removeLabel(label);
+  });
+  return 'Reprocessed ' + again + ' rejected message(s).';
 }
 
 function authorizeGmail() {

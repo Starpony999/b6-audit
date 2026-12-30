@@ -244,7 +244,7 @@ The ingest job searches Gmail every 15 minutes:
 - `(subject:"Donation / Sponsorship Request Form Submission" OR subject:"Fundraiser Request Form Submission" OR subject:"Catering Request Form Submission") -label:B6/Processed -label:B6/Rejected`
 - `(subject:"Weekly Buzz" OR subject:"Pizza Ranch News") -label:B6/Processed -label:B6/Rejected`
 
-A request-subject message that fails the forward check is labeled `B6/Rejected` and logged with the reason. After a parser fix, run **reprocessRejectedEmails** to remove that label and try those messages again.
+A request-subject message that fails the forward check is labeled `B6/Rejected` and logged with the reason. After a parser fix, run **reprocessRejectedEmails**. It retries only message ids whose latest ingest log is still `rejected`, and it removes the thread label only when that thread has no rejected messages left.
 
 News stays admin-only until an admin turns on **News visible to managers** in Settings. After that, every manager and Senior Management person of the matching brand gets a read to-do for each article. Regular managers see only their own read status. Senior Management and admins can see who has read each article.
 

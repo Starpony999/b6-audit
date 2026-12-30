@@ -483,6 +483,147 @@ test("rejected request mail is logged and can be recognized for reprocessing", (
   });
 });
 
+function requestTodos(h) {
+  return objectsFrom(h.sheets.Todos).filter((todo) => todo.kind === "request" || todo.kind === "request_review");
+}
+
+function latestLog(h, messageId) {
+  const rows = objectsFrom(h.sheets.EmailIngestLog).filter((row) => String(row.messageId) === messageId);
+  return rows[rows.length - 1] || null;
+}
+
+function installRejectedThread(h, messages) {
+  const labels = new Set(["B6/Rejected"]);
+  const thread = {
+    labels,
+    getMessages() { return built; },
+    addLabel(label) { labels.add(label.getName()); },
+    removeLabel(label) { labels.delete(label.getName()); },
+  };
+  const built = messages.map((message) => ({
+    getId: () => message.id,
+    getFrom: () => message.from,
+    getTo: () => message.to || "",
+    getCc: () => "",
+    getSubject: () => message.subject,
+    getBody: () => message.html || "",
+    getPlainBody: () => message.text || "",
+    getDate: () => new Date(message.date || "2026-12-29T18:00:00.000Z"),
+    getThread: () => thread,
+  }));
+  h.context.GmailApp = {
+    search(query) {
+      return String(query).indexOf("label:B6/Rejected") !== -1 && labels.has("B6/Rejected") ? [thread] : [];
+    },
+    getInboxThreads() { return []; },
+    getUserLabelByName(name) { return { getName: () => name }; },
+    createLabel(name) { return { getName: () => name }; },
+  };
+  return thread;
+}
+
+test("reprocessing a mixed thread creates one to-do per message and does not reject the rest", () => {
+  const h = createHarness();
+  h.context.B6_TEST_NOW = "2026-12-29T18:00:00.000Z";
+  boot(h);
+  const acceptedHtml = sample("outlook-desktop-forward.html");
+  const accepted = h.context.ingestEmailPayloadForTests_({
+    id: "accepted-1",
+    from: "Cottleville <Cottleville@pizzaranch.com>",
+    subject: "FW: Donation / Sponsorship Request Form Submission",
+    html: acceptedHtml,
+    date: "2026-12-29T18:00:00.000Z",
+  });
+  assert.equal(accepted.kind, "request");
+  const rejected = h.context.ingestEmailPayloadForTests_({
+    id: "rejected-1",
+    from: "Cottleville <Cottleville@pizzaranch.com>",
+    subject: "FW: Donation / Sponsorship Request Form Submission",
+    html: "<p>No forward header here.</p>",
+    date: "2026-12-29T18:05:00.000Z",
+  });
+  assert.equal(rejected.kind, "rejected");
+  const recovered = {
+    id: "rejected-1",
+    from: "Cottleville <Cottleville@pizzaranch.com>",
+    subject: "FW: Donation / Sponsorship Request Form Submission",
+    html: acceptedHtml,
+    date: "2026-12-29T18:05:00.000Z",
+  };
+  const thread = installRejectedThread(h, [
+    {
+      id: "accepted-1",
+      from: "Cottleville <Cottleville@pizzaranch.com>",
+      subject: "FW: Donation / Sponsorship Request Form Submission",
+      html: acceptedHtml,
+    },
+    recovered,
+    {
+      id: "reply-1",
+      from: "Cottleville <Cottleville@pizzaranch.com>",
+      subject: "Re: Donation / Sponsorship Request Form Submission",
+      html: "<p>Thanks, we will follow up.</p>",
+    },
+  ]);
+  h.context.reprocessRejectedEmails();
+  h.context.reprocessRejectedEmails();
+  const todos = requestTodos(h);
+  assert.equal(todos.filter((todo) => String(todo.questionId) === "accepted-1").length, 1);
+  assert.equal(todos.filter((todo) => String(todo.questionId) === "rejected-1").length, 1);
+  assert.equal(todos.length, 2);
+  assert.equal(latestLog(h, "rejected-1").kind, "request");
+  assert.equal(objectsFrom(h.sheets.EmailIngestLog).some((row) => row.messageId === "reply-1"), false);
+  assert.equal(thread.labels.has("B6/Rejected"), false);
+});
+
+test("reprocessing keeps the rejected label when one message in the thread still fails", () => {
+  const h = createHarness();
+  h.context.B6_TEST_NOW = "2026-12-29T18:00:00.000Z";
+  boot(h);
+  const acceptedHtml = sample("outlook-desktop-forward.html");
+  assert.equal(h.context.ingestEmailPayloadForTests_({
+    id: "still-bad",
+    from: "Cottleville <Cottleville@pizzaranch.com>",
+    subject: "FW: Donation / Sponsorship Request Form Submission",
+    html: "<p>Still missing the forward header.</p>",
+  }).kind, "rejected");
+  assert.equal(h.context.ingestEmailPayloadForTests_({
+    id: "later-good",
+    from: "Cottleville <Cottleville@pizzaranch.com>",
+    subject: "FW: Donation / Sponsorship Request Form Submission",
+    html: "<p>No forward header here.</p>",
+  }).kind, "rejected");
+  const thread = installRejectedThread(h, [
+    {
+      id: "still-bad",
+      from: "Cottleville <Cottleville@pizzaranch.com>",
+      subject: "FW: Donation / Sponsorship Request Form Submission",
+      html: "<p>Still missing the forward header.</p>",
+    },
+    {
+      id: "later-good",
+      from: "Cottleville <Cottleville@pizzaranch.com>",
+      subject: "FW: Donation / Sponsorship Request Form Submission",
+      html: acceptedHtml,
+    },
+    {
+      id: "note-1",
+      from: "manager@example.com",
+      subject: "Donation question",
+      html: "<p>Can someone look at this?</p>",
+    },
+  ]);
+  h.context.reprocessRejectedEmails();
+  h.context.reprocessRejectedEmails();
+  const todos = requestTodos(h);
+  assert.equal(todos.length, 1);
+  assert.equal(String(todos[0].questionId), "later-good");
+  assert.equal(latestLog(h, "still-bad").kind, "rejected");
+  assert.equal(latestLog(h, "later-good").kind, "request");
+  assert.equal(objectsFrom(h.sheets.EmailIngestLog).some((row) => row.messageId === "note-1"), false);
+  assert.equal(thread.labels.has("B6/Rejected"), true);
+});
+
 test("clasp allowlist includes the new email script files", () => {
   const ignore = fs.readFileSync(new URL("../.claspignore", import.meta.url), "utf8");
   assert.match(ignore, /!\*\.gs/);
