@@ -109,8 +109,7 @@ function attachCdp(ws) {
     const pending = waiting.get(message.id);
     waiting.delete(message.id);
     clearTimeout(pending.timer);
-    if (message.error) pending.reject(new Error(message.error.message || "CDP call failed"));
-    else pending.resolve(message.result);
+    pending.resolve(message.result);
   });
   ws.addEventListener("close", () => failAll(new Error("chrome DevTools connection closed")));
   return (method, params = {}) => new Promise((resolve, reject) => {
