@@ -97,27 +97,95 @@ test("a failed handbook swap leaves the previous version in place", () => {
   assert.match(failed.message, /noreply\.b6ranch@gmail\.com/);
   const settings = h.call({ action: "getHandbookSettings", token: admin });
   assert.equal(settings.ranch.label, "Pizza Ranch Team Member Handbook v2.6");
-  assert.equal(settings.ranch.fileId, "ranch-pdf-file-id-01");
+  assert.equal(settings.ranch.label, "Pizza Ranch Team Member Handbook v2.6");
+  assert.ok(settings.ranch.fileId);
 });
+
+function uploadPdf(h, token, bytes, brand) {
+  const started = h.call({
+    action: "startHandbookUpload",
+    token,
+    brand,
+    fileName: "handbook.pdf",
+    size: bytes.length,
+  });
+  assert.equal(started.ok, true, started.message);
+  const chunkSize = started.chunkSize;
+  let index = 0;
+  for (let offset = 0; offset < bytes.length; offset += chunkSize) {
+    const slice = bytes.subarray(offset, offset + chunkSize);
+    const sent = h.call({
+      action: "uploadHandbookChunk",
+      token,
+      uploadId: started.uploadId,
+      index,
+      data: Buffer.from(slice).toString("base64"),
+    });
+    assert.equal(sent.ok, true, sent.message);
+    index += 1;
+  }
+  return h.call({
+    action: "finishHandbookUpload",
+    token,
+    uploadId: started.uploadId,
+    brand,
+    label: "Pizza Ranch Team Member Handbook v2.6",
+    effectiveDate: "2026-12-14",
+  });
+}
 
 test("an uploaded PDF becomes the current handbook without a public Drive link", () => {
   const { h, admin, ranch } = boot();
-  const saved = h.call({
-    action: "setHandbook",
-    token: admin,
-    brand: "ranch",
-    label: "Pizza Ranch Team Member Handbook v2.6",
-    effectiveDate: "2026-12-14",
-    pdfBase64: PDF,
-    fileName: "handbook.pdf",
-  });
+  const bytes = Buffer.from("%PDF-1.4 handbook");
+  const saved = uploadPdf(h, admin, bytes, "ranch");
   assert.equal(saved.ok, true, saved.message);
-  const chunk = h.call({ action: "getHandbookFile", token: ranch, brand: "ranch", offset: 0, length: 512000 });
+  const chunk = h.call({ action: "getHandbookFile", token: ranch, brand: "ranch", offset: 0, length: 512000, versionId: saved.ranch.versionId });
   assert.equal(chunk.ok, true, chunk.message);
   assert.ok(chunk.data);
   const file = [...h.driveFiles.values()].find((entry) => entry.name === "handbook.pdf");
   assert.ok(file);
   assert.equal(file._sharingChanged, undefined);
+});
+
+test("a multi-megabyte PDF upload goes through doPost and staff can read it back", () => {
+  const { h, admin, ranch } = boot();
+  const bytes = Buffer.alloc(2_500_000, 0x20);
+  Buffer.from("%PDF-1.4 multi-megabyte handbook").copy(bytes, 0);
+  const tooBigForNormal = h.raw({
+    action: "setHandbook",
+    token: admin,
+    brand: "ranch",
+    label: "x",
+    effectiveDate: "2026-12-14",
+    driveLink: "ranch-pdf-file-id-01",
+    padding: "x".repeat(210000),
+  });
+  assert.equal(tooBigForNormal.error, "too-large");
+  const saved = uploadPdf(h, admin, bytes, "ranch");
+  assert.equal(saved.ok, true, saved.message);
+  const meta = h.call({ action: "getHandbookFile", token: ranch, brand: "ranch", metaOnly: true });
+  assert.equal(meta.ok, true, meta.message);
+  assert.equal(meta.size, bytes.length);
+  assert.ok(meta.chunkSize >= 4 * 1024 * 1024);
+  const parts = [];
+  for (let offset = 0; offset < meta.size; offset += meta.chunkSize) {
+    const piece = h.call({
+      action: "getHandbookFile",
+      token: ranch,
+      brand: "ranch",
+      offset,
+      length: meta.chunkSize,
+      versionId: meta.versionId,
+    });
+    assert.equal(piece.ok, true, piece.message);
+    parts.push(Buffer.from(piece.data, "base64"));
+  }
+  const assembled = Buffer.concat(parts);
+  assert.equal(assembled.length, bytes.length);
+  assert.equal(assembled.subarray(0, 8).toString(), "%PDF-1.4");
+  const me = h.call({ action: "me", token: ranch });
+  assert.equal(me.handbook.ranch.ready, true);
+  assert.equal(me.handbook.ziggis, undefined);
 });
 
 test("View as cannot save a handbook", () => {

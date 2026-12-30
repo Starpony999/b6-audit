@@ -80,7 +80,7 @@ export function createHarness() {
         entry.content = String(next || '');
       },
       moveTo() {},
-      setTrashed() {},
+      setTrashed(trashed) { if (entry) entry._trashed = !!trashed; },
       setSharing() { entry._sharingChanged = true; },
     };
   }

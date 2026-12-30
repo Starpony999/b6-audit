@@ -3509,11 +3509,17 @@ a.home-quick-app {
   border: 0;
   background: var(--card);
 }
-.handbook-viewer {
+.handbook-pages {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin-top: 12px;
+}
+.handbook-page {
   width: 100%;
-  min-height: 70dvh;
+  height: auto;
   border: 1px solid var(--line);
-  background: var(--card);
+  background: #fff;
 }
 .handbook-settings-brand {
   margin-top: 16px;

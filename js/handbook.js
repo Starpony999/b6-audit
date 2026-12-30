@@ -134,13 +134,13 @@ async function saveHandbookBrand(brand, box, ctx) {
     status.textContent = "Saving…";
   }
   try {
-    const payload = { brand, label, effectiveDate, driveLink };
+    let result;
     if (file) {
       if (file.size > HANDBOOK_MAX_BYTES) throw new Error("That PDF is larger than 20 MB.");
-      payload.pdfBase64 = await fileToBase64(file);
-      payload.fileName = file.name || "handbook.pdf";
+      result = await uploadHandbookPdf(ctx.api, { brand, label, effectiveDate, file });
+    } else {
+      result = await ctx.api("setHandbook", { brand, label, effectiveDate, driveLink });
     }
-    const result = await ctx.api("setHandbook", payload);
     if (status) {
       status.className = "muted";
       status.textContent = "Saved. Staff see this version now.";
@@ -158,6 +158,48 @@ async function saveHandbookBrand(brand, box, ctx) {
   }
 }
 
+async function uploadHandbookPdf(api, spec) {
+  const started = await api("startHandbookUpload", {
+    brand: spec.brand,
+    fileName: spec.file.name || "handbook.pdf",
+    size: spec.file.size,
+    label: spec.label,
+    effectiveDate: spec.effectiveDate,
+  });
+  const chunkSize = Number(started && started.chunkSize) || 3 * 1024 * 1024;
+  const uploadId = started.uploadId;
+  try {
+    let offset = 0;
+    let index = 0;
+    while (offset < spec.file.size) {
+      const slice = spec.file.slice(offset, offset + chunkSize);
+      const data = await fileToBase64(slice);
+      let lastError = null;
+      for (let attempt = 0; attempt < 2; attempt += 1) {
+        try {
+          await api("uploadHandbookChunk", { uploadId, index, data });
+          lastError = null;
+          break;
+        } catch (err) {
+          lastError = err;
+        }
+      }
+      if (lastError) throw lastError;
+      offset += chunkSize;
+      index += 1;
+    }
+    return await api("finishHandbookUpload", {
+      uploadId,
+      brand: spec.brand,
+      label: spec.label,
+      effectiveDate: spec.effectiveDate,
+    });
+  } catch (err) {
+    try { await api("abortHandbookUpload", { uploadId }); } catch (abortErr) {}
+    throw err;
+  }
+}
+
 function bytesFromBase64(text) {
   const raw = atob(String(text || ""));
   const out = new Uint8Array(raw.length);
@@ -168,11 +210,15 @@ function bytesFromBase64(text) {
 export async function fetchHandbookPdf(api, brand) {
   const meta = await api("getHandbookFile", { brand, metaOnly: true });
   const size = Number(meta && meta.size) || 0;
-  const chunk = Number(meta && meta.chunkSize) || 512 * 1024;
+  const chunk = Number(meta && meta.chunkSize) || 4 * 1024 * 1024;
+  const versionId = meta && meta.versionId;
   const parts = [];
   let offset = 0;
   while (offset < size) {
-    const piece = await api("getHandbookFile", { brand, offset, length: chunk });
+    const piece = await api("getHandbookFile", { brand, offset, length: chunk, versionId });
+    if (piece && piece.versionId && versionId && piece.versionId !== versionId) {
+      throw new Error("The handbook was updated. Open it again.");
+    }
     parts.push(bytesFromBase64(piece && piece.data));
     offset += chunk;
   }
@@ -272,23 +318,66 @@ async function paintHandbookViewer(root, ctx, status, brand, brands) {
   const open = document.createElement("a");
   open.className = "button handbook-open";
   open.href = "#";
-  open.textContent = "Open PDF";
+  open.textContent = "Open full handbook";
   root.appendChild(open);
-  const frame = document.createElement("iframe");
-  frame.className = "handbook-viewer";
-  frame.title = info.label || "Employee Handbook";
-  root.appendChild(frame);
+  const pages = document.createElement("div");
+  pages.className = "handbook-pages";
+  root.appendChild(pages);
   try {
     const file = await fetchHandbookPdf(ctx.api, brand);
     const url = URL.createObjectURL(file.blob);
-    frame.src = url;
     open.href = url;
     open.target = "_blank";
     open.rel = "noopener";
+    await renderHandbookPages(pages, file.blob);
   } catch (err) {
     meta.className = "error handbook-meta";
     meta.textContent = (err && err.message) || "Could not open the handbook.";
-    frame.remove();
+    pages.remove();
   }
   void brands;
+}
+
+function loadPdfJs() {
+  if (window.pdfjsLib) return Promise.resolve(window.pdfjsLib);
+  return new Promise((resolve, reject) => {
+    const script = document.createElement("script");
+    script.src = "https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js";
+    script.onload = () => {
+      if (!window.pdfjsLib) {
+        reject(new Error("Could not load the handbook viewer."));
+        return;
+      }
+      window.pdfjsLib.GlobalWorkerOptions.workerSrc = "https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js";
+      resolve(window.pdfjsLib);
+    };
+    script.onerror = () => reject(new Error("Could not load the handbook viewer."));
+    document.head.appendChild(script);
+  });
+}
+
+async function renderHandbookPages(root, blob) {
+  const note = document.createElement("p");
+  note.className = "muted";
+  note.textContent = "Loading pages…";
+  root.appendChild(note);
+  try {
+    const pdfjs = await loadPdfJs();
+    const data = new Uint8Array(await blob.arrayBuffer());
+    const pdf = await pdfjs.getDocument({ data }).promise;
+    note.remove();
+    for (let number = 1; number <= pdf.numPages; number += 1) {
+      const page = await pdf.getPage(number);
+      const viewport = page.getViewport({ scale: 1.2 });
+      const canvas = document.createElement("canvas");
+      canvas.className = "handbook-page";
+      canvas.width = viewport.width;
+      canvas.height = viewport.height;
+      canvas.setAttribute("aria-label", "Page " + number);
+      root.appendChild(canvas);
+      await page.render({ canvasContext: canvas.getContext("2d"), viewport }).promise;
+    }
+  } catch (err) {
+    note.textContent = "Use Open full handbook to read every page.";
+  }
 }
