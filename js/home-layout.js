@@ -670,6 +670,7 @@ function todoFromMine(todo) {
     title: String(todo.title || "To-do"),
     store: String(todo.store || "").toUpperCase(),
     due: String(todo.dueDate || ""),
+    dueTime: String(todo.dueTime || ""),
     dueState: String(todo.dueState || "none"),
     who: "",
     kind: String(todo.kind || ""),
@@ -690,6 +691,7 @@ function todoFromReport(item) {
     title: String(item.title || "To-do"),
     store: String(item.store || "").toUpperCase(),
     due: String(item.dueDate || ""),
+    dueTime: String(item.dueTime || ""),
     dueState,
     who: String(item.displayName || ""),
     kind: String(item.kind || ""),
@@ -845,6 +847,7 @@ export function buildHomeModel(input) {
     scheduleId: item.scheduleId || "",
     assignedTo: item.assignedTo || "",
     due: item.due,
+    dueTime: item.dueTime || "",
     dueState: item.dueState,
   });
   const personalOpen = open.filter((item) => assignedPersonally(item, user.email));

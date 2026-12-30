@@ -1,3 +1,4 @@
+import { defaultTodoDueTime } from "./dates.js";
 // Standalone to-do creation on the To-Dos page. Managers and up can assign
 // any active person who has access to the selected store(s).
 
@@ -1089,6 +1090,7 @@ export function captureTodoCreateDraft(form) {
     title: String((form.querySelector("#todoCreateTitleInput") || {}).value || ""),
     details: String((form.querySelector("#todoCreateDetails") || {}).value || ""),
     due: String((form.querySelector("#todoCreateDue") || {}).value || ""),
+    dueTime: String((form.querySelector("#todoCreateDueTime") || {}).value || ""),
     dueLocked: !!(form.querySelector("#todoCreateDueLocked") || {}).checked,
     kind: String((form.querySelector("#todoCreateKind") || {}).value || "task"),
     frequency: String((form.querySelector("#todoCreateFrequency") || {}).value || "once"),
@@ -1110,6 +1112,7 @@ export function restoreTodoCreateDraft(form, draft) {
   const title = form.querySelector("#todoCreateTitleInput");
   const details = form.querySelector("#todoCreateDetails");
   const due = form.querySelector("#todoCreateDue");
+  const dueTime = form.querySelector("#todoCreateDueTime");
   const dueLocked = form.querySelector("#todoCreateDueLocked");
   const kind = form.querySelector("#todoCreateKind");
   const frequency = form.querySelector("#todoCreateFrequency");
@@ -1121,6 +1124,7 @@ export function restoreTodoCreateDraft(form, draft) {
   if (title && draft.title) title.value = draft.title;
   if (details && draft.details) details.value = draft.details;
   if (due && draft.due) due.value = draft.due;
+  if (dueTime && draft.dueTime) dueTime.value = draft.dueTime;
   if (dueLocked) dueLocked.checked = !!draft.dueLocked;
   if (kind && draft.kind) kind.value = draft.kind;
   if (frequency && draft.frequency) frequency.value = draft.frequency;
@@ -1158,6 +1162,8 @@ export function resetTodoCreateForm(form, spec) {
   if (title) title.value = "";
   if (details) details.value = "";
   if (due) due.value = info.dueDate || defaultDueDate();
+  const resetDueTime = form.querySelector("#todoCreateDueTime");
+  if (resetDueTime) resetDueTime.value = info.dueTime || defaultTodoDueTime();
   if (dueLocked) dueLocked.checked = false;
   if (kind) kind.value = "task";
   if (frequency) frequency.value = "once";
@@ -1201,6 +1207,8 @@ export function paintTodoCreateForm(form, spec) {
     if (title) title.value = "";
     if (details) details.value = "";
     if (due) due.value = info.dueDate || defaultDueDate();
+    const initDueTime = form.querySelector("#todoCreateDueTime");
+    if (initDueTime) initDueTime.value = info.dueTime || defaultTodoDueTime();
     if (dueLocked) dueLocked.checked = false;
     if (kind) kind.value = "task";
     if (frequency) frequency.value = "once";
@@ -1212,6 +1220,8 @@ export function paintTodoCreateForm(form, spec) {
   } else {
     fillMonthDayOptions(monthDay);
     if (due && !due.value) due.value = info.dueDate || defaultDueDate();
+    const keepDueTime = form.querySelector("#todoCreateDueTime");
+    if (keepDueTime && !keepDueTime.value) keepDueTime.value = info.dueTime || defaultTodoDueTime();
   }
   fillTemplateOptions(form.querySelector("#todoCreateTemplate"), info.templates || [], preserve && draft ? draft.templateId : "");
   if (form) form._todoCreateSpec = info;
@@ -1277,6 +1287,7 @@ export function readTodoCreateForm(form) {
     assignedTo: assignees[0] || "",
     assignees,
     dueDate: String((form.querySelector("#todoCreateDue") || {}).value || ""),
+    ...(form.querySelector("#todoCreateDueTime") ? { dueTime: String(form.querySelector("#todoCreateDueTime").value || "") || defaultTodoDueTime() } : {}),
     due_date_locked: !!(form.querySelector("#todoCreateDueLocked") || {}).checked,
     peopleMode: assignees.length >= 2 ? modeValue(form, "todoCreatePeopleMode", "anyone") : "anyone",
     storeMode: stores.length >= 2 ? modeValue(form, "todoCreateStoreMode", "each") : "any",
