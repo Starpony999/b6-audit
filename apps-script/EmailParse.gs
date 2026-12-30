@@ -85,9 +85,16 @@ function stripForwardingChrome_(raw) {
 
 function extractEmailAddress_(value) {
   var s = String(value || '');
-  var angle = s.match(/<([^>]+@[^>]+)>/);
-  if (angle) return angle[1].toLowerCase().trim();
-  var plain = s.match(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/i);
+  var angles = [];
+  s.replace(/<([^>]+)>/g, function (_, inner) {
+    angles.push(String(inner || '').replace(/^mailto:/i, '').trim());
+    return '';
+  });
+  for (var i = angles.length - 1; i >= 0; i--) {
+    if (angles[i].indexOf('@') !== -1) return angles[i].toLowerCase();
+  }
+  var unquoted = s.replace(/"[^"]*"/g, ' ');
+  var plain = unquoted.match(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/i);
   return plain ? plain[0].toLowerCase() : '';
 }
 
@@ -128,11 +135,60 @@ function newsSourceStoresFromPayload_(payload) {
   return stores;
 }
 
+function messagePlainText_(msg) {
+  msg = msg || {};
+  var raw = String(msg.text || '');
+  if (!raw) raw = String(msg.html || msg.body || '');
+  raw = raw.replace(/<br\s*\/?>/gi, '\n');
+  raw = raw.replace(/<\/(p|div|tr|li|h[1-6]|blockquote)>/gi, '\n');
+  raw = decodeHtmlEntities_(raw).replace(/\u00a0/g, ' ');
+  raw = raw.replace(/<\s*mailto:([^>]+)>/gi, ' <$1>');
+  raw = raw.replace(/<([^<>\s]+@[^<>\s]+)>/g, '\u0001$1\u0002');
+  raw = raw.replace(/<[^>]+>/g, '');
+  raw = raw.replace(/\u0001/g, '<').replace(/\u0002/g, '>');
+  return raw;
+}
+
+function firstForwardBlock_(msg) {
+  var text = messagePlainText_(msg);
+  var fromAt = text.search(/(?:^|\n)\s*From:/i);
+  if (fromAt === -1) return null;
+  var before = text.slice(0, fromAt);
+  if (/\b(First Name|Organization Name|Pizza Ranch Restaurant)\b/i.test(before)) return null;
+  var raw = String((msg && (msg.html || msg.body || msg.text)) || '');
+  var rawFrom = raw.search(/From:/i);
+  var rawBefore = rawFrom === -1 ? '' : raw.slice(0, rawFrom);
+  var marked = /-{2,}\s*Forwarded message\s*-{2,}|_{8,}|-----Original Message-----/i.test(before) ||
+    /border-top:\s*solid|gmail_quote|Forwarded message|Original Message/i.test(rawBefore);
+  if (collapseSpace_(before) && !marked) return null;
+  var lines = text.slice(fromAt).split(/\n/);
+  var headers = {};
+  var started = false;
+  for (var i = 0; i < lines.length; i++) {
+    var line = lines[i];
+    var match = String(line).match(/^\s*(From|Sent|Date|To|Cc|Subject):\s*(.*)$/i);
+    if (!match) {
+      if (!started) continue;
+      if (!collapseSpace_(line)) continue;
+      break;
+    }
+    started = true;
+    var key = match[1].toLowerCase();
+    if (!headers[key]) headers[key] = match[2];
+    if (headers.from && headers.subject && headers.to && (headers.sent || headers.date) && key === 'subject' && headers.to) {
+      // keep reading only while header lines continue
+    }
+  }
+  if (!headers.from || !headers.subject || !headers.to || !(headers.sent || headers.date)) return null;
+  return {
+    from: extractEmailAddress_(headers.from),
+    subject: collapseSpace_(headers.subject)
+  };
+}
+
 function forwardedHeaderFrom_(msg) {
-  var raw = decodeHtmlEntities_(String((msg && (msg.html || msg.text || msg.body)) || ''));
-  var match = raw.match(/(?:^|[\n\r>]|<br\s*\/?>)\s*From:\s*([^\n\r<]+(?:<[^>]+>)?)/i);
-  if (!match) return '';
-  return extractEmailAddress_(match[1]);
+  var block = firstForwardBlock_(msg);
+  return block ? block.from : '';
 }
 
 function mergeNewsSourceStores_(existing, incoming) {
@@ -292,8 +348,12 @@ function parseStoreRequestEmail_(msg) {
   }
   var kind = requestKindFromSubject_(cleaned.subject);
   var store = storeMailboxFrom_(from);
-  var originalFrom = forwardedHeaderFrom_(msg);
-  if (!kind || !store || originalFrom !== REQUEST_FORM_SENDER_) return { ignore: true, reason: 'out-of-scope' };
+  var block = firstForwardBlock_(msg);
+  if (!kind) return { ignore: true, reason: 'out-of-scope' };
+  if (!store) return { ignore: true, reason: 'sender' };
+  if (!block) return { ignore: true, reason: 'forward-header' };
+  if (block.from !== REQUEST_FORM_SENDER_) return { ignore: true, reason: 'original-sender' };
+  if (requestKindFromSubject_(block.subject) !== kind) return { ignore: true, reason: 'forward-subject' };
 
   var html = stripForwardingChrome_(msg.html || msg.body || '');
   var text = stripForwardingChrome_(msg.text || '');
@@ -366,8 +426,27 @@ function normalizeNewsText_(html) {
   return collapseSpace_(stripTags_(html).toLowerCase());
 }
 
+function decodeNewsText_(text) {
+  var s = String(text || '');
+  s = s.replace(/&nbsp;/gi, ' ');
+  s = s.replace(/&quot;/gi, '"');
+  s = s.replace(/&#39;|&apos;/gi, "'");
+  s = s.replace(/&lt;/gi, '<');
+  s = s.replace(/&gt;/gi, '>');
+  s = s.replace(/&#(\d+);/g, function (_, n) {
+    var code = Number(n);
+    return code ? String.fromCharCode(code) : '';
+  });
+  s = s.replace(/&#x([0-9a-f]+);/gi, function (_, n) {
+    var code = parseInt(n, 16);
+    return code ? String.fromCharCode(code) : '';
+  });
+  s = s.replace(/&amp;/gi, '&');
+  return s;
+}
+
 function escapeNewsText_(text) {
-  return String(text || '')
+  return decodeNewsText_(text)
     .replace(/&/g, '&amp;')
     .replace(/</g, '&lt;')
     .replace(/>/g, '&gt;')

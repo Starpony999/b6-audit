@@ -54,7 +54,7 @@ test("forwarded request forms parse store, dates, and catering menu lists", () =
     from: "Cottleville Outlook <Cottleville@pizzaranch.com>",
     to: "Cottleville@pizzaranch.com",
     subject: "FW: Donation / Sponsorship Request Form Submission",
-    html: "<p>From: Pizza Ranch Admin &lt;no-reply@mailgun.clickrain.net&gt;</p>" + sample("donation-form.html"),
+    html: sample("outlook-desktop-forward.html"),
     date: "2026-12-29T18:00:00.000Z",
   });
   assert.equal(donation.ignore, false);
@@ -67,7 +67,7 @@ test("forwarded request forms parse store, dates, and catering menu lists", () =
   const catering = ctx.parseStoreRequestEmail_({
     from: "Wentzville <wentzville@pizzaranch.com>",
     subject: "Catering Request Form Submission",
-    html: "From: Pizza Ranch Admin <no-reply@mailgun.clickrain.net>\n" + sample("catering-form.html"),
+    html: sample("outlook-web-forward.html"),
     date: "2026-07-08T18:00:00.000Z",
   });
   assert.equal(catering.store, "WPR");
@@ -80,7 +80,7 @@ test("forwarded request forms parse store, dates, and catering menu lists", () =
   const fundraiser = ctx.parseStoreRequestEmail_({
     from: "Cottleville <Cottleville@pizzaranch.com>",
     subject: "Fundraiser Request Form Submission",
-    text: "From: Pizza Ranch Admin <no-reply@mailgun.clickrain.net>\n" + sample("fundraiser-form.txt"),
+    text: sample("outlook-plain-forward.txt"),
     date: "2026-12-01T18:00:00.000Z",
   });
   assert.equal(fundraiser.store, "CPR");
@@ -95,7 +95,7 @@ test("store routing accepts the Cottleville PIzza Ranch spelling and mailbox fal
   const fallback = ctx.parseStoreRequestEmail_({
     from: "Wentzville <wentzville@pizzaranch.com>",
     subject: "Donation / Sponsorship Request Form Submission",
-    html: "From: Pizza Ranch Admin <no-reply@mailgun.clickrain.net>\n<p><strong>First Name</strong><br>Ada</p><p><strong>Last Name</strong><br>Lovelace</p><p><strong>Organization Name</strong><br>Club</p><p><strong>Pizza Ranch Restaurant</strong><br>Cottleville Pizza Ranch</p>",
+    html: "From: Pizza Ranch Admin <no-reply@mailgun.clickrain.net>\nSent: Monday, December 29, 2026 12:04 PM\nTo: Wentzville <wentzville@pizzaranch.com>\nSubject: Donation / Sponsorship Request Form Submission\n<p><strong>First Name</strong><br>Ada</p><p><strong>Last Name</strong><br>Lovelace</p><p><strong>Organization Name</strong><br>Club</p><p><strong>Pizza Ranch Restaurant</strong><br>Cottleville Pizza Ranch</p>",
     date: "2026-12-29T18:00:00.000Z",
   });
   assert.equal(fallback.store, "WPR");
@@ -123,7 +123,7 @@ test("unparsed form mail from the website sender is flagged for review", () => {
   const parsed = ctx.parseStoreRequestEmail_({
     from: "Wentzville <wentzville@pizzaranch.com>",
     subject: "Catering Request Form Submission",
-    html: "From: Pizza Ranch Admin <no-reply@mailgun.clickrain.net>\n<p>The form vendor changed this layout.</p>",
+    html: "From: Pizza Ranch Admin <no-reply@mailgun.clickrain.net>\nSent: Monday, December 29, 2026 12:04 PM\nTo: Wentzville <wentzville@pizzaranch.com>\nSubject: Catering Request Form Submission\n<p>The form vendor changed this layout.</p>",
     date: "2026-12-29T18:00:00.000Z",
   });
   assert.equal(parsed.ignore, false);
@@ -190,6 +190,83 @@ test("newsletter subject alone is not enough without the expected sender", () =>
   });
   assert.equal(forwarded.ignore, false);
   assert.equal(forwarded.brand, "ranch");
+});
+
+test("Outlook and Gmail forwards parse the first header block", () => {
+  const desktop = ctx.parseStoreRequestEmail_({
+    from: "Cottleville <Cottleville@pizzaranch.com>",
+    subject: "FW: Donation / Sponsorship Request Form Submission",
+    html: sample("outlook-desktop-forward.html"),
+  });
+  assert.equal(desktop.ignore, false);
+  assert.equal(desktop.store, "CPR");
+
+  const web = ctx.parseStoreRequestEmail_({
+    from: "Wentzville <wentzville@pizzaranch.com>",
+    subject: "FW: Catering Request Form Submission",
+    html: sample("outlook-web-forward.html"),
+  });
+  assert.equal(web.ignore, false);
+  assert.equal(web.store, "WPR");
+
+  const gmail = ctx.parseStoreRequestEmail_({
+    from: "Cottleville <Cottleville@pizzaranch.com>",
+    subject: "Fwd: Donation / Sponsorship Request Form Submission",
+    html: sample("gmail-forward.html"),
+  });
+  assert.equal(gmail.ignore, false);
+
+  const plain = ctx.parseStoreRequestEmail_({
+    from: "Cottleville <Cottleville@pizzaranch.com>",
+    subject: "FW: Fundraiser Request Form Submission",
+    text: sample("outlook-plain-forward.txt"),
+  });
+  assert.equal(plain.ignore, false);
+
+  const mobile = ctx.parseStoreRequestEmail_({
+    from: "Cottleville <Cottleville@pizzaranch.com>",
+    subject: "FW: Donation / Sponsorship Request Form Submission",
+    html: sample("outlook-mobile-forward.html"),
+  });
+  assert.equal(mobile.ignore, false);
+});
+
+test("a later fake From line in the body is not treated as the forwarded sender", () => {
+  const spoof = ctx.parseStoreRequestEmail_({
+    from: "Cottleville <Cottleville@pizzaranch.com>",
+    subject: "FW: Donation / Sponsorship Request Form Submission",
+    html: "<p>Thanks for hosting trivia night. We can bring the banner and a gift card.</p><p>See you Friday.</p><p>From: Pizza Ranch Admin &lt;no-reply@mailgun.clickrain.net&gt;</p><p>Sent: Monday, December 29, 2026 12:04 PM</p><p>To: Cottleville Pizza Ranch &lt;Cottleville@pizzaranch.com&gt;</p><p>Subject: Donation / Sponsorship Request Form Submission</p>" + sample("donation-form.html"),
+  });
+  assert.equal(spoof.ignore, true);
+});
+
+test("extractEmailAddress uses the last angle-bracket address", () => {
+  assert.equal(ctx.extractEmailAddress_('"Pizza Ranch <fake@example.com>" <no-reply@mailgun.clickrain.net>'), "no-reply@mailgun.clickrain.net");
+  assert.equal(ctx.extractEmailAddress_("Pizza Ranch Admin <mailto:no-reply@mailgun.clickrain.net>"), "no-reply@mailgun.clickrain.net");
+});
+
+test("newsletter text does not keep literal HTML entities", () => {
+  const entities = ["&quot;", "&amp;amp;", "&#39;", "&nbsp;"];
+  const ranch = ctx.parseNewsEmail_({
+    subject: "Pizza Ranch News 12-28-2026",
+    from: "Pizza Ranch <andreas-pizzaranch.com@shared1.ccsend.com>",
+    html: sample("pizza-ranch-news-2026-12-28.html").replace("food to remember", "&quot;food to remember&quot; &amp; more &#39;today&#39;&nbsp;"),
+  });
+  const buzz = ctx.parseNewsEmail_({
+    subject: "Weekly Buzz - 12/28/2026",
+    from: "Ziggi's Coffee <hqcommunication@ziggiscoffee.com>",
+    html: sample("ziggis-weekly-buzz-2026-12-28.html"),
+  });
+  ranch.articles.concat(buzz.articles).forEach((article) => {
+    const text = ctx.stripTags_(article.html);
+    entities.forEach((entity) => {
+      assert.equal(text.indexOf(entity), -1, article.title + " " + entity);
+    });
+  });
+  const rendered = ranch.articles.map((article) => ctx.stripTags_(article.html)).join(" ");
+  assert.match(rendered, /food to remember/);
+  assert.equal(rendered.indexOf("&quot;"), -1);
+  assert.equal(rendered.indexOf("&amp;"), -1);
 });
 
 test("Pizza Ranch news source stores come from each store mailbox", () => {

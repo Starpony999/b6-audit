@@ -49,7 +49,7 @@ test("request emails become store to-dos and ignore a second copy of the same me
     from: "Cottleville <Cottleville@pizzaranch.com>",
     to: "Cottleville@pizzaranch.com",
     subject: "Donation / Sponsorship Request Form Submission",
-    html: "From: Pizza Ranch Admin <no-reply@mailgun.clickrain.net>\n" + sample("donation-form.html"),
+    html: sample("outlook-desktop-forward.html"),
     date: "2026-12-29T18:00:00.000Z",
     receivedKey: "2026-12-29",
   });
@@ -59,7 +59,7 @@ test("request emails become store to-dos and ignore a second copy of the same me
     id: "msg-donation-1",
     from: "Cottleville <Cottleville@pizzaranch.com>",
     subject: "Donation / Sponsorship Request Form Submission",
-    html: "From: Pizza Ranch Admin <no-reply@mailgun.clickrain.net>\n" + sample("donation-form.html"),
+    html: sample("outlook-desktop-forward.html"),
   });
   assert.equal(again.skipped, true);
   const todos = objectsFrom(h.sheets.Todos);
@@ -420,8 +420,67 @@ test("client news sanitizer drops the same unsafe markup", async () => {
   assert.equal(/onclick/i.test(clean), false);
   assert.equal(/<svg|<iframe|<style/i.test(clean), false);
   assert.match(clean, /https:\/\/example.com/);
+  const decoded = sanitizeNewsHtml("<p>Ask for the &quot;family meal&quot; &amp; save &#39;today&#39;&nbsp;please.</p>");
+  const visible = decoded.replace(/<[^>]+>/g, " ").replace(/&amp;/g, "&").replace(/&quot;/g, '"').replace(/&#39;/g, "'");
+  ["&quot;", "&amp;amp;", "&#39;", "&nbsp;"].forEach((entity) => {
+    assert.equal(visible.indexOf(entity), -1, entity);
+  });
+  assert.match(visible, /family meal/);
   const news = fs.readFileSync(new URL("../js/news.js", import.meta.url), "utf8");
   assert.equal(news.includes("html.innerHTML"), false);
+});
+
+test("turning News back on restores read to-dos only for managers who have not read", () => {
+  const h = createHarness();
+  h.context.B6_TEST_NOW = "2026-12-28T18:00:00.000Z";
+  const admin = boot(h);
+  addUser(h, admin.token, { name: "Riley", email: "riley@example.com", role: "manager", store: "CPR" });
+  addUser(h, admin.token, { name: "Blair", email: "blair@example.com", role: "manager", store: "WPR" });
+  h.call({ action: "setNewsSettings", token: admin.token, newsVisibleToManagers: true });
+  h.context.ingestEmailPayloadForTests_({
+    id: "restore-news",
+    from: "andreas-pizzaranch.com@shared1.ccsend.com",
+    subject: "Pizza Ranch News 12-28-2026",
+    html: sample("pizza-ranch-news-2026-12-28.html"),
+    receivedKey: "2026-12-28",
+  });
+  const riley = login(h, "riley@example.com");
+  const news = h.call({ action: "listNews", token: riley.token });
+  h.call({ action: "markNewsRead", token: riley.token, articleId: news.articles[0].articleId });
+  h.call({ action: "setNewsSettings", token: admin.token, newsVisibleToManagers: false });
+  h.call({ action: "setNewsSettings", token: admin.token, newsVisibleToManagers: true });
+  const todos = objectsFrom(h.sheets.Todos).filter((todo) => todo.kind === "news_read" && String(todo.questionId) === news.articles[0].articleId);
+  const rileyOpen = todos.filter((todo) => String(todo.assignedTo).toLowerCase() === "riley@example.com" && (todo.status === "todo" || todo.status === "open"));
+  const blairOpen = todos.filter((todo) => String(todo.assignedTo).toLowerCase() === "blair@example.com" && (todo.status === "todo" || todo.status === "open"));
+  assert.equal(rileyOpen.length, 0);
+  assert.equal(blairOpen.length, 1);
+});
+
+test("rejected request mail is logged and can be recognized for reprocessing", () => {
+  const h = createHarness();
+  boot(h);
+  const result = h.context.ingestEmailPayloadForTests_({
+    id: "bad-forward",
+    from: "Cottleville <Cottleville@pizzaranch.com>",
+    subject: "FW: Donation / Sponsorship Request Form Submission",
+    html: "<p>No forward header here.</p>",
+  });
+  assert.equal(result.kind, "rejected");
+  assert.equal(objectsFrom(h.sheets.EmailIngestLog).some((row) => row.messageId === "bad-forward" && row.kind === "rejected"), true);
+  assert.equal(typeof h.context.reprocessRejectedEmails, "function");
+  const news = h.context.ingestEmailPayloadForTests_({
+    id: "entity-news",
+    from: "andreas-pizzaranch.com@shared1.ccsend.com",
+    subject: "Pizza Ranch News 12-28-2026",
+    html: sample("pizza-ranch-news-2026-12-28.html").replace("food to remember", "&quot;food to remember&quot; &amp; more &#39;today&#39;&nbsp;"),
+    receivedKey: "2026-12-28",
+  });
+  assert.equal(news.kind, "news");
+  objectsFrom(h.sheets.NewsArticles).forEach((row) => {
+    ["&quot;", "&amp;amp;", "&#39;", "&nbsp;"].forEach((entity) => {
+      assert.equal(String(row.bodyText || "").indexOf(entity), -1, entity);
+    });
+  });
 });
 
 test("clasp allowlist includes the new email script files", () => {
