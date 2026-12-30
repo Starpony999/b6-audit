@@ -2119,6 +2119,7 @@ async function loadMyTodos(route) {
     if (request !== myTodosRequest) return;
     const data = batchResult(results[0]);
     rememberMyTodosFromServer(data.todos || []);
+    rememberCompletedRequests(data.completedRequests || []);
     const listed = wantsRecurring && results[1] && results[1].ok !== false ? results[1] : null;
     if (listed) writeScreenCache(state.user, "schedules", listed);
     myRecurringCount = recurringBadgeCount(cachedSchedules, listed, myRecurringCount);
@@ -2179,6 +2180,33 @@ function rememberMyTodos(todos) {
   myTodosScope = screenScope(state.user);
   myTodosReady = !!myTodosScope;
   if (state.user) writeScreenCache(state.user, "myTodos", { todos: myTodosCache });
+}
+
+let completedRequestsCache = [];
+
+function rememberCompletedRequests(rows) {
+  completedRequestsCache = Array.isArray(rows) ? rows : [];
+  paintCompletedRequests();
+}
+
+function paintCompletedRequests() {
+  const box = document.getElementById("completedRequests");
+  const list = document.getElementById("completedRequestsList");
+  if (!box || !list) return;
+  list.textContent = "";
+  if (!completedRequestsCache.length) {
+    box.hidden = true;
+    return;
+  }
+  box.hidden = false;
+  completedRequestsCache.forEach((todo) => {
+    const row = document.createElement("p");
+    row.className = "muted";
+    const when = formatChicagoWhen(todo.completedAt) || "";
+    const who = todo.completedByName || "someone";
+    row.textContent = (todo.title || "Request") + " · Completed by " + who + (when ? " · " + when : "");
+    list.appendChild(row);
+  });
 }
 
 function rememberMyTodosFromServer(todos) {
@@ -3629,6 +3657,12 @@ function buildPastDueItemRow(item) {
     meta.textContent = "Store: " + (item.store || "—") + " · " + todoDueDateText(item, dueText) + " · " + when;
   }
   copy.append(title, meta);
+  if (item.closed && item.completedByName) {
+    const doneBy = document.createElement("p");
+    doneBy.className = "muted";
+    doneBy.textContent = "Completed by " + item.completedByName;
+    copy.appendChild(doneBy);
+  }
   if (item.details) {
     const details = document.createElement("p");
     details.className = "muted todo-details";

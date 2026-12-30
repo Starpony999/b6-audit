@@ -67,6 +67,7 @@ export const VIEW_AS_READ_ACTIONS = [
   "getFaqData",
   "listNews",
   "getNewsSettings",
+  "getRequestAssignmentSettings",
   "batch",
 ];
 

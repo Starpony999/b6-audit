@@ -424,6 +424,175 @@ function upsertNewsArticle_(brand, article, issueDate, messageId, sourceStores) 
   return { action: 'insert', articleId: id };
 }
 
+var REQUEST_ASSIGN_KEY_ = 'requestAssignees';
+var REQUEST_STORES_ = ['WPR', 'CPR'];
+var REQUEST_KINDS_ = [
+  { kind: 'donation', label: 'Donation / Sponsorship' },
+  { kind: 'fundraiser', label: 'Fundraiser' },
+  { kind: 'catering', label: 'Catering' }
+];
+
+function requestStoreLevel_(user, store) {
+  if (!user) return '';
+  var map = explicitStoreRoleMap_(user) || legacyStoreRoleMap_(user);
+  return String((map && map[store]) || '').toLowerCase();
+}
+
+function requestPersonEligible_(person, store) {
+  if (!person || !isTruthyActive_(person.active)) return false;
+  var level = requestStoreLevel_(person, store);
+  return level === 'manager' || level === 'gm';
+}
+
+function requestStoreGms_(store) {
+  return listUsers().filter(function (person) {
+    return isTruthyActive_(person.active) && requestStoreLevel_(person, store) === 'gm';
+  });
+}
+
+function requestCandidates_(store) {
+  return listUsers().filter(function (person) {
+    return requestPersonEligible_(person, store);
+  }).map(function (person) {
+    var level = requestStoreLevel_(person, store);
+    return {
+      email: String(person.email || ''),
+      name: String(person.name || ''),
+      role: level,
+      roleLabel: level === 'gm' ? 'Senior Management' : 'Manager',
+      gm: level === 'gm'
+    };
+  }).sort(function (a, b) {
+    return String(a.name || a.email).localeCompare(String(b.name || b.email));
+  });
+}
+
+function readRequestAssigneeMap_() {
+  var row = findAppSettingRow_(REQUEST_ASSIGN_KEY_);
+  if (!row || !row.value) return {};
+  try {
+    var parsed = JSON.parse(String(row.value));
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {};
+  } catch (err) {
+    return {};
+  }
+}
+
+function savedRequestEmails_(store, kind) {
+  var map = readRequestAssigneeMap_();
+  var storeMap = map[store] && typeof map[store] === 'object' ? map[store] : {};
+  var list = storeMap[kind];
+  if (!Array.isArray(list)) return [];
+  return list.map(function (email) { return String(email || '').trim(); }).filter(Boolean);
+}
+
+function requestTodoAssignees_(store, kind) {
+  var gms = requestStoreGms_(store);
+  var chosen = [];
+  savedRequestEmails_(store, kind).forEach(function (email) {
+    var person = findUserByEmail_(email);
+    if (!requestPersonEligible_(person, store)) return;
+    var key = normalizeEmailKey_(person.email);
+    if (chosen.indexOf(key) === -1) chosen.push(key);
+  });
+  var emails = [];
+  chosen.forEach(function (key) {
+    var person = findUserByEmail_(key);
+    if (person && emails.indexOf(person.email) === -1) emails.push(String(person.email));
+  });
+  gms.forEach(function (person) {
+    var email = String(person.email || '');
+    if (email && emails.map(normalizeEmailKey_).indexOf(normalizeEmailKey_(email)) === -1) emails.push(email);
+  });
+  if (emails.length) return emails.join(',');
+  if (!gms.length && !chosen.length) return '';
+  return '';
+}
+
+function requestDueDateFromReceived_(receivedAt) {
+  var start = receivedAt ? new Date(receivedAt) : now_();
+  if (isNaN(start.getTime())) start = now_();
+  var due = new Date(start.getTime() + 48 * 60 * 60 * 1000);
+  return Utilities.formatDate(due, getScriptTimeZone_() || 'America/Chicago', 'yyyy-MM-dd');
+}
+
+function requestSettingsStoresFor_(user) {
+  if (isAdmin_(user)) return REQUEST_STORES_.slice();
+  return REQUEST_STORES_.filter(function (store) {
+    return requestStoreLevel_(user, store) === 'gm';
+  });
+}
+
+function requireRequestSettings_(user) {
+  var stores = requestSettingsStoresFor_(user);
+  if (!stores.length) throw fail_('Only Senior Management and admins can change store request assignments.', 'forbidden');
+  return stores;
+}
+
+function getRequestAssignmentSettings_(user) {
+  var stores = requireRequestSettings_(user);
+  return {
+    ok: true,
+    stores: stores.map(function (store) {
+      var candidates = requestCandidates_(store);
+      return {
+        code: store,
+        gms: requestStoreGms_(store).map(function (person) {
+          return { email: String(person.email || ''), name: String(person.name || '') };
+        }),
+        candidates: candidates,
+        types: REQUEST_KINDS_.map(function (type) {
+          var saved = savedRequestEmails_(store, type.kind).filter(function (email) {
+            return candidates.some(function (person) {
+              return normalizeEmailKey_(person.email) === normalizeEmailKey_(email) && !person.gm;
+            });
+          });
+          return { kind: type.kind, label: type.label, assignees: saved };
+        })
+      };
+    })
+  };
+}
+
+function setRequestAssignmentSettings_(body, user) {
+  var allowed = requireRequestSettings_(user);
+  var incoming = body && body.stores && typeof body.stores === 'object' ? body.stores : null;
+  if (!incoming) throw fail_('Choose store request assignments.', 'bad-request');
+  var next = readRequestAssigneeMap_();
+  Object.keys(incoming).forEach(function (store) {
+    if (REQUEST_STORES_.indexOf(store) === -1) throw fail_('Unknown store.', 'bad-store');
+    if (allowed.indexOf(store) === -1) throw fail_('You cannot change store requests for ' + store + '.', 'forbidden');
+    var kinds = incoming[store] && typeof incoming[store] === 'object' ? incoming[store] : {};
+    if (!next[store] || typeof next[store] !== 'object') next[store] = {};
+    REQUEST_KINDS_.forEach(function (type) {
+      if (!Object.prototype.hasOwnProperty.call(kinds, type.kind)) return;
+      var raw = kinds[type.kind];
+      if (!Array.isArray(raw)) throw fail_('Choose people for each request type.', 'bad-request');
+      var emails = [];
+      raw.forEach(function (email) {
+        var person = findUserByEmail_(email);
+        if (!requestPersonEligible_(person, store)) throw fail_('That person cannot be assigned store requests at ' + store + '.', 'bad-assignee');
+        if (requestStoreLevel_(person, store) === 'gm') return;
+        var key = normalizeEmailKey_(person.email);
+        if (emails.map(normalizeEmailKey_).indexOf(key) === -1) emails.push(String(person.email));
+      });
+      next[store][type.kind] = emails;
+    });
+  });
+  ensureLogSheet_('AppSettings', APP_SETTINGS_HEADERS);
+  var fields = {
+    value: JSON.stringify(next),
+    updatedAt: now_().toISOString(),
+    updatedBy: user && user.email ? String(user.email) : ''
+  };
+  if (findAppSettingRow_(REQUEST_ASSIGN_KEY_)) writeSheetFields_('AppSettings', 'key', REQUEST_ASSIGN_KEY_, fields);
+  else {
+    fields.key = REQUEST_ASSIGN_KEY_;
+    appendRowByHeaders_(getSheet_('AppSettings'), fields);
+  }
+  return getRequestAssignmentSettings_(user);
+}
+
 function createRequestTodo_(parsed, messageId) {
   ensureNamedColumns_('Todos', TODO_MARKER_COLUMNS.concat(TODO_CREATED_COLUMNS));
   var existingId = existingRequestTodoId_(messageId);
@@ -437,10 +606,10 @@ function createRequestTodo_(parsed, messageId) {
     questionId: String(messageId || ''),
     title: parsed.title,
     details: parsed.details,
-    assignedTo: '',
+    assignedTo: requestTodoAssignees_(store, parsed.kind),
     assignedBy: 'email',
     store: store,
-    dueDate: parsed.dueDate || addCalendarDaysKey_(calendarTodayParts_(), 3).key,
+    dueDate: requestDueDateFromReceived_(parsed.receivedAt),
     due_date_locked: false,
     status: 'todo',
     mediaUrls: '',

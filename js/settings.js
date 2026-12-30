@@ -20,6 +20,7 @@ import {
 } from "./profile.js";
 import { renderAdminSettingsCard } from "./admin-nav.js";
 import { renderNewsSettingsCard } from "./news.js";
+import { renderRequestAssignmentCard } from "./request-settings.js";
 import { VIEW_AS_BLOCKED_MESSAGE, renderViewAsCard } from "./view-as.js";
 import { captureFieldState, restoreFieldState } from "./refresh-guard.js";
 
@@ -107,6 +108,8 @@ export function renderSettings(root, ctx) {
   if (adminCard) root.appendChild(adminCard);
   const newsCard = renderNewsSettingsCard(user, ctx);
   if (newsCard) root.appendChild(newsCard);
+  const requestCard = renderRequestAssignmentCard(user, ctx);
+  if (requestCard) root.appendChild(requestCard);
   root.appendChild(photoCard(user, ctx));
   root.appendChild(mobileCard(user, ctx));
   const companies = companyChoices(stores);

@@ -164,6 +164,7 @@ var VIEW_AS_READ_ACTIONS_ = [
   'getFaqData',
   'listNews',
   'getNewsSettings',
+  'getRequestAssignmentSettings',
   'batch'
 ];
 
@@ -409,6 +410,7 @@ var READ_ACTIONS_ = {
   getFaqData: true,
   listNews: true,
   getNewsSettings: true,
+  getRequestAssignmentSettings: true,
   batch: true
 };
 
@@ -539,6 +541,8 @@ function dispatch_(body) {
     if (action === 'deleteNewsArticle') return deleteNewsArticle_(body, user);
     if (action === 'updateNewsExpiry') return updateNewsExpiry_(body, user);
     if (action === 'setNewsSettings') return setNewsSettings_(body, user);
+    if (action === 'getRequestAssignmentSettings') return getRequestAssignmentSettings_(user);
+    if (action === 'setRequestAssignmentSettings') return setRequestAssignmentSettings_(body, user);
     if (action === 'getHome') return getHome_(user);
     if (action === 'getHomeLayoutConfig') return getHomeLayoutConfig_(realUser);
     if (action === 'changeOwnPassword') return changeOwnPassword_(body, realUser);
@@ -577,7 +581,7 @@ function dispatch_(body) {
     if (action === 'createTodosFromReview') return createTodos_(body, requireCapability_(user, 'audits'));
     if (action === 'listTodoCreateForm') return listTodoCreateForm_(requireCapability_(user, 'todos'));
     if (action === 'createStandaloneTodo') return createStandaloneTodo_(body, requireCapability_(user, 'todos'));
-    if (action === 'listMyTodos') return { ok: true, todos: listMyTodos_(user) };
+    if (action === 'listMyTodos') return { ok: true, todos: listMyTodos_(user), completedRequests: listCompletedRequestTodos_(user) };
     if (action === 'updateTodoDueDate') return updateDue_(body, user);
     if (action === 'markTodoDone') return markDone_(body, user);
     if (action === 'setTodoStatus') return setTodoStatus_(body, user);
@@ -5114,6 +5118,34 @@ function listMyTodos_(user) {
   });
 }
 
+function listCompletedRequestTodos_(user) {
+  if (!user) return [];
+  var me = normalizeEmailKey_(user.email);
+  var cutoff = now_().getTime() - 30 * 24 * 60 * 60 * 1000;
+  return rowsToObjects_(getSheet_('Todos')).filter(function (t) {
+    var kind = String(t.kind || '');
+    if (kind !== 'request' && kind !== 'request_review') return false;
+    if (canonicalTodoStatus_(t.status) !== 'complete') return false;
+    if (todoAssigneeKeys_(t.assignedTo).indexOf(me) === -1) return false;
+    var done = new Date(t.completedAt);
+    if (isNaN(done.getTime()) || done.getTime() < cutoff) return false;
+    return true;
+  }).map(function (t) {
+    return {
+      todoId: String(t.todoId || ''),
+      title: String(t.title || ''),
+      store: String(t.store || ''),
+      kind: String(t.kind || ''),
+      status: 'complete',
+      completedAt: String(t.completedAt || ''),
+      completedByName: String(t.completedByName || ''),
+      assignedTo: String(t.assignedTo || '')
+    };
+  }).sort(function (a, b) {
+    return String(b.completedAt).localeCompare(String(a.completedAt));
+  });
+}
+
 var FEEDBACK_HEADERS_ = ['id', 'submittedAt', 'username', 'email', 'name', 'role', 'feedbackType', 'feedback'];
 var FEEDBACK_TYPES_ = ['Suggestions', 'Visual improvements', 'Bugs', 'Other'];
 var FEEDBACK_MAX_CHARS_ = 5000;
@@ -5440,6 +5472,11 @@ function writeTodoStatus_(todo, user, rawStatus, rawComment) {
       info = sheetIndex_(getSheet_('Todos'));
     }
     writeCell_(info, i, 'completedAt', isClosedTodoStatus_(status) ? now_().toISOString() : '');
+    if (info.map.completedByName == null) {
+      ensureColumn_(info.sheet, 'completedByName');
+      info = sheetIndex_(getSheet_('Todos'));
+    }
+    writeCell_(info, i, 'completedByName', status === 'complete' ? displayPersonName_(user && user.email, user && user.name) : '');
     if (info.map.cantDoReason == null) {
       ensureColumn_(info.sheet, 'cantDoReason');
       info = sheetIndex_(getSheet_('Todos'));
@@ -5847,6 +5884,7 @@ function pastDue_(admin) {
       created_by: todoCreatedByValue_(t),
       created_by_name: todoCreatedByNameValue_(t),
       cantDoReason: String(t.cantDoReason || ''),
+      completedByName: String(t.completedByName || ''),
       updates: updatesByTodo[String(t.todoId || '')] || [],
       canReassign: userCanTouchTodo_(t, admin)
     });
