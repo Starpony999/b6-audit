@@ -65,6 +65,8 @@ export const VIEW_AS_READ_ACTIONS = [
   "getSnapshotForm",
   "getSnapshotResults",
   "getFaqData",
+  "listNews",
+  "getNewsSettings",
   "batch",
 ];
 

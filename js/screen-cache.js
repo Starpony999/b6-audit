@@ -279,4 +279,5 @@ export const READ_ONLY_ACTIONS = new Set([
   "getSalesDashboard", "getGuestComments", "getHomeLayoutConfig", "listPausedAudits", "listLogsToday",
   "batch",
   "listTodoReassignChoices", "billsDirectory", "getInventoryHome", "getInventorySession", "listInventoryHistory", "getZiggisInventory", "getZiggisSession", "getZiggisOrderJob", "getQuizData", "getDailyRecap", "getDailyRecapStatus", "getSnapshotForm", "getSnapshotResults", "getFaqData",
+  "listNews", "getNewsSettings",
 ]);

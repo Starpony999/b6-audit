@@ -282,6 +282,12 @@ export function createHarness() {
         releaseLock() { lockHeld = false; },
       }),
     },
+    GmailApp: {
+      search() { return []; },
+      getInboxThreads() { return []; },
+      getUserLabelByName() { return { getName: () => 'B6/Processed' }; },
+      createLabel(name) { return { getName: () => name }; },
+    },
     MailApp: {
       sendEmail(msg) {
         if (mailError) throw mailError;
@@ -391,6 +397,7 @@ export function createHarness() {
           nearMinute() { return chain; },
           everyDays() { return chain; },
           everyHours() { return chain; },
+          everyMinutes() { return chain; },
           create() { return {}; },
         };
         return chain;

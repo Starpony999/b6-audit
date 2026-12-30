@@ -1,0 +1,70 @@
+.news-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  align-items: center;
+  margin: 0 0 16px;
+}
+.news-filter select {
+  margin-left: 6px;
+}
+.news-admin-note {
+  margin: 0;
+  color: var(--accent);
+}
+.news-list {
+  display: grid;
+  gap: 12px;
+}
+.news-card-toggle {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+  width: 100%;
+  background: transparent;
+  color: inherit;
+  border: 0;
+  padding: 0;
+  text-align: left;
+  cursor: pointer;
+}
+.news-card-meta {
+  font-weight: normal;
+}
+.news-card-body {
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+}
+.news-article-html {
+  overflow-wrap: anywhere;
+}
+.news-article-html table {
+  width: auto;
+  max-width: 100%;
+}
+.news-article-html p:empty,
+.news-article-html div:empty {
+  display: none;
+}
+.news-article-html img {
+  max-width: 100%;
+  height: auto;
+}
+.news-article-html a {
+  color: var(--brand-text);
+}
+.news-admin-tools {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  margin-top: 12px;
+}
+.news-card.is-read {
+  opacity: 0.92;
+}
+#settings-news input[type="number"] {
+  max-width: 6rem;
+}

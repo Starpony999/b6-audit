@@ -58,6 +58,8 @@ https://app.b6management.com/
 | `.github/workflows/pages.yml` | GitHub Actions. Publishes the site when `main` changes. Do not paste this into Apps Script. |
 | `apps-script/Code.gs` | **Apps Script only.** Extensions → Apps Script on the audit spreadsheet → select all of `Code.gs` → paste this whole file. |
 | `apps-script/FaqData.gs` | **Apps Script only.** The signed-in FAQ copy. Paste it as a second script file named `FaqData.gs`. The website does not load this file. |
+| `apps-script/EmailParse.gs` | **Apps Script only.** Parsers for Pizza Ranch request forms and brand newsletters. |
+| `apps-script/EmailIngest.gs` | **Apps Script only.** Gmail ingest, News storage, and the News page actions. |
 | `apps-script/appsscript.json` | **Apps Script only.** The manifest (timezone, "run as me", "anyone"). |
 | `tests/` | Stays in the repo. These are automatic checks. Do not paste them into Apps Script and do not upload them to the sheet. |
 | `package.json` | Stays in the repo so `node --test` can run. There is no build step. |
@@ -227,6 +229,39 @@ python3 -m http.server 4173
 ```
 
 Open http://127.0.0.1:4173 . Sign-in still needs the deployed `/exec` URL in `js/config.js`.
+
+### 8b. Store request emails and News (once)
+
+Forward Pizza Ranch request forms and the Weekly Buzz / Pizza Ranch News issues to **`noreply.b6ranch@gmail.com`**, the Google account that owns the script. Pizza Ranch News arrives once from Wentzville and once from Cottleville; the same issue is stored once and tagged with the store mailbox or mailboxes it came from. After the Apps Script deploy:
+
+1. Sign in to Google as `noreply.b6ranch@gmail.com`.
+2. Open the audit spreadsheet, then **Extensions → Apps Script**.
+3. Run **authorizeGmail** and allow Gmail when Google asks.
+4. Run **installEmailIngestTriggers**. Running it again is safe.
+
+The ingest job searches Gmail every 15 minutes:
+
+- `(subject:"Donation / Sponsorship Request Form Submission" OR subject:"Fundraiser Request Form Submission" OR subject:"Catering Request Form Submission") -label:B6/Processed -label:B6/Rejected`
+- `(subject:"Weekly Buzz" OR subject:"Pizza Ranch News") -label:B6/Processed -label:B6/Rejected`
+
+A request-subject message that fails the forward check is labeled `B6/Rejected` and logged with the reason. After a parser fix, run **reprocessRejectedEmails**. It retries only message ids whose latest ingest log is still `rejected`, and it removes the thread label only when that thread has no rejected messages left.
+
+News stays admin-only until an admin turns on **News visible to managers** in Settings. After that, every manager and Senior Management person of the matching brand gets a read to-do for each article. Regular managers see only their own read status. Senior Management and admins can see who has read each article.
+
+News articles live on the **NewsArticles** tab. A weekly reviewer can set a smarter expiry in the sheet. The columns to use are:
+
+| Column | What to put |
+| --- | --- |
+| `articleId` | Leave this alone. |
+| `brand` | `ranch` or `ziggis`. |
+| `title` | Article title. |
+| `bodyText` | Plain-text body, under 50,000 characters. |
+| `issueDate` | Issue date, `YYYY-MM-DD`. |
+| `expiresAt` | The date the article comes down, `YYYY-MM-DD`. This is the only expiry date the app uses. |
+| `expirySource` | `rule`, `default`, `reviewed`, or `admin`. Set `reviewed` after changing `expiresAt`. |
+| `expiryReviewedAt` | Leave blank until reviewed, then the review time. |
+
+The daily expiry job re-reads `expiresAt` from the sheet. If `expirySource` is `reviewed` or `admin`, a later copy of the same article does not change `expiresAt`. Dates marked `rule` or `default` can be refreshed when the article appears again.
 
 ### 9. Daily reminder email (once)
 

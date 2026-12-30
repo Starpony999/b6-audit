@@ -335,6 +335,12 @@ export function canOpenScreen(user, name) {
   if (name === "snapshots") return snapshotStoresFor(user).length > 0;
   if (name === "daily-recap") return dailyRecapStoresFor(user).length > 0;
   if (name === "ziggis-quiz") return canUseDrinkQuiz(user);
+  if (name === "news") {
+    if (!user) return false;
+    if (user.canSeeNews === true) return true;
+    if (user.canSeeNews === false) return false;
+    return isAdmin(user);
+  }
   const cap = SCREEN_CAPABILITIES[name];
   if (!cap) return true;
   return hasCapability(user, cap);

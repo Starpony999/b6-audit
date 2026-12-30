@@ -122,7 +122,7 @@ test("clasp uploads every Apps Script .gs file, including FaqData.gs", () => {
     ignore.split(/\n/).map((line) => line.trim()).filter((line) => line.startsWith("!")).map((line) => line.slice(1)),
   );
   assert.equal(ignore.split(/\n/).some((line) => line.trim() === "*"), true);
-  assert.equal(allowed.has("FaqData.gs"), true);
+  assert.equal(allowed.has("FaqData.gs") || allowed.has("*.gs"), true);
   const scriptDir = new URL("../apps-script/", import.meta.url);
   const gsFiles = fs.readdirSync(scriptDir).filter((name) => name.endsWith(".gs")).sort();
   assert.ok(gsFiles.includes("Code.gs"));

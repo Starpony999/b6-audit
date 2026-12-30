@@ -67,6 +67,7 @@ export function routeFromHash(hash) {
     return { name: "settings", section: section };
   }
   if (head === "feedback") return { name: "feedback" };
+  if (head === "news") return { name: "news" };
   if (head === "team-member-tuesday") return { name: "team-member-tuesday" };
   if (head === "snapshots") return { name: "snapshots", tab: query.tab === "submit" || query.tab === "results" ? query.tab : "" };
   if (head === "daily-recap") {
@@ -226,6 +227,7 @@ export function hashForRoute(route) {
     return "#/settings";
   }
   if (name === "feedback") return "#/feedback";
+  if (name === "news") return "#/news";
   if (name === "team-member-tuesday") return "#/team-member-tuesday";
   if (name === "snapshots") return "#/snapshots" + (route.tab === "submit" || route.tab === "results" ? "?tab=" + route.tab : "");
   if (name === "daily-recap") {
