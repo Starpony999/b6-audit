@@ -4,13 +4,12 @@ import assert from "node:assert/strict";
 import http from "node:http";
 import fs from "node:fs";
 import path from "node:path";
-import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { createHarness } from "./gas-harness.js";
 import { seedSnapshots } from "./store-snapshots-fixture.js";
+import { chromePath, closeServer, openChromePage } from "./chrome-harness.js";
 
 const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-const chromePath = ["/usr/bin/google-chrome", "/usr/bin/google-chrome-stable", "/usr/bin/chromium"].find((p) => fs.existsSync(p));
 const PHOTO = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
 
 async function startApp() {
@@ -46,25 +45,14 @@ async function startApp() {
   });
   await new Promise((r) => server.listen(0, "127.0.0.1", r));
   const base = "http://127.0.0.1:" + server.address().port;
-  const dir = "/tmp/store-snapshots-" + process.pid;
-  const chrome = spawn(chromePath, ["--headless=new", "--no-sandbox", "--disable-gpu", "--remote-debugging-port=0", "--user-data-dir=" + dir, "about:blank"], { stdio: ["ignore", "ignore", "pipe"] });
-  const wsUrl = await new Promise((ok, no) => {
-    let b = "";
-    chrome.stderr.on("data", (d) => { b += d; const m = b.match(/listening on (ws:\S+)/); if (m) ok(m[1]); });
-    setTimeout(() => no(new Error("chrome did not start")), 20000).unref();
-  });
-  let page;
-  for (let i = 0; i < 50 && !page; i++) {
-    const list = await (await fetch(wsUrl.replace("ws://", "http://").replace(/\/devtools.*/, "/json/list"))).json();
-    page = list.find((t) => t.type === "page");
-    if (!page) await new Promise((r) => setTimeout(r, 100));
+  let chrome;
+  try {
+    chrome = await openChromePage("store-snapshots");
+  } catch (err) {
+    closeServer(server);
+    throw err;
   }
-  const ws = new WebSocket(page.webSocketDebuggerUrl);
-  await new Promise((r) => ws.addEventListener("open", r));
-  let id = 0;
-  const waiting = new Map();
-  ws.addEventListener("message", (e) => { const m = JSON.parse(e.data); if (waiting.has(m.id)) { waiting.get(m.id)(m.result); waiting.delete(m.id); } });
-  const cdp = (method, params = {}) => new Promise((r) => { waiting.set(++id, r); ws.send(JSON.stringify({ id, method, params })); });
+  const cdp = chrome.cdp;
   const nap = (ms) => new Promise((r) => setTimeout(r, ms));
   const ev = async (expression) => {
     const r = await cdp("Runtime.evaluate", { expression, returnByValue: true, awaitPromise: true });
@@ -86,7 +74,7 @@ async function startApp() {
   };
   return {
     base, ev, nap, cdp, until, click, text, shot, books,
-    close: () => { try { ws.close(); } catch (err) {} chrome.kill(); server.close(); try { fs.rmSync(dir, { recursive: true, force: true }); } catch (err) {} },
+    close: () => { chrome.close(); closeServer(server); },
   };
 }
 

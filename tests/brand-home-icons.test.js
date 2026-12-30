@@ -4,9 +4,9 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import http from "node:http";
-import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { createHarness } from "./gas-harness.js";
+import { chromePath, closeServer, openChromePage } from "./chrome-harness.js";
 import {
   HOME_BRAND_KEY,
   applyHomeBrand,
@@ -247,8 +247,6 @@ test("invite emails link Pizza Ranch and Ziggi's people to their brand page", ()
 
 const PHOTO = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
 
-const chromePath = ["/usr/bin/google-chrome", "/usr/bin/google-chrome-stable", "/usr/bin/chromium"].find((p) => fs.existsSync(p));
-
 async function startSite() {
   const h = createHarness();
   const admin = bootAdmin(h);
@@ -293,28 +291,14 @@ async function startSite() {
   });
   await new Promise((r) => server.listen(0, "127.0.0.1", r));
   const base = "http://127.0.0.1:" + server.address().port;
-  const dir = "/tmp/brand-home-icons-" + process.pid;
-  const chrome = spawn(chromePath, ["--headless=new", "--no-sandbox", "--disable-gpu", "--remote-debugging-port=0", "--user-data-dir=" + dir, "about:blank"], { stdio: ["ignore", "ignore", "pipe"] });
-  const wsUrl = await new Promise((ok, no) => {
-    let b = "";
-    chrome.stderr.on("data", (d) => { b += d; const m = b.match(/listening on (ws:\S+)/); if (m) ok(m[1]); });
-    setTimeout(() => no(new Error("chrome did not start")), 20000).unref();
-  });
-  let page;
-  for (let i = 0; i < 50 && !page; i++) {
-    const list = await (await fetch(wsUrl.replace("ws://", "http://").replace(/\/devtools.*/, "/json/list"))).json();
-    page = list.find((t) => t.type === "page");
-    if (!page) await new Promise((r) => setTimeout(r, 100));
+  let chrome;
+  try {
+    chrome = await openChromePage("brand-home-icons");
+  } catch (err) {
+    closeServer(server);
+    throw err;
   }
-  const ws = new WebSocket(page.webSocketDebuggerUrl);
-  await new Promise((r) => ws.addEventListener("open", r));
-  let id = 0;
-  const waiting = new Map();
-  ws.addEventListener("message", (e) => {
-    const m = JSON.parse(e.data);
-    if (waiting.has(m.id)) { waiting.get(m.id)(m.result); waiting.delete(m.id); }
-  });
-  const cdp = (method, params = {}) => new Promise((r) => { waiting.set(++id, r); ws.send(JSON.stringify({ id, method, params })); });
+  const cdp = chrome.cdp;
   const nap = (ms) => new Promise((r) => setTimeout(r, ms));
   const ev = async (expression) => {
     const r = await cdp("Runtime.evaluate", { expression, returnByValue: true, awaitPromise: true });
@@ -339,7 +323,7 @@ async function startSite() {
   const head = () => ev("JSON.stringify({ path: location.pathname + location.search, icon: document.querySelector('link[rel=\"apple-touch-icon\"]').getAttribute('href'), manifest: document.querySelector('link[rel=\"manifest\"]').getAttribute('href'), saved: localStorage.getItem('b6_home_brand'), sheets: Array.from(document.styleSheets).length, scripts: !!document.querySelector('script[src]') })").then(JSON.parse);
   return {
     base, ev, nap, go, head, people, missing, cdp, admin,
-    close: () => { try { ws.close(); } catch (err) {} chrome.kill(); server.close(); try { fs.rmSync(dir, { recursive: true, force: true }); } catch (err) {} },
+    close: () => { chrome.close(); closeServer(server); },
   };
 }
 
