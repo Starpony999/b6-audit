@@ -62,6 +62,7 @@ export const VIEW_AS_READ_ACTIONS = [
   "getQuizData",
   "getDailyRecap",
   "getDailyRecapStatus",
+  "getDailyRecapDue",
   "getSnapshotForm",
   "getSnapshotResults",
   "getFaqData",

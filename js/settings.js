@@ -21,6 +21,7 @@ import {
 import { renderAdminSettingsCard } from "./admin-nav.js";
 import { renderNewsSettingsCard } from "./news.js";
 import { renderRequestAssignmentCard } from "./request-settings.js";
+import { renderRecapClosingSettingsCard } from "./daily-recap-closing-settings.js";
 import { VIEW_AS_BLOCKED_MESSAGE, renderViewAsCard } from "./view-as.js";
 import { captureFieldState, restoreFieldState } from "./refresh-guard.js";
 
@@ -110,6 +111,8 @@ export function renderSettings(root, ctx) {
   if (newsCard) root.appendChild(newsCard);
   const requestCard = renderRequestAssignmentCard(user, ctx);
   if (requestCard) root.appendChild(requestCard);
+  const closingCard = renderRecapClosingSettingsCard(user, ctx);
+  if (closingCard) root.appendChild(closingCard);
   root.appendChild(photoCard(user, ctx));
   root.appendChild(mobileCard(user, ctx));
   const companies = companyChoices(stores);

@@ -257,6 +257,7 @@ export function normalizeNotes(text) {
 export function recapNeedsReview(day) {
   if (!day || !day.hasData) return false;
   if (!normalizeNotes(day.notes)) return true;
+  if (!day.figures || !hasNumber(day.figures.countedDeposit)) return true;
   return unresolvedVariances(detectVariances(day.figures), day.varianceText).length > 0;
 }
 

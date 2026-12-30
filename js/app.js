@@ -63,7 +63,7 @@ import { buildAuditReport, renderAuditReportHtml } from "./audit-report.js";
 import { printAuditReport } from "./audit-report-print.js";
 import { openChecklistLink } from "./start-audit.js";
 import { startInstallOffer } from "./install.js";
-import { rememberUserHomeBrand, redirectToBrandEntry } from "./home-brand.js";
+import { brandEntryUrl, homeBrandForUser, rememberUserHomeBrand, redirectToBrandEntry } from "./home-brand.js";
 import { loadGuestTips } from "./home-tips.js";
 import {
   applyBrandTheme,
@@ -172,6 +172,7 @@ import { renderBillsPage, resetBillsPage } from "./bills-page.js";
 import { renderInventoryPage, resetInventoryPage } from "./inventory-page.js";
 import { renderZiggisQuizPage, resetZiggisQuizPage } from "./ziggis-quiz-page.js";
 import { renderDailyRecapPage, resetDailyRecapPage, refreshRecapIndicator } from "./daily-recap.js";
+import { confirmRecapLeave, maybeAutoOpenRecap, recapLeaveGuardActive, resetRecapAutoOpen } from "./daily-recap-auto-open.js";
 import { renderSnapshotsPage, resetSnapshotsPage } from "./store-snapshots.js";
 import { canSeeNewsLink, renderNewsPage, renderNewsSettingsCard } from "./news.js";
 import { createCompletedRequestStore } from "./completed-requests.js";
@@ -539,11 +540,68 @@ function rewriteLegacyIssuesHash() {
   history.replaceState(null, "", canonical);
 }
 
+// Daily Recap auto-open: the hash of the screen on display, so leaving an
+// unfinished auto-opened recap can be held back until the person answers.
+let shownHash = "";
+let recapLeaveAsking = false;
+let recapLeaveAllowed = "";
+
+function holdRecapLeave(nextHash) {
+  if (recapLeaveAsking) return true;
+  if (recapLeaveAllowed && recapLeaveAllowed === nextHash) {
+    recapLeaveAllowed = "";
+    return false;
+  }
+  const from = shownHash;
+  if (!from || !state.user) return false;
+  const fromName = routeFromHash(from).name;
+  const toName = routeFromHash(nextHash).name;
+  if (fromName !== "daily-recap" || toName === "daily-recap") return false;
+  if (!recapLeaveGuardActive() || state.viewingAs) return false;
+  recapLeaveAsking = true;
+  history.replaceState(null, "", from);
+  confirmRecapLeave(from, nextHash, { doc: document, viewingAs: state.viewingAs }).then((ok) => {
+    recapLeaveAsking = false;
+    if (!ok) return;
+    recapLeaveAllowed = nextHash;
+    history.replaceState(null, "", nextHash);
+    applyRoute(routeFromHash(nextHash));
+  });
+  return true;
+}
+
+function brandRedirectPending() {
+  try {
+    const brand = homeBrandForUser(state.user, state.stores || []);
+    return !!brandEntryUrl(brand, window.location, window, { viewingAs: !!state.viewingAs });
+  } catch (err) {
+    return false;
+  }
+}
+
+// Runs after a sign-in or app open lands on Home.
+function scheduleRecapAutoOpen() {
+  if (!state.user || state.viewingAs || brandRedirectPending()) return;
+  const user = state.user;
+  setTimeout(() => {
+    if (state.user !== user) return;
+    maybeAutoOpenRecap({
+      user: state.user,
+      viewingAs: state.viewingAs,
+      api,
+      go,
+      doc: document,
+      getHash: () => location.hash || "",
+    });
+  }, 0);
+}
+
 function applyRoute(route) {
   closeChecklistPoster();
   rewriteLegacyReportsHash();
   rewriteLegacySchedulesHash();
   rewriteLegacyIssuesHash();
+  if (holdRecapLeave(location.hash || "#/home")) return;
   route = routeFromHash(location.hash || "#/home");
   state.focusedStore = "";
   state.storeFocusSet = false;
@@ -571,6 +629,7 @@ function applyRoute(route) {
     autosave.flush();
   }
   activate(route.name, route);
+  shownHash = location.hash || "#/home";
   if (route.name === "home") showHome();
   if (route.name === "photo") renderPhotoGate();
   if (route.name === "settings") renderSettingsPage(route);
@@ -1050,9 +1109,11 @@ function finishAfterPhoto(user) {
   if (next && next !== "#/login" && next !== "#/password" && next !== "#/photo") {
     history.replaceState(null, "", next);
     applyRoute(routeFromHash(next));
+    scheduleRecapAutoOpen();
     return;
   }
   go({ name: "home" }, { replace: true });
+  scheduleRecapAutoOpen();
 }
 
 function paintAccount() {
@@ -1283,6 +1344,7 @@ function acceptSession(data) {
   clearViewAs(sessionStorage);
   myTodosRequest += 1;
   clearMyTodosMemory();
+  resetRecapAutoOpen();
   setToken(data.token);
   state.viewingAs = null;
   state.user = withNewsFlags(data.user, data);
@@ -1307,9 +1369,11 @@ function acceptSession(data) {
   if (next && next !== "#/login" && next !== "#/password" && next !== "#/photo") {
     history.replaceState(null, "", next);
     applyRoute(routeFromHash(next));
+    scheduleRecapAutoOpen();
     return;
   }
   go({ name: "home" }, { replace: true });
+  scheduleRecapAutoOpen();
 }
 
 function fillStores() {
@@ -4105,6 +4169,7 @@ async function onPassword(event) {
     } else {
       showView("home");
     }
+    scheduleRecapAutoOpen();
   } catch (err) {
     setStatus("passwordStatus", err.message, true);
     if (err.code === "unauthorized" || err.code === "session-expired") showView("login");
@@ -4131,6 +4196,7 @@ async function logout() {
   resetInventoryPage();
   resetZiggisQuizPage();
   resetDailyRecapPage();
+  resetRecapAutoOpen();
   resetSnapshotsPage();
   clearDraft(localStorage);
   clearDestination();
@@ -4492,14 +4558,20 @@ function enterSignedIn(me) {
     clearDestination();
     history.replaceState(null, "", next);
     applyRoute(routeFromHash(next));
+    scheduleRecapAutoOpen();
     return;
   }
   if (!location.hash || location.hash === "#/login") {
     go({ name: "home" }, { replace: true });
+    scheduleRecapAutoOpen();
     return;
   }
-  if (applyPendingHashRoute()) return;
+  if (applyPendingHashRoute()) {
+    scheduleRecapAutoOpen();
+    return;
+  }
   openCurrentRoute();
+  scheduleRecapAutoOpen();
 }
 
 async function resumeSignedIn() {

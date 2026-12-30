@@ -7,6 +7,8 @@ import * as R from "./daily-recap-logic.js";
 
 let view = null;
 let status = { owner: "", at: 0, pending: [], inflight: null, gen: 0 };
+// Days seen finished on this page since it was last reset ("STORE:date").
+const finishedDays = new Set();
 const STATUS_TTL = 5 * 60 * 1000;
 
 function el(doc, tag, className, text) {
@@ -80,6 +82,7 @@ export function refreshRecapIndicator(user, api, opts) {
 
 export function resetDailyRecapPage() {
   view = null;
+  finishedDays.clear();
   status = { owner: "", at: 0, pending: [], inflight: null, gen: status.gen + 1 };
   if (typeof document !== "undefined") {
     const root = document.getElementById("dailyRecapRoot");
@@ -95,7 +98,7 @@ export function renderDailyRecapPage(root, route, ctx) {
   const wanted = String((route && route.store) || "").toUpperCase();
   const store = stores.indexOf(wanted) !== -1 ? wanted : stores.length === 1 ? stores[0] : "";
   const date = R.isDateKey(route && route.date) ? route.date : "";
-  const v = { root, doc, ctx, stores, store, date, data: null, seq: 0, readOnly: !!ctx.viewingAs };
+  const v = { root, doc, ctx, stores, store, date, data: null, seq: 0, failed: false, readOnly: !!ctx.viewingAs };
   view = v;
   root.textContent = "";
   v.page = el(doc, "div", "dr-page");
@@ -178,7 +181,30 @@ async function load(v, date) {
     box.appendChild(el(doc, "p", "dr-error", handleError(v, err)));
     box.appendChild(button(doc, "button", "Try again", () => load(v, v.date)));
     v.page.appendChild(box);
+    v.failed = true;
   }
+}
+
+// Used by the auto-open guard: is this store's day still waiting on its recap?
+// A day that can't be filled in here (no tab, older layout, failed to load)
+// doesn't hold anyone on the page.
+export function dailyRecapStillOpen(target) {
+  const v = view;
+  if (!v || !target) return false;
+  const key = target.store + ":" + target.date;
+  if (v.store === target.store && v.date === target.date) {
+    if (v.failed) return false;
+    if (!v.data) return !finishedDays.has(key);
+    const data = v.data;
+    if (!data.found || !data.writable || v.readOnly) return false;
+    // Only what was saved counts; a typed deposit still has to be saved.
+    const figures = data.figures || {};
+    const open = R.recapNeedsReview({ hasData: data.hasData, notes: data.notes, figures, varianceText: data.varianceText });
+    if (open) finishedDays.delete(key);
+    else finishedDays.add(key);
+    return open;
+  }
+  return !finishedDays.has(key);
 }
 
 function toolbar(v) {
@@ -337,7 +363,7 @@ function paintCash(v) {
   refresh();
   const source = (data.figures || {}).countedSource;
   if (data.writable && !v.readOnly && source !== "sheet" && source !== "recon") {
-    const label = el(doc, "label", "dr-label", "Enter the counted or bank deposit to compare");
+    const label = el(doc, "label", "dr-label", "Enter the counted or bank deposit (required)");
     label.htmlFor = "drCounted";
     const input = el(doc, "input", "dr-input");
     input.id = "drCounted";
@@ -548,16 +574,49 @@ function notesCard(v) {
     const text = R.normalizeNotes(notes.value);
     ok.hidden = true;
     if (!text) { error.textContent = "Write a note before saving."; error.hidden = false; return; }
+    const payload = { store: v.store, date: v.date, notes: text, previous: data.notes || "" };
+    if (data.hasData) {
+      const saved = data.figures || {};
+      let counted = saved.countedDeposit;
+      const input = v.cash && v.cash.querySelector("#drCounted");
+      if (input) {
+        counted = R.parseMoney(input.value);
+        if (counted == null || counted < 0) {
+          error.textContent = String(input.value || "").trim() ? "Enter a valid counted deposit." : "Enter the bank or counted deposit before saving.";
+          error.hidden = false;
+          input.focus();
+          return;
+        }
+        payload.countedDeposit = counted;
+      } else if (!R.hasNumber(counted)) {
+        error.textContent = "Enter the bank or counted deposit before saving.";
+        error.hidden = false;
+        return;
+      }
+    }
     error.hidden = true;
     save.disabled = true;
     save.textContent = "Saving…";
     try {
-      const res = await v.ctx.api("saveDailyRecapNotes", { store: v.store, date: v.date, notes: text, previous: data.notes || "" });
+      const submitted = v.counted;
+      const res = await v.ctx.api("saveDailyRecapNotes", payload);
       if (view !== v || v.data !== data) return;
       data.notes = res.notes;
       notes.value = res.notes;
+      if (res.figures) {
+        data.figures = res.figures;
+        data.variances = res.variances || data.variances;
+        if (v.counted === submitted) {
+          v.counted = "";
+          if (v.cash && data.hasData) paintCash(v);
+          paintVariance(v);
+          paintNudges(v);
+        }
+      }
       state.textContent = "Saved on the sheet. You can edit it below.";
-      ok.textContent = "Notes saved to the sheet" + (res.savedAt ? " · " + formatChicagoWhen(res.savedAt) : "") + ".";
+      const remaining = R.recapNeedsReview({ hasData: data.hasData, notes: data.notes, figures: data.figures, varianceText: data.varianceText });
+      ok.textContent = "Notes saved to the sheet" + (res.savedAt ? " · " + formatChicagoWhen(res.savedAt) : "") + "." +
+        (remaining ? " Answer any mismatch above to finish this recap." : "");
       ok.hidden = false;
       refreshRecapIndicator(v.ctx.user, v.ctx.api, { doc, force: true });
     } catch (err) {
