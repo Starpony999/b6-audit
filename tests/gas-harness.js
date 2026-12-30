@@ -294,7 +294,15 @@ export function createHarness() {
         emails.push({ to: msg.to, subject: msg.subject, body: msg.body, htmlBody: msg.htmlBody || '', ...(msg.attachments ? { attachments: msg.attachments, cc: msg.cc || '' } : {}) });
       },
     },
-    Session: { getScriptTimeZone: () => 'America/Chicago' },
+    Session: {
+      getScriptTimeZone: () => 'America/Chicago',
+      getEffectiveUser() {
+        throw new Error('Specified permissions are not sufficient to call Session.getEffectiveUser. Required permissions: https://www.googleapis.com/auth/userinfo.email');
+      },
+      getActiveUser() {
+        throw new Error('Specified permissions are not sufficient to call Session.getActiveUser. Required permissions: https://www.googleapis.com/auth/userinfo.email');
+      },
+    },
     ContentService: {
       MimeType: { JSON: 'JSON' },
       createTextOutput(text) {

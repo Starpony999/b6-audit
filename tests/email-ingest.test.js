@@ -680,6 +680,16 @@ test("an interrupted newsletter import finishes the remaining articles on retry"
   assert.equal(labels.has("B6/Processed"), true);
 });
 
+test("authorizeGmail succeeds without reading the Google account email", () => {
+  const h = createHarness();
+  assert.equal(h.context.authorizeGmail(), "Gmail access works.");
+  const ingest = fs.readFileSync(new URL("../apps-script/EmailIngest.gs", import.meta.url), "utf8");
+  assert.equal(ingest.includes("getEffectiveUser"), false);
+  assert.equal(ingest.includes("getActiveUser"), false);
+  const manifest = JSON.parse(fs.readFileSync(new URL("../apps-script/appsscript.json", import.meta.url), "utf8"));
+  assert.equal(manifest.oauthScopes.includes("https://www.googleapis.com/auth/userinfo.email"), false);
+});
+
 test("clasp allowlist includes the new email script files", () => {
   const ignore = fs.readFileSync(new URL("../.claspignore", import.meta.url), "utf8");
   assert.match(ignore, /!\*\.gs/);
