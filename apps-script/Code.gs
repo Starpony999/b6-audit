@@ -164,6 +164,7 @@ var VIEW_AS_READ_ACTIONS_ = [
   'getFaqData',
   'listNews',
   'getNewsSettings',
+  'getRequestAssignmentSettings',
   'batch'
 ];
 
@@ -409,6 +410,7 @@ var READ_ACTIONS_ = {
   getFaqData: true,
   listNews: true,
   getNewsSettings: true,
+  getRequestAssignmentSettings: true,
   batch: true
 };
 
@@ -539,6 +541,8 @@ function dispatch_(body) {
     if (action === 'deleteNewsArticle') return deleteNewsArticle_(body, user);
     if (action === 'updateNewsExpiry') return updateNewsExpiry_(body, user);
     if (action === 'setNewsSettings') return setNewsSettings_(body, user);
+    if (action === 'getRequestAssignmentSettings') return getRequestAssignmentSettings_(user);
+    if (action === 'setRequestAssignmentSettings') return setRequestAssignmentSettings_(body, user);
     if (action === 'getHome') return getHome_(user);
     if (action === 'getHomeLayoutConfig') return getHomeLayoutConfig_(realUser);
     if (action === 'changeOwnPassword') return changeOwnPassword_(body, realUser);
@@ -5440,6 +5444,11 @@ function writeTodoStatus_(todo, user, rawStatus, rawComment) {
       info = sheetIndex_(getSheet_('Todos'));
     }
     writeCell_(info, i, 'completedAt', isClosedTodoStatus_(status) ? now_().toISOString() : '');
+    if (info.map.completedByName == null) {
+      ensureColumn_(info.sheet, 'completedByName');
+      info = sheetIndex_(getSheet_('Todos'));
+    }
+    writeCell_(info, i, 'completedByName', status === 'complete' ? displayPersonName_(user && user.email, user && user.name) : '');
     if (info.map.cantDoReason == null) {
       ensureColumn_(info.sheet, 'cantDoReason');
       info = sheetIndex_(getSheet_('Todos'));
@@ -5847,6 +5856,7 @@ function pastDue_(admin) {
       created_by: todoCreatedByValue_(t),
       created_by_name: todoCreatedByNameValue_(t),
       cantDoReason: String(t.cantDoReason || ''),
+      completedByName: String(t.completedByName || ''),
       updates: updatesByTodo[String(t.todoId || '')] || [],
       canReassign: userCanTouchTodo_(t, admin)
     });

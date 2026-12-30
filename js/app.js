@@ -3629,6 +3629,12 @@ function buildPastDueItemRow(item) {
     meta.textContent = "Store: " + (item.store || "—") + " · " + todoDueDateText(item, dueText) + " · " + when;
   }
   copy.append(title, meta);
+  if (item.closed && item.completedByName) {
+    const doneBy = document.createElement("p");
+    doneBy.className = "muted";
+    doneBy.textContent = "Completed by " + item.completedByName;
+    copy.appendChild(doneBy);
+  }
   if (item.details) {
     const details = document.createElement("p");
     details.className = "muted todo-details";

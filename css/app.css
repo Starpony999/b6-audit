@@ -2797,6 +2797,11 @@ button.profile-avatar:focus-visible {
   box-sizing: border-box;
 }
 .settings-option input { width: auto; margin: 4px 0 0; }
+.request-store { margin-top: 16px; }
+.request-store h3 { margin: 0 0 8px; }
+.request-type { margin: 12px 0; }
+.request-type h4 { margin: 0 0 6px; }
+.request-gm { margin: 0 0 6px; }
 .settings-option span { display: flex; flex-direction: column; gap: 2px; }
 .settings-option.is-current { outline: 2px solid var(--maroon); }
 .layout-choices {

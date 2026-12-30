@@ -393,6 +393,7 @@ function parseStoreRequestEmail_(msg) {
     kind: kind,
     kindLabel: kindLabel,
     store: store,
+    receivedAt: msg.date || '',
     fields: fields,
     title: title.slice(0, 140),
     eventDate: event ? event.key : '',
