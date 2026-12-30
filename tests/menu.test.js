@@ -103,6 +103,12 @@ test("a Daily Recap mark shows on the item, its group, and the menu button", () 
   assert.ok(group);
   assert.equal(group.getAttribute("data-menu-indicator"), "1");
   assert.equal(toggle.getAttribute("data-menu-indicator"), "1");
+  const items = group.querySelector(".nav-drawer-group-items");
+  items.hidden = true;
+  drawer.hidden = true;
+  setMenuIndicator(document, "daily-recap", true, "Needs review");
+  assert.equal(group.getAttribute("data-menu-indicator"), "1");
+  assert.equal(toggle.getAttribute("data-menu-indicator"), "1");
   item.hidden = true;
   setMenuIndicator(document, "daily-recap", true, "Needs review");
   assert.equal(toggle.getAttribute("data-menu-indicator"), null);

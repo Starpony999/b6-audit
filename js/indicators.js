@@ -29,7 +29,9 @@ export function paintMenuIndicators(doc) {
   const visibleMarks = [];
   doc.querySelectorAll("[data-nav]").forEach((node) => {
     const nav = node.getAttribute("data-nav") || "";
-    const hidden = !!(node.hidden || (node.closest && node.closest("[hidden]")));
+    // A collapsed group or a closed drawer hides the row on screen, but the
+    // item is still available. Only an item hidden by permission is skipped.
+    const hidden = !!node.hidden;
     const on = !hidden && marks.has(nav);
     if (on) {
       node.setAttribute("data-menu-indicator", "1");
