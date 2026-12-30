@@ -20,7 +20,7 @@ Share both spreadsheets with the account that runs the Apps Script as an Editor.
 - Rows 4–15 hold SPMH, drive-thru timers, Total Deposit Amount, and Net Sales.
 - Row 16 is never changed.
 - Row 17, `Manager Notes (Wins & Opportunities)`, receives the manager's notes.
-- Row 18, `Deposit / Sales Variance & Explanation`, receives the variance answer.
+- Row 18, `Deposit / Sales Variance & Explanation`, receives the variance answer. A counted deposit typed in the app is saved as the first line of this cell, for example Bank / Counted Deposit: $200.00. On a day with numbers, the app does not save notes until a deposit has been entered or is already on the sheet.
 - Weeks without those two labels can be viewed but not edited.
 
 ## Variance checks
@@ -32,3 +32,19 @@ Share both spreadsheets with the account that runs the Apps Script as an Editor.
 ## Access
 
 A person needs Manager or higher at that Ziggi's store and the Sales & Labor permission there. Admins see both stores.
+
+## Opening on sign-in
+
+After a store closes, the next time its GM or AM (Manager) signs in or opens the app on Home, Daily Recap opens on the oldest day from the last 7 days that still needs a recap. A day counts as needing a recap the same way the menu dot does: it has numbers, and the counted deposit or the Wins & Opportunities notes are missing, or a deposit or sales mismatch still needs an answer. Once anyone saves it, it stops opening for the other managers.
+
+Leaving that recap before it is done asks "Do this recap later?" with "Finish now" and "Yes, I'll do it later". After "Yes, I'll do it later", it does not ask again until the next sign-in or app open.
+
+This does not happen for Admins, for people below Manager, while viewing as someone else, or when the app opens on a specific page link.
+
+### Closing times
+
+Admins open **Settings** and use **Daily Recap closing times** to view and save each Ziggi's store's closing time (Central Time). Saving is admin-only on the backend.
+
+Defaults are WZ 9:00 PM and SPZ 6:00 PM. Saved times are stored in the Apps Script properties ZIGGIS_RECAP_CLOSE_WZ and ZIGGIS_RECAP_CLOSE_SPZ. A missing or invalid value uses that store's default.
+
+To add another store, such as the food truck, add its code to ZIGGIS_STORES and RECAP_DEFAULT_CLOSING_ in apps-script/Code.gs, and to the Daily Recap and store lists in the app. The admin card lists every store in ZIGGIS_STORES.
