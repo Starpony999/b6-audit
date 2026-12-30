@@ -666,7 +666,7 @@ function reprocessRejectedEmails() {
 function authorizeGmail() {
   GmailApp.getInboxThreads(0, 1);
   processedLabel_();
-  return 'Gmail access works for ' + Session.getEffectiveUser().getEmail();
+  return 'Gmail access works.';
 }
 
 function listNews_(body, user) {
