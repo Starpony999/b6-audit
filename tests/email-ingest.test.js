@@ -85,6 +85,7 @@ test("news stays admin-only until the switch is on, then brand and role rules ap
   h.context.ingestEmailPayloadForTests_({
     id: "msg-pr-news",
     from: "andreas-pizzaranch.com@shared1.ccsend.com",
+    to: "wentzville@pizzaranch.com",
     subject: "Pizza Ranch News 12-28-2026",
     html: sample("pizza-ranch-news-2026-12-28.html"),
     receivedKey: "2026-12-28",
@@ -121,6 +122,8 @@ test("news stays admin-only until the switch is on, then brand and role rules ap
   assert.equal(ranchNews.ok, true, ranchNews.message);
   assert.equal(ranchNews.articles.every((article) => article.brand === "ranch"), true);
   assert.equal(ranchNews.articles.length, 12);
+  assert.equal(ranchNews.articles[0].unread.length, 0);
+  assert.equal(ranchNews.articles[0].canSeeReadReport, false);
   const zig = login(h, "zig@example.com");
   const zigNews = h.call({ action: "listNews", token: zig.token });
   assert.equal(zigNews.articles.every((article) => article.brand === "ziggis"), true);
@@ -128,11 +131,62 @@ test("news stays admin-only until the switch is on, then brand and role rules ap
   assert.equal(h.call({ action: "listNews", token: team.token }).ok, false);
 
   const readTodos = objectsFrom(h.sheets.Todos).filter((todo) => todo.kind === "news_read");
-  assert.equal(readTodos.length > 0, true);
+  const rileyReads = readTodos.filter((todo) => String(todo.assignedTo).toLowerCase() === "riley@example.com");
+  const zigReads = readTodos.filter((todo) => String(todo.assignedTo).toLowerCase() === "zig@example.com");
+  assert.equal(rileyReads.length, 12);
+  assert.equal(zigReads.length, 10);
   const articleId = ranchNews.articles[0].articleId;
   const marked = h.call({ action: "markNewsRead", token: manager.token, articleId });
   assert.equal(marked.ok, true, marked.message);
   assert.equal(marked.articles.find((article) => article.articleId === articleId).read, true);
+  assert.equal(marked.articles.find((article) => article.articleId === articleId).unread.length, 0);
+});
+
+test("Senior Management can see who has read an article, and duplicate store copies stay one article", () => {
+  const h = createHarness();
+  h.context.B6_TEST_NOW = "2026-12-28T18:00:00.000Z";
+  const admin = boot(h);
+  addUser(h, admin.token, { name: "Riley", email: "riley@example.com", role: "manager", store: "CPR" });
+  addUser(h, admin.token, { name: "Morgan", email: "morgan@example.com", role: "gm", store: "WPR" });
+  h.call({ action: "setNewsSettings", token: admin.token, newsVisibleToManagers: true });
+  const html = sample("pizza-ranch-news-2026-12-28.html");
+  h.context.ingestEmailPayloadForTests_({
+    id: "pr-wpr",
+    from: "andreas-pizzaranch.com@shared1.ccsend.com",
+    to: "wentzville@pizzaranch.com",
+    subject: "Pizza Ranch News 12-28-2026",
+    html,
+    receivedKey: "2026-12-28",
+  });
+  h.context.ingestEmailPayloadForTests_({
+    id: "pr-cpr",
+    from: "andreas-pizzaranch.com@shared1.ccsend.com",
+    to: "Cottleville@pizzaranch.com",
+    subject: "Fwd: Pizza Ranch News 12-28-2026",
+    html,
+    receivedKey: "2026-12-28",
+  });
+  const articles = objectsFrom(h.sheets.NewsArticles);
+  assert.equal(articles.length, 12);
+  assert.equal(articles.every((row) => String(row.sourceStores).indexOf("WPR") !== -1 && String(row.sourceStores).indexOf("CPR") !== -1), true);
+  const manager = login(h, "riley@example.com");
+  const managerNews = h.call({ action: "listNews", token: manager.token });
+  assert.equal(managerNews.articles[0].canSeeReadReport, false);
+  assert.deepEqual(managerNews.articles[0].unread, []);
+  assert.deepEqual(managerNews.articles[0].readBy, []);
+  const gm = login(h, "morgan@example.com");
+  const gmNews = h.call({ action: "listNews", token: gm.token });
+  assert.equal(gmNews.articles[0].canSeeReadReport, true);
+  assert.equal(gmNews.articles[0].unread.some((person) => person.email === "riley@example.com"), true);
+  h.call({ action: "markNewsRead", token: manager.token, articleId: gmNews.articles[0].articleId });
+  const after = h.call({ action: "listNews", token: gm.token });
+  const first = after.articles.find((article) => article.articleId === gmNews.articles[0].articleId);
+  assert.equal(first.readBy.some((person) => person.email === "riley@example.com"), true);
+  assert.equal(first.unread.some((person) => person.email === "riley@example.com"), false);
+  const adminNews = h.call({ action: "listNews", token: admin.token, brand: "ranch" });
+  assert.equal(adminNews.articles[0].canSeeReadReport, true);
+  assert.match(adminNews.articles[0].sourceStores, /WPR/);
+  assert.match(adminNews.articles[0].sourceStores, /CPR/);
 });
 
 test("an unchanged news rerun is skipped and a changed title updates in place", () => {

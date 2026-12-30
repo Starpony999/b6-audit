@@ -53,6 +53,15 @@ function seed() {
   h.context.ingestEmailPayloadForTests_({
     id: "preview-pr-news",
     from: "andreas-pizzaranch.com@shared1.ccsend.com",
+    to: "wentzville@pizzaranch.com",
+    subject: "Pizza Ranch News 12-28-2026",
+    html: sample("pizza-ranch-news-2026-12-28.html"),
+    receivedKey: "2026-12-28",
+  });
+  h.context.ingestEmailPayloadForTests_({
+    id: "preview-pr-news-cpr",
+    from: "andreas-pizzaranch.com@shared1.ccsend.com",
+    to: "Cottleville@pizzaranch.com",
     subject: "Pizza Ranch News 12-28-2026",
     html: sample("pizza-ranch-news-2026-12-28.html"),
     receivedKey: "2026-12-28",

@@ -107,6 +107,25 @@ function storeFromMailboxBlob_(blob) {
   return '';
 }
 
+function newsSourceStoresFromPayload_(payload) {
+  payload = payload || {};
+  var blob = [payload.to, payload.cc, payload.deliveredTo, payload.from, payload.html, payload.text, payload.body].join('\n').toLowerCase();
+  var stores = [];
+  if (blob.indexOf('wentzville@pizzaranch.com') !== -1) stores.push('WPR');
+  if (blob.indexOf('cottleville@pizzaranch.com') !== -1) stores.push('CPR');
+  return stores;
+}
+
+function mergeNewsSourceStores_(existing, incoming) {
+  var out = [];
+  String(existing || '').split(/[,\s]+/).concat(incoming || []).forEach(function (code) {
+    var store = String(code || '').toUpperCase();
+    if ((store === 'WPR' || store === 'CPR') && out.indexOf(store) === -1) out.push(store);
+  });
+  out.sort();
+  return out.join(',');
+}
+
 function parseRequestDateTime_(value) {
   var s = collapseSpace_(value);
   var iso = s.match(/\b(\d{4})-(\d{2})-(\d{2})(?:[ T](\d{1,2}):(\d{2}))?/);

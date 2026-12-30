@@ -17,7 +17,7 @@ var EMAIL_LOG_SHEET_ = 'EmailIngestLog';
 var NEWS_ARTICLE_HEADERS_ = [
   'articleId', 'brand', 'title', 'titleKey', 'html', 'textHash', 'issueDate',
   'firstSeenAt', 'lastSeenAt', 'expiresOn', 'expirySource', 'hidden', 'deleted',
-  'expired', 'sourceMessageId', 'updatedAt'
+  'expired', 'sourceMessageId', 'sourceStores', 'updatedAt'
 ];
 var NEWS_READ_HEADERS_ = ['articleId', 'email', 'name', 'readAt'];
 var NEWS_EXPIRED_HEADERS_ = ['brand', 'titleKey', 'textHash', 'expiredAt', 'reason'];
@@ -167,14 +167,48 @@ function articleExpiryOn_(article, issueDate, lastSeenKey) {
   return defaultNewsExpiry_(lastSeenKey || issueDate, newsDefaultLifetimeWeeks_());
 }
 
-function eligibleNewsManagers_(brand) {
+function userIsSeniorManagement_(user) {
+  if (!user || isAdmin_(user)) return false;
+  var stores = [];
+  try { stores = listMyStores_(user); } catch (err) { stores = []; }
+  for (var i = 0; i < stores.length; i++) {
+    if (String(stores[i].role || '').toLowerCase() === 'gm') return true;
+  }
+  return String(user.role || '').toLowerCase() === 'gm';
+}
+
+function userCanSeeNewsReadReport_(user, brand) {
+  if (!user) return false;
+  if (isAdmin_(user)) return true;
+  var stores = [];
+  try { stores = listMyStores_(user); } catch (err) { stores = []; }
+  for (var i = 0; i < stores.length; i++) {
+    if (String(stores[i].role || '').toLowerCase() !== 'gm') continue;
+    var code = String(stores[i].code || '').toUpperCase();
+    if (brand === 'ranch' && RANCH_STORES.indexOf(code) !== -1) return true;
+    if (brand === 'ziggis' && ZIGGIS_STORES.indexOf(code) !== -1) return true;
+  }
+  return false;
+}
+
+function newsReadersForBrand_(brand) {
   return listUsers().filter(function (person) {
-    if (!isTruthyActive_(person.active)) return false;
-    if (!userIsManagerPlus_(person) && !isAdmin_(person)) return false;
-    if (isAdmin_(person)) return true;
-    var brands = userNewsBrands_(person);
-    return brands.indexOf(brand) !== -1;
+    if (!isTruthyActive_(person.active) || isAdmin_(person)) return false;
+    var stores = [];
+    try { stores = listMyStores_(person); } catch (err) { stores = []; }
+    for (var i = 0; i < stores.length; i++) {
+      var role = String(stores[i].role || '').toLowerCase();
+      if (role !== 'manager' && role !== 'gm') continue;
+      var code = String(stores[i].code || '').toUpperCase();
+      if (brand === 'ranch' && RANCH_STORES.indexOf(code) !== -1) return true;
+      if (brand === 'ziggis' && ZIGGIS_STORES.indexOf(code) !== -1) return true;
+    }
+    return false;
   });
+}
+
+function eligibleNewsManagers_(brand) {
+  return newsReadersForBrand_(brand);
 }
 
 function createNewsReadTodos_(article) {
@@ -183,8 +217,7 @@ function createNewsReadTodos_(article) {
   ensureNamedColumns_('Todos', TODO_MARKER_COLUMNS.concat(TODO_CREATED_COLUMNS));
   var created = 0;
   var due = article.expiresOn || defaultNewsExpiry_(calendarTodayParts_().key, newsDefaultLifetimeWeeks_());
-  eligibleNewsManagers_(article.brand).forEach(function (person) {
-    if (isAdmin_(person)) return;
+  newsReadersForBrand_(article.brand).forEach(function (person) {
     var email = String(person.email || '').trim();
     if (!email) return;
     var existing = rowsToObjects_(getSheet_('Todos')).some(function (todo) {
@@ -255,7 +288,7 @@ function completeNewsReadTodoForUser_(articleId, user) {
   });
 }
 
-function upsertNewsArticle_(brand, article, issueDate, messageId) {
+function upsertNewsArticle_(brand, article, issueDate, messageId, sourceStores) {
   ensureNewsSheets_();
   if (newsTitleExpired_(brand, article.titleKey)) return { action: 'skip-expired' };
   var existing = findNewsByTitle_(brand, article.titleKey);
@@ -263,11 +296,13 @@ function upsertNewsArticle_(brand, article, issueDate, messageId) {
   var today = calendarTodayParts_().key;
   var expiresOn = article.expiresOn || defaultNewsExpiry_(today, newsDefaultLifetimeWeeks_());
   var expirySource = article.expiresOn ? 'phrase' : 'default';
+  var stores = brand === 'ranch' ? mergeNewsSourceStores_(existing && existing.sourceStores, sourceStores) : '';
   if (decision.action === 'skip-unchanged') {
     writeSheetFields_(NEWS_ARTICLES_SHEET_, 'articleId', existing.articleId, {
       lastSeenAt: now_().toISOString(),
       issueDate: issueDate || existing.issueDate,
       expiresOn: article.expiresOn || existing.expiresOn || expiresOn,
+      sourceStores: stores || existing.sourceStores || '',
       updatedAt: now_().toISOString()
     });
     return { action: 'skip-unchanged', articleId: existing.articleId };
@@ -283,6 +318,7 @@ function upsertNewsArticle_(brand, article, issueDate, messageId) {
       expirySource: expirySource,
       hidden: existing.hidden || '',
       sourceMessageId: messageId || existing.sourceMessageId,
+      sourceStores: stores || existing.sourceStores || '',
       updatedAt: now_().toISOString()
     });
     var updated = findNewsByTitle_(brand, article.titleKey);
@@ -306,6 +342,7 @@ function upsertNewsArticle_(brand, article, issueDate, messageId) {
     deleted: '',
     expired: '',
     sourceMessageId: messageId || '',
+    sourceStores: stores,
     updatedAt: now_().toISOString()
   });
   createNewsReadTodos_(findNewsByTitle_(brand, article.titleKey));
@@ -347,6 +384,7 @@ function gmailMessageToPayload_(message) {
     from: message.getFrom(),
     to: message.getTo(),
     cc: message.getCc(),
+    deliveredTo: '',
     subject: message.getSubject(),
     html: message.getBody(),
     text: message.getPlainBody(),
@@ -374,9 +412,10 @@ function ingestOnePayload_(payload) {
   var news = parseNewsEmail_(payload);
   if (!news.ignore) {
     var saved = 0;
+    var sourceStores = news.brand === 'ranch' ? newsSourceStoresFromPayload_(payload) : [];
     (news.articles || []).forEach(function (article) {
-      var result = upsertNewsArticle_(news.brand, article, news.issueDate, messageId);
-      if (result.action === 'insert' || result.action === 'update') saved++;
+      var result = upsertNewsArticle_(news.brand, article, news.issueDate, messageId, sourceStores);
+      if (result.action === 'insert' || result.action === 'update' || result.action === 'skip-unchanged') saved++;
     });
     if (messageId) markEmailProcessed_(messageId, 'news', 'articles:' + saved);
     return { kind: 'news', saved: saved };
@@ -499,12 +538,15 @@ function listNews_(body, user) {
     var readers = reads.filter(function (item) { return String(item.articleId) === String(row.articleId); });
     var mine = readers.some(function (item) { return normalizeEmailKey_(item.email) === myEmail; });
     var unread = [];
-    if (userIsManagerPlus_(user) || isAdmin_(user)) {
-      eligibleNewsManagers_(row.brand).forEach(function (person) {
-        if (isAdmin_(person)) return;
+    var readBy = [];
+    var canSeeReadReport = userCanSeeNewsReadReport_(user, row.brand);
+    if (canSeeReadReport) {
+      newsReadersForBrand_(row.brand).forEach(function (person) {
         var key = normalizeEmailKey_(person.email);
+        var entry = { name: String(person.name || person.email), email: String(person.email || '') };
         var has = readers.some(function (item) { return normalizeEmailKey_(item.email) === key; });
-        if (!has) unread.push({ name: String(person.name || person.email), email: String(person.email || '') });
+        if (has) readBy.push(entry);
+        else unread.push(entry);
       });
     }
     return {
@@ -516,8 +558,11 @@ function listNews_(body, user) {
       expiresOn: String(row.expiresOn || ''),
       expirySource: String(row.expirySource || ''),
       lastSeenAt: String(row.lastSeenAt || ''),
+      sourceStores: String(row.sourceStores || ''),
       hidden: isTruthyActive_(row.hidden),
       read: mine,
+      canSeeReadReport: canSeeReadReport,
+      readBy: readBy,
       unread: unread
     };
   });
@@ -530,7 +575,8 @@ function listNews_(body, user) {
     brands: brands,
     admin: isAdmin_(user),
     newsVisibleToManagers: newsVisibleToManagers_(),
-    newsDefaultLifetimeWeeks: newsDefaultLifetimeWeeks_()
+    newsDefaultLifetimeWeeks: newsDefaultLifetimeWeeks_(),
+    canSeeReadReport: isAdmin_(user) || userIsSeniorManagement_(user)
   };
 }
 

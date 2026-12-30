@@ -11,6 +11,14 @@ function brandLabel(brand) {
   return brand || "";
 }
 
+function sourceStoreLabel(raw) {
+  return String(raw || "").split(/[,\s]+/).filter(Boolean).map((code) => {
+    if (code === "WPR") return "Wentzville";
+    if (code === "CPR") return "Cottleville";
+    return code;
+  }).join(", ");
+}
+
 function formatDay(key) {
   const match = String(key || "").match(/^(\d{4})-(\d{2})-(\d{2})$/);
   if (!match) return key || "";
@@ -114,6 +122,8 @@ function articleCard(article, data, root, ctx) {
   const bits = [brandLabel(article.brand)];
   if (article.issueDate) bits.push("Issue " + formatDay(article.issueDate));
   if (article.expiresOn) bits.push("Expires " + formatDay(article.expiresOn));
+  const stores = sourceStoreLabel(article.sourceStores);
+  if (stores) bits.push("From " + stores);
   bits.push(article.read ? "Read" : "Unread");
   if (article.hidden) bits.push("Hidden");
   meta.textContent = bits.join(" · ");
@@ -148,14 +158,21 @@ function articleCard(article, data, root, ctx) {
   }
   body.appendChild(actions);
 
-  if ((article.unread || []).length && (data.admin || true)) {
-    const unread = document.createElement("div");
-    unread.className = "news-unread";
-    const label = document.createElement("p");
-    label.className = "muted";
-    label.textContent = "Not read yet: " + article.unread.map((person) => person.name || person.email).join(", ");
-    unread.appendChild(label);
-    body.appendChild(unread);
+  if (article.canSeeReadReport) {
+    const report = document.createElement("div");
+    report.className = "news-unread";
+    const readBy = document.createElement("p");
+    readBy.className = "muted";
+    readBy.textContent = (article.readBy || []).length
+      ? "Read: " + article.readBy.map((person) => person.name || person.email).join(", ")
+      : "Read: nobody yet";
+    const unread = document.createElement("p");
+    unread.className = "muted";
+    unread.textContent = (article.unread || []).length
+      ? "Not read yet: " + article.unread.map((person) => person.name || person.email).join(", ")
+      : "Not read yet: nobody";
+    report.append(readBy, unread);
+    body.appendChild(report);
   }
 
   if (data.admin) {

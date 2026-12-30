@@ -150,6 +150,12 @@ test("news sanitizer drops scripts and keeps links and images", () => {
   assert.equal(clean.indexOf("javascript:"), -1);
 });
 
+test("Pizza Ranch news source stores come from each store mailbox", () => {
+  assert.equal(ctx.newsSourceStoresFromPayload_({ to: "wentzville@pizzaranch.com" }).join(","), "WPR");
+  assert.equal(ctx.newsSourceStoresFromPayload_({ to: "Cottleville@pizzaranch.com" }).join(","), "CPR");
+  assert.equal(ctx.mergeNewsSourceStores_("WPR", ["CPR"]), "CPR,WPR");
+});
+
 test("dedupe skips unchanged articles and updates changed titles", () => {
   assert.equal(ctx.newsDedupeDecision_(null, { hash: "abc" }).action, "insert");
   assert.equal(ctx.newsDedupeDecision_({ hash: "abc" }, { hash: "abc" }).action, "skip-unchanged");

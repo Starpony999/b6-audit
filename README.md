@@ -232,7 +232,7 @@ Open http://127.0.0.1:4173 . Sign-in still needs the deployed `/exec` URL in `js
 
 ### 8b. Store request emails and News (once)
 
-Forward Pizza Ranch request forms and the Weekly Buzz / Pizza Ranch News issues to **`noreply.b6ranch@gmail.com`**, the Google account that owns the script. After the Apps Script deploy:
+Forward Pizza Ranch request forms and the Weekly Buzz / Pizza Ranch News issues to **`noreply.b6ranch@gmail.com`**, the Google account that owns the script. Pizza Ranch News arrives once from Wentzville and once from Cottleville; the same issue is stored once and tagged with the store mailbox or mailboxes it came from. After the Apps Script deploy:
 
 1. Sign in to Google as `noreply.b6ranch@gmail.com`.
 2. Open the audit spreadsheet, then **Extensions → Apps Script**.
@@ -244,7 +244,7 @@ The ingest job searches Gmail every 15 minutes:
 - `(subject:"Donation / Sponsorship Request Form Submission" OR subject:"Fundraiser Request Form Submission" OR subject:"Catering Request Form Submission") -label:B6/Processed`
 - `(subject:"Weekly Buzz" OR subject:"Pizza Ranch News") -label:B6/Processed`
 
-News stays admin-only until an admin turns on **News visible to managers** in Settings.
+News stays admin-only until an admin turns on **News visible to managers** in Settings. After that, every manager and Senior Management person of the matching brand gets a read to-do for each article. Regular managers see only their own read status. Senior Management and admins can see who has read each article.
 
 ### 9. Daily reminder email (once)
 
