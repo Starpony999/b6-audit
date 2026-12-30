@@ -3447,3 +3447,122 @@ html.nav-drawer-open {
 
 .settings-closing-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; margin: 10px 0; }
 .settings-closing-row input[type="time"] { min-width: 140px; min-height: 44px; font: inherit; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; }
+
+/* In-your-face To-Do alerts: menu badge, hamburger dot, overdue banner, push card */
+a[data-nav="mytodos"][data-todo-count]::after {
+  content: attr(data-todo-count);
+  margin-left: auto;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: #d93025;
+  color: #ffffff;
+  font-size: 0.72rem;
+  font-weight: 700;
+  line-height: 1.35;
+  min-width: 1.35em;
+  text-align: center;
+  white-space: nowrap;
+}
+#siteNav a[data-nav="mytodos"][data-todo-count]::after {
+  margin-left: 6px;
+}
+a[data-nav="mytodos"][data-todo-overdue="1"]::after {
+  background: #b00020;
+  box-shadow: 0 0 0 2px rgba(176, 0, 32, 0.22);
+}
+button#navToggle[data-todo-alert] {
+  position: relative;
+}
+button#navToggle[data-todo-alert]::after {
+  content: "";
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #d93025;
+}
+button#navToggle[data-todo-alert][data-todo-overdue="1"]::after {
+  background: #b00020;
+  width: 9px;
+  height: 9px;
+  box-shadow: 0 0 0 2px rgba(255, 255, 255, 0.85);
+}
+.todo-overdue-banner {
+  position: sticky;
+  top: 0;
+  z-index: 29;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 16px;
+  background: #b00020;
+  color: #ffffff;
+  font-size: 0.92rem;
+}
+.todo-overdue-banner-link {
+  color: #ffffff;
+  font-weight: 700;
+  text-decoration: none;
+  flex: 1 1 auto;
+}
+.todo-overdue-banner-link:hover,
+.todo-overdue-banner-link:focus-visible {
+  text-decoration: underline;
+}
+.todo-overdue-banner-dismiss {
+  flex: 0 0 auto;
+  margin: 0;
+  padding: 2px 9px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.18);
+  color: #ffffff;
+  border: 1px solid rgba(255, 255, 255, 0.35);
+  font-size: 1rem;
+  line-height: 1.2;
+  cursor: pointer;
+}
+.todo-overdue-banner-dismiss:hover {
+  background: rgba(255, 255, 255, 0.3);
+}
+.todo-push-card {
+  margin: 0 0 12px;
+  padding: 12px 14px;
+  border-left: 4px solid var(--accent, #b00020);
+}
+.todo-push-card.is-on {
+  border-left-color: #1d6b3a;
+  padding: 10px 14px;
+}
+.todo-push-card p {
+  margin: 6px 0 10px;
+}
+.todo-push-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.todo-push-row button {
+  margin: 0;
+}
+.todo-due-inputs,
+.todo-due-edit {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+.todo-due-inputs input[type="date"],
+.todo-due-edit input[type="date"] {
+  flex: 1 1 140px;
+}
+.todo-due-inputs input[type="time"],
+.todo-due-edit input[type="time"] {
+  flex: 0 1 125px;
+}
+
+.todo-open-modal { z-index: 50; }
