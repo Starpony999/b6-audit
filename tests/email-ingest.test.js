@@ -624,6 +624,62 @@ test("reprocessing keeps the rejected label when one message in the thread still
   assert.equal(thread.labels.has("B6/Rejected"), true);
 });
 
+test("an interrupted newsletter import finishes the remaining articles on retry", () => {
+  const h = createHarness();
+  h.context.B6_TEST_NOW = "2026-12-28T18:00:00.000Z";
+  const admin = boot(h);
+  addUser(h, admin.token, { name: "Riley", email: "riley@example.com", role: "manager", store: "CPR" });
+  h.call({ action: "setNewsSettings", token: admin.token, newsVisibleToManagers: true });
+  const labels = new Set();
+  const thread = {
+    getMessages() { return [message]; },
+    addLabel(label) { labels.add(label.getName()); },
+    removeLabel(label) { labels.delete(label.getName()); },
+  };
+  const message = {
+    getId: () => "news-partial-1",
+    getFrom: () => "Pizza Ranch <andreas-pizzaranch.com@shared1.ccsend.com>",
+    getTo: () => "Cottleville <Cottleville@pizzaranch.com>",
+    getCc: () => "",
+    getSubject: () => "Pizza Ranch News 12-28-2026",
+    getBody: () => sample("pizza-ranch-news-2026-12-28.html"),
+    getPlainBody: () => "",
+    getDate: () => new Date("2026-12-28T18:00:00.000Z"),
+    getThread: () => thread,
+  };
+  h.context.GmailApp = {
+    search(query) {
+      return String(query).indexOf("Pizza Ranch News") !== -1 && !labels.has("B6/Processed") ? [thread] : [];
+    },
+    getInboxThreads() { return []; },
+    getUserLabelByName(name) { return { getName: () => name }; },
+    createLabel(name) { return { getName: () => name }; },
+  };
+
+  h.context.B6_TEST_NEWS_UPSERT_LIMIT = 2;
+  assert.throws(() => h.context.ingestEmailInbox(), /interrupted/i);
+  const partial = objectsFrom(h.sheets.NewsArticles);
+  assert.equal(partial.length, 2);
+  assert.equal(objectsFrom(h.sheets.EmailIngestLog).some((row) => row.messageId === "news-partial-1"), false);
+  assert.equal(labels.has("B6/Processed"), false);
+  const firstIds = partial.map((row) => String(row.articleId));
+  const readTodos = () => objectsFrom(h.sheets.Todos).filter((todo) => todo.kind === "news_read" && String(todo.assignedTo).toLowerCase() === "riley@example.com");
+  assert.equal(readTodos().filter((todo) => firstIds.includes(String(todo.questionId))).length, 2);
+
+  h.context.B6_TEST_NEWS_UPSERT_LIMIT = 0;
+  h.context.ingestEmailInbox();
+  const articles = objectsFrom(h.sheets.NewsArticles);
+  assert.equal(articles.length, 12);
+  assert.equal(new Set(articles.map((row) => String(row.titleKey))).size, 12);
+  firstIds.forEach((articleId) => {
+    assert.equal(articles.some((row) => String(row.articleId) === articleId), true);
+    assert.equal(readTodos().filter((todo) => String(todo.questionId) === articleId).length, 1);
+  });
+  assert.equal(readTodos().length, 12);
+  assert.equal(latestLog(h, "news-partial-1").kind, "news");
+  assert.equal(labels.has("B6/Processed"), true);
+});
+
 test("clasp allowlist includes the new email script files", () => {
   const ignore = fs.readFileSync(new URL("../.claspignore", import.meta.url), "utf8");
   assert.match(ignore, /!\*\.gs/);

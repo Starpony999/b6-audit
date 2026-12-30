@@ -166,14 +166,6 @@ function existingRequestTodoId_(messageId) {
   return '';
 }
 
-function newsAlreadyStoredForMessage_(messageId) {
-  var id = String(messageId || '').trim();
-  if (!id) return false;
-  return newsArticleRows_().some(function (row) {
-    return String(row.sourceMessageId || '') === id;
-  });
-}
-
 function markEmailProcessed_(messageId, kind, result) {
   ensureNewsSheets_();
   appendRowByHeaders_(getSheet_(EMAIL_LOG_SHEET_), {
@@ -512,15 +504,16 @@ function ingestOnePayload_(payload) {
   if (messageId && emailAlreadyProcessed_(messageId)) return { skipped: true, reason: 'duplicate' };
   var news = parseNewsEmail_(payload);
   if (!news.ignore) {
-    if (messageId && newsAlreadyStoredForMessage_(messageId)) {
-      return { kind: 'news', saved: 0, skipped: true, reason: 'duplicate-article' };
-    }
     var saved = 0;
     var sourceStores = news.brand === 'ranch' ? newsSourceStoresFromPayload_(payload) : [];
-    (news.articles || []).forEach(function (article) {
-      var result = upsertNewsArticle_(news.brand, article, news.issueDate, messageId, sourceStores);
-      if (result.action === 'insert' || result.action === 'update' || result.action === 'skip-unchanged') saved++;
-    });
+    var articles = news.articles || [];
+    for (var n = 0; n < articles.length; n++) {
+      if (typeof B6_TEST_NEWS_UPSERT_LIMIT === 'number' && B6_TEST_NEWS_UPSERT_LIMIT > 0 && saved >= B6_TEST_NEWS_UPSERT_LIMIT) {
+        throw fail_('News import interrupted.', 'interrupted');
+      }
+      var upserted = upsertNewsArticle_(news.brand, articles[n], news.issueDate, messageId, sourceStores);
+      if (upserted.action === 'insert' || upserted.action === 'update' || upserted.action === 'skip-unchanged') saved++;
+    }
     if (messageId) markEmailProcessed_(messageId, 'news', 'articles:' + saved);
     return { kind: 'news', saved: saved };
   }
