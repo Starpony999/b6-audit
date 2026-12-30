@@ -581,7 +581,7 @@ function dispatch_(body) {
     if (action === 'createTodosFromReview') return createTodos_(body, requireCapability_(user, 'audits'));
     if (action === 'listTodoCreateForm') return listTodoCreateForm_(requireCapability_(user, 'todos'));
     if (action === 'createStandaloneTodo') return createStandaloneTodo_(body, requireCapability_(user, 'todos'));
-    if (action === 'listMyTodos') return { ok: true, todos: listMyTodos_(user) };
+    if (action === 'listMyTodos') return { ok: true, todos: listMyTodos_(user), completedRequests: listCompletedRequestTodos_(user) };
     if (action === 'updateTodoDueDate') return updateDue_(body, user);
     if (action === 'markTodoDone') return markDone_(body, user);
     if (action === 'setTodoStatus') return setTodoStatus_(body, user);
@@ -5115,6 +5115,34 @@ function listMyTodos_(user) {
       canPostUpdate: userCanPostTodoUpdate_(t, user),
       canReassign: userCanTouchTodo_(t, user)
     };
+  });
+}
+
+function listCompletedRequestTodos_(user) {
+  if (!user) return [];
+  var me = normalizeEmailKey_(user.email);
+  var cutoff = now_().getTime() - 30 * 24 * 60 * 60 * 1000;
+  return rowsToObjects_(getSheet_('Todos')).filter(function (t) {
+    var kind = String(t.kind || '');
+    if (kind !== 'request' && kind !== 'request_review') return false;
+    if (canonicalTodoStatus_(t.status) !== 'complete') return false;
+    if (todoAssigneeKeys_(t.assignedTo).indexOf(me) === -1) return false;
+    var done = new Date(t.completedAt);
+    if (isNaN(done.getTime()) || done.getTime() < cutoff) return false;
+    return true;
+  }).map(function (t) {
+    return {
+      todoId: String(t.todoId || ''),
+      title: String(t.title || ''),
+      store: String(t.store || ''),
+      kind: String(t.kind || ''),
+      status: 'complete',
+      completedAt: String(t.completedAt || ''),
+      completedByName: String(t.completedByName || ''),
+      assignedTo: String(t.assignedTo || '')
+    };
+  }).sort(function (a, b) {
+    return String(b.completedAt).localeCompare(String(a.completedAt));
   });
 }
 

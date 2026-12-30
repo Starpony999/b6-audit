@@ -81,6 +81,17 @@ test("a store request to-do goes to the chosen manager and the GM, due 48 hours 
   const closed = objectsFrom(h.sheets.Todos).find((todo) => todo.todoId === todos[0].todoId);
   assert.equal(closed.status, "complete");
   assert.equal(closed.completedByName, "Riley");
+  const gmList = h.call({ action: "listMyTodos", token: morgan.token });
+  assert.equal(gmList.todos.some((todo) => todo.todoId === todos[0].todoId), false);
+  const seen = (gmList.completedRequests || []).find((todo) => todo.todoId === todos[0].todoId);
+  assert.equal(!!seen, true);
+  assert.equal(seen.completedByName, "Riley");
+  assert.equal(!!seen.completedAt, true);
+  const managerList = h.call({ action: "listMyTodos", token: riley.token });
+  assert.equal((managerList.completedRequests || []).some((todo) => todo.todoId === todos[0].todoId), true);
+  const outsider = h.call({ action: "listMyTodos", token: blair.token });
+  assert.equal((outsider.completedRequests || []).some((todo) => todo.todoId === todos[0].todoId), false);
+  assert.equal(outsider.todos.some((todo) => todo.todoId === todos[0].todoId), false);
 });
 
 test("request assignment settings are limited to admins and each store GM", () => {
