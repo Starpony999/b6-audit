@@ -481,16 +481,28 @@ function issueDateFromNewsSubject_(subject) {
   return '';
 }
 
+function newsOriginOk_(msg, brand) {
+  var blob = [msg && msg.from, msg && msg.to, msg && msg.cc, msg && msg.deliveredTo, msg && msg.html, msg && msg.text, msg && msg.body].join('\n').toLowerCase();
+  if (brand === 'ziggis') {
+    return blob.indexOf('ziggiscoffee.com') !== -1 || blob.indexOf('mailchimp') !== -1 || blob.indexOf('mcsv.net') !== -1 || blob.indexOf('mcusercontent.com') !== -1;
+  }
+  if (brand === 'ranch') {
+    return blob.indexOf('shared1.ccsend.com') !== -1 ||
+      blob.indexOf('andreas-pizzaranch.com') !== -1 ||
+      blob.indexOf('constantcontact.com') !== -1 ||
+      blob.indexOf('wentzville@pizzaranch.com') !== -1 ||
+      blob.indexOf('cottleville@pizzaranch.com') !== -1;
+  }
+  return false;
+}
+
 function newsBrandFromMessage_(msg) {
   var cleaned = cleanEmailSubject_(msg && msg.subject);
-  var blob = [msg && msg.from, msg && msg.subject, msg && msg.html, msg && msg.text].join('\n').toLowerCase();
-  if (/weekly buzz/i.test(cleaned.subject) || blob.indexOf('ziggiscoffee.com') !== -1 || blob.indexOf('ziggi') !== -1 && /weekly buzz/i.test(blob)) {
-    return 'ziggis';
-  }
-  if (/pizza ranch news/i.test(cleaned.subject) || blob.indexOf('shared1.ccsend.com') !== -1 || blob.indexOf('andreas-pizzaranch.com') !== -1) {
-    return 'ranch';
-  }
-  return '';
+  var brand = '';
+  if (/weekly buzz/i.test(cleaned.subject)) brand = 'ziggis';
+  else if (/pizza ranch news/i.test(cleaned.subject)) brand = 'ranch';
+  if (!brand || !newsOriginOk_(msg, brand)) return '';
+  return brand;
 }
 
 function pizzaRanchTitleMatch_(html, fromIndex) {
@@ -600,6 +612,7 @@ function newsDedupeDecision_(existing, incoming) {
     return { action: 'skip-expired' };
   }
   if (!existing) return { action: 'insert' };
-  if (String(existing.hash || '') === String(incoming.hash || '')) return { action: 'skip-unchanged' };
+  var existingHash = existing.textHash || existing.hash || '';
+  if (String(existingHash) === String(incoming.hash || '')) return { action: 'skip-unchanged' };
   return { action: 'update' };
 }

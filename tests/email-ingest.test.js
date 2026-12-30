@@ -257,6 +257,36 @@ test("expired articles stay gone and the daily hide job closes read to-dos", () 
   assert.equal(again.articles.some((article) => article.title === "2026 Holiday Flyer"), false);
 });
 
+test("an unchanged newsletter under a new message id does not reopen finished read to-dos", () => {
+  const h = createHarness();
+  h.context.B6_TEST_NOW = "2026-12-28T18:00:00.000Z";
+  const admin = boot(h);
+  addUser(h, admin.token, { name: "Riley", email: "riley@example.com", role: "manager", store: "CPR" });
+  h.call({ action: "setNewsSettings", token: admin.token, newsVisibleToManagers: true });
+  const html = sample("pizza-ranch-news-2026-12-28.html");
+  h.context.ingestEmailPayloadForTests_({
+    id: "news-hash-1",
+    from: "andreas-pizzaranch.com@shared1.ccsend.com",
+    subject: "Pizza Ranch News 12-28-2026",
+    html,
+    receivedKey: "2026-12-28",
+  });
+  const manager = login(h, "riley@example.com");
+  const news = h.call({ action: "listNews", token: manager.token });
+  h.call({ action: "markNewsRead", token: manager.token, articleId: news.articles[0].articleId });
+  const before = objectsFrom(h.sheets.Todos).filter((todo) => todo.kind === "news_read" && String(todo.assignedTo).toLowerCase() === "riley@example.com");
+  h.context.ingestEmailPayloadForTests_({
+    id: "news-hash-2",
+    from: "andreas-pizzaranch.com@shared1.ccsend.com",
+    subject: "Pizza Ranch News 12-28-2026",
+    html,
+    receivedKey: "2026-12-28",
+  });
+  const after = objectsFrom(h.sheets.Todos).filter((todo) => todo.kind === "news_read" && String(todo.assignedTo).toLowerCase() === "riley@example.com");
+  assert.equal(after.length, before.length);
+  assert.equal(after.filter((todo) => todo.status === "todo" || todo.status === "open").length, before.filter((todo) => todo.status === "todo" || todo.status === "open").length);
+});
+
 test("reviewed or admin expiry dates stay put when the same article comes back", () => {
   const h = createHarness();
   h.context.B6_TEST_NOW = "2026-12-28T18:00:00.000Z";

@@ -150,6 +150,23 @@ test("news sanitizer drops scripts and keeps links and images", () => {
   assert.equal(clean.indexOf("javascript:"), -1);
 });
 
+test("newsletter subject alone is not enough without the expected sender", () => {
+  const spoof = ctx.parseNewsEmail_({
+    subject: "Weekly Buzz - 12/28/2026",
+    from: "stranger@example.com",
+    html: "<h2 class=\"mc-toc-title\">Fake article</h2><p>Ignore this.</p>",
+  });
+  assert.equal(spoof.ignore, true);
+  const forwarded = ctx.parseNewsEmail_({
+    subject: "Fwd: Pizza Ranch News 12-28-2026",
+    from: "Wentzville <wentzville@pizzaranch.com>",
+    to: "wentzville@pizzaranch.com",
+    html: "From: andreas-pizzaranch.com@shared1.ccsend.com\n" + sample("pizza-ranch-news-2026-12-28.html"),
+  });
+  assert.equal(forwarded.ignore, false);
+  assert.equal(forwarded.brand, "ranch");
+});
+
 test("Pizza Ranch news source stores come from each store mailbox", () => {
   assert.equal(ctx.newsSourceStoresFromPayload_({ to: "wentzville@pizzaranch.com" }).join(","), "WPR");
   assert.equal(ctx.newsSourceStoresFromPayload_({ to: "Cottleville@pizzaranch.com" }).join(","), "CPR");
