@@ -4,13 +4,12 @@ import assert from "node:assert/strict";
 import http from "node:http";
 import fs from "node:fs";
 import path from "node:path";
-import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { createHarness } from "./gas-harness.js";
 import { sampleCatalog } from "./ziggis-fixture.js";
+import { chromePath, closeServer, openChromePage } from "./chrome-harness.js";
 
 const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-const chromePath = ["/usr/bin/google-chrome", "/usr/bin/google-chrome-stable", "/usr/bin/chromium"].find((p) => fs.existsSync(p));
 
 async function startApp() {
   const h = createHarness();
@@ -45,19 +44,14 @@ async function startApp() {
   });
   await new Promise((r) => server.listen(0, "127.0.0.1", r));
   const base = "http://127.0.0.1:" + server.address().port;
-  const chrome = spawn(chromePath, ["--headless=new", "--no-sandbox", "--disable-gpu", "--remote-debugging-port=0", "--user-data-dir=/tmp/zig-inv-test-" + process.pid + "-" + Math.random().toString(36).slice(2), "about:blank"], { stdio: ["ignore", "ignore", "pipe"] });
-  const wsUrl = await new Promise((ok, no) => {
-    let b = "";
-    chrome.stderr.on("data", (d) => { b += d; const m = b.match(/listening on (ws:\S+)/); if (m) ok(m[1]); });
-    setTimeout(() => no(new Error("chrome did not start")), 20000);
-  });
-  const list = await (await fetch(wsUrl.replace("ws://", "http://").replace(/\/devtools.*/, "/json/list"))).json();
-  const ws = new WebSocket(list.find((t) => t.type === "page").webSocketDebuggerUrl);
-  await new Promise((r) => ws.addEventListener("open", r));
-  let id = 0;
-  const waiting = new Map();
-  ws.addEventListener("message", (e) => { const m = JSON.parse(e.data); if (waiting.has(m.id)) { waiting.get(m.id)(m.result); waiting.delete(m.id); } });
-  const cdp = (method, params = {}) => new Promise((r) => { waiting.set(++id, r); ws.send(JSON.stringify({ id, method, params })); });
+  let chrome;
+  try {
+    chrome = await openChromePage("zig-inv-test");
+  } catch (err) {
+    closeServer(server);
+    throw err;
+  }
+  const cdp = chrome.cdp;
   const nap = (ms) => new Promise((r) => setTimeout(r, ms));
   const ev = async (expression) => (await cdp("Runtime.evaluate", { expression, returnByValue: true, awaitPromise: true })).result?.value;
   const until = async (expression, label) => {
@@ -78,17 +72,22 @@ async function startApp() {
     active: () => ev("(document.querySelector('.inv-qty-box.is-on')||{}).id || ''"),
     box: (id) => ev("(document.querySelector('#" + id + " .inv-qty-value')||{}).textContent"),
     padHidden: () => ev("document.querySelector('#invListPad').hidden"),
-    close: () => { try { ws.close(); } catch (err) {} chrome.kill(); server.close(); },
+    close: () => { chrome.close(); closeServer(server); },
   };
-  await cdp("Page.enable");
-  await cdp("Runtime.enable");
-  await cdp("Emulation.setDeviceMetricsOverride", { width: 390, height: 844, deviceScaleFactor: 1, mobile: true });
-  await cdp("Page.navigate", { url: base + "/__setup.html" });
-  await until("!!document.querySelector('[data-workflow=dry]')", "inventory hub");
-  await ev("window.confirm = () => true");
-  page.until = until;
-  page.text = () => ev("document.querySelector('#inventoryRoot').innerText");
-  return page;
+  try {
+    await cdp("Page.enable");
+    await cdp("Runtime.enable");
+    await cdp("Emulation.setDeviceMetricsOverride", { width: 390, height: 844, deviceScaleFactor: 1, mobile: true });
+    await cdp("Page.navigate", { url: base + "/__setup.html" });
+    await until("!!document.querySelector('[data-workflow=dry]')", "inventory hub");
+    await ev("window.confirm = () => true");
+    page.until = until;
+    page.text = () => ev("document.querySelector('#inventoryRoot').innerText");
+    return page;
+  } catch (err) {
+    page.close();
+    throw err;
+  }
 }
 
 

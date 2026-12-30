@@ -196,9 +196,9 @@ class Element {
   dispatchEvent(event) {
     const list = this._listeners[event.type] || [];
     const saved = event.currentTarget;
-    event.currentTarget = this;
+    try { event.currentTarget = this; } catch (err) {}
     list.slice().forEach((fn) => fn(event));
-    event.currentTarget = saved;
+    try { event.currentTarget = saved; } catch (err) {}
     return true;
   }
 
