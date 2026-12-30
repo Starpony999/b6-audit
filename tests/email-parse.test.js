@@ -65,9 +65,9 @@ test("forwarded request forms parse store, dates, and catering menu lists", () =
   assert.equal(donation.needsReview, false);
 
   const catering = ctx.parseStoreRequestEmail_({
-    from: "Pizza Ranch Admin <no-reply@mailgun.clickrain.net>",
+    from: "Wentzville <wentzville@pizzaranch.com>",
     subject: "Catering Request Form Submission",
-    html: sample("catering-form.html"),
+    html: "From: Pizza Ranch Admin <no-reply@mailgun.clickrain.net>\n" + sample("catering-form.html"),
     date: "2026-07-08T18:00:00.000Z",
   });
   assert.equal(catering.store, "WPR");
@@ -78,9 +78,9 @@ test("forwarded request forms parse store, dates, and catering menu lists", () =
   assert.match(menu.value, /Garden Salad/);
 
   const fundraiser = ctx.parseStoreRequestEmail_({
-    from: "Pizza Ranch Admin <no-reply@mailgun.clickrain.net>",
+    from: "Cottleville <Cottleville@pizzaranch.com>",
     subject: "Fundraiser Request Form Submission",
-    text: sample("fundraiser-form.txt"),
+    text: "From: Pizza Ranch Admin <no-reply@mailgun.clickrain.net>\n" + sample("fundraiser-form.txt"),
     date: "2026-12-01T18:00:00.000Z",
   });
   assert.equal(fundraiser.store, "CPR");
@@ -93,10 +93,9 @@ test("store routing accepts the Cottleville PIzza Ranch spelling and mailbox fal
   assert.equal(ctx.storeFromRestaurantName_("Cottleville PIzza Ranch"), "CPR");
   assert.equal(ctx.storeFromRestaurantName_("Wentzville Pizza Ranch"), "WPR");
   const fallback = ctx.parseStoreRequestEmail_({
-    from: "Pizza Ranch Admin <no-reply@mailgun.clickrain.net>",
-    to: "wentzville@pizzaranch.com",
+    from: "Wentzville <wentzville@pizzaranch.com>",
     subject: "Donation / Sponsorship Request Form Submission",
-    html: "<p><strong>First Name</strong><br>Ada</p><p><strong>Last Name</strong><br>Lovelace</p><p><strong>Organization Name</strong><br>Club</p><p><strong>Pizza Ranch Restaurant</strong><br></p>",
+    html: "From: Pizza Ranch Admin <no-reply@mailgun.clickrain.net>\n<p><strong>First Name</strong><br>Ada</p><p><strong>Last Name</strong><br>Lovelace</p><p><strong>Organization Name</strong><br>Club</p><p><strong>Pizza Ranch Restaurant</strong><br>Cottleville Pizza Ranch</p>",
     date: "2026-12-29T18:00:00.000Z",
   });
   assert.equal(fallback.store, "WPR");
@@ -122,10 +121,9 @@ test("replies, ezCater, and free-form mail are ignored", () => {
 
 test("unparsed form mail from the website sender is flagged for review", () => {
   const parsed = ctx.parseStoreRequestEmail_({
-    from: "Pizza Ranch Admin <no-reply@mailgun.clickrain.net>",
+    from: "Wentzville <wentzville@pizzaranch.com>",
     subject: "Catering Request Form Submission",
-    html: "<p>The form vendor changed this layout.</p>",
-    to: "wentzville@pizzaranch.com",
+    html: "From: Pizza Ranch Admin <no-reply@mailgun.clickrain.net>\n<p>The form vendor changed this layout.</p>",
     date: "2026-12-29T18:00:00.000Z",
   });
   assert.equal(parsed.ignore, false);
@@ -144,10 +142,37 @@ test("expiry phrases infer a missing year from the issue date", () => {
 
 test("news sanitizer drops scripts and keeps links and images", () => {
   const clean = ctx.sanitizeNewsHtml_('<p>Hello</p><script>alert(1)</script><a href="https://example.com">Go</a><img src="https://files.constantcontact.com/x.jpg" alt="Flyer"><a href="javascript:alert(1)">Bad</a>');
-  assert.equal(clean.indexOf("script"), -1);
+  assert.equal(/<script/i.test(clean), false);
   assert.match(clean, /https:\/\/example.com/);
   assert.match(clean, /files.constantcontact.com/);
   assert.equal(clean.indexOf("javascript:"), -1);
+});
+
+test("news sanitizer rebuilds split tags and drops unsafe markup", () => {
+  const clean = ctx.sanitizeNewsHtml_('<p>Hi</p><scr<script>ipt>alert(1)</script><a href="javascript:alert(1)" onclick="alert(1)">x</a><svg onload="alert(1)"></svg><iframe src="https://evil.example"></iframe><style>body{}</style><img src="http://insecure.example/x.jpg"><img src="https://files.constantcontact.com/ok.jpg" onerror="alert(1)">');
+  assert.equal(/<script/i.test(clean), false);
+  assert.equal(/<svg/i.test(clean), false);
+  assert.equal(/<iframe/i.test(clean), false);
+  assert.equal(/<style/i.test(clean), false);
+  assert.equal(/onclick|onerror|onload/i.test(clean), false);
+  assert.equal(clean.indexOf("javascript:"), -1);
+  assert.equal(clean.indexOf("http://insecure.example"), -1);
+  assert.match(clean, /https:\/\/files.constantcontact.com\/ok.jpg/);
+});
+
+test("request and news senders are checked on the envelope From, not the body", () => {
+  const bodySpoof = ctx.parseStoreRequestEmail_({
+    from: "coach@school.example",
+    subject: "Donation / Sponsorship Request Form Submission",
+    html: "From: Pizza Ranch Admin <no-reply@mailgun.clickrain.net>\n" + sample("donation-form.html"),
+  });
+  assert.equal(bodySpoof.ignore, true);
+  const newsSpoof = ctx.parseNewsEmail_({
+    subject: "Pizza Ranch News 12-28-2026",
+    from: "stranger@example.com",
+    html: "From: andreas-pizzaranch.com@shared1.ccsend.com\n" + sample("pizza-ranch-news-2026-12-28.html"),
+  });
+  assert.equal(newsSpoof.ignore, true);
 });
 
 test("newsletter subject alone is not enough without the expected sender", () => {

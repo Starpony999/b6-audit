@@ -1,4 +1,5 @@
 import { api } from "./api.js";
+import { sanitizeNewsFragment, sanitizeNewsHtml } from "./news-sanitize.js";
 import { isAdmin } from "./roles.js";
 
 function clear(node) {
@@ -135,7 +136,9 @@ function articleCard(article, data, root, ctx) {
   body.hidden = true;
   const html = document.createElement("div");
   html.className = "news-article-html";
-  html.innerHTML = article.html || "";
+  const safe = sanitizeNewsFragment(article.html || "", document);
+  if (safe) html.appendChild(safe);
+  else html.textContent = sanitizeNewsHtml(article.html || "");
   body.appendChild(html);
 
   const actions = document.createElement("p");

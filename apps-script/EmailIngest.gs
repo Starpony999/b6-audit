@@ -56,21 +56,26 @@ function userIsManagerPlus_(user) {
   return false;
 }
 
+function userHasBrandRole_(user, brand, roles) {
+  if (!user) return false;
+  var stores = [];
+  try { stores = listMyStores_(user); } catch (err) { stores = []; }
+  for (var i = 0; i < stores.length; i++) {
+    var role = String(stores[i].role || '').toLowerCase();
+    if (roles.indexOf(role) === -1) continue;
+    var code = String(stores[i].code || '').toUpperCase();
+    if (brand === 'ranch' && RANCH_STORES.indexOf(code) !== -1) return true;
+    if (brand === 'ziggis' && ZIGGIS_STORES.indexOf(code) !== -1) return true;
+  }
+  return false;
+}
+
 function userNewsBrands_(user) {
   if (!user) return [];
   if (isAdmin_(user)) return ['ranch', 'ziggis'];
-  var codes = [];
-  try {
-    codes = listMyStores_(user).map(function (store) { return String(store.code || '').toUpperCase(); });
-  } catch (err) {
-    codes = [];
-  }
-  var ranch = codes.some(function (code) { return RANCH_STORES.indexOf(code) !== -1; });
-  var ziggis = codes.some(function (code) { return ZIGGIS_STORES.indexOf(code) !== -1; });
   var brands = [];
-  if (ranch) brands.push('ranch');
-  if (ziggis) brands.push('ziggis');
-  if (!brands.length && isAdmin_(user)) return ['ranch', 'ziggis'];
+  if (userHasBrandRole_(user, 'ranch', ['manager', 'gm'])) brands.push('ranch');
+  if (userHasBrandRole_(user, 'ziggis', ['manager', 'gm'])) brands.push('ziggis');
   return brands;
 }
 
@@ -78,7 +83,7 @@ function userCanSeeNews_(user) {
   if (!user) return false;
   if (isAdmin_(user)) return true;
   if (!newsVisibleToManagers_()) return false;
-  return userIsManagerPlus_(user);
+  return userNewsBrands_(user).length > 0;
 }
 
 function newsAccessPayload_(user) {
@@ -248,11 +253,15 @@ function createNewsReadTodos_(article) {
   newsReadersForBrand_(article.brand).forEach(function (person) {
     var email = String(person.email || '').trim();
     if (!email) return;
+    var alreadyRead = newsReadRows_().some(function (row) {
+      return String(row.articleId) === String(article.articleId) &&
+        normalizeEmailKey_(row.email) === normalizeEmailKey_(email);
+    });
+    if (alreadyRead) return;
     var existing = rowsToObjects_(getSheet_('Todos')).some(function (todo) {
       return String(todo.kind || '') === 'news_read' &&
         String(todo.questionId || '') === String(article.articleId) &&
-        normalizeEmailKey_(todo.assignedTo) === normalizeEmailKey_(email) &&
-        !isClosedTodoStatus_(todo.status);
+        normalizeEmailKey_(todo.assignedTo) === normalizeEmailKey_(email);
     });
     if (existing) return;
     var store = '';
@@ -354,8 +363,6 @@ function upsertNewsArticle_(brand, article, issueDate, messageId, sourceStores) 
       sourceStores: stores || existing.sourceStores || '',
       updatedAt: now_().toISOString()
     });
-    var updated = findNewsByTitle_(brand, article.titleKey);
-    createNewsReadTodos_(updated);
     return { action: 'update', articleId: existing.articleId };
   }
   var id = Utilities.getUuid();
@@ -704,18 +711,19 @@ function setNewsSettings_(body, user) {
       updatedAt: now_().toISOString(),
       updatedBy: user && user.email ? String(user.email) : ''
     };
+    var wasOn = newsVisibleToManagers_();
     if (findAppSettingRow_(NEWS_VISIBLE_KEY_)) writeSheetFields_('AppSettings', 'key', NEWS_VISIBLE_KEY_, fields);
     else {
       fields.key = NEWS_VISIBLE_KEY_;
       appendRowByHeaders_(getSheet_('AppSettings'), fields);
     }
-    if (enabled) {
+    if (enabled && !wasOn) {
       newsArticleRows_().forEach(function (row) {
         if (!isTruthyActive_(row.hidden) && !isTruthyActive_(row.deleted) && !isTruthyActive_(row.expired)) {
           createNewsReadTodos_(row);
         }
       });
-    } else {
+    } else if (!enabled) {
       newsArticleRows_().forEach(function (row) { closeNewsReadTodos_(row.articleId, 'hidden-feature'); });
     }
   }

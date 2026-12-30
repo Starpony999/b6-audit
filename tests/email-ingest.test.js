@@ -46,10 +46,10 @@ test("request emails become store to-dos and ignore a second copy of the same me
   addUser(h, admin.token, { name: "Terry", email: "terry@example.com", role: "team", store: "CPR" });
   const first = h.context.ingestEmailPayloadForTests_({
     id: "msg-donation-1",
-    from: "Pizza Ranch Admin <no-reply@mailgun.clickrain.net>",
+    from: "Cottleville <Cottleville@pizzaranch.com>",
     to: "Cottleville@pizzaranch.com",
     subject: "Donation / Sponsorship Request Form Submission",
-    html: sample("donation-form.html"),
+    html: "From: Pizza Ranch Admin <no-reply@mailgun.clickrain.net>\n" + sample("donation-form.html"),
     date: "2026-12-29T18:00:00.000Z",
     receivedKey: "2026-12-29",
   });
@@ -57,9 +57,9 @@ test("request emails become store to-dos and ignore a second copy of the same me
   assert.equal(first.store, "CPR");
   const again = h.context.ingestEmailPayloadForTests_({
     id: "msg-donation-1",
-    from: "Pizza Ranch Admin <no-reply@mailgun.clickrain.net>",
+    from: "Cottleville <Cottleville@pizzaranch.com>",
     subject: "Donation / Sponsorship Request Form Submission",
-    html: sample("donation-form.html"),
+    html: "From: Pizza Ranch Admin <no-reply@mailgun.clickrain.net>\n" + sample("donation-form.html"),
   });
   assert.equal(again.skipped, true);
   const todos = objectsFrom(h.sheets.Todos);
@@ -326,6 +326,102 @@ test("reviewed or admin expiry dates stay put when the same article comes back",
   h.context.B6_TEST_NOW = "2027-02-16T12:00:00.000Z";
   h.context.hideExpiredNews();
   assert.equal(String(objectsFrom(h.sheets.NewsArticles).find((row) => row.articleId === flyer.articleId).expired), "true");
+});
+
+test("mail from an unlisted sender is logged and creates no article or to-do", () => {
+  const h = createHarness();
+  boot(h);
+  const result = h.context.ingestEmailPayloadForTests_({
+    id: "spoof-news",
+    from: "stranger@example.com",
+    subject: "Pizza Ranch News 12-28-2026",
+    html: "From: andreas-pizzaranch.com@shared1.ccsend.com\n" + sample("pizza-ranch-news-2026-12-28.html"),
+  });
+  assert.equal(result.kind, "ignored");
+  assert.equal(h.sheets.NewsArticles ? objectsFrom(h.sheets.NewsArticles).length : 0, 0);
+  assert.equal(objectsFrom(h.sheets.Todos).length, 0);
+  assert.equal(objectsFrom(h.sheets.EmailIngestLog).some((row) => row.messageId === "spoof-news" && row.kind === "ignored"), true);
+});
+
+test("news visibility and read reports follow manager role at that brand's stores", () => {
+  const h = createHarness();
+  h.context.B6_TEST_NOW = "2026-12-28T18:00:00.000Z";
+  const admin = boot(h);
+  addUser(h, admin.token, {
+    name: "Casey",
+    email: "casey@example.com",
+    role: "manager",
+    store: "WZ",
+    storeRoles: { WZ: "manager", CPR: "team" },
+  });
+  addUser(h, admin.token, { name: "Morgan", email: "morgan@example.com", role: "gm", store: "WZ" });
+  h.call({ action: "setNewsSettings", token: admin.token, newsVisibleToManagers: true });
+  h.context.ingestEmailPayloadForTests_({
+    id: "brand-ranch",
+    from: "andreas-pizzaranch.com@shared1.ccsend.com",
+    subject: "Pizza Ranch News 12-28-2026",
+    html: sample("pizza-ranch-news-2026-12-28.html"),
+    receivedKey: "2026-12-28",
+  });
+  h.context.ingestEmailPayloadForTests_({
+    id: "brand-zig",
+    from: "chad.brenneman@ziggiscoffee.com",
+    subject: "Weekly Buzz - 12/28/2026",
+    html: sample("ziggis-weekly-buzz-2026-12-28.html"),
+    receivedKey: "2026-12-28",
+  });
+  const casey = login(h, "casey@example.com");
+  const caseyNews = h.call({ action: "listNews", token: casey.token });
+  assert.equal(caseyNews.ok, true, caseyNews.message);
+  assert.equal(caseyNews.articles.every((article) => article.brand === "ziggis"), true);
+  const morgan = login(h, "morgan@example.com");
+  const morganNews = h.call({ action: "listNews", token: morgan.token, brand: "ranch" });
+  assert.equal(morganNews.articles.length, 0);
+  const zigReport = h.call({ action: "listNews", token: morgan.token });
+  assert.equal(zigReport.articles[0].canSeeReadReport, true);
+});
+
+test("updated articles and a second settings save do not recreate read to-dos", () => {
+  const h = createHarness();
+  h.context.B6_TEST_NOW = "2026-12-28T18:00:00.000Z";
+  const admin = boot(h);
+  addUser(h, admin.token, { name: "Riley", email: "riley@example.com", role: "manager", store: "CPR" });
+  h.call({ action: "setNewsSettings", token: admin.token, newsVisibleToManagers: true });
+  const html = sample("pizza-ranch-news-2026-12-28.html");
+  h.context.ingestEmailPayloadForTests_({
+    id: "todo-1",
+    from: "andreas-pizzaranch.com@shared1.ccsend.com",
+    subject: "Pizza Ranch News 12-28-2026",
+    html,
+    receivedKey: "2026-12-28",
+  });
+  const manager = login(h, "riley@example.com");
+  const news = h.call({ action: "listNews", token: manager.token });
+  h.call({ action: "markNewsRead", token: manager.token, articleId: news.articles[0].articleId });
+  const before = objectsFrom(h.sheets.Todos).filter((todo) => todo.kind === "news_read").length;
+  h.context.ingestEmailPayloadForTests_({
+    id: "todo-2",
+    from: "andreas-pizzaranch.com@shared1.ccsend.com",
+    subject: "Pizza Ranch News 12-28-2026",
+    html: html.replace("We want to give our guests", "We still want to give our guests"),
+    receivedKey: "2026-12-29",
+  });
+  h.call({ action: "setNewsSettings", token: admin.token, newsVisibleToManagers: true });
+  const after = objectsFrom(h.sheets.Todos).filter((todo) => todo.kind === "news_read");
+  assert.equal(after.length, before);
+  assert.equal(after.filter((todo) => String(todo.questionId) === news.articles[0].articleId && String(todo.assignedTo).toLowerCase() === "riley@example.com").length, 1);
+});
+
+test("client news sanitizer drops the same unsafe markup", async () => {
+  const { sanitizeNewsHtml } = await import("../js/news-sanitize.js");
+  const clean = sanitizeNewsHtml('<scr<script>ipt>alert(1)</script><a href="javascript:alert(1)" onclick="x">Go</a><svg></svg><iframe></iframe><style>x</style><a href="https://example.com">Safe</a>');
+  assert.equal(/<script/i.test(clean), false);
+  assert.equal(clean.indexOf("javascript:"), -1);
+  assert.equal(/onclick/i.test(clean), false);
+  assert.equal(/<svg|<iframe|<style/i.test(clean), false);
+  assert.match(clean, /https:\/\/example.com/);
+  const news = fs.readFileSync(new URL("../js/news.js", import.meta.url), "utf8");
+  assert.equal(news.includes("html.innerHTML"), false);
 });
 
 test("clasp allowlist includes the new email script files", () => {

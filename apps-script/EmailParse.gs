@@ -107,13 +107,32 @@ function storeFromMailboxBlob_(blob) {
   return '';
 }
 
+function envelopeAddresses_(msg) {
+  msg = msg || {};
+  return [msg.from, msg.to, msg.cc, msg.deliveredTo].map(extractEmailAddress_).filter(Boolean);
+}
+
+function storeMailboxFrom_(email) {
+  var address = String(email || '').toLowerCase();
+  if (address === 'wentzville@pizzaranch.com') return 'WPR';
+  if (address === 'cottleville@pizzaranch.com') return 'CPR';
+  return '';
+}
+
 function newsSourceStoresFromPayload_(payload) {
-  payload = payload || {};
-  var blob = [payload.to, payload.cc, payload.deliveredTo, payload.from, payload.html, payload.text, payload.body].join('\n').toLowerCase();
   var stores = [];
-  if (blob.indexOf('wentzville@pizzaranch.com') !== -1) stores.push('WPR');
-  if (blob.indexOf('cottleville@pizzaranch.com') !== -1) stores.push('CPR');
+  envelopeAddresses_(payload).forEach(function (email) {
+    var store = storeMailboxFrom_(email);
+    if (store && stores.indexOf(store) === -1) stores.push(store);
+  });
   return stores;
+}
+
+function forwardedHeaderFrom_(msg) {
+  var raw = decodeHtmlEntities_(String((msg && (msg.html || msg.text || msg.body)) || ''));
+  var match = raw.match(/(?:^|[\n\r>]|<br\s*\/?>)\s*From:\s*([^\n\r<]+(?:<[^>]+>)?)/i);
+  if (!match) return '';
+  return extractEmailAddress_(match[1]);
 }
 
 function mergeNewsSourceStores_(existing, incoming) {
@@ -268,13 +287,13 @@ function parseStoreRequestEmail_(msg) {
   var cleaned = cleanEmailSubject_(msg.subject);
   if (cleaned.reply) return { ignore: true, reason: 'reply' };
   var from = extractEmailAddress_(msg.from);
-  var combined = [msg.from, msg.to, msg.cc, msg.deliveredTo, msg.html, msg.text, msg.body].join('\n');
-  if (from.indexOf('ezcater.com') !== -1 || /ezcater/i.test(combined) && /ezcater order/i.test(String(msg.subject || ''))) {
+  if (from.indexOf('ezcater.com') !== -1 || /ezcater order/i.test(String(msg.subject || ''))) {
     return { ignore: true, reason: 'ezcater' };
   }
   var kind = requestKindFromSubject_(cleaned.subject);
-  var senderOk = from === REQUEST_FORM_SENDER_ || combined.toLowerCase().indexOf(REQUEST_FORM_SENDER_) !== -1;
-  if (!kind || !senderOk) return { ignore: true, reason: 'out-of-scope' };
+  var store = storeMailboxFrom_(from);
+  var originalFrom = forwardedHeaderFrom_(msg);
+  if (!kind || !store || originalFrom !== REQUEST_FORM_SENDER_) return { ignore: true, reason: 'out-of-scope' };
 
   var html = stripForwardingChrome_(msg.html || msg.body || '');
   var text = stripForwardingChrome_(msg.text || '');
@@ -282,7 +301,6 @@ function parseStoreRequestEmail_(msg) {
   if (!fields.length) fields = parseRequestFieldsFromText_(text || stripTags_(html));
 
   var restaurant = fieldValue_(fields, ['pizza ranch restaurant', 'restaurant', 'store']);
-  var store = storeFromRestaurantName_(restaurant) || storeFromMailboxBlob_(combined);
   var first = fieldValue_(fields, ['first name']);
   var last = fieldValue_(fields, ['last name']);
   var name = collapseSpace_([first, last].filter(Boolean).join(' '));
@@ -348,45 +366,70 @@ function normalizeNewsText_(html) {
   return collapseSpace_(stripTags_(html).toLowerCase());
 }
 
+function escapeNewsText_(text) {
+  return String(text || '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
+function newsAttr_(attrs, name) {
+  var pattern = String(name || '').toLowerCase() === 'src'
+    ? /\bsrc\s*=\s*("([^"]*)"|'([^']*)'|([^\s>]+))/i
+    : /\bhref\s*=\s*("([^"]*)"|'([^']*)'|([^\s>]+))/i;
+  var match = String(attrs || '').match(pattern);
+  if (!match) return '';
+  return decodeHtmlEntities_(match[2] || match[3] || match[4] || '').trim();
+}
+
 function sanitizeNewsHtml_(html) {
-  var s = String(html || '');
-  s = s.replace(/<script[\s\S]*?<\/script>/gi, '');
-  s = s.replace(/<style[\s\S]*?<\/style>/gi, '');
-  s = s.replace(/<iframe[\s\S]*?<\/iframe>/gi, '');
-  s = s.replace(/<object[\s\S]*?<\/object>/gi, '');
-  s = s.replace(/<embed\b[^>]*>/gi, '');
-  s = s.replace(/on[a-z]+\s*=\s*("[^"]*"|'[^']*'|[^\s>]+)/gi, '');
-  s = s.replace(/<\/?([a-z0-9]+)([^>]*)>/gi, function (full, tag, attrs) {
-    var name = String(tag || '').toLowerCase();
-    var allowed = {
-      p: 1, br: 1, strong: 1, b: 1, em: 1, i: 1, u: 1, ul: 1, ol: 1, li: 1,
-      a: 1, img: 1, h2: 1, h3: 1, span: 1, div: 1, table: 1, thead: 1, tbody: 1,
-      tr: 1, td: 1, th: 1, blockquote: 1
-    };
-    if (!allowed[name]) return '';
-    if (name === 'table' || name === 'thead' || name === 'tbody' || name === 'tr' || name === 'td' || name === 'th') return '';
-    if (full.charAt(1) === '/') return '</' + name + '>';
-    if (name === 'br') return '<br>';
-    var keep = '';
+  var src = String(html || '');
+  var out = '';
+  var re = /<\/?([a-zA-Z][a-zA-Z0-9]*)\b([^>]*)>/g;
+  var last = 0;
+  var match;
+  var allowed = { p: 1, br: 1, strong: 1, b: 1, em: 1, i: 1, ul: 1, ol: 1, li: 1, h3: 1, h4: 1, a: 1, img: 1 };
+  var skipUntil = '';
+  while ((match = re.exec(src))) {
+    if (!skipUntil) out += escapeNewsText_(src.slice(last, match.index));
+    last = match.index + match[0].length;
+    var name = match[1].toLowerCase();
+    var closing = match[0].charAt(1) === '/';
+    if (skipUntil) {
+      if (closing && name === skipUntil) skipUntil = '';
+      continue;
+    }
+    if (name === 'script' || name === 'style' || name === 'iframe' || name === 'object' || name === 'svg') {
+      if (!closing) skipUntil = name;
+      continue;
+    }
+    if (!allowed[name]) continue;
+    if (name === 'br') {
+      out += '<br>';
+      continue;
+    }
+    if (closing) {
+      out += '</' + name + '>';
+      continue;
+    }
     if (name === 'a') {
-      var href = String(attrs || '').match(/\bhref\s*=\s*("([^"]*)"|'([^']*)'|([^\s>]+))/i);
-      var url = href ? (href[2] || href[3] || href[4] || '') : '';
-      if (/^(https?:|mailto:)/i.test(url)) keep += ' href="' + url.replace(/"/g, '') + '"';
-      keep += ' rel="noopener noreferrer" target="_blank"';
+      var href = newsAttr_(match[2], 'href');
+      if (/^https?:\/\//i.test(href)) out += '<a href="' + escapeNewsText_(href) + '" rel="noopener" target="_blank">';
+      else out += '<a rel="noopener" target="_blank">';
+      continue;
     }
     if (name === 'img') {
-      var src = String(attrs || '').match(/\bsrc\s*=\s*("([^"]*)"|'([^']*)'|([^\s>]+))/i);
-      var img = src ? (src[2] || src[3] || src[4] || '') : '';
-      var alt = String(attrs || '').match(/\balt\s*=\s*("([^"]*)"|'([^']*)')/i);
-      if (!/^https?:/i.test(img)) return '';
-      keep += ' src="' + img.replace(/"/g, '') + '"';
-      keep += ' alt="' + String(alt ? (alt[2] || alt[3] || '') : '').replace(/"/g, '') + '"';
+      var img = newsAttr_(match[2], 'src');
+      if (/^https:\/\//i.test(img)) out += '<img src="' + escapeNewsText_(img) + '">';
+      continue;
     }
-    return '<' + name + keep + '>';
-  });
-  s = tidyNewsHtml_(s);
-  if (s.length > NEWS_CELL_MAX_) s = s.slice(0, NEWS_CELL_MAX_);
-  return s;
+    out += '<' + name + '>';
+  }
+  if (!skipUntil) out += escapeNewsText_(src.slice(last));
+  out = tidyNewsHtml_(out);
+  if (out.length > NEWS_CELL_MAX_) out = out.slice(0, NEWS_CELL_MAX_);
+  return out;
 }
 
 function tidyNewsHtml_(html) {
@@ -482,16 +525,15 @@ function issueDateFromNewsSubject_(subject) {
 }
 
 function newsOriginOk_(msg, brand) {
-  var blob = [msg && msg.from, msg && msg.to, msg && msg.cc, msg && msg.deliveredTo, msg && msg.html, msg && msg.text, msg && msg.body].join('\n').toLowerCase();
+  var from = extractEmailAddress_(msg && msg.from);
   if (brand === 'ziggis') {
-    return blob.indexOf('ziggiscoffee.com') !== -1 || blob.indexOf('mailchimp') !== -1 || blob.indexOf('mcsv.net') !== -1 || blob.indexOf('mcusercontent.com') !== -1;
+    return from === 'hqcommunication@ziggiscoffee.com' || from === 'chad.brenneman@ziggiscoffee.com';
   }
   if (brand === 'ranch') {
-    return blob.indexOf('shared1.ccsend.com') !== -1 ||
-      blob.indexOf('andreas-pizzaranch.com') !== -1 ||
-      blob.indexOf('constantcontact.com') !== -1 ||
-      blob.indexOf('wentzville@pizzaranch.com') !== -1 ||
-      blob.indexOf('cottleville@pizzaranch.com') !== -1;
+    return from === 'andreas-pizzaranch.com@shared1.ccsend.com' ||
+      from === 'b6ranch@pizzaranch.com' ||
+      from === 'wentzville@pizzaranch.com' ||
+      from === 'cottleville@pizzaranch.com';
   }
   return false;
 }
