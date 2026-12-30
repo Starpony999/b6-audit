@@ -3444,3 +3444,6 @@ html.nav-drawer-open {
 @media (prefers-reduced-motion: reduce) {
   .skeleton-card { animation: none; }
 }
+
+.settings-closing-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; margin: 10px 0; }
+.settings-closing-row input[type="time"] { min-width: 140px; min-height: 44px; font: inherit; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; }
