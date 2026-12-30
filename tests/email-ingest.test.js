@@ -239,7 +239,8 @@ test("expired articles stay gone and the daily hide job closes read to-dos", () 
     receivedKey: "2026-12-28",
   });
   const flyer = objectsFrom(h.sheets.NewsArticles).find((row) => row.title === "2026 Holiday Flyer");
-  h.call({ action: "updateNewsExpiry", token: admin.token, articleId: flyer.articleId, expiresOn: "2026-12-28" });
+  h.call({ action: "updateNewsExpiry", token: admin.token, articleId: flyer.articleId, expiresAt: "2026-12-28" });
+  assert.equal(objectsFrom(h.sheets.NewsArticles).find((row) => row.articleId === flyer.articleId).expirySource, "admin");
   h.context.B6_TEST_NOW = "2026-12-29T04:00:00.000Z";
   h.context.hideExpiredNews();
   const listed = h.call({ action: "listNews", token: admin.token });
@@ -254,6 +255,47 @@ test("expired articles stay gone and the daily hide job closes read to-dos", () 
   });
   const again = h.call({ action: "listNews", token: admin.token });
   assert.equal(again.articles.some((article) => article.title === "2026 Holiday Flyer"), false);
+});
+
+test("reviewed or admin expiry dates stay put when the same article comes back", () => {
+  const h = createHarness();
+  h.context.B6_TEST_NOW = "2026-12-28T18:00:00.000Z";
+  boot(h);
+  const html = sample("pizza-ranch-news-2026-12-28.html");
+  h.context.ingestEmailPayloadForTests_({
+    id: "news-review-1",
+    from: "andreas-pizzaranch.com@shared1.ccsend.com",
+    subject: "Pizza Ranch News 12-28-2026",
+    html,
+    receivedKey: "2026-12-28",
+  });
+  const rows = objectsFrom(h.sheets.NewsArticles);
+  const flyer = rows.find((row) => row.title === "2026 Holiday Flyer");
+  const food = rows.find((row) => row.title === "Cravable Food");
+  assert.equal(flyer.expirySource, "rule");
+  assert.equal(flyer.expiresAt, "2027-01-31");
+  assert.equal(food.expirySource, "default");
+  assert.equal(String(food.bodyText || "").length > 20, true);
+  assert.equal(String(food.expiryReviewedAt || ""), "");
+  h.context.writeSheetFields_("NewsArticles", "articleId", flyer.articleId, {
+    expiresAt: "2027-02-15",
+    expirySource: "reviewed",
+    expiryReviewedAt: "2026-12-29T12:00:00.000Z",
+  });
+  h.context.ingestEmailPayloadForTests_({
+    id: "news-review-2",
+    from: "andreas-pizzaranch.com@shared1.ccsend.com",
+    subject: "Pizza Ranch News 12-28-2026",
+    html: html.replace("Holiday 2026 order link", "Holiday 2026 order link updated"),
+    receivedKey: "2026-12-29",
+  });
+  const after = objectsFrom(h.sheets.NewsArticles).find((row) => row.articleId === flyer.articleId);
+  assert.equal(after.expiresAt, "2027-02-15");
+  assert.equal(after.expirySource, "reviewed");
+  assert.equal(after.expiryReviewedAt, "2026-12-29T12:00:00.000Z");
+  h.context.B6_TEST_NOW = "2027-02-16T12:00:00.000Z";
+  h.context.hideExpiredNews();
+  assert.equal(String(objectsFrom(h.sheets.NewsArticles).find((row) => row.articleId === flyer.articleId).expired), "true");
 });
 
 test("clasp allowlist includes the new email script files", () => {

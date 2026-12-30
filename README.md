@@ -246,6 +246,21 @@ The ingest job searches Gmail every 15 minutes:
 
 News stays admin-only until an admin turns on **News visible to managers** in Settings. After that, every manager and Senior Management person of the matching brand gets a read to-do for each article. Regular managers see only their own read status. Senior Management and admins can see who has read each article.
 
+News articles live on the **NewsArticles** tab. A weekly reviewer can set a smarter expiry in the sheet. The columns to use are:
+
+| Column | What to put |
+| --- | --- |
+| `articleId` | Leave this alone. |
+| `brand` | `ranch` or `ziggis`. |
+| `title` | Article title. |
+| `bodyText` | Plain-text body, under 50,000 characters. |
+| `issueDate` | Issue date, `YYYY-MM-DD`. |
+| `expiresAt` | The date the article comes down, `YYYY-MM-DD`. This is the only expiry date the app uses. |
+| `expirySource` | `rule`, `default`, `reviewed`, or `admin`. Set `reviewed` after changing `expiresAt`. |
+| `expiryReviewedAt` | Leave blank until reviewed, then the review time. |
+
+The daily expiry job re-reads `expiresAt` from the sheet. If `expirySource` is `reviewed` or `admin`, a later copy of the same article does not change `expiresAt`. Dates marked `rule` or `default` can be refreshed when the article appears again.
+
 ### 9. Daily reminder email (once)
 
 In the Apps Script editor, choose the function `installTodoReminderTrigger` and click **Run**. It installs a daily run around 8:15am Chicago time. Running it again is safe.

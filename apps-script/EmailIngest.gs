@@ -15,8 +15,8 @@ var NEWS_READS_SHEET_ = 'NewsReads';
 var NEWS_EXPIRED_SHEET_ = 'NewsExpired';
 var EMAIL_LOG_SHEET_ = 'EmailIngestLog';
 var NEWS_ARTICLE_HEADERS_ = [
-  'articleId', 'brand', 'title', 'titleKey', 'html', 'textHash', 'issueDate',
-  'firstSeenAt', 'lastSeenAt', 'expiresOn', 'expirySource', 'hidden', 'deleted',
+  'articleId', 'brand', 'title', 'bodyText', 'issueDate', 'expiresAt', 'expirySource', 'expiryReviewedAt',
+  'titleKey', 'html', 'textHash', 'firstSeenAt', 'lastSeenAt', 'hidden', 'deleted',
   'expired', 'sourceMessageId', 'sourceStores', 'updatedAt'
 ];
 var NEWS_READ_HEADERS_ = ['articleId', 'email', 'name', 'readAt'];
@@ -162,9 +162,37 @@ function clipNewsHtml_(html) {
   return s;
 }
 
-function articleExpiryOn_(article, issueDate, lastSeenKey) {
-  if (article && article.expiresOn) return article.expiresOn;
-  return defaultNewsExpiry_(lastSeenKey || issueDate, newsDefaultLifetimeWeeks_());
+function newsExpiresAt_(row) {
+  return String((row && (row.expiresAt || row.expiresOn)) || '');
+}
+
+function newsExpiryLocked_(row) {
+  var source = String(row && row.expirySource || '').toLowerCase();
+  return source === 'reviewed' || source === 'admin';
+}
+
+function clipNewsBodyText_(article) {
+  var text = '';
+  if (article && article.html) text = stripTags_(article.html);
+  if (!text && article && article.text) text = String(article.text);
+  if (text.length > NEWS_CELL_MAX_) text = text.slice(0, NEWS_CELL_MAX_);
+  return text;
+}
+
+function nextNewsExpiry_(existing, article, today) {
+  if (existing && newsExpiryLocked_(existing)) {
+    return {
+      expiresAt: newsExpiresAt_(existing),
+      expirySource: String(existing.expirySource || ''),
+      expiryReviewedAt: existing.expiryReviewedAt || ''
+    };
+  }
+  var ruleDate = article && article.expiresOn ? String(article.expiresOn) : '';
+  return {
+    expiresAt: ruleDate || defaultNewsExpiry_(today, newsDefaultLifetimeWeeks_()),
+    expirySource: ruleDate ? 'rule' : 'default',
+    expiryReviewedAt: ''
+  };
 }
 
 function userIsSeniorManagement_(user) {
@@ -216,7 +244,7 @@ function createNewsReadTodos_(article) {
   if (!article || isTruthyActive_(article.hidden) || isTruthyActive_(article.deleted) || isTruthyActive_(article.expired)) return 0;
   ensureNamedColumns_('Todos', TODO_MARKER_COLUMNS.concat(TODO_CREATED_COLUMNS));
   var created = 0;
-  var due = article.expiresOn || defaultNewsExpiry_(calendarTodayParts_().key, newsDefaultLifetimeWeeks_());
+  var due = newsExpiresAt_(article) || defaultNewsExpiry_(calendarTodayParts_().key, newsDefaultLifetimeWeeks_());
   newsReadersForBrand_(article.brand).forEach(function (person) {
     var email = String(person.email || '').trim();
     if (!email) return;
@@ -294,14 +322,17 @@ function upsertNewsArticle_(brand, article, issueDate, messageId, sourceStores) 
   var existing = findNewsByTitle_(brand, article.titleKey);
   var decision = newsDedupeDecision_(existing, { hash: article.hash });
   var today = calendarTodayParts_().key;
-  var expiresOn = article.expiresOn || defaultNewsExpiry_(today, newsDefaultLifetimeWeeks_());
-  var expirySource = article.expiresOn ? 'phrase' : 'default';
+  var expiry = nextNewsExpiry_(existing, article, today);
   var stores = brand === 'ranch' ? mergeNewsSourceStores_(existing && existing.sourceStores, sourceStores) : '';
+  var bodyText = clipNewsBodyText_(article);
   if (decision.action === 'skip-unchanged') {
     writeSheetFields_(NEWS_ARTICLES_SHEET_, 'articleId', existing.articleId, {
       lastSeenAt: now_().toISOString(),
       issueDate: issueDate || existing.issueDate,
-      expiresOn: article.expiresOn || existing.expiresOn || expiresOn,
+      bodyText: bodyText || existing.bodyText || '',
+      expiresAt: expiry.expiresAt,
+      expirySource: expiry.expirySource,
+      expiryReviewedAt: expiry.expiryReviewedAt,
       sourceStores: stores || existing.sourceStores || '',
       updatedAt: now_().toISOString()
     });
@@ -310,12 +341,14 @@ function upsertNewsArticle_(brand, article, issueDate, messageId, sourceStores) 
   if (decision.action === 'update') {
     writeSheetFields_(NEWS_ARTICLES_SHEET_, 'articleId', existing.articleId, {
       title: article.title,
+      bodyText: bodyText,
       html: clipNewsHtml_(article.html),
       textHash: article.hash,
       issueDate: issueDate || existing.issueDate,
       lastSeenAt: now_().toISOString(),
-      expiresOn: expiresOn,
-      expirySource: expirySource,
+      expiresAt: expiry.expiresAt,
+      expirySource: expiry.expirySource,
+      expiryReviewedAt: expiry.expiryReviewedAt,
       hidden: existing.hidden || '',
       sourceMessageId: messageId || existing.sourceMessageId,
       sourceStores: stores || existing.sourceStores || '',
@@ -330,14 +363,16 @@ function upsertNewsArticle_(brand, article, issueDate, messageId, sourceStores) 
     articleId: id,
     brand: brand,
     title: article.title,
+    bodyText: bodyText,
     titleKey: article.titleKey,
     html: clipNewsHtml_(article.html),
     textHash: article.hash,
     issueDate: issueDate || today,
     firstSeenAt: now_().toISOString(),
     lastSeenAt: now_().toISOString(),
-    expiresOn: expiresOn,
-    expirySource: expirySource,
+    expiresAt: expiry.expiresAt,
+    expirySource: expiry.expirySource,
+    expiryReviewedAt: '',
     hidden: '',
     deleted: '',
     expired: '',
@@ -472,7 +507,7 @@ function hideExpiredNews() {
   var rows = newsArticleRows_();
   rows.forEach(function (row) {
     if (isTruthyActive_(row.expired) || isTruthyActive_(row.deleted)) return;
-    var expires = String(row.expiresOn || '');
+    var expires = newsExpiresAt_(row);
     if (!expires || expires > today) return;
     writeSheetFields_(NEWS_ARTICLES_SHEET_, 'articleId', row.articleId, {
       expired: 'true',
@@ -555,8 +590,11 @@ function listNews_(body, user) {
       title: String(row.title || ''),
       html: String(row.html || ''),
       issueDate: String(row.issueDate || ''),
-      expiresOn: String(row.expiresOn || ''),
+      expiresAt: newsExpiresAt_(row),
+      expiresOn: newsExpiresAt_(row),
       expirySource: String(row.expirySource || ''),
+      expiryReviewedAt: String(row.expiryReviewedAt || ''),
+      bodyText: String(row.bodyText || ''),
       lastSeenAt: String(row.lastSeenAt || ''),
       sourceStores: String(row.sourceStores || ''),
       hidden: isTruthyActive_(row.hidden),
@@ -636,11 +674,12 @@ function updateNewsExpiry_(body, user) {
   requireAdmin_(user);
   ensureNewsSheets_();
   var id = String(body && body.articleId || '').trim();
-  var expires = String(body && body.expiresOn || '').trim();
+  var expires = String((body && (body.expiresAt || body.expiresOn)) || '').trim();
   if (expires && !/^\d{4}-\d{2}-\d{2}$/.test(expires)) throw fail_('Use a date like 2027-01-31.', 'bad-request');
   writeSheetFields_(NEWS_ARTICLES_SHEET_, 'articleId', id, {
-    expiresOn: expires,
+    expiresAt: expires,
     expirySource: expires ? 'admin' : 'default',
+    expiryReviewedAt: '',
     updatedAt: now_().toISOString()
   });
   return listNews_(body, user);

@@ -121,7 +121,7 @@ function articleCard(article, data, root, ctx) {
   meta.className = "muted news-card-meta";
   const bits = [brandLabel(article.brand)];
   if (article.issueDate) bits.push("Issue " + formatDay(article.issueDate));
-  if (article.expiresOn) bits.push("Expires " + formatDay(article.expiresOn));
+  if (article.expiresAt || article.expiresOn) bits.push("Expires " + formatDay(article.expiresAt || article.expiresOn));
   const stores = sourceStoreLabel(article.sourceStores);
   if (stores) bits.push("From " + stores);
   bits.push(article.read ? "Read" : "Unread");
@@ -182,10 +182,10 @@ function articleCard(article, data, root, ctx) {
     expiryLabel.textContent = "Expiry date ";
     const expiry = document.createElement("input");
     expiry.type = "date";
-    expiry.value = article.expiresOn || "";
+    expiry.value = article.expiresAt || article.expiresOn || "";
     expiry.addEventListener("change", async () => {
       try {
-        await api("updateNewsExpiry", { articleId: article.articleId, expiresOn: expiry.value });
+        await api("updateNewsExpiry", { articleId: article.articleId, expiresAt: expiry.value });
         await renderNewsPage(root, ctx);
       } catch (err) {
         window.alert(err.message || "Could not save that expiry date.");
