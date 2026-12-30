@@ -2,6 +2,7 @@
 // deposit or sales mismatch, and writes Wins & Opportunities back to the sheet.
 
 import { dailyRecapStoresFor } from "./roles.js";
+import { setMenuIndicator } from "./indicators.js";
 import { formatChicagoWhen } from "./dates.js";
 import * as R from "./daily-recap-logic.js";
 
@@ -35,20 +36,7 @@ function ownerOf(user) {
 }
 
 export function paintRecapIndicator(doc, on) {
-  doc.querySelectorAll('a[data-nav="daily-recap"]').forEach((link) => {
-    if (on) {
-      link.setAttribute("data-recap-review", "1");
-      link.setAttribute("aria-label", "Daily Recap, Needs review");
-    } else if (link.getAttribute("data-recap-review")) {
-      link.removeAttribute("data-recap-review");
-      link.setAttribute("aria-label", "Daily Recap");
-    }
-  });
-  const toggle = doc.getElementById("navToggle");
-  if (toggle) {
-    if (on) toggle.setAttribute("data-recap-review", "1");
-    else toggle.removeAttribute("data-recap-review");
-  }
+  setMenuIndicator(doc, "daily-recap", !!on, "Needs review");
 }
 
 // Checks in the background so the dashboard never waits on it.

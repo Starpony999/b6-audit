@@ -58,7 +58,7 @@ export const HOME_WIDGETS = [
   { id: "certifications", title: "Certifications" },
   { id: "alertFeed", title: "Alert feed" },
   { id: "shortcuts", title: "Shortcuts" },
-  { id: "links", title: "Links" },
+  { id: "links", title: "Quick apps" },
 ];
 
 const LAYOUT_IDS = HOME_LAYOUTS.map((item) => item.id);

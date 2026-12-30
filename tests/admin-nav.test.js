@@ -138,7 +138,7 @@ test("top nav no longer has standalone Admin, Users, or Builder buttons", () => 
   assert.doesNotMatch(nav, /id="adminMenuBtn"/);
   assert.doesNotMatch(html, /id="adminMenuBtn"/);
   assert.doesNotMatch(html, /id="adminMenu"/);
-  assert.match(nav, />Links</);
+  assert.match(nav, />Audits</);
   assert.doesNotMatch(nav, />Issues</);
   assert.match(nav, />To-Dos</);
 });
@@ -147,13 +147,17 @@ test("the profile menu holds an Admin section with Users, Builder, and Reports",
   const html = fs.readFileSync(new URL("../index.html", import.meta.url), "utf8");
   const drop = profileDropHtml(html);
   assert.ok(drop);
-  assert.match(drop, /id="profileAdmin"/);
-  assert.match(drop, /class="profile-admin-label">Admin</);
-  assert.match(drop, /data-admin-item="users"[^>]*>Users</);
-  assert.match(drop, /data-admin-item="builder"[^>]*>Builder</);
-  assert.match(drop, /href="#\/reports"[^>]*data-admin-item="reports"[^>]*>Reports</);
+  assert.doesNotMatch(drop, /id="profileAdmin"/);
+  assert.doesNotMatch(drop, />Users</);
+  assert.doesNotMatch(drop, />Builder</);
+  assert.doesNotMatch(drop, />Reports</);
   assert.match(drop, />Settings</);
   assert.match(drop, /id="viewAsMenu"/);
+  assert.match(drop, />Switch company</);
+  assert.match(drop, />Change profile picture</);
+  assert.match(drop, />Change password</);
+  assert.match(drop, />Feedback</);
+  assert.match(drop, />Log out</);
 });
 
 test("Admin items follow the same screen permissions", () => {
@@ -187,12 +191,12 @@ test("Admin items follow the same screen permissions", () => {
 test("profile menu Admin links are gated by the signed-in user", () => {
   const document = mountProfileAdmin();
   paintProfileAdmin(person("admin"));
-  assert.equal(document.getElementById("profileAdmin").hidden, false);
-  assert.deepEqual(visibleProfileItems(document), ["Users", "Builder", "Reports"]);
+  assert.equal(document.getElementById("profileAdmin").hidden, true);
+  assert.deepEqual(visibleProfileItems(document), []);
 
   paintProfileAdmin(person("gm"));
-  assert.equal(document.getElementById("profileAdmin").hidden, false);
-  assert.deepEqual(visibleProfileItems(document), ["Users"]);
+  assert.equal(document.getElementById("profileAdmin").hidden, true);
+  assert.deepEqual(visibleProfileItems(document), []);
 
   paintProfileAdmin(person("manager"));
   assert.equal(document.getElementById("profileAdmin").hidden, true);
@@ -244,7 +248,8 @@ test("View as preview permissions hide or shrink the Admin section", () => {
   assert.equal(document.getElementById("profileAdmin").hidden, true);
 
   paintProfileAdmin(person("gm"));
-  assert.deepEqual(visibleProfileItems(document), ["Users"]);
+  assert.equal(document.getElementById("profileAdmin").hidden, true);
+  assert.deepEqual(visibleProfileItems(document), []);
 
   installDom();
   const previewTeam = renderFor(person("team"));

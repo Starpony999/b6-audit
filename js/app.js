@@ -43,7 +43,7 @@ import {
   renderReportsPdfHtml,
   reportsSheetPayload,
 } from "./past-due-export.js";
-import { isAppNavClick, renderUsefulLinks } from "./links.js";
+import { isAppNavClick, renderStoreSocials } from "./links.js";
 import {
   bannerText,
   clearViewAs,
@@ -78,9 +78,12 @@ import {
   bindHeaderChrome,
   closeHeaderChrome,
   markPrimaryNavCurrent,
-  paintFunZoneMenu, paintHeaderApps,
+  paintDrawerMenu,
   syncPrimaryNavVisibility,
 } from "./header-chrome.js";
+import { renderFunZonePage, renderSocialPage } from "./funzone.js";
+import { handbookStatusFrom, renderHandbookPage } from "./handbook.js";
+import { canSeeFunZone, canSeeHandbook } from "./menu.js";
 import {
   companyLabel,
   filterToStores,
@@ -211,7 +214,7 @@ import {
 } from "./login-submit.js";
 import { bindForgotPassword, isResetRoute, resetParamsFromHash } from "./forgot-password.js";
 
-const VIEWS = ["login", "password", "photo", "settings", "feedback", "home", "links", "templates", "users", "audit", "todos", "mytodos", "pastdue", "start", "builder", "builder-detail", "builder-checklists", "certs", "cert-builder", "logs", "bills", "inventory", "ziggis-quiz", "daily-recap", "snapshots", "team-member-tuesday", "news"];
+const VIEWS = ["login", "password", "photo", "settings", "feedback", "home", "social", "funzone", "handbook", "templates", "users", "audit", "todos", "mytodos", "pastdue", "start", "builder", "builder-detail", "builder-checklists", "certs", "cert-builder", "logs", "bills", "inventory", "ziggis-quiz", "daily-recap", "snapshots", "team-member-tuesday", "news"];
 
 let photoModal = { open() {}, close() {}, isOpen() { return false; } };
 let photoGate = null;
@@ -530,6 +533,14 @@ function rewriteLegacyHashes() {
   rewriteLegacyReportsHash();
   rewriteLegacySchedulesHash();
   rewriteLegacyIssuesHash();
+  rewriteLegacyLinksHash();
+}
+
+function rewriteLegacyLinksHash() {
+  const current = String(location.hash || "");
+  if (current === "#/links" || current === "#links") {
+    history.replaceState(null, "", "#/home");
+  }
 }
 
 function rewriteLegacyIssuesHash() {
@@ -601,6 +612,7 @@ function applyRoute(route) {
   rewriteLegacyReportsHash();
   rewriteLegacySchedulesHash();
   rewriteLegacyIssuesHash();
+  rewriteLegacyLinksHash();
   if (holdRecapLeave(location.hash || "#/home")) return;
   route = routeFromHash(location.hash || "#/home");
   state.focusedStore = "";
@@ -611,6 +623,18 @@ function applyRoute(route) {
     const hash = hashForRoute({ name: forced.name });
     if ((location.hash || "") !== hash) history.replaceState(null, "", hash);
     applyRoute(routeFromHash(hash));
+    return;
+  }
+  if (state.user && route.name === "funzone" && !canSeeFunZone(state.user, viewingStores())) {
+    if ((location.hash || "") !== "#/home") history.replaceState(null, "", "#/home");
+    activate("home");
+    showHome();
+    return;
+  }
+  if (state.user && route.name === "handbook" && !canSeeHandbook(state.user, viewingStores(), state.user.handbook)) {
+    if ((location.hash || "") !== "#/home") history.replaceState(null, "", "#/home");
+    activate("home");
+    showHome();
     return;
   }
   if (state.user && !canOpenScreen(state.user, route.name)) {
@@ -635,6 +659,26 @@ function applyRoute(route) {
   if (route.name === "settings") renderSettingsPage(route);
   if (route.name === "feedback") renderFeedbackPage();
   if (route.name === "team-member-tuesday") renderTeamMemberTuesdayPage();
+  if (route.name === "social") {
+    renderSocialPage(document.getElementById("socialRoot"), {
+      user: state.user,
+      stores: viewingStores(),
+      renderSocials: renderStoreSocials,
+    });
+  }
+  if (route.name === "funzone") {
+    renderFunZonePage(document.getElementById("funzoneRoot"), {
+      user: state.user,
+      stores: viewingStores(),
+    });
+  }
+  if (route.name === "handbook") {
+    renderHandbookPage(document.getElementById("handbookRoot"), {
+      user: state.user,
+      stores: viewingStores(),
+      api,
+    });
+  }
   if (route.name === "templates") {
     fillStores();
     const select = document.getElementById("auditStore");
@@ -1179,12 +1223,10 @@ function paintViewAsBanner() {
 }
 
 function paintLinks() {
-  const root = document.getElementById("linkList");
-  if (!root) return;
-  renderUsefulLinks(root, {
+  paintDrawerMenu({
     user: state.user,
     stores: state.user ? viewingStores() : [],
-    footer: document.getElementById("linkSocials"),
+    handbook: state.user && state.user.handbook,
   });
 }
 
@@ -1207,6 +1249,7 @@ function withNewsFlags(user, data) {
     next.newsBrands = data.newsBrands || [];
     next.newsAdmin = data.newsAdmin === true;
   }
+  if (data && data.handbook) next.handbook = handbookStatusFrom(data);
   return next;
 }
 
@@ -1307,7 +1350,6 @@ function paintHome() {
   paintViewAsBanner();
   paintLinks();
   paintAccount();
-  paintHeaderApps(state.user, state.user ? viewingStores() : []);
   const loggedOutHidden = { certs: true, people: true, builder: true, pastdue: true, "certs.edit": true, logs: true, "logs.edit": true, todos: true, bills: true, inventory: true };
   document.querySelectorAll("[data-cap]").forEach((el) => {
     const cap = el.dataset.cap;
@@ -1316,12 +1358,9 @@ function paintHome() {
   document.querySelectorAll('a[data-nav="mytodos"]').forEach((todosLink) => {
     todosLink.hidden = !state.user;
   });
-  paintFunZoneMenu(state.user, state.user ? viewingStores() : []);
   document.querySelectorAll('a[data-nav="ziggis-quiz"]').forEach((quizLink) => {
     quizLink.hidden = !canOpenScreen(state.user, "ziggis-quiz");
   });
-  // Team Member Tuesday is Pizza Ranch only: hidden for Ziggi's-only people,
-  // and while an Admin or multi-brand person is viewing Ziggi's.
   document.querySelectorAll('a[data-nav="team-member-tuesday"]').forEach((tuesdayLink) => {
     tuesdayLink.hidden = !state.user || !showTeamMemberTuesdayMenu(state.user, viewingStores());
   });
@@ -1335,6 +1374,7 @@ function paintHome() {
     newsLink.hidden = !canSeeNewsLink(state.user);
   });
   refreshRecapIndicator(state.user && !state.user.mustChangePassword && (state.viewingAs || !needsProfilePhoto(state.user)) ? state.user : null, api);
+  paintLinks();
   syncPrimaryNavVisibility();
   paintMyTodosHeader(state.user);
   paintReportsHeader(state.user);
@@ -4420,7 +4460,7 @@ async function init() {
     clearViewAs(sessionStorage);
     const requested = routeFromHash(location.hash || "#/home");
     if (requested.name === "links") {
-      go({ name: "links" }, { replace: true });
+      go({ name: "login" }, { replace: true });
       return;
     }
     if (requested.name === "reset-password") {

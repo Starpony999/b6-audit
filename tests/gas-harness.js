@@ -45,6 +45,64 @@ export function createHarness() {
     while (rows.length < r) rows.push([]);
   }
 
+  function bytesOf(entry) {
+    if (!entry) return [];
+    if (entry.bytes) return entry.bytes;
+    return Array.from(Buffer.from(String(entry.content || ''), 'utf8'), (b) => (b > 127 ? b - 256 : b));
+  }
+
+  function fileHandle(id) {
+    const entry = driveFiles.get(id);
+    return {
+      getId: () => id,
+      getName: () => (entry && entry.name) || '',
+      getMimeType: () => (entry && entry.mimeType) || '',
+      getBlob() {
+        if (!entry) throw new Error('file not found: ' + id);
+        const bytes = bytesOf(entry);
+        return {
+          getBytes: () => bytes,
+          getDataAsString: () => entry.content || Buffer.from(bytes.map((b) => (b < 0 ? b + 256 : b))).toString('utf8'),
+          getContentType: () => entry.mimeType || '',
+        };
+      },
+      getAs(mime) {
+        if (!entry) throw new Error('file not found: ' + id);
+        if (entry.unreadable) throw new Error('cannot open');
+        const pdf = entry.pdfBytes || bytesOf(entry);
+        return {
+          getBytes: () => pdf,
+          getContentType: () => mime || 'application/pdf',
+        };
+      },
+      setContent(next) {
+        if (!entry) throw new Error('file not found: ' + id);
+        entry.content = String(next || '');
+      },
+      moveTo() {},
+      setTrashed() {},
+      setSharing() { entry._sharingChanged = true; },
+    };
+  }
+
+  function folderHandle(entry) {
+    return {
+      getId: () => entry.id,
+      createFile(blob) {
+        const fileId = 'file-' + (driveFiles.size + 1);
+        const bytes = blob && blob.getBytes ? blob.getBytes() : [];
+        driveFiles.set(fileId, {
+          id: fileId,
+          name: blob && blob.getName ? blob.getName() : 'file',
+          bytes,
+          mimeType: blob && blob.getContentType ? blob.getContentType() : 'application/pdf',
+          content: '',
+        });
+        return fileHandle(fileId);
+      },
+    };
+  }
+
   function makeSheet(name, rows) {
     const sheet = {
       getName() { return name; },
@@ -347,12 +405,48 @@ export function createHarness() {
         return doc;
       },
     },
+    MimeType: { PDF: 'application/pdf', GOOGLE_DOCS: 'application/vnd.google-apps.document', JSON: 'JSON' },
     DriveApp: {
       Access: { ANYONE_WITH_LINK: 'ANYONE_WITH_LINK' },
       Permission: { VIEW: 'VIEW' },
+      _files: driveFiles,
       getFolderById(id) {
         if (!id || id === 'missing-folder') throw new Error('folder not found');
         return { _id: id };
+      },
+      getFoldersByName(name) {
+        const found = [];
+        driveFiles.forEach((entry) => {
+          if (entry.folder && entry.name === name) found.push(folderHandle(entry));
+        });
+        let i = 0;
+        return {
+          hasNext: () => i < found.length,
+          next: () => found[i++],
+        };
+      },
+      createFolder(name) {
+        const id = 'folder-' + (driveFiles.size + 1);
+        const folder = {
+          id,
+          name: String(name || ''),
+          folder: true,
+          createFile(blob) {
+            const fileId = 'file-' + (driveFiles.size + 1);
+            const bytes = blob && blob.getBytes ? blob.getBytes() : [];
+            const entry = {
+              id: fileId,
+              name: blob && blob.getName ? blob.getName() : 'file',
+              bytes,
+              mimeType: blob && blob.getContentType ? blob.getContentType() : 'application/pdf',
+              content: '',
+            };
+            driveFiles.set(fileId, entry);
+            return fileHandle(fileId);
+          },
+        };
+        driveFiles.set(id, folder);
+        return folderHandle(folder);
       },
       createFile(name, content, mimeType) {
         const id = 'file-' + (driveFiles.size + 1);
@@ -367,6 +461,9 @@ export function createHarness() {
       },
       getFileById(id) {
         const entry = driveFiles.get(id);
+        if (entry && (entry.bytes || entry.mimeType === 'application/pdf' || entry.mimeType === 'application/vnd.google-apps.document')) {
+          return fileHandle(id);
+        }
         return {
           getId: () => id,
           getBlob() {
@@ -429,7 +526,10 @@ export function createHarness() {
       base64Encode(data) {
         return toBuf(data).toString('base64');
       },
-      newBlob(data, type, name) { return { data, type, name, getName: () => name, getContentType: () => type }; },
+      newBlob(data, type, name) {
+        const bytes = Array.isArray(data) ? data : Array.from(Buffer.from(String(data || ''), 'utf8'));
+        return { data, type, name, getName: () => name, getContentType: () => type, getBytes: () => bytes };
+      },
       base64Decode(text) {
         return Array.from(Buffer.from(String(text), 'base64'), (b) => (b > 127 ? b - 256 : b));
       },
@@ -495,6 +595,18 @@ export function createHarness() {
 
   return {
     context, sheets, props, emails, docs, spreadsheets, driveFiles, cache, seed, call, raw, resetSheets,
+    addDriveFile(id, spec) {
+      const bytes = spec.bytes || Array.from(Buffer.from(String(spec.content || '%PDF-1.4 test'), 'utf8'));
+      driveFiles.set(id, {
+        id,
+        name: spec.name || id,
+        bytes,
+        pdfBytes: spec.pdfBytes || bytes,
+        mimeType: spec.mimeType || 'application/pdf',
+        content: spec.content || '',
+        unreadable: !!spec.unreadable,
+      });
+    },
     // A separate spreadsheet the script opens by id (for example a form's response sheet).
     addExternalBook(id, tabs) {
       const bookSheets = {};

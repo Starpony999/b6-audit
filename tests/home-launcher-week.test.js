@@ -121,7 +121,7 @@ test("Action-first Launcher replaces Up next today with This Week's To-Do's", ()
   assert.equal(panel.querySelector("h2").textContent, "This Week's To-Do's");
   assert.ok(activityPanel(root));
   const tiles = Array.from(root.querySelectorAll("a.home-action")).map((card) => card.querySelector("strong").textContent);
-  assert.deepEqual(tiles, ["Checklists", "Start Audit", "Certify Employee", "Past Due", "Links"]);
+  assert.deepEqual(tiles, ["Checklists", "Start Audit", "Certify Employee", "Past Due"]);
 });
 
 test("Action-first Launcher This Week's To-Do's uses the same personal rows and deep links as Home", () => {

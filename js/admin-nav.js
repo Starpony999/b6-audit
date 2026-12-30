@@ -51,12 +51,12 @@ function applyAdminLink(link, item) {
 export function paintProfileAdmin(user) {
   const section = document.getElementById("profileAdmin");
   if (!section) return;
-  const items = adminNavItems(user);
-  section.hidden = items.length === 0;
+  section.hidden = true;
   ADMIN_NAV_ITEMS.forEach((spec) => {
     const link = section.querySelector('[data-admin-item="' + spec.id + '"]');
-    applyAdminLink(link, items.find((item) => item.id === spec.id) || null);
+    applyAdminLink(link, null);
   });
+  void user;
 }
 
 export function markAdminNavCurrent(viewName) {

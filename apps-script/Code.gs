@@ -166,6 +166,9 @@ var VIEW_AS_READ_ACTIONS_ = [
   'listNews',
   'getNewsSettings',
   'getRequestAssignmentSettings',
+  'getHandbookStatus',
+  'getHandbookSettings',
+  'getHandbookFile',
   'batch'
 ];
 
@@ -546,6 +549,10 @@ function dispatch_(body) {
     if (action === 'setNewsSettings') return setNewsSettings_(body, user);
     if (action === 'getRequestAssignmentSettings') return getRequestAssignmentSettings_(user);
     if (action === 'setRequestAssignmentSettings') return setRequestAssignmentSettings_(body, user);
+    if (action === 'getHandbookStatus') return getHandbookStatus_(user);
+    if (action === 'getHandbookSettings') return getHandbookSettings_(user);
+    if (action === 'setHandbook') return setHandbook_(body, user);
+    if (action === 'getHandbookFile') return getHandbookFile_(body, user);
     if (action === 'getHome') return getHome_(user);
     if (action === 'getHomeLayoutConfig') return getHomeLayoutConfig_(realUser);
     if (action === 'changeOwnPassword') return changeOwnPassword_(body, realUser);
@@ -2582,6 +2589,7 @@ function meFor_(realUser, user, viewAs) {
   payload.newsDefaultLifetimeWeeks = news.newsDefaultLifetimeWeeks;
   payload.newsBrands = news.newsBrands;
   payload.newsAdmin = news.newsAdmin;
+  payload.handbook = handbookStatusFor_(user);
   return payload;
 }
 

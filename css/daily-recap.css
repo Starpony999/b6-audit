@@ -40,6 +40,6 @@
 .dr-error { color: var(--danger); margin: 0 0 10px; }
 .dr-ok { color: #1d6b3a; font-weight: 700; margin: 0 0 10px; }
 .dr-card > .button + .button { margin-left: 8px; }
-a[data-nav="daily-recap"][data-recap-review]::after { content: "Needs review"; margin-left: 8px; padding: 1px 7px; border-radius: 999px; background: #fdf0d5; color: #7a4b00; font-size: 0.7rem; font-weight: 700; white-space: nowrap; }
-#navToggle[data-recap-review] { position: relative; }
-#navToggle[data-recap-review]::after { content: ""; position: absolute; top: 4px; right: 4px; width: 8px; height: 8px; border-radius: 50%; background: #e0a020; }
+a[data-nav="daily-recap"][data-menu-indicator]::after { content: "Needs review"; margin-left: 8px; padding: 1px 7px; border-radius: 999px; background: #fdf0d5; color: #7a4b00; font-size: 0.7rem; font-weight: 700; white-space: nowrap; }
+#navToggle[data-menu-indicator] { position: relative; }
+#navToggle[data-menu-indicator]::after { content: ""; position: absolute; top: 4px; right: 4px; width: 8px; height: 8px; border-radius: 50%; background: #e0a020; }

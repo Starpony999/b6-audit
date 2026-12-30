@@ -206,7 +206,7 @@ test("the page links the manifest, icons, and Apple install tags", () => {
   assert.match(app, /startInstallOffer\(window\)/);
   assert.equal(home.includes("install.js"), false);
   assert.equal(home.includes("Add to Home Screen"), false);
-  assert.match(links, /createInstallLink/);
+  assert.match(read("js/header-chrome.js"), /createInstallLink/);
   assert.equal(html.includes("install-nav"), false);
   const login = html.slice(html.indexOf('id="view-login"'), html.indexOf('id="view-settings"'));
   assert.match(login, /data-install-trigger>Add to Home Screen</);

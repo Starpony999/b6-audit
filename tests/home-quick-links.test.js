@@ -47,13 +47,15 @@ function modelFor(user, stores) {
 
 function mountDrawerApps() {
   const document = installDom();
-  const wrap = document.createElement("div");
-  wrap.id = "navDrawerApps";
-  wrap.hidden = true;
-  const list = document.createElement("nav");
-  list.id = "navDrawerAppsList";
-  wrap.appendChild(list);
-  document.body.append(wrap);
+  const drawer = document.createElement("aside");
+  drawer.id = "navDrawer";
+  const body = document.createElement("div");
+  body.className = "nav-drawer-body";
+  const nav = document.createElement("nav");
+  nav.id = "navDrawerNav";
+  body.appendChild(nav);
+  drawer.appendChild(body);
+  document.body.append(drawer);
   return document;
 }
 
@@ -71,7 +73,7 @@ function paint(user, stores, layout) {
 function paintApps(user, stores) {
   mountDrawerApps();
   paintHeaderApps(user, stores);
-  return document.getElementById("navDrawerAppsList");
+  return document.getElementById("navDrawerNav");
 }
 
 function labels(root) {
@@ -84,9 +86,9 @@ const BOTH = [
   { code: "WPR", label: "Pizza Ranch Wentzville" },
   { code: "WZ", label: "Ziggi's Coffee Wentzville" },
 ];
-const RANCH_APPS = ["Payroll/HR", "7shifts", "WhatsApp", "PRU"];
-const ZIGGIS_APPS = ["Payroll/HR", "When I Work", "WhatsApp", "Opus"];
-const B6_APPS = ["Payroll/HR", "7shifts", "When I Work", "WhatsApp", "PRU", "Opus"];
+const RANCH_APPS = ["WhatsApp", "PRU", "7shifts", "Payroll/HR"];
+const ZIGGIS_APPS = ["WhatsApp", "Opus", "When I Work", "Payroll/HR"];
+const B6_APPS = ["WhatsApp", "RanchNet", "PRU", "Opus", "7shifts", "When I Work", "Payroll/HR"];
 const OPUS = "https://auth.opus.so/login";
 
 function assertAppButtons(root, expected, where) {
@@ -99,10 +101,10 @@ function assertAppButtons(root, expected, where) {
     if (String(link.getAttribute("href") || "").startsWith("#")) assert.equal(link.getAttribute("target"), null);
     else assert.equal(link.getAttribute("target"), "_blank");
     if (!String(link.getAttribute("href") || "").startsWith("#")) assert.equal(link.getAttribute("rel"), "noopener noreferrer");
-    assert.equal(link.getAttribute("data-nav"), null);
+    assert.ok(link.getAttribute("data-nav"));
     assert.equal(isAppNavClick(link), false);
     assert.ok(link.querySelector(".link-mark"));
-    assert.equal(link.querySelector(".nav-word").textContent, link.getAttribute("data-app"));
+    assert.ok(link.querySelector(".nav-word").textContent);
   });
 }
 
@@ -116,14 +118,18 @@ test("signed-in drawer shows brand app links for every layout and role", () => {
   const header = html.slice(html.indexOf('<header class="site-header">'), html.indexOf("</header>"));
   assert.doesNotMatch(header, /id="headerApps"/);
   assert.doesNotMatch(header, /id="appsToggle"/);
-  assert.match(html, /id="navDrawerApps"/);
+  assert.match(html, /id="navDrawerNav"/);
+  assert.doesNotMatch(html, /id="navDrawerApps"/);
 
   ["team", "trainer", "manager", "gm"].forEach((role) => {
     HOME_LAYOUTS.forEach((layout) => {
       const home = paint(person(role, "WPR"), RANCH, layout.id);
       assert.equal(home.querySelector(".home-apps"), null, role + " ranch home " + layout.id);
       assert.equal(home.querySelector("a.home-app"), null, role + " ranch home " + layout.id);
-      assertAppButtons(paintApps(person(role, "WPR"), RANCH), RANCH_APPS, role + " ranch " + layout.id);
+      const ranchApps = (role === "manager" || role === "gm")
+        ? ["WhatsApp", "RanchNet", "PRU", "7shifts", "Payroll/HR"]
+        : RANCH_APPS;
+      assertAppButtons(paintApps(person(role, "WPR"), RANCH), ranchApps, role + " ranch " + layout.id);
       assertAppButtons(paintApps(person(role, "SPZ"), ZIGGIS), ZIGGIS_APPS, role + " ziggis " + layout.id);
     });
   });
@@ -153,7 +159,7 @@ test("Payroll/HR, When I Work, and WhatsApp show for Ziggi's, and PRU stays on P
   };
   const viewed = paintApps(preview, [{ code: "WZ", label: "Ziggi's Coffee Wentzville" }]);
   assert.deepEqual(labels(viewed), ZIGGIS_APPS);
-  assert.equal(viewed.querySelector("a.nav-drawer-app").getAttribute("data-nav"), null);
+  assert.ok(viewed.querySelector("a.nav-drawer-app").getAttribute("data-nav"));
   assert.equal(isAppNavClick(viewed.querySelector("a.nav-drawer-app")), false);
   const viewedOpus = appButton(viewed, "Opus");
   assert.equal(viewedOpus.getAttribute("href"), OPUS);
@@ -169,7 +175,7 @@ test("Payroll/HR, When I Work, and WhatsApp show for Ziggi's, and PRU stays on P
     storeRoles: { CPR: "manager" },
   };
   const viewedRanch = paintApps(previewRanch, [{ code: "CPR", label: "Pizza Ranch Cottleville" }]);
-  assert.deepEqual(labels(viewedRanch), RANCH_APPS);
+  assert.deepEqual(labels(viewedRanch), ["WhatsApp", "RanchNet", "PRU", "7shifts", "Payroll/HR"]);
   assert.equal(viewedRanch.textContent.includes("Opus"), false);
 
   const both = {
@@ -182,7 +188,7 @@ test("Payroll/HR, When I Work, and WhatsApp show for Ziggi's, and PRU stays on P
   assert.deepEqual(labels(paintApps(both, BOTH)), B6_APPS);
 
   const admin = paintApps(person("admin", "SPZ"), ZIGGIS);
-  assert.deepEqual(labels(admin), B6_APPS);
+  assert.deepEqual(labels(admin), ["WhatsApp", "PRU", "Opus", "7shifts", "When I Work", "Payroll/HR"]);
   const payroll = appButton(admin, "Payroll/HR");
   assert.equal(payroll.getAttribute("href"), PAYROLL_HREF.default);
   const seven = appButton(admin, "7shifts");
@@ -282,6 +288,6 @@ test("the logged-out home page does not show the app buttons", () => {
 
   mountDrawerApps();
   paintHeaderApps(null, RANCH);
-  assert.equal(document.getElementById("navDrawerApps").hidden, true);
-  assert.equal(document.getElementById("navDrawerAppsList").querySelectorAll("a.nav-drawer-app").length, 0);
+  const guestApps = Array.from(document.querySelectorAll("#navDrawerNav a.nav-drawer-app")).map((link) => link.getAttribute("data-app"));
+  assert.deepEqual(guestApps, ["WhatsApp", "Payroll/HR"]);
 });

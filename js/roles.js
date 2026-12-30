@@ -341,6 +341,7 @@ export function canOpenScreen(user, name) {
     if (user.canSeeNews === false) return false;
     return isAdmin(user);
   }
+  if (name === "funzone" || name === "handbook" || name === "social") return !!user;
   const cap = SCREEN_CAPABILITIES[name];
   if (!cap) return true;
   return hasCapability(user, cap);

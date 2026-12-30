@@ -48,6 +48,8 @@ import { filterToStores } from "./profile.js";
 import { hashForTodoItem, mineTodos } from "./todos.js";
 import { renderGuestCommentsOnly, renderSalesDashboard } from "./sales-dashboard.js";
 import { VIEW_AS_BLOCKED_MESSAGE } from "./view-as.js";
+import { homeQuickMenuItems } from "./menu.js";
+import { createLinkMark, payrollBrand } from "./links.js";
 
 let viewState = { filter: "ALL" };
 let homeEpoch = 0;
@@ -509,8 +511,26 @@ function accessOf(model) {
   };
 }
 
-function linksCallout() {
-  return actionCard("#/links", "links", "Links", "Forms and pages", "");
+function linksCallout(ctx) {
+  const wrap = el("section", "home-panel home-quick-apps");
+  wrap.appendChild(section("Quick apps"));
+  const grid = el("div", "home-quick-app-grid");
+  const user = ctx && ctx.user;
+  const stores = (ctx && ctx.stores) || [];
+  const brand = payrollBrand(user, stores);
+  homeQuickMenuItems(user, stores).forEach((item) => {
+    const link = el("a", "home-quick-app");
+    link.href = item.href;
+    if (item.external) {
+      link.target = "_blank";
+      link.rel = "noopener noreferrer";
+    }
+    const mark = createLinkMark(document, item.label, item.href, brand);
+    link.append(mark, el("span", "", item.shortLabel || item.label));
+    grid.appendChild(link);
+  });
+  wrap.appendChild(grid);
+  return wrap;
 }
 
 function todoRow(item, model, ctx) {
@@ -658,7 +678,7 @@ function todayView(model, ctx) {
   if (right.childElementCount) split.appendChild(right);
   if (split.childElementCount === 1) split.classList.add("is-single");
   if (split.childElementCount) page.appendChild(split);
-  if (!access.audits) page.appendChild(linksCallout());
+  if (!access.audits) page.appendChild(linksCallout(ctx));
   return page;
 }
 
@@ -680,7 +700,6 @@ function quickActionsPanel(model) {
   if (access.audits) grid.appendChild(actionCard("#/audits", "templates", "Start Audit", model.counts.dueToday + " due today", "accent"));
   if (access.certs) grid.appendChild(actionCard("#/certifications", "certs", "Certify Employee", model.recentCerts.length + " on file", ""));
   if (access.todos) grid.appendChild(actionCard(access.pastdue ? "#/reports" : "#/my-todos", access.pastdue ? "pastdue" : "mytodos", access.pastdue ? "Reports" : "Past Due", model.counts.pastDue ? "Oldest needs attention" : "None right now", model.counts.pastDue ? "warn" : ""));
-  grid.appendChild(actionCard("#/links", "links", "Links", "Forms and pages", ""));
   if (access.people && !model.isAdmin) grid.appendChild(actionCard("#/users", "users", "People", "Store access", ""));
   if (access.builder) grid.appendChild(actionCard("#/builder", "builder", "Templates", "Admin", "admin"));
   return grid;
@@ -991,7 +1010,7 @@ function widgetNode(id, model, ctx) {
   if (id === "certifications") return certificationsPanel(model);
   if (id === "alertFeed") return feedView(model, ctx, { includeWeekTodos: false });
   if (id === "shortcuts") return shortcutsPanel(model);
-  if (id === "links") return linksCallout();
+  if (id === "links") return linksCallout(ctx);
   return null;
 }
 

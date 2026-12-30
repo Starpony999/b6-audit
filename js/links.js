@@ -60,13 +60,8 @@ export const USEFUL_LINKS = [
     homeQuickLink: true,
   },
   {
-    label: "Team Member Tuesday Form",
-    href: "#/team-member-tuesday",
-    stores: "RANCH",
-  },
-  {
-    label: "FunZone Inventory App",
-    href: FUNZONE,
+    label: "FunZone Inventory",
+    href: "#/funzone",
     stores: "RANCH",
   },
   {
@@ -313,10 +308,14 @@ function homeQuickRank(label) {
   return index === -1 ? HOME_QUICK_LABELS.length : index;
 }
 
-// FunZone Inventory sits in the main menu, not the APPS list. Same store rule as its Links card.
+// FunZone Inventory sits in the main menu. Same store rule as before.
 export function funZoneMenuLink(user, stores) {
-  const item = USEFUL_LINKS.find((link) => link.href === FUNZONE);
+  const item = USEFUL_LINKS.find((link) => link.label === "FunZone Inventory");
   return item && linkVisible(item, accessForLinks(user, stores)) ? item : null;
+}
+
+export function renderStoreSocials(footer, user, stores) {
+  renderSocialFooter(footer, user, stores);
 }
 
 export function homeQuickLinks(user, stores) {
