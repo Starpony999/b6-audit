@@ -159,6 +159,7 @@ var VIEW_AS_READ_ACTIONS_ = [
   'getQuizData',
   'getDailyRecap',
   'getDailyRecapStatus',
+  'getDailyRecapDue',
   'getSnapshotForm',
   'getSnapshotResults',
   'getFaqData',
@@ -405,6 +406,8 @@ var READ_ACTIONS_ = {
   getQuizData: true,
   getDailyRecap: true,
   getDailyRecapStatus: true,
+  getDailyRecapDue: true,
+  getDailyRecapClosingTimes: true,
   getSnapshotForm: true,
   getSnapshotResults: true,
   getFaqData: true,
@@ -693,6 +696,9 @@ function dispatch_(body) {
 
     if (action === 'getDailyRecap') return getDailyRecap_(body, user);
     if (action === 'getDailyRecapStatus') return getDailyRecapStatus_(body, user);
+    if (action === 'getDailyRecapDue') return getDailyRecapDue_(body, user);
+    if (action === 'getDailyRecapClosingTimes') return getDailyRecapClosingTimes_(user);
+    if (action === 'saveDailyRecapClosingTimes') return saveDailyRecapClosingTimes_(body, user);
     if (action === 'saveDailyRecapNotes') return saveDailyRecapNotes_(body, user);
     if (action === 'saveDailyRecapVariance') return saveDailyRecapVariance_(body, user);
 
@@ -14045,6 +14051,24 @@ function recapText_(value) {
   return String(value).replace(/\r\n/g, '\n').trim();
 }
 
+// A counted deposit typed in the app is kept as the first line of row 18,
+// above any variance answers. It is not itself a variance answer.
+var RECAP_COUNTED_PREFIX_ = 'Bank / Counted Deposit:';
+
+function recapSplitVariance_(text) {
+  var raw = recapText_(text);
+  var m = /^Bank \/ Counted Deposit: \$(\d[\d,]*\.\d{2})(?:\n|$)/.exec(raw);
+  if (!m) return { counted: null, text: raw };
+  return { counted: recapNumber_(m[1]), text: recapText_(raw.slice(m[0].length)) };
+}
+
+function recapJoinVariance_(counted, text) {
+  var rest = recapText_(text);
+  if (counted == null) return rest;
+  var line = RECAP_COUNTED_PREFIX_ + ' ' + recapMoney_(counted);
+  return rest ? line + '\n\n' + rest : line;
+}
+
 function recapDay_(ctx, key) {
   var week = recapWeek_(ctx, key);
   if (!week) return null;
@@ -14065,6 +14089,7 @@ function recapDay_(ctx, key) {
   };
   var writable = recapWritable_(week, col);
   var legacy = recapText_(at(16));
+  var variance = recapSplitVariance_(writable ? at(RECAP_VARIANCE_ROW_) : '');
   var hasData = (metrics.netSales != null && metrics.netSales > 0) || (metrics.deposit != null && metrics.deposit > 0);
   return {
     date: key,
@@ -14075,7 +14100,8 @@ function recapDay_(ctx, key) {
     closed: !hasData && /^closed\b/i.test(legacy + '') ,
     writable: writable,
     notes: writable ? recapText_(at(RECAP_NOTES_ROW_)) : '',
-    varianceText: writable ? recapText_(at(RECAP_VARIANCE_ROW_)) : '',
+    varianceText: variance.text,
+    savedCounted: variance.counted,
     extraRevel: extra(/^revel cash/),
     extraCounted: extra(/^(bank|counted)/),
     extraSales: extra(/^(reported|compare|comparison|alternate) (net )?sales/)
@@ -14127,6 +14153,7 @@ function recapFigures_(ctx, day, countedInput) {
   if (counted == null && day.extraRevel != null && m.deposit != null) { counted = m.deposit; source = 'sheet'; }
   if (counted == null) { counted = recapRecon_(ctx, day.date); if (counted != null) source = 'recon'; }
   if (counted == null && countedInput != null) { counted = countedInput; source = 'entered'; }
+  if (counted == null && day.savedCounted != null) { counted = day.savedCounted; source = 'saved'; }
   if (counted == null) {
     recapParseVariance_(day.varianceText).forEach(function (saved) {
       if (saved.kind === 'deposit' && counted == null) { counted = saved.first; source = 'saved'; }
@@ -14235,10 +14262,14 @@ function recapUnresolved_(found, savedText) {
   });
 }
 
+// Done means: counted deposit entered, Wins & Opportunities saved, and every
+// mismatch answered. The menu dot and the auto-open use this same rule.
 function recapNeedsReview_(ctx, day) {
   if (!day || !day.hasData || !day.writable) return false;
   if (!day.notes) return true;
-  return recapUnresolved_(recapDetect_(recapFigures_(ctx, day)), day.varianceText).length > 0;
+  var figures = recapFigures_(ctx, day);
+  if (figures.countedDeposit == null) return true;
+  return recapUnresolved_(recapDetect_(figures), day.varianceText).length > 0;
 }
 
 function recapAverages_(ctx, key) {
@@ -14352,11 +14383,119 @@ function getDailyRecap_(body, user) {
 }
 
 function recapStatusKey_(store) {
-  return 'recap-status:' + store + ':' + recapToday_();
+  return 'recap-status-v2:' + store + ':' + recapToday_();
 }
 
 function recapForgetStatus_(store) {
   try { CacheService.getScriptCache().remove(recapStatusKey_(store)); } catch (err) {}
+}
+
+// Auto-open after closing: how many days back a missing recap is looked for.
+var RECAP_DUE_DAYS_ = 7;
+// Default closing times (Chicago). Admins change each store's time in Settings;
+// that saves the Apps Script property ZIGGIS_RECAP_CLOSE_<STORE>.
+// To add a store with Daily Recap (such as the food truck), add it to
+// ZIGGIS_STORES, RECAP_STORES in js/daily-recap-logic.js, and this table.
+// Every store in ZIGGIS_STORES appears in the admin settings card.
+var RECAP_DEFAULT_CLOSING_ = {
+  WZ: '21:00',
+  SPZ: '18:00'
+};
+var RECAP_FALLBACK_CLOSE_ = '21:00';
+
+function recapHasOwn_(obj, key) {
+  return Object.prototype.hasOwnProperty.call(obj, key);
+}
+
+function recapDefaultClose_(store) {
+  return recapHasOwn_(RECAP_DEFAULT_CLOSING_, store) ? RECAP_DEFAULT_CLOSING_[store] : RECAP_FALLBACK_CLOSE_;
+}
+
+function recapValidClose_(value) {
+  return typeof value === 'string' && /^([01]\d|2[0-3]):[0-5]\d$/.test(value);
+}
+
+function recapCloseTime_(store) {
+  var raw = tuesdayProp_('ZIGGIS_RECAP_CLOSE_' + store);
+  var m = /^(\d{1,2}):(\d{2})$/.exec(raw);
+  if (!m || Number(m[1]) > 23 || Number(m[2]) > 59) return recapDefaultClose_(store);
+  return ('0' + m[1]).slice(-2) + ':' + m[2];
+}
+
+function getDailyRecapClosingTimes_(user) {
+  requireAdmin_(user);
+  if (VIEW_AS_ACTIVE_) throw fail_(VIEW_AS_READONLY_MESSAGE_, 'view-as-readonly');
+  return {
+    ok: true,
+    timeZone: 'America/Chicago',
+    stores: ZIGGIS_STORES.map(function (store) {
+      return { store: store, closingTime: recapCloseTime_(store), defaultTime: recapDefaultClose_(store) };
+    })
+  };
+}
+
+function saveDailyRecapClosingTimes_(body, user) {
+  requireAdmin_(user);
+  if (VIEW_AS_ACTIVE_) throw fail_(VIEW_AS_READONLY_MESSAGE_, 'view-as-readonly');
+  var times = body && body.closingTimes;
+  if (!times || typeof times !== 'object' || Object.prototype.toString.call(times) === '[object Array]') {
+    throw fail_('Enter a closing time for each store.', 'bad-request');
+  }
+  var stores = Object.keys(times);
+  if (!stores.length) throw fail_('Enter a closing time for each store.', 'bad-request');
+  // Check every value before saving any of them.
+  var values = {};
+  stores.forEach(function (store) {
+    if (ZIGGIS_STORES.indexOf(store) === -1) throw fail_('Daily Recap does not have a store named ' + store + '.', 'bad-request');
+    if (!recapValidClose_(times[store])) throw fail_('Enter a valid closing time (hours and minutes) for ' + store + '.', 'bad-request');
+    values['ZIGGIS_RECAP_CLOSE_' + store] = times[store];
+  });
+  var props = PropertiesService.getScriptProperties();
+  Object.keys(values).forEach(function (key) { props.setProperty(key, values[key]); });
+  return getDailyRecapClosingTimes_(user);
+}
+
+// Stores where this person is a Manager (AM) or Senior Management (GM).
+// Admins are left out: the auto-open is for the store's own managers.
+function recapAutoOpenStores_(user) {
+  if (!user || isAdmin_(user)) return [];
+  return recapStores_(user).filter(function (code) {
+    var level = roleAtStore_(user, code);
+    return level === 'manager' || level === 'gm';
+  });
+}
+
+// Days whose recap can be done now: the last RECAP_DUE_DAYS_ days, oldest
+// first. Today counts only once the store's closing time has passed.
+function recapClosedDays_(store, today) {
+  var close = recapCloseTime_(store);
+  var nowHm = Utilities.formatDate(now_(), 'America/Chicago', 'yyyy-MM-dd HH:mm:ss').slice(11, 16);
+  var days = [];
+  for (var back = RECAP_DUE_DAYS_; back >= 1; back--) days.push(recapShift_(today, -back));
+  if (nowHm >= close) days.push(today);
+  return days;
+}
+
+function getDailyRecapDue_(body, user) {
+  var stores = recapAutoOpenStores_(user);
+  var today = recapToday_();
+  var due = [];
+  var closingTimes = {};
+  stores.forEach(function (store) {
+    closingTimes[store] = recapCloseTime_(store);
+    var ctx;
+    try { ctx = recapBook_(store); } catch (err) { return; }
+    recapClosedDays_(store, today).forEach(function (date) {
+      try {
+        if (recapNeedsReview_(ctx, recapDay_(ctx, date))) due.push({ store: store, date: date });
+      } catch (err) {}
+    });
+  });
+  due.sort(function (a, b) {
+    if (a.date !== b.date) return a.date < b.date ? -1 : 1;
+    return stores.indexOf(a.store) - stores.indexOf(b.store);
+  });
+  return { ok: true, today: today, due: due, oldest: due.length ? due[0] : null, closingTimes: closingTimes, windowDays: RECAP_DUE_DAYS_ };
 }
 
 function getDailyRecapStatus_(body, user) {
@@ -14416,14 +14555,32 @@ function recapCheckPrevious_(body, current) {
   }
 }
 
+function recapCountedInput_(body) {
+  if (body.countedDeposit == null || body.countedDeposit === '') return null;
+  var counted = recapNumber_(body.countedDeposit);
+  if (counted == null || counted < 0) throw fail_('Enter a valid counted deposit.', 'bad-request');
+  return counted;
+}
+
 function saveDailyRecapNotes_(body, user) {
   var target = recapWriteTarget_(body, user);
   var notes = recapText_(body.notes);
   if (!notes) throw fail_('Write a note before saving.', 'bad-request');
   if (notes.length > RECAP_TEXT_LIMIT_) throw fail_('Keep the note under ' + RECAP_TEXT_LIMIT_ + ' characters.', 'bad-request');
   recapCheckPrevious_(body, target.day.notes);
+  var input = recapCountedInput_(body);
+  var figures = recapFigures_(target.ctx, target.day, input);
+  if (target.day.hasData && figures.countedDeposit == null) {
+    throw fail_('Enter the bank or counted deposit before saving.', 'bad-request');
+  }
+  if (target.day.hasData && (figures.countedSource === 'entered' || figures.countedSource === 'saved')) {
+    if (target.day.savedCounted !== figures.countedDeposit) {
+      recapWriteCell_(target, RECAP_VARIANCE_ROW_, recapJoinVariance_(figures.countedDeposit, target.day.varianceText));
+    }
+    figures.countedSource = 'saved';
+  }
   recapWriteCell_(target, RECAP_NOTES_ROW_, notes);
-  return { ok: true, store: target.store, date: target.date, notes: notes, savedAt: now_().toISOString() };
+  return { ok: true, store: target.store, date: target.date, notes: notes, figures: figures, variances: recapDetect_(figures), savedAt: now_().toISOString() };
 }
 
 function recapStamp_() {
@@ -14458,7 +14615,12 @@ function saveDailyRecapVariance_(body, user) {
     return recapFormatVariance_(item, answer, by, stamp);
   });
   var text = blocks.join('\n\n');
-  recapWriteCell_(target, RECAP_VARIANCE_ROW_, text);
+  var keepCounted = target.day.savedCounted;
+  if (figures.countedSource === 'entered') {
+    keepCounted = figures.countedDeposit;
+    figures.countedSource = 'saved';
+  }
+  recapWriteCell_(target, RECAP_VARIANCE_ROW_, recapJoinVariance_(keepCounted, text));
   return { ok: true, store: target.store, date: target.date, varianceText: text, figures: figures, variances: found, savedAt: now_().toISOString() };
 }
 
