@@ -364,7 +364,7 @@ test("To-Dos never paint a previous account's in-memory list after session expir
   assert.equal(scopedTodosMemoryPaint(null, otherMemory, admin), null);
 
   const app = fs.readFileSync(new URL("../js/app.js", import.meta.url), "utf8");
-  assert.match(app, /function acceptSession\(data\) \{\n  clearViewAs\(sessionStorage\);\n  clearMyTodosMemory\(\);/);
+  assert.match(app, /function acceptSession\(data\) \{\n  clearViewAs\(sessionStorage\);\n  myTodosRequest \+= 1;\n  clearMyTodosMemory\(\);/);
   assert.match(app, /b6-session-expired/);
   assert.match(app, /clearMyTodosMemory\(\);/);
   const apiJs = fs.readFileSync(new URL("../js/api.js", import.meta.url), "utf8");
