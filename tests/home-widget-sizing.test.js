@@ -113,7 +113,8 @@ async function startApp() {
       const who = u.searchParams.get("as") === "manager" ? manager : admin;
       const theme = u.searchParams.get("theme") || "b6";
       res.writeHead(200, { "Content-Type": "text/html" });
-      res.end("<script>localStorage.clear();sessionStorage.clear();localStorage.setItem('b6audit.token'," + JSON.stringify(who.token) + ");localStorage.setItem('b6audit.previewScript',location.origin+'/api');localStorage.setItem('b6audit.activeCompany','all');localStorage.setItem('b6audit.theme'," + JSON.stringify(theme) + ");location.replace('/#/home');</script>");
+      const caseId = (u.searchParams.get("as") || "admin") + ":" + theme + ":" + (u.searchParams.get("case") || "");
+      res.end("<script>localStorage.clear();sessionStorage.clear();localStorage.setItem('b6audit.token'," + JSON.stringify(who.token) + ");localStorage.setItem('b6audit.previewScript',location.origin+'/api');localStorage.setItem('b6audit.activeCompany','all');localStorage.setItem('b6audit.theme'," + JSON.stringify(theme) + ");sessionStorage.setItem('b6audit.testCase'," + JSON.stringify(caseId) + ");location.replace('/#/home');</script>");
       return;
     }
     let rel = decodeURIComponent(u.pathname).replace(/^\/+/, "");
@@ -219,11 +220,10 @@ test("Home widgets keep readable type and large scorecards use four columns", { 
         deviceScaleFactor: 1,
         mobile: c.mobile,
       });
-      await page.cdp("Page.navigate", { url: page.base + "/__setup.html?as=" + c.as + "&theme=" + c.theme });
-      await page.until("!!document.querySelector('.home-custom-widget .score-card') && !!document.querySelector('.sales-kpi-value, .sales-dash-empty')", c.as + " " + c.width + " " + c.theme);
-      await page.ev("document.documentElement.setAttribute('data-theme'," + JSON.stringify(c.theme) + ")");
-      await page.nap(250);
-      const m = await page.ev(measureScript());
+      const caseId = c.as + ":" + c.theme + ":" + c.width;
+      await page.cdp("Page.navigate", { url: page.base + "/__setup.html?as=" + c.as + "&theme=" + c.theme + "&case=" + c.width });
+      await page.until("sessionStorage.getItem('b6audit.testCase') === " + JSON.stringify(caseId) + " && !!document.querySelector('.home-custom-widget .score-card') && !!document.querySelector('.sales-kpi-value, .sales-dash-empty') && !document.querySelector('.home-lower-skeleton')", c.as + " " + c.width + " " + c.theme);
+      const m = await page.ev("document.documentElement.setAttribute('data-theme'," + JSON.stringify(c.theme) + ");" + measureScript());
       assert.ok(m, c.as + " measurements");
       assert.equal(m.theme, c.theme, JSON.stringify(m));
       assert.ok(m.kpiFont >= 18 && m.kpiFont <= 26, "KPI type " + m.kpiFont + " at " + c.width);
@@ -245,8 +245,9 @@ test("Home widgets keep readable type and large scorecards use four columns", { 
     }
 
     await page.cdp("Emulation.setDeviceMetricsOverride", { width: 1360, height: 900, deviceScaleFactor: 1, mobile: false });
-    await page.cdp("Page.navigate", { url: page.base + "/__setup.html?as=admin&theme=b6" });
-    await page.until("!!document.querySelector('.home-custom-widget .score-card')", "six scorecards");
+    await page.cdp("Page.navigate", { url: page.base + "/__setup.html?as=admin&theme=b6&case=six" });
+    await page.until("sessionStorage.getItem('b6audit.testCase') === 'admin:b6:six' && !!document.querySelector('.home-custom-widget .score-card') && !document.querySelector('.home-lower-skeleton')", "six scorecards");
+    await page.ev("document.documentElement.setAttribute('data-theme', 'b6')");
     await page.ev(`(() => {
       const grid = document.querySelector('.home-custom-widget[data-widget="scorecards"] .score-cards');
       const sample = grid && grid.querySelector(".score-card");

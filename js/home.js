@@ -289,6 +289,17 @@ function currentConfig(ctx) {
   return parseHomeLayoutConfig((ctx && ctx.layoutConfig) || readHomeLayoutConfig(ctx && ctx.storage, ctx && ctx.user));
 }
 
+function applyLayoutConfig(ctx, config) {
+  const parsed = parseHomeLayoutConfig(config);
+  const email = ctx.user && ctx.user.email;
+  ctx.layoutConfig = parsed;
+  ctx.layout = resolveActiveLayoutId(parsed);
+  if (ctx.user) ctx.user.homeLayoutConfig = parsed;
+  writeHomeLayoutConfig(ctx.storage, email, parsed);
+  if (ctx.onLayout) ctx.onLayout(ctx.layout);
+  return parsed;
+}
+
 function layoutTitle(config, layoutId) {
   if (layoutId === DEFAULT_HOME_LAYOUT_ID) return "Store Scorecard";
   const custom = findCustomLayout(config, layoutId);
@@ -1480,9 +1491,16 @@ function layoutEditorView(model, ctx, redraw) {
       redraw();
       return;
     }
+    const previous = currentConfig(ctx);
     closeEditor();
+    if (!ctx.viewingAs) applyLayoutConfig(ctx, checked.config);
     redraw();
-    persistLayoutConfig(ctx, checked.config, redraw, "Saved " + nextLayout.name + ".");
+    persistLayoutConfig(ctx, checked.config, redraw, "Saved " + nextLayout.name + ".").then((saved) => {
+      if (saved || ctx.viewingAs) return;
+      applyLayoutConfig(ctx, previous);
+      layoutNotice = { error: true, text: "That layout could not be saved. Home is showing the previous layout." };
+      redraw();
+    });
   });
   const cancel = el("button", "secondary", "Cancel");
   cancel.type = "button";

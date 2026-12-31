@@ -238,15 +238,19 @@ test("layout Save does not throw if the editor closes during a slow save", { ski
     await page.ev(`Array.from(document.querySelectorAll("button")).find((node) => node.textContent === "Edit").click()`);
     await page.until("!!document.querySelector('.home-layout-editor')", "editor");
     await page.ev(`window.__saveError = ""; window.addEventListener("error", (event) => { window.__saveError = String(event.message || ""); })`);
-    page.setSaveDelay(800);
+    page.setSaveDelay(1200);
     await page.ev(`Array.from(document.querySelectorAll('.home-widget-size')).find((node) => node.textContent === "Small").click()`);
     await page.nap(80);
     await page.ev(`Array.from(document.querySelectorAll("button")).find((node) => node.textContent === "Save").click()`);
     await page.nap(80);
-    const closedEarly = await page.ev("!document.querySelector('.home-layout-editor')");
-    assert.equal(closedEarly, true, "a successful Save should close the editor before the network returns");
+    const early = await page.ev(`({
+      editor: !!document.querySelector('.home-layout-editor'),
+      size: document.querySelector('.home-custom-widget[data-widget="salesLabor"]') && document.querySelector('.home-custom-widget[data-widget="salesLabor"]').dataset.size,
+    })`);
+    assert.equal(early.editor, false, "a successful Save should close the editor before the network returns");
+    assert.equal(early.size, "half", "Save should show the new Sales & Labor size before the server responds: " + JSON.stringify(early));
     await page.ev(`(() => { const size = Array.from(document.querySelectorAll('.home-widget-size')).find((node) => node.textContent === "Medium"); if (size) size.click(); const cancel = Array.from(document.querySelectorAll("button")).find((node) => node.textContent === "Cancel"); if (cancel) cancel.click(); const save = Array.from(document.querySelectorAll("button")).find((node) => node.textContent === "Save"); if (save) save.click(); })()`);
-    await page.nap(1200);
+    await page.nap(1600);
     const error = await page.ev("window.__saveError");
     assert.equal(/Cannot set properties of null/.test(error), false, error);
     await page.until("!!document.querySelector('.score-card') && !document.querySelector('.home-layout-editor')", "home after save");
