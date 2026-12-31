@@ -456,3 +456,16 @@ button.inv-load-now.inv-refresh-link:disabled { text-decoration: none; cursor: d
 .zig-split-total { grid-column: 1 / -1; margin: 4px 0 0; font-weight: 700; text-align: right; font-variant-numeric: tabular-nums; }
 .zig-split-item .inv-entry { flex-wrap: wrap; }
 .inv-focus .zig-split-total { text-align: center; margin-top: 8px; }
+.zig-split-fields .zig-split-case-label, .zig-split-fields .zig-split-sheet { width: 100%; box-sizing: border-box; min-height: 44px; font-size: 16px; }
+
+.zig-edit-location { display: grid; grid-template-columns: minmax(0, 2fr) minmax(72px, 1fr); align-items: start; gap: 6px 8px; margin: 6px 0; }
+.inv-edit-field .zig-edit-unit, .inv-edit-field .zig-edit-shelf, .inv-edit-field .zig-edit-new-unit { width: 100%; min-width: 0; min-height: 48px; box-sizing: border-box; padding: 6px 8px; font-size: 16px; text-overflow: ellipsis; touch-action: manipulation; }
+.zig-edit-new-unit-field { grid-column: 1 / -1; }
+@media (max-width: 480px) {
+  .inv-edit-row.zig-edit-location-row { grid-template-columns: 32px minmax(0, 1fr) auto; column-gap: 6px; }
+  .inv-edit-row.zig-edit-location-row > .inv-edit-info { display: contents; }
+  .inv-edit-row.zig-edit-location-row > .inv-drag { grid-column: 1; grid-row: 1; align-self: center; }
+  .inv-edit-row.zig-edit-location-row > .inv-edit-info > :first-child { grid-column: 2; grid-row: 1; align-self: center; }
+  .inv-edit-row.zig-edit-location-row > .inv-edit-moves { grid-column: 3; grid-row: 1; flex-direction: row; align-self: center; }
+  .inv-edit-row.zig-edit-location-row > .inv-edit-info > :not(:first-child) { grid-column: 1 / -1; }
+}
