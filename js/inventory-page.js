@@ -72,3 +72,8 @@ export function resetInventoryPage() {
   const host = document.getElementById("inventoryRoot");
   if (host) host.textContent = "";
 }
+
+// Leaving Inventory / Order for another page hides it; stop reading the count.
+export function pauseInventoryPageRefresh() {
+  if (app) app.pauseInventoryRefresh();
+}

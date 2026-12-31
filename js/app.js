@@ -174,7 +174,7 @@ import { bindPhotoModal, renderSettings, settingsPeopleRefreshNeeded } from "./s
 import { renderFeedback } from "./feedback.js";
 import { renderTeamMemberTuesday, showTeamMemberTuesdayMenu } from "./team-member-tuesday.js";
 import { renderBillsPage, resetBillsPage } from "./bills-page.js";
-import { renderInventoryPage, resetInventoryPage } from "./inventory-page.js";
+import { renderInventoryPage, resetInventoryPage, pauseInventoryPageRefresh } from "./inventory-page.js";
 import { renderZiggisQuizPage, resetZiggisQuizPage } from "./ziggis-quiz-page.js";
 import { renderDailyRecapPage, resetDailyRecapPage, refreshRecapIndicator } from "./daily-recap.js";
 import { confirmRecapLeave, maybeAutoOpenRecap, recapLeaveGuardActive, resetRecapAutoOpen } from "./daily-recap-auto-open.js";
@@ -505,6 +505,7 @@ function showShell(name) {
 function activate(name, route) {
   closeAccountMenu();
   const viewName = viewIdFor(name);
+  if (viewName !== "inventory") pauseInventoryPageRefresh();
   VIEWS.forEach((view) => {
     const el = document.getElementById("view-" + view);
     if (el) el.classList.toggle("active", view === viewName);

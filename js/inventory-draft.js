@@ -2,6 +2,8 @@
 // this device right away and sent to the server a moment later. Only what
 // changed is sent, so two people can count different areas at the same time.
 
+import { createLiveRefresh } from "./inventory-refresh.js";
+
 const PREFIX = "b6inventory.draft.v1:";
 const SAVE_AFTER_MS = 1500;
 const RETRY_AFTER_MS = 10000;
@@ -27,6 +29,9 @@ export function createDraftSaver(options) {
   let timer = null;
   let running = null;
   let stopped = false;
+  let activity = 0;
+  let holding = 0;
+  let live = null;
 
   const saver = {
     counts: Object.assign({}, options.counts),
@@ -74,6 +79,7 @@ export function createDraftSaver(options) {
   }
 
   function changed() {
+    activity += 1;
     writeLocal();
     if (options.send) setStatus("saving");
     schedule(SAVE_AFTER_MS);
@@ -82,6 +88,14 @@ export function createDraftSaver(options) {
   function clearSent(kind, sent) {
     Object.keys(sent).forEach((name) => {
       if (same(dirty[kind][name], sent[name])) delete dirty[kind][name];
+    });
+  }
+
+  function differences(before, after, excluded) {
+    const names = new Set(Object.keys(before || {}).concat(Object.keys(after || {})));
+    return Array.from(names).filter((name) => {
+      if (excluded && Object.prototype.hasOwnProperty.call(excluded, name)) return false;
+      return !same(before ? before[name] : undefined, after ? after[name] : undefined);
     });
   }
 
@@ -97,7 +111,12 @@ export function createDraftSaver(options) {
         saver.counts = Object.assign({}, reply.counts);
         saver.orders = Object.assign({}, reply.orders);
         overlay();
-        if (!same(before.counts, saver.counts) || !same(before.orders, saver.orders)) onRemote();
+        if (!same(before.counts, saver.counts) || !same(before.orders, saver.orders)) {
+          onRemote({
+            counts: differences(before.counts, saver.counts, Object.assign({}, batch.counts, dirty.counts)),
+            orders: differences(before.orders, saver.orders, Object.assign({}, batch.orders, dirty.orders)),
+          });
+        }
       }
       writeLocal();
       if (hasDirty()) schedule(SAVE_AFTER_MS);
@@ -132,8 +151,82 @@ export function createDraftSaver(options) {
     clearTimeout(timer);
     while (running) await running;
     if (stopped || !options.send || !hasDirty()) return;
+    activity += 1;
     running = send(opts);
-    try { await running; } finally { running = null; }
+    try { await running; } finally { running = null; activity += 1; }
+  };
+
+  saver.mergeRemote = (reply) => {
+    if (stopped) return false;
+    const incoming = reply && reply.session ? Number(reply.session.revision) : NaN;
+    if (Number.isFinite(incoming) && incoming < revision) return false;
+    const before = { counts: saver.counts, orders: saver.orders };
+    saver.counts = Object.assign({}, reply.counts);
+    saver.orders = Object.assign({}, reply.orders || saver.orders);
+    overlay();
+    // Advance only when this screen now holds everything the server holds.
+    if (!hasDirty() && Number.isFinite(incoming)) revision = incoming;
+    const counts = differences(before.counts, saver.counts, dirty.counts);
+    const orders = differences(before.orders, saver.orders, dirty.orders);
+    if (!same(before.counts, saver.counts) || !same(before.orders, saver.orders)) {
+      onRemote({ background: true, counts, orders });
+    }
+    return true;
+  };
+
+  saver.activity = () => activity;
+  saver.busy = () => stopped || running !== null || hasDirty() || holding > 0;
+  saver.holdRefresh = () => {
+    holding += 1;
+    activity += 1;
+    let released = false;
+    return () => {
+      if (released) return;
+      released = true;
+      holding -= 1;
+      activity += 1;
+    };
+  };
+  saver.refreshing = () => !!live;
+  saver.stopRefresh = () => { if (live) live.stop(); };
+  saver.startRefresh = (config) => {
+    if (stopped) return;
+    if (live) return;
+    const id = String(options.session.id);
+    const closedError = (reply) => {
+      const submitted = reply.session.status === "submitted";
+      return Object.assign(new Error(submitted ? "This count was already submitted." :
+        (config.discardedMessage || "That count was thrown away. Start a new one.")), {
+        code: submitted ? "already-submitted" : "session-closed",
+      });
+    };
+    const controller = createLiveRefresh({
+      immediate: config.immediate,
+      isOpen: config.isOpen,
+      activity: () => activity,
+      busy: () => saver.busy() || !!(config.busy && config.busy()),
+      read: config.read,
+      isClosed: (reply) => !!(reply && reply.session && String(reply.session.id) === id &&
+        reply.session.status && reply.session.status !== "draft"),
+      closedError,
+      close: (err) => {
+        // This device is submitting or throwing away the count itself.
+        // Its own request will show the result; if it fails, a later read checks again.
+        if (stopped || holding > 0) return;
+        saver.forget();
+        onClosed(err);
+      },
+      apply: (reply) => {
+        if (!reply || !reply.session || String(reply.session.id) !== id) return;
+        if (!reply.counts || typeof reply.counts !== "object" || Array.isArray(reply.counts)) return;
+        saver.mergeRemote(reply);
+      },
+      onStop: (stoppedController) => {
+        if (live === stoppedController) live = null;
+        if (config.onStop) config.onStop();
+      },
+    });
+    live = controller;
   };
   saver.flushSoon = () => { if (hasDirty()) schedule(300); };
   saver.pending = () => ({ counts: Object.assign({}, dirty.counts), orders: Object.assign({}, dirty.orders) });
@@ -143,6 +236,7 @@ export function createDraftSaver(options) {
   const onOnline = () => saver.flush();
   saver.stop = () => {
     stopped = true;
+    if (live) live.stop();
     clearTimeout(timer);
     if (typeof document !== "undefined" && document.removeEventListener) document.removeEventListener("visibilitychange", onHide);
     if (typeof window !== "undefined" && window.removeEventListener) window.removeEventListener("online", onOnline);

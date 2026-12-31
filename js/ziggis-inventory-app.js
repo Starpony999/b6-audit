@@ -294,6 +294,11 @@ async function openSession(id) {
     onStatus: B.paintSaveStatus, onRemote: B.showRemote,
     onClosed: (err) => { if (B) { B.closeCount(true); B.paintError("Count", err, back()); } },
   });
+  saver.readSession = async () => {
+    const r = await api("getZiggisSession", { sessionId: id }, { fresh: true, background: true });
+    if (r && r.counts) return Object.assign({}, r, { counts: toScreen(r.counts, saver.map) });
+    return r;
+  };
   if (session.workflow === "milk") items = countItems("milk", sourceItems("milk"), Z.milkWindowFromOrders(saver.orders, new Date()));
   saver.map = keyMap(items);
   // Unsent numbers saved on this device may carry an old unit.
@@ -324,6 +329,29 @@ function customFor(session) {
     startEdit: (area) => startEdit(session, area),
     paintEdit: (state) => paintEdit(session, state),
     paintReview: (blank) => paintReview(session, blank),
+    remoteChanged: (changes) => {
+      if (!changes || !changes.background || session.workflow !== "milk" || !B) return;
+      if ((changes.orders || []).indexOf(Z.MILK_WINDOW_KEY) === -1) return;
+      const open = B.count();
+      if (!open) return;
+      const next = milkItems(session);
+      open.items = next;
+      open.required = next;
+      open.saver.map = keyMap(next);
+      const win = milkWindowNow();
+      Array.from(B.host.querySelectorAll("[data-milk-window]")).forEach((n) => n.setAttribute("aria-pressed", String(n.getAttribute("data-milk-window") === win)));
+      Array.from(B.host.querySelectorAll(".zig-milk-window-copy")).forEach((n) => { n.textContent = Z.milkWindow(win).copy + "."; });
+      const byKey = new Map(next.map((item) => [item.area + "|" + item.itemNo, item]));
+      Array.from(B.host.querySelectorAll(".inv-item, .inv-focus-card")).forEach((card) => {
+        const item = byKey.get(card.getAttribute("data-key"));
+        const meta = card.querySelector(".inv-item-meta");
+        if (!item || !meta) return;
+        let tag = meta.querySelector(".inv-par");
+        if (!item.par) { if (tag) tag.remove(); return; }
+        if (!tag) { tag = B.el("span", { class: "inv-par" }); meta.append(tag); }
+        tag.textContent = "Par " + item.par;
+      });
+    },
   };
 }
 
@@ -654,8 +682,14 @@ function paintReview(session, blank) {
   else if (session.workflow === "frozen") parts.push(...frozenReview(session, saver));
   else parts.push(...simpleReview(session, saver));
 
-  let saved = null;
   const ensureSaved = async () => {
+    if (saved) return saved;
+    const release = saver.holdRefresh();
+    try { return await submitSaved(); }
+    finally { release(); }
+  };
+  let saved = null;
+  const submitSaved = async () => {
     if (saved) return saved;
     await saver.flush();
     const batch = saver.pending();
@@ -689,8 +723,10 @@ function paintReview(session, blank) {
   parts.push(status, submit);
   parts.push(button("Throw away this count", async () => {
     if (!window.confirm("Throw away this count? Everything entered so far will be gone.")) return;
+    const release = saver.holdRefresh();
     try { await api("saveZiggisDraft", { sessionId: session.id, discard: true }); B.closeCount(true); B.go("home"); }
     catch (err) { status.append(B.notice(err.message, "error")); }
+    finally { release(); }
   }, "secondary zig-discard", { disabled: B.readOnly() }));
   B.paint(parts);
 }
@@ -726,7 +762,7 @@ function simpleReview(session, saver) {
     const shown = lines.filter((l) => (showAll || l.orderQty > 0 || l.callout) && (!q || l.name.toLowerCase().includes(q)));
     shown.forEach((l) => {
       const ctl = orderControl(l, saver, refresh);
-      list.append(el("article", { class: "inv-line" }, [
+      list.append(el("article", { class: "inv-line", "data-item": l.id }, [
         el("div", { class: "inv-item-head" }, [el("h3", { text: l.name }), ctl.badge]),
         l.callout ? el("p", { class: "zig-callout", text: l.callout + " (buffer " + l.bufferPct + "%)" }) : null,
         el("div", { class: "inv-facts" }, [fact("On hand", shortQty(l.onHand)), fact("Par", shortQty(l.par)), fact("Suggested", String(l.suggested))]),
@@ -811,7 +847,7 @@ function frozenReview(session, saver) {
       const facts = el("div", { class: "inv-facts" });
       const ctl = orderControl(l, saver, refresh);
       const sold = numberInput(l.unitsSold, (v) => { saver.setOrder("s:" + l.id, v === null ? 0 : v); refresh(); }, { "aria-label": "Units sold for " + l.name, class: "zig-sold" });
-      const card = el("article", { class: "inv-line" }, [
+      const card = el("article", { class: "inv-line", "data-item": l.id }, [
         el("div", { class: "inv-item-head" }, [el("h3", { text: l.name }), ctl.badge]),
         el("p", { class: "inv-item-meta", text: l.unitsPerCase + " per case · " + shortQty(l.casesOnHand) + " unopened cases on hand" }),
         l.coldFoam ? el("p", { class: "zig-callout", text: Z.COLD_FOAM_REMINDER }) : null,

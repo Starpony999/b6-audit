@@ -1,7 +1,7 @@
 // Inventory / Order screens: pick a store, count area by area, review the
 // truck order, submit, and look back at past ones.
 
-import { api } from "./api.js";
+import { api, apiBusy } from "./api.js";
 import { hasCapabilityAtStore, storeChoiceLabel, STORE_CHOICES } from "./roles.js";
 import { formatChicagoWhen } from "./dates.js";
 import { readScreenCache, writeScreenCache, skeletonHtml } from "./screen-cache.js";
@@ -11,6 +11,7 @@ import {
   readTypedQty, requiredItems, shortQty,
 } from "./inventory-math.js";
 import { createDraftSaver } from "./inventory-draft.js";
+import { ENTRY_QUIET_MS, HINT_MS } from "./inventory-refresh.js";
 import { inventoryStoreConfig } from "./inventory-stores.js";
 import { createInventoryLoader, lastLoadedText } from "./inventory-load.js";
 import { renderZiggisInventory, resetZiggisInventory } from "./ziggis-inventory-app.js";
@@ -96,6 +97,7 @@ function paintError(title, err, back) {
 // ---- entry ----------------------------------------------------------------
 
 export function renderInventory(target, nextRoute, context) {
+  pauseInventoryRefresh();
   host = target;
   ctx = context;
   route = Object.assign({}, nextRoute);
@@ -411,6 +413,7 @@ async function openDraft(mine) {
       onStatus: paintSaveStatus, onRemote: showRemote,
       onClosed: paintClosed,
     });
+    saver.readSession = () => api("getInventorySession", { sessionId: id }, { fresh: true, background: true });
     const required = requiredItems(data.items, data.session.mode);
     current = { session: data.session, items: data.items, required, saver, area: "" };
     const codes = areaProgress(required, saver.counts).map((area) => area.code);
@@ -426,14 +429,286 @@ async function openDraft(mine) {
 
 function paintDraft() {
   if (!current || !ctx) return;
-  if (current.edit && route.inventoryView === "count") { paintEdit(); return; }
-  if (route.inventoryView === "review") paintReview();
+  if (current.edit && route.inventoryView === "count") paintEdit();
+  else if (route.inventoryView === "review") paintReview();
   else if (route.inventoryView === "count") paintCount();
+  startInventoryRefresh();
+  paintRemoteHints();
 }
 
+// ---- background refresh ---------------------------------------------------
+
+let lastEntryAt = 0;
+let pointerDownAt = 0;
+
+function noteEntry() { lastEntryAt = Date.now(); }
+
+function descendants(root) {
+  const out = [];
+  const walk = (node) => { Array.from((node && node.children) || []).forEach((child) => { out.push(child); walk(child); }); };
+  walk(root);
+  return out;
+}
+
+function hasAncestorClass(node, className) {
+  for (let n = node; n; n = n.parentElement) {
+    if (n.classList && n.classList.contains(className)) return true;
+  }
+  return false;
+}
+
+function viewHidden() {
+  for (let n = host; n; n = n.parentElement) {
+    if (n.classList && n.classList.contains("view") && !n.classList.contains("active")) return true;
+  }
+  return false;
+}
+
+function onEntryEvent(event) {
+  if (!current || !host || restoringReview) return;
+  const target = event.target;
+  if (event.type === "pointerup" || event.type === "pointercancel") { pointerDownAt = 0; return; }
+  if (event.type === "keydown") {
+    const key = String(event.key || "");
+    if (key.length === 1 || key === "Backspace" || key === "Delete" || key === "Enter") noteEntry();
+    return;
+  }
+  if (!target || !host.contains(target)) return;
+  if (event.type === "input") { noteEntry(); return; }
+  if (event.type === "pointerdown" || event.type === "click") {
+    if (event.type === "pointerdown") pointerDownAt = Date.now();
+    if (hasAncestorClass(target, "inv-keypad") || hasAncestorClass(target, "inv-qty-box") ||
+        hasAncestorClass(target, "inv-focus-box") || hasAncestorClass(target, "inv-order")) noteEntry();
+  }
+}
+
+const ENTRY_EVENTS = ["keydown", "input", "pointerdown", "pointerup", "pointercancel", "click"];
+
+function countEntryBusy() {
+  if (!current || !host) return true;
+  if (current.edit || openModal()) return true;
+  const active = document.activeElement;
+  if (active && host.contains(active)) {
+    const tag = String(active.tagName || "").toUpperCase();
+    if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || active.isContentEditable) return true;
+  }
+  const now = Date.now();
+  // The number keypad is docked on the count screen by default. Treat it as
+  // open for entry while it is in use, so an idle screen still gets updates.
+  if (lastEntryAt && now - lastEntryAt < ENTRY_QUIET_MS) return true;
+  if (pointerDownAt && now - pointerDownAt < ENTRY_QUIET_MS) return true;
+  return apiBusy();
+}
+
+export function pauseInventoryRefresh() {
+  if (current && current.saver && current.saver.stopRefresh) current.saver.stopRefresh();
+}
+
+function startInventoryRefresh() {
+  const open = current;
+  if (!open || !ctx || !open.saver.readSession || open.saver.refreshing() || viewHidden()) return;
+  if (route.inventoryView !== "count" && route.inventoryView !== "review") return;
+  const immediate = !!open.liveStarted;
+  open.liveStarted = true;
+  ENTRY_EVENTS.forEach((type) => document.addEventListener(type, onEntryEvent, true));
+  open.saver.startRefresh({
+    immediate,
+    read: open.saver.readSession,
+    discardedMessage: open.custom ? "This count was thrown away. Start a new one." : undefined,
+    isOpen: () => current === open && !!ctx && !!route &&
+      (route.inventoryView === "count" || route.inventoryView === "review") && !viewHidden(),
+    busy: countEntryBusy,
+    onStop: () => {
+      ENTRY_EVENTS.forEach((type) => document.removeEventListener(type, onEntryEvent, true));
+      pointerDownAt = 0;
+      lastEntryAt = 0;
+      clearRemoteHints(open);
+    },
+  });
+}
+
+function clearRemoteHints(open) {
+  if (open.hintTimer) clearTimeout(open.hintTimer);
+  open.hintTimer = null;
+  open.hintCounts = new Set();
+  open.hintOrders = new Set();
+  if (host) removeRemoteHints();
+}
+
+function removeRemoteHints() {
+  descendants(host).forEach((node) => {
+    if (node.classList && node.classList.contains("inv-remote-updated")) node.classList.remove("inv-remote-updated");
+    if (node.classList && node.classList.contains("inv-remote-hint")) node.remove();
+  });
+}
+
+function paintRemoteHints() {
+  if (!host) return;
+  removeRemoteHints();
+  if (!current) return;
+  const counts = current.hintCounts || new Set();
+  const orders = current.hintOrders || new Set();
+  if (!counts.size && !orders.size) return;
+  descendants(host).forEach((node) => {
+    if (!node.classList) return;
+    let changed = false;
+    if (node.classList.contains("inv-item") || node.classList.contains("inv-focus-card")) {
+      changed = counts.has(node.getAttribute("data-key"));
+    } else if (node.classList.contains("inv-line") && node.getAttribute("data-item") !== null) {
+      const id = node.getAttribute("data-item");
+      // Pizza Ranch review groups the same item across areas.
+      changed = orders.has(id) || Array.from(counts).some((key) => key.slice(key.indexOf("|") + 1) === id);
+    }
+    if (!changed) return;
+    node.classList.add("inv-remote-updated");
+    const heading = descendants(node).find((child) => child.tagName === "H2" || child.tagName === "H3");
+    (heading || node).append(el("span", { class: "inv-remote-hint", text: "Updated" }));
+  });
+}
+
+function rememberRemoteHints(changes) {
+  if (!current || !changes) return;
+  const counts = changes.counts || [];
+  const orders = changes.orders || [];
+  if (!counts.length && !orders.length) return;
+  const open = current;
+  if (!open.hintCounts) open.hintCounts = new Set();
+  if (!open.hintOrders) open.hintOrders = new Set();
+  counts.forEach((key) => open.hintCounts.add(key));
+  orders.forEach((key) => open.hintOrders.add(String(key).replace(/^(s|p):/, "")));
+  clearTimeout(open.hintTimer);
+  open.hintTimer = setTimeout(() => {
+    open.hintTimer = null;
+    open.hintCounts = new Set();
+    open.hintOrders = new Set();
+    if (current === open) paintRemoteHints();
+  }, HINT_MS);
+}
+
+function showCountRemoteInPlace(changes) {
+  const counts = changes && changes.counts ? changes.counts : null;
+  const show = (v) => (v === null || v === undefined ? "" : String(v));
+  if (layout() === "focus" && host.querySelector(".inv-focus")) {
+    if (current.focusRemote) current.focusRemote(counts);
+    updateProgress();
+    return;
+  }
+  if (current.listDraft && (!counts || counts.indexOf(current.listDraft.key) !== -1)) {
+    current.listDraft = null;
+    current.listReplace = true;
+  }
+  const items = new Map(current.required.map((item) => [itemKey(item), item]));
+  Array.from(host.querySelectorAll(".inv-list .inv-item")).forEach((card) => {
+    const key = card.getAttribute("data-key");
+    if (!items.has(key)) return;
+    const entry = current.saver.counts[key] || {};
+    const draft = current.listDraft && current.listDraft.key === key ? current.listDraft : null;
+    card.classList.toggle("is-counted", isEntered(entry));
+    Array.from(card.querySelectorAll(".inv-qty-box")).forEach((box) => {
+      const field = box.dataset.field;
+      const value = draft ? draft[field] : show(entry[field]);
+      const node = box.querySelector(".inv-qty-value");
+      if (node && node.textContent !== value) node.textContent = value;
+    });
+  });
+  updateProgress();
+}
+
+function refreshReviewKeepingPlace() {
+  const active = document.activeElement;
+  const focused = active && host.contains(active) ? active : null;
+  const x = typeof window !== "undefined" ? window.scrollX || 0 : 0;
+  const y = typeof window !== "undefined" ? window.scrollY || 0 : 0;
+  const before = descendants(host);
+  const isSearch = (n) => n.tagName === "INPUT" && (n.getAttribute("type") === "search" || n.type === "search");
+  const oldSearch = before.find(isSearch);
+  const searchText = oldSearch ? oldSearch.value : "";
+  const filtersBefore = before.filter((n) => n.classList.contains("inv-filter"));
+  const filterAt = filtersBefore.findIndex((n) => n.getAttribute("aria-pressed") === "true");
+  const detailsBefore = before.filter((n) => n.tagName === "DETAILS").map((n) => ({ key: n.className, open: !!n.open }));
+  const scrolls = before.filter((n) => n.scrollTop || n.scrollLeft).map((n) => ({ index: before.indexOf(n), tag: n.tagName, top: n.scrollTop, left: n.scrollLeft }));
+  const focusables = (nodes) => nodes.filter((n) => ["BUTTON", "INPUT", "SELECT", "TEXTAREA", "SUMMARY", "A"].indexOf(n.tagName) !== -1);
+  const oldFocusables = focusables(before);
+  const focusIndex = focused ? oldFocusables.indexOf(focused) : -1;
+  const errors = before.filter((n) => n.classList.contains("inv-notice-error")).map((n) => n.textContent);
+
+  paintDraft();
+
+  let after = descendants(host);
+  const filtersAfter = after.filter((n) => n.classList.contains("inv-filter"));
+  if (filterAt !== -1 && filtersAfter[filterAt] && filtersAfter[filterAt].getAttribute("aria-pressed") !== "true") {
+    filtersAfter[filterAt].click();
+  }
+  const newSearch = descendants(host).find(isSearch);
+  if (newSearch && searchText) {
+    newSearch.value = searchText;
+    restoringReview = true;
+    try { newSearch.dispatchEvent(new Event("input", { bubbles: true })); }
+    finally { restoringReview = false; }
+  }
+  if (errors.length) {
+    const statusNodes = descendants(host);
+    const submit = statusNodes.find((n) => n.classList.contains("inv-submit"));
+    const previous = submit && submit.parentElement ? submit.parentElement.children[submit.parentElement.children.indexOf(submit) - 1] : null;
+    if (previous && previous.getAttribute("aria-live") && !previous.textContent) {
+      errors.forEach((message) => previous.append(notice(message, "error")));
+    }
+  }
+  after = descendants(host);
+  const detailsAfter = after.filter((n) => n.tagName === "DETAILS");
+  detailsBefore.forEach((old, i) => {
+    if (detailsAfter[i] && detailsAfter[i].className === old.key) detailsAfter[i].open = old.open;
+  });
+  scrolls.forEach((old) => {
+    const n = after[old.index];
+    if (n && n.tagName === old.tag) { n.scrollTop = old.top; n.scrollLeft = old.left; }
+  });
+  if (focused) {
+    const nextFocusables = focusables(after);
+    let target = null;
+    if (focused.id) target = after.find((n) => n.id === focused.id) || null;
+    else if (focused.getAttribute("aria-label")) target = nextFocusables.find((n) => n.tagName === focused.tagName && n.getAttribute("aria-label") === focused.getAttribute("aria-label")) || null;
+    if (!target) {
+      const candidates = oldFocusables.filter((n) => n.tagName === focused.tagName && n.textContent === focused.textContent);
+      const at = candidates.indexOf(focused);
+      if (at !== -1 && focused.textContent) {
+        target = nextFocusables.filter((n) => n.tagName === focused.tagName && n.textContent === focused.textContent)[at] || null;
+      }
+    }
+    if (!target && focusIndex !== -1) target = nextFocusables[focusIndex] || null;
+    if (target && target.focus) target.focus({ preventScroll: true });
+  }
+  if (typeof window !== "undefined" && window.scrollTo) window.scrollTo(x, y);
+}
+
+let restoringReview = false;
+
 // Someone else counted something. Leave the box being typed in alone.
-function showRemote() {
+function showRemote(changes) {
   if (!current || !ctx) return;
+  rememberRemoteHints(changes);
+  try {
+    if (current.custom && current.custom.remoteChanged) current.custom.remoteChanged(changes);
+    if (changes && changes.background) {
+      if (current.edit && route.inventoryView === "count") return;
+      if (route.inventoryView === "count" && (host.querySelector(".inv-list") || host.querySelector(".inv-focus"))) {
+        showCountRemoteInPlace(changes);
+      } else if (route.inventoryView === "review") {
+        refreshReviewKeepingPlace();
+      }
+      return;
+    }
+    if (route.inventoryView === "count" && !current.edit && layout() === "focus" && host.querySelector(".inv-focus") && changes) {
+      showCountRemoteInPlace(changes);
+      return;
+    }
+    showSavedRemote();
+  } finally {
+    paintRemoteHints();
+  }
+}
+
+function showSavedRemote() {
   const active = document.activeElement;
   if (route.inventoryView === "count" && !current.edit && layout() !== "focus" && host.querySelector(".inv-list")) {
     current.listDraft = null;
@@ -453,6 +728,7 @@ function paintClosed(err) {
   const id = current && current.session.id;
   if (current) current.saver.stop();
   current = null;
+  unbindListKeys();
   if (!wasOpen) return;
   const actions = [button("Back to Inventory / Order", () => go("home"))];
   if (err.code === "already-submitted") actions.unshift(button("See what was submitted", () => go("record", { sessionId: id })));
@@ -740,6 +1016,7 @@ function paintListBoxes() {
 }
 
 function pickListBox(key, field) {
+  noteEntry();
   setActive(key, field);
   listDraftFor(key);
   // Picking a box selects what is there, so the first press replaces it.
@@ -751,6 +1028,7 @@ function pickListBox(key, field) {
 
 function listPress(k) {
   if (readOnly() || !current || !host || !host.querySelector(".inv-list")) return;
+  noteEntry();
   const key = current.activeKey;
   if (!key) return;
   const field = activeListField();
@@ -847,7 +1125,7 @@ function updateProgress() {
       : here.counted + "/" + here.total);
   }
   const pick = document.getElementById("invAreaPick");
-  if (pick) areas.forEach((area, i) => { if (pick.options[i]) pick.options[i].text = area.code + " " + area.name + " · " + area.counted + "/" + area.total; });
+  if (pick) areas.forEach((area, i) => { if (pick.options[i]) pick.options[i].text = areaTitle(area) + " · " + area.counted + "/" + area.total; });
   const text = document.getElementById("invLeft");
   if (text) text.textContent = left ? left + (left === 1 ? " item left" : " items left") : "Everything is counted";
   const bar = document.getElementById("invBarProgress");
@@ -1213,7 +1491,7 @@ function strip(label, item, onclick, next) {
   const count = el("span", { class: "inv-strip-count", text: countText(item) || (item.area !== current.area ? item.area + " " + item.areaName : "") });
   const word = el("span", { class: "inv-strip-label", text: label });
   // The Next strip mirrors the Previous strip: name first, "Next ›" on the far right.
-  return el("button", { type: "button", class: "inv-strip" + (next ? " inv-strip-next" : ""), onclick },
+  return el("button", { type: "button", class: "inv-strip" + (next ? " inv-strip-next" : ""), "data-strip": itemKey(item), onclick },
     next ? [name, count, word] : [word, name, count]);
 }
 
@@ -1243,7 +1521,7 @@ function focusView(item) {
     }
     const node = el("button", {
       type: "button", class: "inv-focus-box", "data-field": field, "aria-pressed": String(current.field === field), disabled: readOnly(),
-      onclick: () => { current.field = field; replace = true; showBoxes(); },
+      onclick: () => { noteEntry(); current.field = field; replace = true; showBoxes(); },
     }, [el("span", { class: "inv-focus-label", text: label }), el("span", { class: "inv-focus-value" })]);
     boxes[field] = node;
     return node;
@@ -1291,6 +1569,7 @@ function focusView(item) {
     go("review", { sessionId: current.session.id });
   };
   const press = (k) => {
+    noteEntry();
     const field = current.field === "e" && splits(item) ? "e" : "c";
     text[field] = keypadPress(text[field], k, replace && k !== "back");
     replace = false;
@@ -1341,6 +1620,20 @@ function focusView(item) {
     ]),
     pad,
   ]);
+  current.focusRemote = (keysChanged) => {
+    if (!keysChanged || keysChanged.indexOf(key) !== -1) {
+      const entry = current.saver.counts[key] || {};
+      text.c = entry.c === null || entry.c === undefined ? "" : String(entry.c);
+      text.e = entry.e === null || entry.e === undefined ? "" : String(entry.e);
+      replace = true;
+      showBoxes();
+    }
+    [[view.children[0], items[at - 1]], [view.children[2], items[at + 1]]].forEach(([node, neighbor]) => {
+      if (!node || !neighbor) return;
+      const shown = node.querySelector(".inv-strip-count");
+      if (shown) shown.textContent = countText(neighbor) || (neighbor.area !== current.area ? neighbor.area + " " + neighbor.areaName : "");
+    });
+  };
   current.focusKeys = { press, advance, previous };
   showBoxes();
   const card = view.querySelector(".inv-focus-card");
@@ -1404,17 +1697,21 @@ function paintReview() {
   const submit = button(ordering ? "Submit order" : "Submit inventory", async () => {
     submit.disabled = true;
     status.textContent = "";
+    const release = saver.holdRefresh();
     try {
       await saver.flush();
       const batch = saver.pending();
       await api("submitInventorySession", { sessionId: session.id, counts: batch.counts, orders: batch.orders });
       saver.forget();
       current = null;
+      unbindListKeys();
       go("record", { sessionId: session.id }, { replace: true });
     } catch (err) {
       if (err.code === "session-closed") { paintClosed(err); return; }
       submit.disabled = false;
       status.append(notice(err.message, "error"));
+    } finally {
+      release();
     }
   }, "inv-submit", { disabled: readOnly() });
   const parts = [
@@ -1535,7 +1832,7 @@ function orderCard(line, saver, refresh) {
   };
   show();
   const fact = (label, value) => el("div", { class: "inv-fact" }, [el("span", { text: label }), el("strong", { text: value })]);
-  return el("article", { class: "inv-line" }, [
+  return el("article", { class: "inv-line", "data-item": line.itemNo }, [
     el("div", { class: "inv-item-head" }, [el("h3", { text: line.description }), adjusted]),
     el("p", { class: "inv-item-meta", text: "Martin Bros " + martinItem(line.itemNo) + "  ·  Pack " + line.packSize +
       (line.areas.length > 1 ? "  ·  Counted in " + line.areas.length + " areas" : "") }),

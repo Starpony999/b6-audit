@@ -193,7 +193,17 @@ async function sendApi(action, payload, opts) {
   return data;
 }
 
+let otherRequests = 0;
+export function apiBusy() { return otherRequests > 0; }
+
 export async function api(action, payload, opts) {
+  const track = !(opts && opts.background);
+  if (track) otherRequests += 1;
+  try { return await apiCall(action, payload, opts); }
+  finally { if (track) otherRequests -= 1; }
+}
+
+async function apiCall(action, payload, opts) {
   if (activeViewAsPayload() && viewAsBlocks(action)) {
     noteViewAsBlocked();
     const blocked = new Error(VIEW_AS_BLOCKED_MESSAGE);
