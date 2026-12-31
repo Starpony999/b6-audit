@@ -208,7 +208,42 @@ export function countItems(workflow, items, milkWindow) {
       callout: item.callout || (item.coldFoam ? Z.COLD_FOAM_REMINDER : ""), source: item,
     };
   });
+  if (workflow === "monthly") return withFloorSection(out, data && data.floorOrder);
   return out;
+}
+
+// Monthly Inventory: Storage and On Floor are two separate counts of the same
+// item (c and e). Storage areas show only Storage; the On Floor section, after
+// the regular units and before Unit 99, shows only On Floor, in its own order.
+// The floor order is kept by item id, so moving shelves never changes it.
+export const FLOOR_AREA = "FLOOR";
+
+export function floorEligible(items) {
+  return items.filter((item) => !item.floorOnly && item.fields && item.fields.length === 2 && item.fields[1] === "On Floor");
+}
+
+export function floorListIds(items, floorOrder) {
+  const eligible = floorEligible(items).map((item) => item.itemNo);
+  if (!floorOrder || !Array.isArray(floorOrder.ids)) return eligible;
+  const known = new Set(eligible);
+  const removed = new Set((floorOrder.removed || []).map(String));
+  const saved = floorOrder.ids.map(String).filter((id, i, all) => known.has(id) && all.indexOf(id) === i);
+  const extra = eligible.filter((id) => saved.indexOf(id) === -1 && !removed.has(id));
+  return saved.concat(extra);
+}
+
+function withFloorSection(out, floorOrder) {
+  out.forEach((item) => { if (item.fields.length === 2) item.storageOnly = true; });
+  const byId = new Map(floorEligible(out).map((item) => [item.itemNo, item]));
+  const floor = floorListIds(out, floorOrder).map((id) => {
+    const base = byId.get(id);
+    return Object.assign({}, base, { area: FLOOR_AREA, areaName: "On Floor", floorOnly: true, storageOnly: false });
+  });
+  if (!floor.length) return out;
+  let at = out.findIndex((item) => item.area === "099");
+  if (at === -1) at = out.findIndex((item) => item.area === "998" || item.area === "999");
+  if (at === -1) at = out.length;
+  return out.slice(0, at).concat(floor, out.slice(at));
 }
 
 // Milk shows the Par for the order window picked on that Milk Order.
@@ -259,7 +294,7 @@ function pickMilkWindow(session, id) {
 
 function keyMap(items) {
   const map = {};
-  items.forEach((item) => { map[item.itemNo] = item.area + "|" + item.itemNo; });
+  items.forEach((item) => { if (!item.floorOnly) map[item.itemNo] = item.area + "|" + item.itemNo; });
   return map;
 }
 
@@ -378,12 +413,35 @@ function editRow(src) {
 
 function startEdit(session, area) {
   const open = B.count();
+  if (area === FLOOR_AREA) {
+    const rows = open.items.filter((item) => item.floorOnly).map((item) => ({ id: item.itemNo, name: item.description, item }));
+    const off = floorEligible(open.items).filter((item) => !rows.some((r) => r.id === item.itemNo)).map((item) => ({ id: item.itemNo, name: item.description }));
+    const savedRemoved = data.floorOrder && Array.isArray(data.floorOrder.removed) ? data.floorOrder.removed.map(String) : [];
+    return { area, floor: true, rows, off, removed: savedRemoved.filter((id) => off.some((item) => item.id === id)) };
+  }
   const rows = open.items.filter((item) => item.area === area).map((item) => editRow(item.source));
   return { area, rows, order: rows.map((r) => r.id).join(","), removed: [], added: 0 };
 }
 
+// An item moved across a shelf boundary takes the shelf of the items it now
+// sits among: the item above it, or the one below if it is at the very top.
+// Only the item that was moved changes shelf; its neighbours keep theirs.
+export function adoptMovedShelves(rows) {
+  rows.forEach((row, i) => {
+    if (!row.movedByUser) return;
+    if (row.unit !== row.start.unit || row.shelf !== row.start.shelf) return;
+    const placed = (n) => n && n.unit !== "";
+    const neighbour = placed(rows[i - 1]) ? rows[i - 1] : (i === 0 && placed(rows[1]) ? rows[1] : null);
+    if (!neighbour) return;
+    row.unit = neighbour.unit;
+    row.shelf = neighbour.shelf === "" ? "1" : neighbour.shelf;
+  });
+  return rows;
+}
+
 // Works out what an Edit save changes. Exported for tests.
 export function editChanges(rows, startOrder, others) {
+  adoptMovedShelves(rows);
   const touched = new Set();
   const shelfKey = (u, s) => Number(u) + ":" + Number(s);
   const reordered = rows.map((r) => r.id).join(",") !== startOrder;
@@ -457,6 +515,7 @@ export function vendorEditPayload(list, state, others) {
 }
 
 function paintEdit(session, state) {
+  if (state.floor) { paintFloorEdit(session, state); return; }
   const { el, button } = B;
   const status = el("p", { id: "invEditStatus", class: "inv-save", role: "status" });
   const list = el("ol", { class: "inv-edit-list" });
@@ -588,6 +647,73 @@ function otherItems(session, state) {
   const names = new Set(state.rows.map((r) => r.item.name.toLowerCase()));
   const list = session.workflow === "dry" ? data.catalog.dry : data.catalog[session.workflow] || [];
   return Z.sortByLocation(list.filter((item) => !here.has(item.id) && !names.has(item.name.toLowerCase())));
+}
+
+// Edit for the On Floor section: its own order, and which items are on the floor list.
+function paintFloorEdit(session, state) {
+  const { el, button } = B;
+  const status = el("p", { id: "invEditStatus", class: "inv-save", role: "status" });
+  const list = el("ol", { class: "inv-edit-list zig-floor-edit" });
+  state.rows.forEach((row, index) => {
+    const handle = el("button", { type: "button", class: "inv-drag", "aria-label": "Drag to move " + row.name, text: "≡" });
+    const li = el("li", { class: "inv-edit-row", "data-edit-index": String(index) }, [
+      handle,
+      el("div", { class: "inv-edit-info" }, [
+        el("strong", { text: row.name }),
+        el("p", { class: "inv-item-meta", text: (index + 1) + " · " + (row.item.meta || row.item.areaName || "") }),
+      ]),
+      el("div", { class: "inv-edit-moves" }, [
+        el("button", { type: "button", class: "secondary inv-move", "data-move": "up", "aria-label": "Move " + row.name + " up", text: "▲", disabled: index === 0, onclick: () => B.moveEditRow(index, -1) }),
+        el("button", { type: "button", class: "secondary inv-move", "data-move": "down", "aria-label": "Move " + row.name + " down", text: "▼", disabled: index === state.rows.length - 1, onclick: () => B.moveEditRow(index, 1) }),
+        button("Remove", () => {
+          state.rows.splice(index, 1);
+          state.off.push({ id: row.id, name: row.name });
+          if (!state.removed.includes(row.id)) state.removed.push(row.id);
+          paintFloorEdit(session, state);
+        }, "secondary zig-floor-remove", { "aria-label": "Remove " + row.name + " from the On Floor list" }),
+      ]),
+    ]);
+    B.addDrag(handle, li, list);
+    list.append(li);
+  });
+  const offList = el("ul", { class: "zig-floor-off" }, state.off.map((item) => el("li", {}, [
+    el("span", { text: item.name }),
+    button("Add", () => {
+      state.off = state.off.filter((other) => other.id !== item.id);
+      state.removed = state.removed.filter((id) => id !== item.id);
+      const base = floorEligible(B.count().items).find((other) => other.itemNo === item.id);
+      state.rows.push({ id: item.id, name: item.name, item: base || { meta: "" } });
+      paintFloorEdit(session, state);
+    }, "secondary zig-floor-add", { "aria-label": "Add " + item.name + " to the On Floor list" }),
+  ])));
+  const save = button("Save", async () => {
+    save.disabled = true;
+    status.textContent = "Saving…";
+    try {
+      const open = B.count();
+      await open.saver.flush();
+      const ids = state.rows.map((r) => r.id);
+      const reply = await api("saveZiggisFloorOrder", { store: store(), ids, removed: state.removed });
+      remember({ floorOrder: reply.floorOrder || { ids, removed: state.removed } });
+      const items = milkItems(session);
+      const before = byId(open.saver.counts);
+      open.saver.map = keyMap(items);
+      open.saver.counts = toScreen(before, open.saver.map);
+      B.setItems(items);
+      B.leaveEdit();
+      B.flashSaved("Saved");
+    } catch (err) { save.disabled = false; status.textContent = err.message; }
+  }, "inv-save-edit");
+  B.paint([
+    el("div", { class: "inv-count-bar" }, [button("← Cancel", B.leaveEdit, "secondary inv-back"),
+      el("div", { class: "inv-count-head" }, [el("div", { class: "inv-count-title" }, [el("strong", { text: "Edit On Floor order" })])])]),
+    el("p", { class: "muted inv-hint", text: "Put the floor items in the order you walk them. Remove items that are not counted on the floor, or add them back below. Counts are not changed." }),
+    state.rows.length ? list : el("p", { class: "muted", text: "No items are on the On Floor list." }),
+    el("h3", { class: "zig-floor-off-title", text: "Not on the On Floor list" }),
+    state.off.length ? offList : el("p", { class: "muted", text: "Every item is on the On Floor list." }),
+    el("div", { class: "inv-bar inv-edit-bar" }, [status, button("Cancel", B.leaveEdit, "secondary"), save]),
+  ]);
+  B.host.querySelector(".inv").classList.add("inv-counting", "inv-editing");
 }
 
 // ---- review ---------------------------------------------------------------
