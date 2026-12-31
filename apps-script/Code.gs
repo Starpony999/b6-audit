@@ -728,6 +728,7 @@ function dispatch_(body) {
     if (action === 'saveZiggisSettings') return saveZiggisSettings_(body, requireCapability_(user, 'inventory'));
     if (action === 'saveZiggisItems') return saveZiggisItems_(body, requireCapability_(user, 'inventory'));
     if (action === 'saveZiggisFloorOrder') return saveZiggisFloorOrder_(body, requireCapability_(user, 'inventory'));
+    if (action === 'saveZiggisUnitName') return saveZiggisUnitName_(body, requireCapability_(user, 'inventory'));
     if (action === 'saveZiggisParSheet') return saveZiggisParSheet_(body, requireCapability_(user, 'inventory'));
     if (action === 'submitZiggisPortal') return submitZiggisPortal_(body, requireCapability_(user, 'inventory'));
     if (action === 'getZiggisOrderJob') return getZiggisOrderJob_(body, requireCapability_(user, 'inventory'));
@@ -12422,6 +12423,38 @@ function saveZiggisFloorOrder_(body, user) {
   return { ok: true, store: store, floorOrder: { ids: ids, removed: removed } };
 }
 
+// Names managers give storage units, one record per store, separate from the
+// catalog, settings, floor order, and every count. The unit number never changes.
+function zigUnitNameRecord_(store) {
+  var entry = zigFind_(store + ':unitNames');
+  var saved = entry ? zigData_(entry) : null;
+  var names = {};
+  var source = saved && saved.names && typeof saved.names === 'object' ? saved.names : {};
+  Object.keys(source).forEach(function (unit) {
+    var name = source[unit];
+    if (/^[1-9][0-9]?$/.test(unit) && typeof name === 'string' && name.trim()) names[unit] = name.trim();
+  });
+  return { names: names, revision: entry ? Number(entry.revision) || 0 : 0 };
+}
+
+function saveZiggisUnitName_(body, user) {
+  var store = requireZigStore_(user, body.store);
+  var rawUnit = typeof body.unit === 'number' || typeof body.unit === 'string' ? String(body.unit).trim() : '';
+  if (!/^\d{1,2}$/.test(rawUnit) || Number(rawUnit) < 1 || Number(rawUnit) > 99) throw fail_('Unit should be 1 to 99.', 'bad-request');
+  if (typeof body.name !== 'string') throw fail_('Send the name for this unit.', 'bad-request');
+  var unit = String(Number(rawUnit));
+  var name = body.name.replace(/[\u0000-\u001f\u007f]/g, ' ').trim();
+  if (Array.from(name).length > 30) throw fail_('A unit name can be up to 30 characters.', 'bad-request');
+  var saved = zigUnitNameRecord_(store);
+  if ((saved.names[unit] || '') !== name) {
+    if (name) saved.names[unit] = name;
+    else delete saved.names[unit];
+    var written = zigPut_(store, 'unitNames', { names: saved.names }, user);
+    saved.revision = written ? Number(written.revision) || saved.revision + 1 : saved.revision + 1;
+  }
+  return { ok: true, store: store, unitNames: saved.names, unitNamesRevision: saved.revision };
+}
+
 // Locations, Pars, and daily usage. A location follows the item's name into
 // the other lists, so the monthly count walks the same shelves.
 // Milk and Pepsi items can also be added, renamed, and removed.
@@ -13064,7 +13097,10 @@ function getZiggisInventory_(body, user) {
   done.filter(function (e) { return e.workflow === 'monthly'; }).reverse().forEach(function (e) {
     months[e.summaryObj.period] = { period: e.summaryObj.period, totals: e.summaryObj.totals, id: String(e.docId) };
   });
-  return {
+  var unitNames = { names: {}, revision: 0 };
+  // Unit names are only labels. If they cannot be read, the count still opens.
+  try { unitNames = zigUnitNameRecord_(store); } catch (err) { console.error('Ziggi unit names could not be read.'); unitNames = null; }
+  var out = {
     ok: true, store: store, storeType: inventoryStoreConfig_(store).type, canManage: isAdmin_(user),
     catalog: zigCatalog_(store), settings: zigSettings_(store), feed: zigGet_(store, 'feed') || {},
     floorOrder: zigFloorOrder_(store),
@@ -13074,6 +13110,11 @@ function getZiggisInventory_(body, user) {
     loadedAt: inventoryLoadedAt_(store),
     emailReady: !!tuesdayProp_('ZIGGIS_MONTHLY_EMAIL_TO')
   };
+  if (unitNames) {
+    out.unitNames = unitNames.names;
+    out.unitNamesRevision = unitNames.revision;
+  }
+  return out;
 }
 
 function getZiggisSession_(body, user) {
