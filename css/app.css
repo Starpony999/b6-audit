@@ -1924,7 +1924,7 @@ button.cert-picked { outline: 3px solid var(--accent); }
   min-width: 0;
 }
 .home-section-head { justify-content: space-between; flex-wrap: wrap; }
-.home-section-head h2 { margin: 0; font-size: 1.15rem; min-width: 0; overflow-wrap: anywhere; }
+.home-section-head h2 { margin: 0; font-size: 1.15rem; min-width: 0; overflow-wrap: break-word; }
 .home-row { justify-content: space-between; flex-wrap: wrap; padding: 12px 0; border-top: 1px solid var(--line); }
 .home-row > div, .home-row > span:not(.home-initials):not(.store-badge):not(.log-pill) {
   min-width: 0;
@@ -2180,7 +2180,8 @@ button.cert-picked { outline: 3px solid var(--accent); }
   background: var(--card);
   border: 1px dashed var(--maroon);
   border-radius: 12px;
-  padding: 8px;
+  padding: 0 0 8px;
+  overflow: hidden;
 }
 .home-custom-widget.is-dragging { opacity: 0.65; }
 .home-custom-widget.is-drop-target,
@@ -2358,6 +2359,52 @@ button.cert-picked { outline: 3px solid var(--accent); }
 .home-sales-collapse strong { min-width: 0; }
 @media (min-width: 800px) {
   .home-starter-list { grid-template-columns: 1fr 1fr; }
+  .home-custom {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    margin-top: 0;
+  }
+  .home-custom-widget.is-half { grid-column: span 1; }
+  .home-custom-widget.is-one { grid-column: span 2; }
+  .home-custom-widget.is-two { grid-column: span 4; }
+  .home-custom-widget-body { overflow: hidden; }
+  .home-custom-widget-scale {
+    width: var(--home-widget-default-width, 100%);
+    zoom: var(--home-widget-box-scale, 1);
+    transform-origin: top left;
+  }
+  .home-custom-widget-scale :is(h1, h2, h3, h4, p, strong, small, label, li, em, .home-quick-app-name, .sales-kpi-label, .sales-kpi-value, .sales-kpi-sub) {
+    zoom: var(--home-widget-type-comp, 1);
+  }
+  .home-custom-widget-scale :is(.link-mark, .score-ring, .home-sales-collapse-icon) {
+    zoom: var(--home-widget-type-comp, 1);
+  }
+  .home-custom-widget[data-widget="scorecards"] .score-card {
+    display: grid;
+    grid-template-columns: 72px minmax(0, 1fr);
+    column-gap: 10px;
+    row-gap: 4px;
+    align-items: center;
+  }
+  .home-custom-widget[data-widget="scorecards"] .score-stats { display: contents; }
+  .home-custom-widget[data-widget="scorecards"] .score-ring {
+    grid-column: 1;
+    grid-row: 1 / span 3;
+  }
+  .home-custom-widget[data-widget="scorecards"] .score-card > strong,
+  .home-custom-widget[data-widget="scorecards"] .score-card > p,
+  .home-custom-widget[data-widget="scorecards"] .score-stats p {
+    grid-column: 2;
+  }
+  .home-custom-widget[data-widget="scorecards"] .score-pill {
+    grid-column: 1 / -1;
+    justify-self: start;
+    margin-top: 2px;
+    padding: 2px 8px;
+    white-space: nowrap;
+  }
+}
+@media (min-width: 1140px) {
+  main:has(.home-layout-workspace) { max-width: 1132px; }
   .home-layout-workspace {
     grid-template-columns: 220px minmax(0, 1fr);
     align-items: start;
@@ -2370,13 +2417,6 @@ button.cert-picked { outline: 3px solid var(--accent); }
     display: grid;
     overflow: visible;
   }
-  .home-custom {
-    grid-template-columns: repeat(4, minmax(0, 1fr));
-    margin-top: 0;
-  }
-  .home-custom-widget.is-half { grid-column: span 1; }
-  .home-custom-widget.is-one { grid-column: span 2; }
-  .home-custom-widget.is-two { grid-column: span 4; }
 }
 .home-chips { flex-wrap: wrap; }
 .home-chip {
@@ -3465,6 +3505,7 @@ a.home-quick-app {
   display: flex;
   align-items: center;
   gap: 10px;
+  min-width: 0;
   min-height: 48px;
   padding: 10px 12px;
   border-radius: 12px;
@@ -3473,6 +3514,32 @@ a.home-quick-app {
   text-decoration: none;
   font-weight: 700;
   border: 1px solid var(--line);
+}
+.home-quick-app-name {
+  min-width: 0;
+  overflow-wrap: break-word;
+  word-break: normal;
+}
+.home-custom-widget.is-half .home-quick-app-grid {
+  grid-template-columns: repeat(auto-fill, minmax(44px, 1fr));
+  gap: 8px;
+}
+.home-custom-widget.is-half a.home-quick-app {
+  justify-content: center;
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  min-height: 48px;
+  padding: 8px;
+  gap: 0;
+}
+.home-custom-widget.is-half .home-quick-app-grid,
+.home-custom-widget.is-half .home-quick-apps {
+  min-width: 0;
+  max-width: 100%;
+}
+.home-custom-widget.is-half .home-quick-app-name {
+  display: none;
 }
 .view-funzone.active {
   display: flex;
