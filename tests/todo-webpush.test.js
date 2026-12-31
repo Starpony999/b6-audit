@@ -19,9 +19,13 @@ function makeClientSub(endpoint = 'https://push.example.test/sub/abc123') {
 function makeVapidPair() {
   const ecdh = crypto.createECDH('prime256v1');
   ecdh.generateKeys();
+  // Node can omit a leading zero, so pad back to the 32-byte P-256 size.
+  const raw = ecdh.getPrivateKey();
+  const privateKey = Buffer.alloc(32);
+  raw.copy(privateKey, 32 - raw.length);
   return {
     publicKey: ecdh.getPublicKey().toString('base64url'),
-    privateKey: ecdh.getPrivateKey().toString('base64url'),
+    privateKey: privateKey.toString('base64url'),
     pubBuf: ecdh.getPublicKey(),
   };
 }
