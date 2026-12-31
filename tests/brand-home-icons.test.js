@@ -201,7 +201,7 @@ test("the page picks the brand early in the head, and sign-in updates it", () =>
   assert.ok(early < html.indexOf("<body"), "early script is in the head");
   assert.match(html, /apple-touch-icon-" \+ brand/);
   assert.match(read("js/app.js"), /rememberUserHomeBrand\(data\.user, state\.stores, document, localStorage\)/);
-  assert.match(read("sw.js"), /CACHE_NAME = "b6-static-v8"/);
+  assert.match(read("sw.js"), /CACHE_NAME = "b6-static-v9"/);
 });
 
 function bootAdmin(h) {
