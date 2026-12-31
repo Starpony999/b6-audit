@@ -69,26 +69,33 @@ test("Settings background redraw keeps a typed mobile number, View as search, an
   const mobile = root.querySelector("#settingsMobile");
   mobile.value = "5550199";
   mobile.focus();
-  const search = root.querySelector("#viewAsSearch");
+  renderSettings(root, ctx);
+  assert.equal(root.querySelector("#settingsMobile").value, "5550199");
+  assert.equal(document.activeElement, root.querySelector("#settingsMobile"));
+
+  const viewRoot = document.createElement("div");
+  document.body.appendChild(viewRoot);
+  const viewCtx = Object.assign({}, ctx, { section: "view-as" });
+  renderSettings(viewRoot, viewCtx);
+  const search = viewRoot.querySelector("#viewAsSearch");
   search.value = "Bri";
   search.dispatchEvent({ type: "input" });
   search.focus();
 
-  renderSettings(root, Object.assign({}, ctx, {
+  renderSettings(viewRoot, Object.assign({}, viewCtx, {
     people: [
       { userId: "brian-1", name: "Brian", email: "brian@example.com", active: true },
       { userId: "sam-1", name: "Sam", email: "sam@example.com", active: true },
     ],
   }));
 
-  assert.equal(root.querySelector("#settingsMobile").value, "5550199");
-  assert.equal(root.querySelector("#viewAsSearch").value, "Bri");
-  assert.equal(document.activeElement, root.querySelector("#viewAsSearch"));
-  assert.match(root.querySelector("#viewAsPeople").textContent, /Brian/);
-  assert.equal(root.querySelector("#viewAsPeople").textContent.includes("Sam"), false);
+  assert.equal(viewRoot.querySelector("#viewAsSearch").value, "Bri");
+  assert.equal(document.activeElement, viewRoot.querySelector("#viewAsSearch"));
+  assert.match(viewRoot.querySelector("#viewAsPeople").textContent, /Brian/);
+  assert.equal(viewRoot.querySelector("#viewAsPeople").textContent.includes("Sam"), false);
 });
 
-test("Settings redraw keeps the selected company, layout, View as role, and store boxes", () => {
+test("Settings redraw keeps the selected company, View as role, and store boxes", () => {
   const root = document.createElement("div");
   document.body.appendChild(root);
   const storage = memory();
@@ -116,26 +123,30 @@ test("Settings redraw keeps the selected company, layout, View as role, and stor
   };
   renderSettings(root, ctx);
   const company = Array.from(root.querySelectorAll("input")).find((input) => input.name === "settingsCompany" && input.value === "ziggis");
-  const layout = Array.from(root.querySelectorAll("input")).find((input) => input.name === "settingsLayout" && input.value === "custom-morning");
-  const role = Array.from(root.querySelectorAll("input")).find((input) => input.name === "viewAsRole" && input.value === "manager");
-  const store = Array.from(root.querySelectorAll("input")).find((input) => input.name === "viewAsStore" && input.value === "WZ");
-  assert.ok(company && layout && role && store, "choice inputs are on the page");
+  assert.ok(company, "company choices are on the main Settings page");
   company.checked = true;
-  layout.checked = true;
-  role.checked = true;
-  store.checked = true;
   root.querySelector("#settingsMobile").value = "5550144";
 
   renderSettings(root, ctx);
 
-  const checked = (name, value) => Array.from(root.querySelectorAll("input")).some((input) => input.name === name && input.value === value && input.checked);
-  assert.equal(checked("settingsCompany", "ziggis"), true);
-  assert.equal(checked("settingsLayout", "custom-morning"), true);
-  assert.equal(checked("settingsLayout", "scorecard"), false);
-  assert.equal(checked("viewAsRole", "manager"), true);
-  assert.equal(checked("viewAsStore", "WZ"), true);
-  assert.equal(checked("viewAsStore", "WPR"), false);
+  const checkedOn = (host, name, value) => Array.from(host.querySelectorAll("input")).some((input) => input.name === name && input.value === value && input.checked);
+  assert.equal(checkedOn(root, "settingsCompany", "ziggis"), true);
   assert.equal(root.querySelector("#settingsMobile").value, "5550144");
+  assert.equal(root.querySelector("#settings-layout"), null);
+
+  const viewRoot = document.createElement("div");
+  document.body.appendChild(viewRoot);
+  const viewCtx = Object.assign({}, ctx, { section: "view-as" });
+  renderSettings(viewRoot, viewCtx);
+  const role = Array.from(viewRoot.querySelectorAll("input")).find((input) => input.name === "viewAsRole" && input.value === "manager");
+  const store = Array.from(viewRoot.querySelectorAll("input")).find((input) => input.name === "viewAsStore" && input.value === "WZ");
+  assert.ok(role && store, "View as choices are on the View as page");
+  role.checked = true;
+  store.checked = true;
+  renderSettings(viewRoot, viewCtx);
+  assert.equal(checkedOn(viewRoot, "viewAsRole", "manager"), true);
+  assert.equal(checkedOn(viewRoot, "viewAsStore", "WZ"), true);
+  assert.equal(checkedOn(viewRoot, "viewAsStore", "WPR"), false);
 });
 
 test("certification builder skips the background redraw after the editor is dirty", async () => {

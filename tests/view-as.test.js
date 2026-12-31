@@ -492,6 +492,7 @@ test("settings offers view as only for an admin, and a blocked save is not sent"
     storage: memory(),
     api() { return Promise.resolve({}); },
     canViewAs: true,
+    section: "view-as",
     levels: STORE_LEVELS,
     storeChoices: [
       { code: "WPR", label: "Pizza Ranch Wentzville" },

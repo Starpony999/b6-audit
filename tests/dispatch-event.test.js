@@ -224,6 +224,7 @@ test("Settings restore re-applies a typed View as search", () => {
     storage: memory(),
     api() { return Promise.resolve({}); },
     canViewAs: true,
+    section: "view-as",
     levels: STORE_LEVELS,
     storeChoices: [{ code: "WPR", label: "Pizza Ranch Wentzville" }],
     people: [

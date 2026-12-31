@@ -170,7 +170,7 @@ import {
   storesForTodoCreate,
 } from "./todo-create.js";
 import { detectPhotoEnvironment, mountRequiredPhoto } from "./profile-photo.js";
-import { bindPhotoModal, renderSettings, settingsPeopleRefreshNeeded } from "./settings.js";
+import { bindPhotoModal, paintSettingsChrome, renderSettings, settingsPeopleRefreshNeeded } from "./settings.js";
 import { renderFeedback } from "./feedback.js";
 import { renderTeamMemberTuesday, showTeamMemberTuesdayMenu } from "./team-member-tuesday.js";
 import { renderBillsPage, resetBillsPage } from "./bills-page.js";
@@ -1068,6 +1068,7 @@ function showHome() {
 function paintSettingsPage(route, people, peopleError, peopleLoading) {
   const root = document.getElementById("settingsRoot");
   if (!root || routeFromHash(location.hash || "").name !== "settings") return;
+  paintSettingsChrome(route);
   const canViewAs = state.actorAdmin && !state.viewingAs;
   renderSettings(root, {
     user: state.user,
@@ -4412,6 +4413,11 @@ async function init() {
       closeSiteNav();
       closeAccountMenu();
       if (nav.dataset.nav === "settings") {
+        const href = typeof nav.getAttribute === "function" ? String(nav.getAttribute("href") || "") : "";
+        if (href.charAt(0) === "#") {
+          go(routeFromHash(href));
+          return;
+        }
         go({ name: "settings", section: nav.dataset.section || "" });
         return;
       }

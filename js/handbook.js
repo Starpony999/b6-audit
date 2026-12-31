@@ -280,15 +280,15 @@ export async function renderHandbookPage(root, ctx) {
     const note = document.createElement("p");
     note.className = "muted";
     note.textContent = isAdmin(user)
-      ? "No handbook is set yet. Open Settings to add one."
+      ? "No handbook is set yet. Open Settings, Employee Handbook to add one."
       : "Your handbook is not available yet.";
     root.appendChild(note);
     if (isAdmin(user)) {
       const link = document.createElement("a");
       link.className = "button";
-      link.href = "#/settings";
+      link.href = "#/settings/handbook";
       link.setAttribute("data-nav", "settings");
-      link.textContent = "Open Settings";
+      link.textContent = "Open Employee Handbook";
       root.appendChild(link);
     }
     return;
@@ -327,7 +327,7 @@ async function paintHandbookViewer(root, ctx, status, brand, brands) {
     if (isAdmin(ctx.user)) {
       const link = document.createElement("a");
       link.className = "button handbook-open";
-      link.href = "#/settings";
+      link.href = "#/settings/handbook";
       link.setAttribute("data-nav", "settings");
       link.textContent = "Set this handbook in Settings";
       root.appendChild(link);

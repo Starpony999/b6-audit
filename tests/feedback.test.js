@@ -91,7 +91,7 @@ test("Feedback has its own signed-in address", () => {
   assert.equal(forcedSessionRoute(ready, { name: "feedback" }), null);
 });
 
-test("Feedback is linked only from the footer, profile menu, and Settings", () => {
+test("Feedback is linked from the footer and profile menu, not from Settings", () => {
   const html = read("index.html");
   const nav = siteNavHtml(html);
   const drop = profileDropHtml(html);
@@ -122,13 +122,8 @@ test("Feedback is linked only from the footer, profile menu, and Settings", () =
     storage: memory(),
     api() { return Promise.resolve({}); },
   });
-  const card = root.querySelector("#settings-feedback");
-  assert.ok(card);
-  assert.equal(card.querySelector("h2").textContent, "Feedback");
-  const link = card.querySelector('a[href="#/feedback"]');
-  assert.ok(link);
-  assert.equal(link.getAttribute("data-nav"), "feedback");
-  assert.equal(link.textContent, "Send feedback");
+  assert.equal(root.querySelector("#settings-feedback"), null);
+  assert.equal(root.textContent.includes("Send feedback"), false);
 });
 
 test("the Feedback form shows the signed-in person and the four types", () => {

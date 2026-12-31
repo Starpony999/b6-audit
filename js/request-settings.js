@@ -5,7 +5,7 @@ const STORE_LABELS = {
   CPR: "Pizza Ranch Cottleville",
 };
 
-function canSeeRequestSettings(user) {
+export function canSeeRequestSettings(user) {
   if (!user) return false;
   if (isAdmin(user)) return true;
   const roles = user.storeRoles && typeof user.storeRoles === "object" ? user.storeRoles : {};

@@ -1,16 +1,4 @@
-import { renderStoreIpadSettingsCard } from "./store-ipad.js";
-import {
-  CUSTOM_LAYOUT_CAP_MESSAGE,
-  DEFAULT_HOME_LAYOUT_ID,
-  HOME_LAYOUTS,
-  MAX_CUSTOM_LAYOUTS,
-  findCustomLayout,
-  parseHomeLayoutConfig,
-  readHomeLayout,
-  readHomeLayoutConfig,
-  writeHomeLayoutConfig,
-} from "./home-layout.js";
-import { layoutPreviewSrc, layoutPreviewTheme } from "./layout-previews.js";
+import { renderStoreIpadSettingsCard, canManageStoreIpads } from "./store-ipad.js";
 import {
   companyChoices,
   companyLabel,
@@ -19,13 +7,66 @@ import {
   isAvatarDataUrl,
   readCompany,
 } from "./profile.js";
+import { isAdmin } from "./roles.js";
 import { renderAdminSettingsCard } from "./admin-nav.js";
 import { renderNewsSettingsCard } from "./news.js";
-import { renderRequestAssignmentCard } from "./request-settings.js";
+import { canSeeRequestSettings, renderRequestAssignmentCard } from "./request-settings.js";
 import { renderRecapClosingSettingsCard } from "./daily-recap-closing-settings.js";
 import { renderHandbookSettingsCard } from "./handbook.js";
-import { VIEW_AS_BLOCKED_MESSAGE, renderViewAsCard } from "./view-as.js";
+import { renderViewAsCard } from "./view-as.js";
 import { captureFieldState, restoreFieldState } from "./refresh-guard.js";
+
+export const SETTINGS_SUBPAGES = [
+  { id: "view-as", title: "View as", blurb: "See the app as another level or person." },
+  { id: "store-requests", title: "Store requests", blurb: "Choose who gets donation, fundraiser, and catering To-Dos." },
+  { id: "daily-recap", title: "Daily Recap", blurb: "Set when each Ziggi's store closes." },
+  { id: "store-ipads", title: "Store iPads", blurb: "Turn a store iPad on or manage the ones already set up." },
+  { id: "handbook", title: "Employee Handbook", blurb: "Set the current handbook for each brand." },
+];
+
+const SETTINGS_SUBPAGE_IDS = SETTINGS_SUBPAGES.map((page) => page.id);
+
+export function settingsSubpage(section) {
+  const id = String(section || "");
+  return SETTINGS_SUBPAGES.find((page) => page.id === id) || null;
+}
+
+export function canOpenSettingsSubpage(user, ctx, pageId) {
+  if (!user) return false;
+  const id = String(pageId || "");
+  if (id === "view-as") return !!(ctx && ctx.canViewAs);
+  if (id === "store-requests") return canSeeRequestSettings(user);
+  if (id === "daily-recap") return isAdmin(user) && !(ctx && ctx.viewingAs);
+  if (id === "store-ipads") {
+    return !!(ctx && ctx.storeIpad) && !(ctx && ctx.viewingAs) && canManageStoreIpads(user);
+  }
+  if (id === "handbook") return isAdmin(user) && !(ctx && ctx.viewingAs);
+  return false;
+}
+
+export function settingsSubpagesFor(user, ctx) {
+  return SETTINGS_SUBPAGES.filter((page) => canOpenSettingsSubpage(user, ctx, page.id));
+}
+
+export function paintSettingsChrome(route, doc) {
+  const documentRef = doc || (typeof document !== "undefined" ? document : null);
+  if (!documentRef) return;
+  const back = documentRef.getElementById("settingsBack");
+  const title = documentRef.getElementById("settingsTitle");
+  const page = settingsSubpage(route && route.section);
+  if (back) {
+    if (page) {
+      back.setAttribute("href", "#/settings");
+      back.setAttribute("data-nav", "settings");
+      back.textContent = "← Settings";
+    } else {
+      back.setAttribute("href", "#/home");
+      back.setAttribute("data-nav", "home");
+      back.textContent = "← Home";
+    }
+  }
+  if (title) title.textContent = page ? page.title : "Settings";
+}
 
 function clear(node) {
   while (node.firstChild) node.removeChild(node.firstChild);
@@ -47,6 +88,75 @@ function avatarPreview(user, pending) {
   }
   box.append(img, initials);
   return box;
+}
+
+function noAccessCard() {
+  const card = document.createElement("section");
+  card.className = "card settings-no-access";
+  card.id = "settings-no-access";
+  const title = document.createElement("h2");
+  title.textContent = "This page isn't available";
+  const note = document.createElement("p");
+  note.className = "muted";
+  note.textContent = "You don't have access to this Settings page.";
+  card.append(title, note);
+  return card;
+}
+
+function adminPageRow(page) {
+  const link = document.createElement("a");
+  link.className = "settings-admin-page";
+  link.setAttribute("href", "#/settings/" + page.id);
+  link.setAttribute("data-nav", "settings");
+  link.setAttribute("data-settings-page", page.id);
+  const copy = document.createElement("span");
+  copy.className = "settings-admin-page-copy";
+  const strong = document.createElement("strong");
+  strong.textContent = page.title;
+  const note = document.createElement("span");
+  note.className = "muted";
+  note.textContent = page.blurb;
+  copy.append(strong, note);
+  const chevron = document.createElement("span");
+  chevron.className = "settings-admin-page-go";
+  chevron.setAttribute("aria-hidden", "true");
+  chevron.textContent = "›";
+  link.append(copy, chevron);
+  return link;
+}
+
+function adminArea(user, ctx) {
+  const shortcuts = renderAdminSettingsCard(user);
+  const pages = settingsSubpagesFor(user, ctx);
+  const newsCard = renderNewsSettingsCard(user, ctx);
+  if (!shortcuts && !pages.length && !newsCard) return [];
+  const nodes = [];
+  const card = document.createElement("section");
+  card.className = "card";
+  card.id = "settings-admin";
+  const title = document.createElement("h2");
+  title.textContent = "Admin";
+  card.appendChild(title);
+  if (shortcuts) {
+    const note = shortcuts.querySelector("p.muted");
+    const row = shortcuts.querySelector(".settings-admin-links");
+    if (note) card.appendChild(note);
+    if (row) card.appendChild(row);
+  } else {
+    const note = document.createElement("p");
+    note.className = "muted";
+    note.textContent = "Tools for the permissions on this account.";
+    card.appendChild(note);
+  }
+  if (pages.length) {
+    const list = document.createElement("div");
+    list.className = "settings-admin-pages";
+    pages.forEach((page) => list.appendChild(adminPageRow(page)));
+    card.appendChild(list);
+  }
+  nodes.push(card);
+  if (newsCard) nodes.push(newsCard);
+  return nodes;
 }
 
 function optionRow(name, value, title, blurb, checked) {
@@ -103,29 +213,33 @@ export function renderSettings(root, ctx) {
     return;
   }
 
-  if (ctx.canViewAs) {
-    const doc = root.ownerDocument || (typeof document !== "undefined" ? document : null);
-    if (doc) root.appendChild(renderViewAsCard(doc, ctx));
+  const section = String(ctx.section || "");
+  if (SETTINGS_SUBPAGE_IDS.indexOf(section) !== -1) {
+    if (!canOpenSettingsSubpage(user, ctx, section)) {
+      root.appendChild(noAccessCard());
+      restoreFieldState(root, draft);
+      return;
+    }
+    const pageCard = subpageCard(section, user, ctx);
+    if (pageCard) root.appendChild(pageCard);
+    else root.appendChild(noAccessCard());
+    restoreFieldState(root, draft);
+    const search = root.querySelector("#viewAsSearch");
+    if (search && search.value) search.dispatchEvent(new Event("input", { bubbles: true }));
+    if (draft.focusId || draft.focusName) return;
+    if (section === "view-as") {
+      const field = root.querySelector("#viewAsSearch");
+      if (field) field.focus();
+    }
+    return;
   }
-  const adminCard = renderAdminSettingsCard(user);
-  if (adminCard) root.appendChild(adminCard);
-  const newsCard = renderNewsSettingsCard(user, ctx);
-  if (newsCard) root.appendChild(newsCard);
-  const requestCard = renderRequestAssignmentCard(user, ctx);
-  if (requestCard) root.appendChild(requestCard);
-  const closingCard = renderRecapClosingSettingsCard(user, ctx);
-  if (closingCard) root.appendChild(closingCard);
-  const handbookCard = renderHandbookSettingsCard(user, ctx);
-  const storeIpadCard = ctx.storeIpad ? renderStoreIpadSettingsCard(user, Object.assign({}, ctx, ctx.storeIpad)) : null;
-  if (handbookCard) root.appendChild(handbookCard);
-  if (storeIpadCard) root.appendChild(storeIpadCard);
+
+  adminArea(user, ctx).forEach((node) => root.appendChild(node));
   root.appendChild(photoCard(user, ctx));
   root.appendChild(mobileCard(user, ctx));
+  root.appendChild(passwordCard(previous, ctx));
   const companies = companyChoices(stores);
   if (companies.length > 1) root.appendChild(companyCard(user, stores, companies, ctx));
-  root.appendChild(layoutCard(user, ctx));
-  root.appendChild(passwordCard(previous, ctx));
-  root.appendChild(feedbackCard());
   const logout = document.createElement("button");
   logout.type = "button";
   logout.className = "secondary settings-logout";
@@ -134,8 +248,6 @@ export function renderSettings(root, ctx) {
   root.appendChild(logout);
 
   restoreFieldState(root, draft);
-  const search = root.querySelector("#viewAsSearch");
-  if (search && search.value) search.dispatchEvent(new Event("input", { bubbles: true }));
 
   if (draft.focusId || draft.focusName) return;
   if (ctx.section === "password") {
@@ -148,33 +260,21 @@ export function renderSettings(root, ctx) {
     const field = root.querySelector("#settingsMobile");
     if (card && card.scrollIntoView) card.scrollIntoView({ block: "start" });
     if (field) field.focus();
-  } else if (ctx.section === "view-as") {
-    const card = root.querySelector("#settings-view-as");
-    const field = root.querySelector("#viewAsSearch");
-    if (card && card.scrollIntoView) card.scrollIntoView({ block: "start" });
-    if (field) field.focus();
   }
 }
 
-function feedbackCard() {
-  const card = document.createElement("section");
-  card.className = "card";
-  card.id = "settings-feedback";
-  const title = document.createElement("h2");
-  title.textContent = "Feedback";
-  const note = document.createElement("p");
-  note.className = "muted";
-  note.textContent = "Send a suggestion, a visual note, a bug, or anything else. Your username and email are saved with it.";
-  const actions = document.createElement("p");
-  actions.className = "nav-row";
-  const link = document.createElement("a");
-  link.className = "button";
-  link.setAttribute("href", "#/feedback");
-  link.setAttribute("data-nav", "feedback");
-  link.textContent = "Send feedback";
-  actions.appendChild(link);
-  card.append(title, note, actions);
-  return card;
+function subpageCard(section, user, ctx) {
+  if (section === "view-as") {
+    const doc = (typeof document !== "undefined" ? document : null);
+    return doc ? renderViewAsCard(doc, ctx) : null;
+  }
+  if (section === "store-requests") return renderRequestAssignmentCard(user, ctx);
+  if (section === "daily-recap") return renderRecapClosingSettingsCard(user, ctx);
+  if (section === "handbook") return renderHandbookSettingsCard(user, ctx);
+  if (section === "store-ipads") {
+    return ctx.storeIpad ? renderStoreIpadSettingsCard(user, Object.assign({}, ctx, ctx.storeIpad)) : null;
+  }
+  return null;
 }
 
 function photoCard(user, ctx) {
@@ -277,236 +377,6 @@ function companyCard(user, stores, companies, ctx) {
   showing.className = "muted";
   showing.textContent = "Showing " + companyLabel(selected) + ".";
   card.appendChild(showing);
-  return card;
-}
-
-function previewThemeFor(ctx) {
-  if (ctx && ctx.theme) return layoutPreviewTheme(ctx.theme);
-  let fromDoc = "";
-  if (typeof document !== "undefined" && document.documentElement && document.documentElement.getAttribute) {
-    fromDoc = document.documentElement.getAttribute("data-theme") || "";
-  }
-  return layoutPreviewTheme(fromDoc);
-}
-
-function bindLayoutLightbox() {
-  if (typeof document === "undefined" || document.getElementById("layoutLightbox")) return;
-  const modal = document.createElement("div");
-  modal.id = "layoutLightbox";
-  modal.className = "modal layout-lightbox";
-  modal.hidden = true;
-  const card = document.createElement("div");
-  card.className = "modal-card";
-  card.setAttribute("role", "dialog");
-  card.setAttribute("aria-modal", "true");
-  card.setAttribute("aria-labelledby", "layoutLightboxTitle");
-  const title = document.createElement("h2");
-  title.id = "layoutLightboxTitle";
-  const img = document.createElement("img");
-  img.id = "layoutLightboxImage";
-  img.alt = "";
-  const note = document.createElement("p");
-  note.id = "layoutLightboxNote";
-  note.className = "muted";
-  const close = document.createElement("button");
-  close.type = "button";
-  close.className = "secondary";
-  close.id = "layoutLightboxClose";
-  close.textContent = "Close";
-  card.append(title, img, note, close);
-  modal.appendChild(card);
-  const host = document.body || document.documentElement;
-  if (host) host.appendChild(modal);
-
-  let returnFocus = null;
-  function closeLightbox() {
-    modal.hidden = true;
-    if (returnFocus && returnFocus.focus) returnFocus.focus();
-    returnFocus = null;
-  }
-  close.addEventListener("click", closeLightbox);
-  modal.addEventListener("click", (event) => {
-    if (event.target === modal) closeLightbox();
-  });
-  document.addEventListener("keydown", (event) => {
-    if (event.key === "Escape" && !modal.hidden) closeLightbox();
-  });
-  modal.openPreview = function (item, src, opener) {
-    title.textContent = item.title;
-    note.textContent = item.blurb || "";
-    img.src = src;
-    img.alt = item.title + " preview";
-    returnFocus = opener || null;
-    modal.hidden = false;
-    close.focus();
-  };
-}
-
-function openLayoutLightbox(item, src, opener) {
-  bindLayoutLightbox();
-  const modal = document.getElementById("layoutLightbox");
-  if (modal && modal.openPreview) modal.openPreview(item, src, opener);
-}
-
-function layoutChoice(item, theme, checked, onPick) {
-  const choice = document.createElement("article");
-  choice.className = "layout-choice" + (checked ? " is-current" : "");
-  const label = document.createElement("label");
-  const input = document.createElement("input");
-  input.type = "radio";
-  input.name = "settingsLayout";
-  input.value = item.id;
-  input.checked = !!checked;
-  const frame = document.createElement("span");
-  frame.className = "layout-frame";
-  const img = document.createElement("img");
-  const src = layoutPreviewSrc(theme, item.id);
-  img.src = src;
-  img.alt = "";
-  frame.appendChild(img);
-  const heading = document.createElement("span");
-  heading.className = "layout-title";
-  const strong = document.createElement("strong");
-  strong.textContent = item.title;
-  const mark = document.createElement("span");
-  mark.className = "layout-mark";
-  mark.textContent = "Current";
-  heading.append(strong, mark);
-  const blurb = document.createElement("span");
-  blurb.className = "muted";
-  blurb.textContent = item.blurb;
-  label.append(input, frame, heading, blurb);
-  const zoom = document.createElement("button");
-  zoom.type = "button";
-  zoom.className = "layout-zoom";
-  zoom.textContent = "View larger";
-  zoom.setAttribute("aria-label", "View larger: " + item.title);
-  zoom.addEventListener("click", (event) => {
-    event.preventDefault();
-    event.stopPropagation();
-    openLayoutLightbox(item, src, zoom);
-  });
-  input.addEventListener("change", () => {
-    if (!input.checked) return;
-    onPick(item);
-  });
-  choice.append(label, zoom);
-  return choice;
-}
-
-function markLayoutChoice(list, layoutId) {
-  list.querySelectorAll(".layout-choice").forEach((choice) => {
-    const input = choice.querySelector("input");
-    const on = !!(input && input.value === layoutId);
-    if (input) input.checked = on;
-    choice.classList.toggle("is-current", on);
-  });
-}
-
-function setLayoutStatus(status, message, isError) {
-  status.textContent = message || "";
-  status.className = isError ? "error" : "muted";
-}
-
-async function saveSettingsLayout(user, ctx, layoutId, title, list, status) {
-  const previous = readHomeLayout(ctx.storage, user, ctx.stores);
-  if (ctx.viewingAs) {
-    markLayoutChoice(list, previous);
-    setLayoutStatus(status, VIEW_AS_BLOCKED_MESSAGE, true);
-    return false;
-  }
-  const config = readHomeLayoutConfig(ctx.storage, user);
-  if (layoutId !== DEFAULT_HOME_LAYOUT_ID && !findCustomLayout(config, layoutId)) {
-    markLayoutChoice(list, previous);
-    setLayoutStatus(status, "That layout could not be saved.", true);
-    return false;
-  }
-  const next = { activeId: layoutId, layouts: config.layouts };
-  setLayoutStatus(status, "Saving…", false);
-  try {
-    if (!ctx.api) throw new Error("That layout could not be saved.");
-    const saved = await ctx.api("saveHomeLayoutConfig", { homeLayoutConfig: next });
-    const parsed = parseHomeLayoutConfig((saved && saved.homeLayoutConfig) || next);
-    user.homeLayoutConfig = parsed;
-    writeHomeLayoutConfig(ctx.storage, user.email, parsed);
-    if (ctx.onUser) ctx.onUser(user);
-    markLayoutChoice(list, parsed.activeId);
-    setLayoutStatus(status, "Saved. Home is using " + title + ".", false);
-    if (ctx.onLayout) ctx.onLayout(parsed.activeId);
-    return true;
-  } catch (err) {
-    markLayoutChoice(list, previous);
-    if (ctx.onAuthError) ctx.onAuthError(err);
-    const blocked = err && err.code === "view-as-readonly";
-    setLayoutStatus(
-      status,
-      blocked ? VIEW_AS_BLOCKED_MESSAGE : ((err && err.message) || "That layout could not be saved."),
-      true,
-    );
-    return false;
-  }
-}
-
-function layoutCard(user, ctx) {
-  const card = document.createElement("section");
-  card.className = "card";
-  card.id = "settings-layout";
-  const title = document.createElement("h2");
-  title.textContent = "Page layout";
-  const note = document.createElement("p");
-  note.className = "muted";
-  note.textContent = "Store Scorecard is the starting Home for everyone. You can also save up to 3 custom layouts. Open Home and tap Home layout to create, edit, rename, or delete them. Saved layouts follow your account on your phone, iPad, and computer.";
-  const theme = previewThemeFor(ctx);
-  const config = readHomeLayoutConfig(ctx.storage, user);
-  const current = readHomeLayout(ctx.storage, user, ctx.stores);
-  const list = document.createElement("div");
-  list.className = "layout-choices";
-  list.setAttribute("role", "radiogroup");
-  list.setAttribute("aria-label", "Page layout");
-  const status = document.createElement("p");
-  status.className = "muted";
-  status.setAttribute("role", "status");
-  bindLayoutLightbox();
-  const scorecard = HOME_LAYOUTS.find((item) => item.id === DEFAULT_HOME_LAYOUT_ID);
-  list.appendChild(layoutChoice(scorecard, theme, current === DEFAULT_HOME_LAYOUT_ID, (picked) => {
-    saveSettingsLayout(user, ctx, picked.id, picked.title, list, status);
-  }));
-  config.layouts.forEach((layout) => {
-    const choice = document.createElement("article");
-    choice.className = "layout-choice" + (current === layout.id ? " is-current" : "");
-    const label = document.createElement("label");
-    const input = document.createElement("input");
-    input.type = "radio";
-    input.name = "settingsLayout";
-    input.value = layout.id;
-    input.checked = current === layout.id;
-    const heading = document.createElement("span");
-    heading.className = "layout-title";
-    const strong = document.createElement("strong");
-    strong.textContent = layout.name;
-    const mark = document.createElement("span");
-    mark.className = "layout-mark";
-    mark.textContent = "Current";
-    heading.append(strong, mark);
-    const blurb = document.createElement("span");
-    blurb.className = "muted";
-    blurb.textContent = "Your custom layout";
-    label.append(input, heading, blurb);
-    input.addEventListener("change", () => {
-      if (!input.checked) return;
-      saveSettingsLayout(user, ctx, layout.id, layout.name, list, status);
-    });
-    choice.append(label);
-    list.appendChild(choice);
-  });
-  if (config.layouts.length >= MAX_CUSTOM_LAYOUTS) {
-    const cap = document.createElement("p");
-    cap.className = "muted";
-    cap.textContent = CUSTOM_LAYOUT_CAP_MESSAGE;
-    card.append(title, note, list, cap, status);
-    return card;
-  }
-  card.append(title, note, list, status);
   return card;
 }
 
