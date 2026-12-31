@@ -173,16 +173,18 @@ test("Edit turns on two-unit counting, and the count screen takes cases plus the
     assert.equal(await p.ev("document.querySelector('[data-split-id=i1] .zig-split-switch').checked"), false);
 
     await p.click('[data-split-id="i1"] .zig-split-switch');
-    await p.click('[data-split-id="i1"] .zig-split-save');
-    assert.match(await textOf(p, '[data-split-id="i1"] .zig-split-status'), /Name the smaller unit/);
+    await p.click(".inv-save-edit");
+    assert.match(await textOf(p, '[data-split-id="i1"] .zig-edit-error-text'), /Name the smaller unit/);
     await setInput(p, '[data-split-id="i1"] .zig-split-label', "Sleeves");
-    await p.click('[data-split-id="i1"] .zig-split-save');
-    assert.match(await textOf(p, '[data-split-id="i1"] .zig-split-status'), /whole number/);
+    await p.click(".inv-save-edit");
+    assert.match(await textOf(p, '[data-split-id="i1"] .zig-edit-error-text'), /whole number/);
     await setInput(p, '[data-split-id="i1"] .zig-split-per', "20");
     await p.ev("document.querySelector('[data-split-id=i1]').scrollIntoView({block:'center'})");
     await shot(p, "01-edit-two-units-sleeves.png");
-    await p.click('[data-split-id="i1"] .zig-split-save');
-    await p.until("/Saved/.test((document.querySelector('[data-split-id=i1] .zig-split-status')||{}).textContent||'')", "saved setting");
+    await p.click(".inv-save-edit");
+    await p.until("!document.querySelector(\".inv-save-edit\") && !!document.querySelector(\".inv-list\")", "saved by the bottom Save");
+    await p.click(".inv-edit-open");
+    await p.until("!!document.querySelector('.inv-save-edit')", "edit again");
     assert.deepEqual(inventory(p).caseSplits.i1, { on: true, caseLabel: "Case", label: "Sleeves", perCase: 20, sheetUnit: "larger" });
 
     await p.click(".inv-count-bar .inv-back");

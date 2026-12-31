@@ -183,12 +183,10 @@ test("Unit 0 comes first, keeps old counts and floor order, and can be named", {
     assert.match(await textOf(p, ".zig-unit-toggle"), /Unit 0/);
     await p.click(".zig-unit-toggle");
     await setInput(p, "#zigUnitNameInput", "Fridges");
-    await p.click(".zig-unit-save");
-    await p.until("!!document.querySelector('.zig-unit-toggle') && /Fridges/.test(document.querySelector('.zig-unit-toggle').textContent)", "saved Unit 0 name");
-    assert.match(await textOf(p, ".zig-unit-toggle"), /Unit 0 · Fridges/);
+    await p.click(".inv-save-edit");
+        await p.until('!document.querySelector(".inv-save-edit") && !!document.querySelector("#invAreaTitle")', "saved by the bottom Save");
     assert.deepEqual(inventory(p).unitNames, { 0: "Fridges" });
 
-    await p.click(".inv-count-bar .inv-back");
     await p.until("!!document.querySelector('#invAreaTitle')", "count");
     assert.equal(await textOf(p, "#invAreaTitle"), "Unit 0 · Fridges");
     list = await areas();
@@ -217,10 +215,9 @@ test("Unit 0 comes first, keeps old counts and floor order, and can be named", {
     assert.equal(await p.ev("[...document.querySelectorAll('#zigEditArea option')].some(o=>o.value==='000' && /Unit 0 · Fridges/.test(o.textContent))"), true);
     await p.click(".zig-unit-toggle");
     await setInput(p, "#zigUnitNameInput", "");
-    await p.click(".zig-unit-save");
-    await p.until("!!document.querySelector('.zig-unit-toggle')", "cleared name");
+    await p.click(".inv-save-edit");
+        await p.until('!document.querySelector(".inv-save-edit") && !!document.querySelector("#invAreaTitle")', "saved by the bottom Save");
     assert.deepEqual(inventory(p).unitNames, {});
-    await p.click(".inv-count-bar .inv-back");
     await p.until("!!document.querySelector('#invAreaTitle')", "count");
     assert.equal(await textOf(p, "#invAreaTitle"), "Unit 0");
     assert.equal(sessions(p), before);

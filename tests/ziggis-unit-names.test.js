@@ -141,7 +141,7 @@ test("reading a store with no inventory tab creates nothing", () => {
   assert.deepEqual(Object.keys(s.h.sheets).sort(), before);
 });
 
-test("an item with no location moves onto a unit and shelf without changing its saved count", () => {
+test("an item with no location moves onto the end of a unit without changing its saved count", () => {
   const s = setup();
   const session = ok(s.call("saveZiggisDraft", { store: "SPZ", workflow: "monthly", period: "2026 03" }, s.manager)).session;
   ok(s.call("saveZiggisDraft", { sessionId: session.id, revision: 1, counts: { "999|i3": { c: 4, e: 1 } } }, s.manager));
@@ -152,8 +152,8 @@ test("an item with no location moves onto a unit and shelf without changing its 
   const row = { id: item.id, item, name: item.name, unit: "12", shelf: "0", par: "", usage: "",
     start: { unit: "", shelf: "", par: "", usage: "" } };
   const changes = editChanges([row], item.id, inv.catalog.monthly.filter((i) => i.id !== item.id));
-  assert.deepEqual(changes, [{ id: "i3", location: "12010" }]);
+  assert.deepEqual(changes, [{ id: "i3", location: "12110" }]);
   ok(s.call("saveZiggisItems", { store: "SPZ", changes }, s.manager));
-  assert.equal(ok(s.call("getZiggisInventory", { store: "SPZ" }, s.manager)).catalog.monthly.find((i) => i.id === "i3").location, "12010");
+  assert.equal(ok(s.call("getZiggisInventory", { store: "SPZ" }, s.manager)).catalog.monthly.find((i) => i.id === "i3").location, "12110");
   assert.deepEqual(plain(ok(s.call("getZiggisSession", { sessionId: session.id }, s.manager))), before);
 });

@@ -1,4 +1,4 @@
-// Ziggi's Unit and Shelf dropdowns in Edit. All data is made up.
+// Ziggi's Unit dropdown in Edit. All data is made up.
 import test from "node:test";
 import assert from "node:assert/strict";
 import http from "node:http";
@@ -169,31 +169,30 @@ async function saveEdit(p) {
 }
 const options = { skip: !chromePath && "Chrome is not installed" };
 
-test("Edit lists the store's units and changes an item's unit and shelf with the existing renumbering", options, async () => {
+test("Edit lists the store's units and moves an item to the end of another unit", options, async () => {
   const p = await openCount({ names: { 0: "Fridges", 1: "Back Wall Rack" } });
   try {
     const before = sessions(p);
     await editArea(p, "001");
     const unit = await choice(p, "i1", "unit");
-    const shelf = await choice(p, "i1", "shelf");
+    assert.equal(await p.ev("document.querySelectorAll('.zig-edit-shelf, .zig-extra-shelf').length"), 0);
     assert.equal(unit.tag, "SELECT");
-    assert.equal(shelf.tag, "SELECT");
     assert.deepEqual(unit.options, [
       ["", "No location"], ["0", "Unit 0 · Fridges"], ["1", "Unit 1 · Back Wall Rack"],
       ["2", "Unit 2"], ["3", "Unit 3"], ["12", "Unit 12"], ["new", "New unit…"],
     ]);
     assert.equal(unit.value, "1");
-    assert.equal(shelf.value, "1");
-    assert.deepEqual(shelf.options.filter((o) => o[0] !== "").map((o) => o[0]), ["1", "2", "3", "4", "5", "6", "7", "8", "9"]);
 
-    for (const field of ["unit", "shelf"]) {
+    for (const field of ["unit"]) {
       const size = await p.ev("(()=>{const r=document.querySelector(" + JSON.stringify(row("i1", field)) + ").getBoundingClientRect();return {w:r.width,h:r.height,l:r.left,r:r.right}})()");
       assert.ok(size.h >= 44 && size.w >= 64 && size.l >= 0 && size.r <= 390, JSON.stringify(size));
     }
 
     await p.click(".zig-unit-toggle");
     await setInput(p, "#zigUnitNameInput", "Front Rack");
-    await p.click(".zig-unit-save");
+    await p.click(".inv-save-edit");
+        await p.until('!document.querySelector(".inv-save-edit") && !!document.querySelector("#invAreaTitle")', "saved by the bottom Save");
+    await editArea(p, "001");
     await p.until("document.querySelector('[data-edit-id=\"i1\"] .zig-edit-unit').selectedOptions[0].textContent === 'Unit 1 · Front Rack'", "renamed dropdown");
 
     if (process.env.B6_DROPDOWN_SHOTS) {
@@ -205,10 +204,9 @@ test("Edit lists the store's units and changes an item's unit and shelf with the
     }
 
     await choose(p, "i4", "unit", "3");
-    await choose(p, "i4", "shelf", "4");
-    assert.equal(await textOf(p, '[data-edit-id="i4"] [data-loc]'), "Location 3410");
+    assert.equal(await textOf(p, '[data-edit-id="i4"] [data-loc]'), "Location 3120");
     await saveEdit(p);
-    assert.equal(location(p, "i4"), "3410");
+    assert.equal(location(p, "i4"), "3120");
     assert.equal(location(p, "i1"), "1110");
     assert.equal(sessions(p), before);
   } finally { p.close(); }
@@ -218,7 +216,7 @@ test("No location items start unpicked and can be placed in a new unit or remove
   const p = await openCount();
   try {
     await editArea(p, "999");
-    for (const field of ["unit", "shelf"]) {
+    for (const field of ["unit"]) {
       const c = await choice(p, "straw", field);
       assert.equal(c.value, "");
       assert.equal(c.text, "Pick a unit");
@@ -233,32 +231,25 @@ test("No location items start unpicked and can be placed in a new unit or remove
     assert.equal(await p.ev("(document.querySelector('#invEditStatus')||{}).textContent || ''").then((t) => !/Unit 0 holds/.test(t)), true);
 
     await setInput(p, row("straw", "new-unit"), "7");
-    assert.equal((await choice(p, "straw", "shelf")).value, "1");
     await choose(p, "i3", "unit", "3");
-    await choose(p, "i3", "shelf", "1");
     await saveEdit(p);
     assert.equal(location(p, "straw"), "7110");
     assert.equal(location(p, "i2"), "3110");
     assert.equal(location(p, "i3"), "3120");
 
     await editArea(p, "002");
-    assert.equal((await choice(p, "zero", "shelf")).value, "0", "an existing shelf 0 is preserved");
+    assert.equal(location(p, "zero"), "2010", "an existing location is unchanged until that unit is reordered");
     assert.ok((await choice(p, "zero", "unit")).options.some((o) => o[0] === "7" && o[1] === "Unit 7"));
     await choose(p, "i5", "unit", "");
     await saveEdit(p);
     assert.equal(location(p, "i5"), "");
-    assert.equal(location(p, "zero"), "2010");
+    assert.equal(location(p, "zero"), "2110");
   } finally { p.close(); }
 });
 
-test("moving an item between shelves still adopts the neighbouring shelf", options, async () => {
+test("moving an item up puts it first and saves that order", options, async () => {
   const p = await openCount();
   try {
-    await editArea(p, "001");
-    await choose(p, "i4", "shelf", "2");
-    await saveEdit(p);
-    assert.equal(location(p, "i4"), "1210");
-
     await editArea(p, "001");
     await p.click('[data-edit-id="i4"] [data-move="up"]');
     await saveEdit(p);

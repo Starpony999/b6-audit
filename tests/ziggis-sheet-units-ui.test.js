@@ -202,12 +202,11 @@ test("Edit sets both labels and defaults the sheet unit; counting shows the shee
     await p.click('[data-split-id="i3"] .zig-split-sheet-change');
     await setSelect(p, '[data-split-id="i3"] .zig-split-sheet', "smaller");
     await setInput(p, '[data-split-id="i3"] .zig-split-per', "20");
-    await p.click('[data-split-id="i3"] .zig-split-save');
-    await p.until("/Saved/.test((document.querySelector('[data-split-id=\"i3\"] .zig-split-status')||{}).textContent||'')", "saved override");
+    await p.click(".inv-save-edit");
+    await p.until("!document.querySelector(\".inv-save-edit\") && !!document.querySelector(\".inv-list\")", "saved by the bottom Save");
     assert.equal(inventory(p).caseSplits.i3.sheetUnit, "smaller");
-
-    await p.click('[data-split-id="i1"] .zig-split-save');
-    await p.until("/Saved/.test((document.querySelector('[data-split-id=\"i1\"] .zig-split-status')||{}).textContent||'')", "saved setting");
+    await p.click(".inv-edit-open");
+    await p.until("!!document.querySelector('.inv-save-edit')", "edit again");
     assert.deepEqual(inventory(p).caseSplits.i1, { on: true, caseLabel: "Cases", label: "Cans", perCase: 24, sheetUnit: "smaller" });
 
     await p.click(".inv-count-bar .inv-back");

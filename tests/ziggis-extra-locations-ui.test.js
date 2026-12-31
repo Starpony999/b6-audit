@@ -177,7 +177,7 @@ test("extra locations: add in Edit, count each spot, search shows every location
     await p.until("!!document.querySelector('[data-edit-id=\"i2\"] .zig-extra-unit')", "extra location row");
     assert.equal(await p.ev("[...document.querySelector('[data-edit-id=\"i2\"] .zig-extra-unit').options].some(o=>o.value==='0' && /Unit 0 · Fridges/.test(o.textContent))"), true);
     await pickSelect(p, '[data-edit-id="i2"] .zig-extra-unit', "0");
-    await pickSelect(p, '[data-edit-id="i2"] .zig-extra-shelf', "1");
+    assert.equal(await p.ev("document.querySelectorAll('.zig-extra-shelf, .zig-edit-shelf').length"), 0);
     await p.ev("document.querySelector('[data-edit-id=\"i2\"]').scrollIntoView({block:'center'})");
     await shot(p, "01-edit-add-another-location.png");
     await p.click(".inv-save-edit");

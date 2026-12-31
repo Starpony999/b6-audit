@@ -205,41 +205,44 @@ test("Edit fills labels from the UOM and changes the sheet unit only after confi
     assert.equal(await value(p, sel("i3","zig-split-label")), "");
     assert.equal(await textOf(p, sel("i3","zig-split-sheet-summary")), "Sheet counts in: Case (same as today)");
 
-    await p.click(sel("i1","zig-split-save"));
-    await p.until("/Saved/.test((document.querySelector('[data-split-id=i1] .zig-split-status')||{}).textContent||'')", "saved default");
+    await setInput(p, sel("i2","zig-split-per"), "12");
+    await setInput(p, sel("i3","zig-split-label"), "Lids");
+    await setInput(p, sel("i3","zig-split-per"), "20");
+    await p.click(".inv-save-edit");
+    await p.until('!document.querySelector(".inv-save-edit") && !!document.querySelector(".inv-list")', "saved default");
     assert.deepEqual(inventory(p).caseSplits.i1, { on: true, caseLabel: "Case", label: "Sleeves", perCase: 20, sheetUnit: "smaller" });
     assert.deepEqual(await p.ev("window.asked"), []);
 
-await p.click(".inv-edit-bar > button.secondary");
-    await p.until("!!document.querySelector('.inv-list')", "leave edit");
     await p.click(".inv-edit-open");
     await p.until("!!document.querySelector('[data-split-id=i1] .zig-split-switch')", "edit again");
     await p.click(sel("i1","zig-split-sheet-change"));
     assert.equal(await visible(p, sel("i1","zig-split-sheet")), true);
     await setSelect(p, sel("i1","zig-split-sheet"), "larger");
-    assert.deepEqual(await p.ev("window.asked"), ["This changes what goes on the sheet from Sleeve to Case."]);
-    assert.equal(await textOf(p, sel("i1","zig-split-sheet-summary")), "Sheet counts in: Sleeves (same as today)");
+    assert.deepEqual(await p.ev("window.asked"), []);
+    assert.equal(await textOf(p, sel("i1","zig-split-sheet-summary")), "Sheet counts in: Case (changed from Sleeve)");
+    await p.click(".inv-save-edit");
+    assert.equal(await p.ev("window.asked.length"), 1);
+    assert.match(await p.ev("window.asked[0]"), /This changes what goes on the sheet[\s\S]*Sample Hot Cups: from Sleeves to Case/);
+    assert.equal(inventory(p).caseSplits.i1.sheetUnit, "smaller");
+    assert.equal(await textOf(p, sel("i1","zig-split-sheet-summary")), "Sheet counts in: Case (changed from Sleeve)");
 
     await p.ev("window.answer=true");
-    await setSelect(p, sel("i1","zig-split-sheet"), "larger");
+    await p.click(".inv-save-edit");
+    await p.until('!document.querySelector(".inv-save-edit") && !!document.querySelector(".inv-list")', "saved override");
     assert.equal(await p.ev("window.asked.length"), 2);
-    assert.equal(await textOf(p, sel("i1","zig-split-sheet-summary")), "Sheet counts in: Case (changed from Sleeve)");
-    await p.click(sel("i1","zig-split-save"));
-    await p.until("/Saved/.test((document.querySelector('[data-split-id=i1] .zig-split-status')||{}).textContent||'')", "saved override");
     assert.deepEqual(inventory(p).caseSplits.i1, { on: true, caseLabel: "Case", label: "Sleeves", perCase: 20, sheetUnit: "larger", sheetUnitChosen: true });
 
-await p.click(".inv-edit-bar > button.secondary");
-    await p.until("!!document.querySelector('.inv-list')", "leave edit");
     await p.click(".inv-edit-open");
     await p.until("!!document.querySelector('[data-split-id=i1] .zig-split-switch')", "edit again");
     await p.click(sel("i1","zig-split-sheet-change"));
     await setSelect(p, sel("i1","zig-split-sheet"), "smaller");
     assert.equal(await p.ev("window.asked.length"), 2);
-    await p.click(sel("i1","zig-split-save"));
-    await p.until("/Saved/.test((document.querySelector('[data-split-id=i1] .zig-split-status')||{}).textContent||'')", "saved original unit");
+    await p.click(".inv-save-edit");
+    await p.until('!document.querySelector(".inv-save-edit") && !!document.querySelector(".inv-list")', "saved original unit");
+    assert.equal(await p.ev("window.asked.length"), 3);
+    assert.match(await p.ev("window.asked[2]"), /Sample Hot Cups: from Case to Sleeves/);
     assert.equal(inventory(p).caseSplits.i1.sheetUnit, "smaller");
 
-    await p.click(".inv-count-bar .inv-back");
     await p.until("!!document.querySelector('.inv-list')", "count");
     await pickArea(p, "001");
     assert.deepEqual(await labels(p, "001|i1"), ["Case", "Sleeves"]);

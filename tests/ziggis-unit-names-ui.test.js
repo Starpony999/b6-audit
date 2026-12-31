@@ -161,27 +161,31 @@ test("tapping a unit in Edit saves, shows, and clears its name without changing 
 
     await p.click(".zig-unit-toggle");
     await setInput(p, "#zigUnitNameInput", "x".repeat(31));
-    await p.click(".zig-unit-save");
+    await p.click(".inv-save-edit");
     assert.match(await textOf(p, ".zig-unit-name"), /up to 30 characters/);
     assert.deepEqual(inventory(p).unitNames, {});
 
     // Unsaved location edits survive renaming.
-    await setInput(p, '[data-edit-id="i4"] .zig-edit-shelf', "3");
+    await p.click('[data-edit-id="i4"] [data-move="up"]');
     await setInput(p, "#zigUnitNameInput", "  Back Wall Rack  ");
     await p.ev("window.scrollTo(0,0)");
     await shot(p, "01-edit-rename-unit.png");
+    // Renaming stays pending until the bottom Save.
+    assert.deepEqual(inventory(p).unitNames, {});
+    assert.equal(await p.ev("document.querySelector('.inv-edit-row[data-edit-id]').dataset.editId"), "i4");
+    await p.click(".inv-count-bar .inv-back");
+    await p.until("!!document.querySelector('#invAreaTitle')", "cancel discard");
+    assert.deepEqual(inventory(p).unitNames, {});
+    assert.deepEqual(plain(inventory(p).catalog), catalogBefore);
+
+    await p.click(".inv-edit-open");
+    await p.click(".zig-unit-toggle");
+    await setInput(p, "#zigUnitNameInput", "  Back Wall Rack  ");
     await p.click(".inv-save-edit");
-    assert.match(await textOf(p, "#invEditStatus"), /Save or cancel the unit name/);
-    await p.click(".zig-unit-save");
-    await p.until("!!document.querySelector('.zig-unit-toggle')", "saved name");
-    assert.match(await textOf(p, ".zig-unit-toggle"), /Unit 1 · Back Wall Rack/);
-    assert.equal(await p.ev("document.querySelector('[data-edit-id=\"i4\"] .zig-edit-shelf').value"), "3");
+    await p.until('!document.querySelector(".inv-save-edit") && !!document.querySelector("#invAreaTitle")', "saved by the bottom Save");
     assert.deepEqual(inventory(p).unitNames, { 1: "Back Wall Rack" });
     assert.deepEqual(plain(inventory(p).catalog), catalogBefore);
     assert.equal(sessions(p), before);
-
-    await setInput(p, '[data-edit-id="i4"] .zig-edit-shelf', "1");
-    await p.click(".inv-count-bar .inv-back");
     await p.until("!!document.querySelector('#invAreaTitle')", "count");
     assert.equal(await textOf(p, "#invAreaTitle"), "Unit 1 · Back Wall Rack");
     assert.match(await textOf(p, '#invAreaPick option[value="001"]'), /^Unit 1 · Back Wall Rack/);
@@ -206,20 +210,21 @@ test("tapping a unit in Edit saves, shows, and clears its name without changing 
     await p.click(".inv-edit-open");
     await p.click(".zig-unit-toggle");
     await setInput(p, "#zigUnitNameInput", "Discard me");
-    await p.click(".zig-unit-cancel");
+    await p.click(".inv-count-bar .inv-back");
+    await p.until("!!document.querySelector('#invAreaTitle')", "discard name");
+    await p.click(".inv-edit-open");
     assert.deepEqual(inventory(p).unitNames, { 1: "Back Wall Rack" });
 
     p.failName = "unknown-action";
     await p.click(".zig-unit-toggle");
     await setInput(p, "#zigUnitNameInput", "Sample Name");
-    await p.click(".zig-unit-save");
-    await p.until("document.querySelector('.zig-unit-status') && /server yet/.test(document.querySelector('.zig-unit-status').textContent)", "old server message");
+    await p.click(".inv-save-edit");
+    await p.until("document.querySelector('#invEditStatus') && /server yet/.test(document.querySelector('#invEditStatus').textContent)", "old server message");
     p.failName = "";
     await setInput(p, "#zigUnitNameInput", "   ");
-    await p.click(".zig-unit-save");
-    await p.until("!!document.querySelector('.zig-unit-toggle')", "cleared name");
+    await p.click(".inv-save-edit");
+        await p.until('!document.querySelector(".inv-save-edit") && !!document.querySelector("#invAreaTitle")', "saved by the bottom Save");
     assert.deepEqual(inventory(p).unitNames, {});
-    await p.click(".inv-count-bar .inv-back");
     assert.equal(await textOf(p, "#invAreaTitle"), "Unit 1");
     assert.equal(sessions(p), before);
   } finally { p.close(); }
@@ -265,19 +270,19 @@ test("Edit follows the count search result, and No location items can be assigne
     assert.equal(inView, true);
     await shot(p, "03-search-to-edit-no-location.png");
 
-    await setInput(p, '[data-edit-id="straw"] .zig-edit-shelf', "2");
+    await setInput(p, '[data-edit-id="straw"] .zig-edit-unit', "new");
     await p.click(".inv-save-edit");
-    assert.match(await textOf(p, "#invEditStatus"), /Pick a unit for Sample Straws/);
+    assert.match(await textOf(p, "#invEditStatus"), /Enter a new unit number for Sample Straws/);
     await setInput(p, '[data-edit-id="straw"] .zig-edit-unit', "2");
-    assert.match(await textOf(p, '[data-edit-id="straw"] [data-loc]'), /Location 2220/);
+    assert.match(await textOf(p, '[data-edit-id="straw"] [data-loc]'), /Location 2120/);
     await p.ev("document.querySelector('[data-edit-id=straw]').scrollIntoView({block:'center'})");
     await shot(p, "04-assign-straws-to-unit.png");
     await p.click(".inv-save-edit");
     await p.until("!!document.querySelector('.inv-list')", "saved assignment");
 
     const inv = inventory(p);
-    assert.equal(inv.catalog.monthly.find((i) => i.id === "straw").location, "2220");
-    assert.equal(inv.catalog.dry.find((i) => i.name === "Sample Straws").location, "2220");
+    assert.equal(inv.catalog.monthly.find((i) => i.id === "straw").location, "2120");
+    assert.equal(inv.catalog.dry.find((i) => i.name === "Sample Straws").location, "2120");
     assert.equal(await textOf(p, "#invAreaTitle"), "Unit 2");
     assert.equal(sessions(p), before);
 
@@ -324,7 +329,6 @@ test("Edit has the same bottom search icon, and a result jumps to the item", { s
 
     await setInput(p, "#invCountFind", "");
     await p.click(".inv-count-search-clear");
-    await setInput(p, '[data-edit-id="straw"] .zig-edit-shelf', "1");
     await p.click(".inv-save-edit");
     await p.until("!!document.querySelector('.inv-list')", "saved");
     assert.equal(inventory(p).catalog.monthly.find((i) => i.id === "straw").location, "12110");

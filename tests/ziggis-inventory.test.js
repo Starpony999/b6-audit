@@ -217,7 +217,7 @@ test("locations parse and renumber in 10/20/30 steps", () => {
   assert.deepEqual(Z.sortByLocation([{ location: "" }, { location: "10110" }, { location: "9210" }]).map((i) => i.location), ["9210", "10110", ""]);
 });
 
-test("edit mode moves items between shelves and saves pars", () => {
+test("edit mode moves items between units and saves pars", () => {
   const row = (id, unit, shelf, par) => ({ id, item: { id }, unit, shelf, par, usage: "", start: { unit, shelf, par, usage: "" } });
   const rows = [row("a", "1", "1", "4"), row("b", "1", "1", "2")];
   assert.deepEqual(editChanges(rows, "a,b", []), []);
@@ -228,7 +228,7 @@ test("edit mode moves items between shelves and saves pars", () => {
   assert.deepEqual(swapped, [{ id: "b", location: "1110" }, { id: "a", location: "1120" }]);
   rows[0].unit = "2"; rows[0].shelf = "3";
   const moved = Object.fromEntries(editChanges(rows, "a,b", [{ id: "z", location: "2310" }]).map((c) => [c.id, c.location]));
-  assert.deepEqual(moved, { z: "2310", a: "2320", b: "1110" });
+  assert.deepEqual(moved, { z: "2110", a: "2120", b: "1110" });
 });
 
 test("count screens label each workflow's boxes", () => {

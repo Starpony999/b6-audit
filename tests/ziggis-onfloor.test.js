@@ -312,7 +312,7 @@ test("saving an On Floor order stores item ids and keeps counts", async (t) => {
 const editNames = (s) => Array.from(s.host.querySelectorAll(".inv-edit-row")).map((row) => row.querySelector("strong").textContent);
 const countNames = (s) => cards(s).map((c) => c.getAttribute("data-key") + " " + (c.querySelector("strong") ? c.querySelector("strong").textContent : ""));
 
-test("moving an item up from shelf 3 into shelf 2 keeps it there after save", async (t) => {
+test("moving an item up keeps the new order after save", async (t) => {
   const s = await open(t, "ziggis", { workflow: "monthly", shelves: true });
   await typeInto(s, cards(s).find((c) => c.getAttribute("data-key").endsWith("|c")).querySelector('[data-field="c"]'), ["4"]);
   pick(s, "FLOOR");
@@ -326,13 +326,13 @@ test("moving an item up from shelf 3 into shelf 2 keeps it there after save", as
   s.host.querySelector(".inv-save-edit").click();
   await settle();
   const loc = Object.fromEntries(s.catalog.monthly.map((i) => [i.id, i.location]));
-  assert.equal(String(loc.c).slice(0, 2), "12", JSON.stringify(loc));
+  assert.equal(String(loc.c), "1120", JSON.stringify(loc));
   const order = cards(s).map((c) => c.getAttribute("data-key").split("|")[1]);
   assert.deepEqual(order, ["a", "c", "b", "d"], JSON.stringify(loc) + " " + countNames(s).join(" | "));
   assert.deepEqual(s.counts.c, { c: 4, e: 0.5 });
 });
 
-test("moving an item to the very top takes the shelf of the item below it", async (t) => {
+test("moving an item to the very top keeps it first", async (t) => {
   const s = await open(t, "ziggis", { workflow: "monthly", shelves: true });
   s.host.querySelector(".inv-edit-open").click();
   const row = (name) => Array.from(s.host.querySelectorAll(".inv-edit-row")).find((r) => r.querySelector("strong").textContent === name);
@@ -344,22 +344,18 @@ test("moving an item to the very top takes the shelf of the item below it", asyn
   const loc = Object.fromEntries(s.catalog.monthly.map((i) => [i.id, i.location]));
   const order = cards(s).map((c) => c.getAttribute("data-key").split("|")[1]);
   assert.deepEqual(order, ["c", "a", "b", "d"], JSON.stringify(loc));
-  assert.equal(String(loc.c).slice(0, 2), "12", JSON.stringify(loc));
+  assert.equal(String(loc.c), "1110", JSON.stringify(loc));
 });
 
-test("changing an item shelf does not clear its Storage or On Floor count", async (t) => {
+test("reordering an item does not clear its Storage or On Floor count", async (t) => {
   const s = await open(t, "ziggis", { workflow: "monthly", shelves: true });
   await typeInto(s, cards(s).find((c) => c.getAttribute("data-key").endsWith("|c")).querySelector('[data-field="c"]'), ["3"]);
   pick(s, "FLOOR");
   await typeInto(s, cards(s).find((c) => c.getAttribute("data-key") === "FLOOR|c").querySelector('[data-field="e"]'), ["2"]);
   pick(s, "001");
   s.host.querySelector(".inv-edit-open").click();
-  const shelf = Array.from(s.host.querySelectorAll(".inv-edit-row")).find((r) => r.querySelector("strong").textContent === "Sample C");
-  const inputs = Array.from(shelf.querySelectorAll("select"));
-  const shelfInput = inputs.find((n) => (n.getAttribute("aria-label") || "").toLowerCase().includes("shelf"));
-  assert.ok(shelfInput, inputs.map((n) => n.getAttribute("aria-label")).join(","));
-  shelfInput.value = "2";
-  shelfInput.dispatchEvent({ type: "input", target: shelfInput });
+  const row = Array.from(s.host.querySelectorAll(".inv-edit-row")).find((r) => r.querySelector("strong").textContent === "Sample C");
+  row.querySelector('[data-move="up"]').click();
   s.host.querySelector(".inv-save-edit").click();
   await settle();
   assert.deepEqual(s.counts.c, { c: 3, e: 2 });
