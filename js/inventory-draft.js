@@ -61,7 +61,11 @@ export function createDraftSaver(options) {
   function overlay() {
     Object.keys(dirty.counts).forEach((name) => {
       const entry = dirty.counts[name];
-      put(saver.counts, name, entry && entry.localSplit ? { c: entry.c, e: entry.e } : entry);
+      if (entry && entry.localSplit) {
+        const rest = Object.assign({}, entry);
+        delete rest.localSplit;
+        put(saver.counts, name, rest);
+      } else put(saver.counts, name, entry);
     });
     Object.keys(dirty.orders).forEach((name) => put(saver.orders, name, dirty.orders[name]));
   }

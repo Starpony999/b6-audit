@@ -11,6 +11,7 @@ import {
   readTypedQty, requiredItems, shortQty,
 } from "./inventory-math.js";
 import { createDraftSaver } from "./inventory-draft.js";
+import * as ZS from "./ziggis-inventory-math.js";
 import { ENTRY_QUIET_MS, HINT_MS } from "./inventory-refresh.js";
 import { inventoryStoreConfig } from "./inventory-stores.js";
 import { createInventoryLoader, lastLoadedText } from "./inventory-load.js";
@@ -623,6 +624,12 @@ function showCountRemoteInPlace(changes) {
       const node = box.querySelector(".inv-qty-value");
       if (node && node.textContent !== value) node.textContent = value;
     });
+    const totalNode = card.querySelector(".zig-split-total");
+    if (totalNode) {
+      const shown = splitTotalText(items.get(key), key);
+      totalNode.textContent = shown;
+      totalNode.hidden = !shown;
+    }
   });
   updateProgress();
 }
@@ -790,8 +797,77 @@ function countKeyOf(key) {
   return base ? itemKey(base) : key;
 }
 
-function countOf(key) {
+function sameAmount(a, b) {
+  if (missingCount(a) || missingCount(b)) return missingCount(a) && missingCount(b);
+  return Number(a) === Number(b);
+}
+
+function storedCountOf(key) {
   return current.saver.counts[countKeyOf(key)] || {};
+}
+
+// Monthly Inventory items counted in two units show their raw cases and
+// smaller units. c and e stay the same counts in cases.
+function splitSideOf(item) {
+  if (!item || !item.caseSplit) return "";
+  return item.floorOnly ? "floor" : item.storageOnly ? "storage" : "";
+}
+
+function countOf(key) {
+  const entry = storedCountOf(key);
+  const item = current && current.required ? current.required.find((row) => itemKey(row) === key) : null;
+  const side = splitSideOf(item);
+  if (!side) return entry;
+  const boxes = ZS.splitBoxes(entry, side, item.caseSplit);
+  const show = (v) => (v === null || v === undefined ? null : v);
+  return side === "floor"
+    ? Object.assign({}, entry, { e: show(boxes.cases), fp: show(boxes.parts) })
+    : Object.assign({}, entry, { c: show(boxes.cases), sp: show(boxes.parts) });
+}
+
+// The boxes a row shows, in order.
+function rowFields(item) {
+  const side = splitSideOf(item);
+  if (side === "floor") return ["e", "fp"];
+  if (side === "storage") return ["c", "sp"];
+  if (item && item.floorOnly) return ["e"];
+  return splits(item) ? ["c", "e"] : ["c"];
+}
+
+function fieldLabel(item, field) {
+  if (field === "sp" || field === "fp") return item.caseSplit.label;
+  if (splitSideOf(item)) return item.caseSplit.caseLabel;
+  if (field === "e") return item.fields ? item.fields[1] : "Each";
+  return item.fields ? item.fields[0] : "Cases";
+}
+
+function splitTotalText(item, key) {
+  const side = splitSideOf(item);
+  if (!side) return "";
+  const total = ZS.sideCases(storedCountOf(key), side, item.caseSplit);
+  if (total === null) return "";
+  return "= " + ZS.showCases(total) + " " + item.caseSplit.caseLabel;
+}
+
+// Saves the two boxes of a two-unit row and keeps the other side as it was.
+function writeSplit(key, item, cases, parts) {
+  const stored = countKeyOf(key);
+  const prev = current.saver.counts[stored] || {};
+  const next = Object.assign({}, prev);
+  const side = splitSideOf(item);
+  const total = ZS.splitCases(cases, parts, item.caseSplit.perCase);
+  if (side === "floor") {
+    next.fc = cases; next.fp = parts; next.e = total;
+    if (next.c === undefined) next.c = null;
+  } else {
+    next.sc = cases; next.sp = parts; next.c = total;
+    if (next.e === undefined) next.e = null;
+  }
+  current.saver.setCount(stored, next);
+}
+
+function draftNumber(draft, field) {
+  return keypadValue(draft[field] === undefined ? "" : draft[field]);
 }
 
 function missingCount(v) {
@@ -834,12 +910,21 @@ function writeCount(key, c, e) {
   const item = current.required.find((entry) => itemKey(entry) === key);
   const stored = countKeyOf(key);
   const prev = current.saver.counts[stored] || {};
+  const keepRaw = (next, fields) => {
+    fields.forEach((k) => { if (prev[k] !== undefined) next[k] = prev[k]; });
+    return next;
+  };
   if (item && item.floorOnly) {
-    current.saver.setCount(stored, { c: missingCount(prev.c) ? null : prev.c, e });
+    const next = keepRaw({ c: missingCount(prev.c) ? null : prev.c, e }, ["sc", "sp"]);
+    // Counted as cases only: a changed number replaces the raw floor entries.
+    if ((prev.fc !== undefined || prev.fp !== undefined) && !sameAmount(e, prev.e)) { next.fc = e; next.fp = null; }
+    current.saver.setCount(stored, next);
     return;
   }
   if (item && item.storageOnly) {
-    current.saver.setCount(stored, { c, e: missingCount(prev.e) ? null : prev.e });
+    const next = keepRaw({ c, e: missingCount(prev.e) ? null : prev.e }, ["fc", "fp"]);
+    if ((prev.sc !== undefined || prev.sp !== undefined) && !sameAmount(c, prev.c)) { next.sc = c; next.sp = null; }
+    current.saver.setCount(stored, next);
     return;
   }
   current.saver.setCount(key, { c, e });
@@ -871,7 +956,7 @@ function activeItem() {
 function setActive(key, field) {
   current.activeKey = key;
   const item = current.required[requiredIndex(key)];
-  current.field = item && item.floorOnly ? "e" : (field === "e" && item && splits(item) ? "e" : "c");
+  current.field = item && rowFields(item).indexOf(field) !== -1 ? field : (item && item.floorOnly ? "e" : "c");
   if (item) current.area = item.area;
 }
 
@@ -1322,14 +1407,15 @@ function listDraftFor(key) {
   if (current.listDraft && current.listDraft.key === key) return current.listDraft;
   const entry = countOf(key);
   const show = (v) => (v === null || v === undefined ? "" : String(v));
-  current.listDraft = { key, c: show(entry.c), e: show(entry.e) };
+  current.listDraft = { key, c: show(entry.c), e: show(entry.e), sp: show(entry.sp), fp: show(entry.fp) };
   return current.listDraft;
 }
 
 function activeListField() {
   const item = current.required[requiredIndex(current.activeKey)];
+  if (item && rowFields(item).indexOf(current.field) !== -1) return current.field;
   if (item && item.floorOnly) return "e";
-  return current.field === "e" && item && splits(item) ? "e" : "c";
+  return "c";
 }
 
 function saveListDraft() {
@@ -1337,9 +1423,18 @@ function saveListDraft() {
   if (readOnly() || !draft) return;
   const item = current.required[requiredIndex(draft.key)];
   if (!item) return;
-  writeCount(draft.key, keypadValue(draft.c), splits(item) ? keypadValue(draft.e) : null);
+  if (splitSideOf(item)) {
+    const fields = rowFields(item);
+    writeSplit(draft.key, item, draftNumber(draft, fields[0]), draftNumber(draft, fields[1]));
+  } else writeCount(draft.key, keypadValue(draft.c), splits(item) ? keypadValue(draft.e) : null);
   const card = host.querySelector('.inv-item[data-key="' + draft.key + '"]');
   if (card) card.classList.toggle("is-counted", rowCounted(item, current.saver.counts));
+  const totalNode = card && card.querySelector(".zig-split-total");
+  if (totalNode) {
+    const shown = splitTotalText(item, draft.key);
+    totalNode.textContent = shown;
+    totalNode.hidden = !shown;
+  }
   updateProgress();
 }
 
@@ -1504,14 +1599,24 @@ function countCard(item) {
   card.classList.toggle("is-active", key === current.activeKey);
   if (item.fields) {
     card.classList.add("zig-item");
+    let boxes = item.floorOnly ? [each.node] : [cases.node, each ? each.node : null];
+    let total = null;
+    if (splitSideOf(item)) {
+      boxes = rowFields(item).map((field) => make(field, fieldLabel(item, field)).node);
+      const text = splitTotalText(item, key);
+      total = el("p", { class: "zig-split-total", "data-split-total": key, text });
+      total.hidden = !text;
+      card.classList.add("zig-split-item");
+    }
     card.append(
       el("div", { class: "inv-compact-info" }, [
         el("h3", {}, [el("span", { text: item.description })]),
         el("p", { class: "inv-item-meta" }, [el("span", { text: item.meta || "" }), parTag(item)]),
         item.callout ? el("p", { class: "zig-callout", text: item.callout }) : null,
       ].filter(Boolean)),
-      el("div", { class: "inv-entry" }, item.floorOnly ? [each.node] : [cases.node, each ? each.node : null]),
+      el("div", { class: "inv-entry" }, boxes),
     );
+    if (total) card.append(total);
     return card;
   }
   card.append(
@@ -1877,7 +1982,11 @@ function focusView(item) {
   const text = {
     c: saved.c === null || saved.c === undefined ? "" : String(saved.c),
     e: saved.e === null || saved.e === undefined ? "" : String(saved.e),
+    sp: saved.sp === null || saved.sp === undefined ? "" : String(saved.sp),
+    fp: saved.fp === null || saved.fp === undefined ? "" : String(saved.fp),
   };
+  const splitSide = splitSideOf(item);
+  const focusField = () => (rowFields(item).indexOf(current.field) !== -1 ? current.field : (item.floorOnly ? "e" : "c"));
   let replace = true;
   const boxes = {};
   const box = (field, label) => {
@@ -1900,6 +2009,18 @@ function focusView(item) {
   }
   function save() {
     if (readOnly()) return;
+    if (splitSide) {
+      const fields = rowFields(item);
+      writeSplit(key, item, keypadValue(text[fields[0]]), keypadValue(text[fields[1]]));
+      const totalNode = view.querySelector(".zig-split-total");
+      if (totalNode) {
+        const shown = splitTotalText(item, key);
+        totalNode.textContent = shown;
+        totalNode.hidden = !shown;
+      }
+      updateProgress();
+      return;
+    }
     const c = keypadValue(text.c);
     const e = splits(item) ? keypadValue(text.e) : null;
     writeCount(key, c, e);
@@ -1925,8 +2046,8 @@ function focusView(item) {
     paintCount();
     if (stop.key !== key) window.scrollTo(0, 0);
   };
-  const nextStop = nextFocusStop(items, splits, key, current.field === "e" && splits(item) ? "e" : "c");
-  const prevStop = previousFocusStop(items, splits, key, current.field === "e" && splits(item) ? "e" : "c");
+  const nextStop = nextFocusStop(items, splits, key, focusField());
+  const prevStop = previousFocusStop(items, splits, key, focusField());
   const advance = () => {
     if (nextStop) { stepTo(nextStop, "next"); return; }
     commitFocus();
@@ -1935,7 +2056,7 @@ function focusView(item) {
   };
   const press = (k) => {
     noteEntry();
-    const field = current.field === "e" && splits(item) ? "e" : "c";
+    const field = focusField();
     text[field] = keypadPress(text[field], k, replace && k !== "back");
     replace = false;
     showBoxes();
@@ -1972,9 +2093,11 @@ function focusView(item) {
         : el("p", { class: "inv-item-meta" }, [el("span", { text: "Item " + item.itemNo + "  ·  Pack " + (item.packSize || "not listed") }), parTag(item)]),
       item.callout ? el("p", { class: "zig-callout", text: item.callout }) : null,
       // The Each note sits in the right column, directly above the Each box.
-      item.floorOnly ? el("div", { class: "inv-focus-boxes zig-one-box" }, [box("e", "On Floor")])
+      splitSide ? el("div", { class: "inv-focus-boxes zig-split-boxes" }, rowFields(item).map((field) => box(field, fieldLabel(item, field))))
+        : item.floorOnly ? el("div", { class: "inv-focus-boxes zig-one-box" }, [box("e", "On Floor")])
         : item.fields ? el("div", { class: "inv-focus-boxes" + (splits(item) ? "" : " zig-one-box") }, [box("c", item.fields[0]), splits(item) ? box("e", item.fields[1]) : null])
         : el("div", { class: "inv-focus-boxes" }, [eachHint(item, true), box("c", "Cases"), box("e", "Each")]),
+      splitSide ? el("p", { class: "zig-split-total", text: splitTotalText(item, key), hidden: !splitTotalText(item, key) }) : null,
     ]),
     peekEdge("next", items[at + 1], () => goTo(at + 1, "next")),
     ]),
@@ -1991,6 +2114,8 @@ function focusView(item) {
       const entry = countOf(key);
       text.c = entry.c === null || entry.c === undefined ? "" : String(entry.c);
       text.e = entry.e === null || entry.e === undefined ? "" : String(entry.e);
+      text.sp = entry.sp === null || entry.sp === undefined ? "" : String(entry.sp);
+      text.fp = entry.fp === null || entry.fp === undefined ? "" : String(entry.fp);
       replace = true;
       showBoxes();
     }
