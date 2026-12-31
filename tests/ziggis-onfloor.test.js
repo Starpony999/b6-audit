@@ -117,6 +117,8 @@ async function open(t, brand = "pizza", opts = {}) {
           { id: "d", name: "Sample D", type: "B", category: "Food", uom: "Each", price: 1, location: "1320" },
         ];
       }
+      // These tests cover regular items; tests/ziggis-local-first-ui.test.js covers local items.
+      catalog.local = [];
       state.catalog = catalog;
       reply = { ok: true, store, catalog, settings: {}, feed: {}, drafts: {}, monthlyHistory: [], floorOrder: opts.floorOrder || null };
     } else if (body.action === "getInventoryHome") {

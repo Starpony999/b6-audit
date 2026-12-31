@@ -283,6 +283,9 @@ test("search spans areas, matches names and item numbers, and limits results", a
 
 test("search pauses live refresh while typing, keeps the query, and does not save", async (t) => {
   const s = await open(t, "ziggis", { workflow: "monthly" });
+  const area = s.all().find((n) => n.id === "invAreaPick");
+  area.value = "001";
+  area.dispatchEvent({ type: "change", target: area });
   const input = typeSearch(s, "sample");
   await s.advance(10000);
   assert.equal(s.reads(), 0);

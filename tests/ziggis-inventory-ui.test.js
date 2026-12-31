@@ -196,6 +196,10 @@ test("Ziggi's hub, counting, edit, orders, monthly, and settings work in the bro
     await p.until("!!document.querySelector('.inv-list')", "monthly");
     await p.press("2");
     await p.click("#invNext");
+    assert.equal(await p.active(), "inv-c-998-l2");
+    await p.click("#invNext");
+    assert.equal(await p.active(), "inv-c-001-i4");
+    await p.click("#invNext");
     assert.equal(await p.active(), "inv-c-001-i1");
     await p.click(".inv-review-open");
     await p.until("!!document.querySelector('.zig-table')", "monthly review");

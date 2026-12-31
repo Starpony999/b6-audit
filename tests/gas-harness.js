@@ -616,6 +616,7 @@ export function createHarness() {
         getId: () => String(id),
         getSpreadsheetTimeZone() { return book.timeZone; },
         getSheetByName(name) { return bookSheets[name] || null; },
+        getSheets() { return Object.keys(bookSheets).map((name) => bookSheets[name]); },
       };
       externalBooks.set(String(id), book);
       return bookSheets;
