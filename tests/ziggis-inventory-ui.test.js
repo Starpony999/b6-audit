@@ -196,7 +196,7 @@ test("Ziggi's hub, counting, edit, orders, monthly, and settings work in the bro
     await p.until("!!document.querySelector('.inv-list')", "monthly");
     await p.press("2");
     await p.click("#invNext");
-    assert.equal(await p.active(), "inv-e-001-i4");
+    assert.equal(await p.active(), "inv-c-001-i1");
     await p.click(".inv-review-open");
     await p.until("!!document.querySelector('.zig-table')", "monthly review");
     assert.match(await p.text(), /Prairie Farms Milk Prices/);
