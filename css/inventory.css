@@ -373,3 +373,7 @@ button.inv-load-now.inv-refresh-link:disabled { text-decoration: none; cursor: d
 .zig-milk-window-btn { flex: 1 1 0; background: transparent; color: var(--brand-text); border: 2px solid var(--maroon); min-height: 48px; font-weight: 700; padding: 6px 8px; }
 .zig-milk-window-btn[aria-pressed="true"] { background: var(--maroon); color: var(--on-brand); }
 .zig-milk-window-copy { margin: 6px 0 0; font-weight: 600; }
+
+/* Another person changed this item. Shown for a few seconds. */
+.inv .inv-remote-updated { background: #e8f3fc; box-shadow: inset 0 0 0 2px #8bbde3; border-radius: 8px; }
+.inv .inv-remote-hint { display: inline-block; margin-left: 6px; padding: 1px 6px; border-radius: 999px; background: #d6eafa; color: #164e78; font-size: 0.72rem; line-height: 1.3; font-weight: 600; vertical-align: middle; }
