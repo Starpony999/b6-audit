@@ -442,3 +442,17 @@ button.inv-load-now.inv-refresh-link:disabled { text-decoration: none; cursor: d
 
 .inv .inv-edit-bar .inv-count-search-toggle { margin-left: auto; }
 .inv.inv-editing .inv-count-search { bottom: calc(84px + env(safe-area-inset-bottom)); }
+
+/* Ziggi's Monthly Inventory: items counted as cases plus a smaller unit. */
+.zig-split-edit { margin-top: 8px; padding: 8px 10px; border: 1px solid var(--line, #d8d8d8); border-radius: 10px; }
+.zig-split-toggle { display: flex; align-items: center; gap: 10px; min-height: 44px; font-weight: 600; cursor: pointer; }
+.zig-split-switch { width: 44px; height: 26px; flex: 0 0 auto; accent-color: var(--brand, #2f6f4f); }
+.zig-split-fields { margin-top: 6px; }
+.zig-split-fields .zig-split-label { width: 100%; box-sizing: border-box; min-height: 44px; font-size: 16px; }
+.zig-split-help { margin: 6px 0; font-size: 0.85rem; }
+.zig-split-save { margin-top: 4px; min-height: 40px; }
+.zig-split-status { margin: 4px 0 0; font-size: 0.85rem; }
+.zig-split-status:empty { display: none; }
+.zig-split-total { grid-column: 1 / -1; margin: 4px 0 0; font-weight: 700; text-align: right; font-variant-numeric: tabular-nums; }
+.zig-split-item .inv-entry { flex-wrap: wrap; }
+.inv-focus .zig-split-total { text-align: center; margin-top: 8px; }
