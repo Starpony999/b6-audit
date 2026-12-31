@@ -727,6 +727,7 @@ function dispatch_(body) {
     if (action === 'submitZiggisSession') return submitZiggisSession_(body, requireCapability_(user, 'inventory'));
     if (action === 'saveZiggisSettings') return saveZiggisSettings_(body, requireCapability_(user, 'inventory'));
     if (action === 'saveZiggisItems') return saveZiggisItems_(body, requireCapability_(user, 'inventory'));
+    if (action === 'saveZiggisFloorOrder') return saveZiggisFloorOrder_(body, requireCapability_(user, 'inventory'));
     if (action === 'saveZiggisParSheet') return saveZiggisParSheet_(body, requireCapability_(user, 'inventory'));
     if (action === 'submitZiggisPortal') return submitZiggisPortal_(body, requireCapability_(user, 'inventory'));
     if (action === 'getZiggisOrderJob') return getZiggisOrderJob_(body, requireCapability_(user, 'inventory'));
@@ -12388,6 +12389,39 @@ function zigNameKey_(name) {
   return String(name || '').trim().toLowerCase();
 }
 
+// The On Floor walk order for Monthly Inventory, kept per store in its own
+// record so catalog imports, item edits, and settings saves never touch it.
+// ids is the saved order; removed lists items a manager took off the floor list.
+function zigFloorOrder_(store) {
+  var saved = zigGet_(store, 'floor');
+  if (!saved || !Array.isArray(saved.ids)) return null;
+  return {
+    ids: saved.ids.map(String),
+    removed: Array.isArray(saved.removed) ? saved.removed.map(String) : []
+  };
+}
+
+function saveZiggisFloorOrder_(body, user) {
+  var store = requireZigStore_(user, body.store);
+  if (!Array.isArray(body.ids)) throw fail_('Send the On Floor order.', 'bad-request');
+  var clean = function (list) {
+    var seen = {};
+    var out = [];
+    (Array.isArray(list) ? list : []).forEach(function (id) {
+      id = String(id);
+      if (!/^[A-Za-z0-9_-]{1,40}$/.test(id) || seen[id]) return;
+      seen[id] = true;
+      out.push(id);
+    });
+    return out;
+  };
+  if (body.ids.length > INVENTORY_MAX_ITEMS_) throw fail_('Too many items at once.', 'bad-request');
+  var ids = clean(body.ids);
+  var removed = clean(body.removed).filter(function (id) { return ids.indexOf(id) === -1; });
+  zigPut_(store, 'floor', { ids: ids, removed: removed }, user);
+  return { ok: true, store: store, floorOrder: { ids: ids, removed: removed } };
+}
+
 // Locations, Pars, and daily usage. A location follows the item's name into
 // the other lists, so the monthly count walks the same shelves.
 // Milk and Pepsi items can also be added, renamed, and removed.
@@ -12922,6 +12956,7 @@ function getZiggisInventory_(body, user) {
   return {
     ok: true, store: store, storeType: inventoryStoreConfig_(store).type, canManage: isAdmin_(user),
     catalog: zigCatalog_(store), settings: zigSettings_(store), feed: zigGet_(store, 'feed') || {},
+    floorOrder: zigFloorOrder_(store),
     drafts: drafts, dryCounts: dryCounts, lastFrozen: lastFrozen, parSheet: zigParSheet_(store, user),
     monthlyHistory: Object.keys(months).sort().reverse().map(function (k) { return months[k]; }),
     history: done.slice(0, 40).map(zigPublicSession_),
