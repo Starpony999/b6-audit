@@ -205,6 +205,33 @@ test("legacy left/right/full columns and missing Sales & Labor are normalized on
   assert.equal(read.homeLayoutConfig.layouts[0].widgets.find((item) => item.id === "salesLabor").enabled, true);
 });
 
+test("a custom layout can save and reload the My Shifts widget", () => {
+  const h = createHarness();
+  const admin = boot(h);
+  const saved = h.call({
+    action: "saveHomeLayoutConfig",
+    token: admin.token,
+    homeLayoutConfig: {
+      activeId: "custom-shifts",
+      layouts: [{
+        id: "custom-shifts",
+        name: "Shift board",
+        starter: "today",
+        widgets: [
+          { id: "weekTodos", enabled: true, column: "one" },
+          { id: "myShifts", enabled: true, column: "one" },
+        ],
+      }],
+    },
+  });
+  assert.equal(saved.ok, true, saved.message);
+  assert.equal(saved.homeLayoutConfig.layouts[0].widgets.some((item) => item.id === "myShifts" && item.enabled), true);
+  const read = h.call({ action: "getHomeLayoutConfig", token: admin.token });
+  assert.equal(read.ok, true);
+  assert.equal(read.homeLayoutConfig.activeId, "custom-shifts");
+  assert.equal(read.homeLayoutConfig.layouts[0].widgets.some((item) => item.id === "myShifts" && item.enabled), true);
+});
+
 test("legacy active IDs fall back to Store Scorecard on read", () => {
   const h = createHarness();
   const admin = boot(h);

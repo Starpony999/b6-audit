@@ -5,9 +5,11 @@ import fs from "node:fs";
 import { installDom } from "./dom-harness.js";
 import {
   renderMyShiftsWidget,
+  renderMyShiftsPage,
   shiftLine,
   shiftTimeRange,
   isPizzaRanchUser,
+  canSeeMyShifts,
   canSeeStoreSchedule,
   mountMyShifts,
   resetMyShiftsMemo,
@@ -101,6 +103,20 @@ test("who sees the widget and the store schedule link", () => {
   assert.ok(HOME_WIDGETS.some((w) => w.id === "myShifts"));
   assert.equal(widgetAllowed("myShifts", { stores: [{ code: "WPR" }] }), true);
   assert.equal(widgetAllowed("myShifts", { stores: [{ code: "WZ" }] }), false);
+  assert.equal(canSeeMyShifts({ storeRoles: { WPR: "team" } }, [{ code: "WPR" }]), true);
+  assert.equal(canSeeMyShifts({ storeRoles: { WZ: "manager" } }, [{ code: "WZ" }]), false);
+  assert.equal(canSeeMyShifts({ storeRoles: { WPR: "team", WZ: "manager" } }, [{ code: "WZ" }]), false);
+  assert.equal(canSeeMyShifts({ role: "admin" }, [{ code: "CPR" }]), true);
+});
+
+test("the My Schedule page uses the same title and Home back button as other in-app pages", () => {
+  const root = document.createElement("div");
+  renderMyShiftsPage(root, { user: { email: "server.one@example.com", storeRoles: { WPR: "team" } }, stores: [{ code: "WPR" }] });
+  assert.match(text(root), /My Schedule/);
+  const back = findAll(root, (n) => n.tagName === "A").find((a) => /Home/.test(text(a)));
+  assert.ok(back);
+  assert.equal(back.href, "#/home");
+  assert.ok(root.querySelector('[data-widget="myShifts"]'));
 });
 
 test("mounting fetches getMyShifts once and redraws with the answer", async () => {
@@ -225,4 +241,8 @@ test("the schedule route and view exist", () => {
   for (const page of ["index.html", "pr/index.html", "ziggis/index.html"]) {
     assert.match(fs.readFileSync(new URL("../" + page, import.meta.url), "utf8"), /id="scheduleRoot"/);
   }
+  const app = fs.readFileSync(new URL("../js/app.js", import.meta.url), "utf8");
+  assert.match(app, /canSeeMyShifts\(state\.user, viewingStores\(\)\)/);
+  assert.match(app, /renderMyShiftsPage/);
+  assert.match(app, /canSeeStoreSchedule\(state\.user, viewingStores\(\)\)/);
 });

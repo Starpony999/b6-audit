@@ -3321,6 +3321,7 @@ button.nav-drawer-close {
   box-sizing: border-box;
 }
 .nav-drawer-nav a .nav-icon,
+.nav-drawer-nav a .link-mark,
 .nav-drawer-apps-list a .link-mark {
   flex: 0 0 24px;
   width: 24px;
@@ -3338,12 +3339,15 @@ button.nav-drawer-close {
   stroke-linecap: round;
   stroke-linejoin: round;
 }
+.nav-drawer-nav a .link-mark,
 .nav-drawer-apps-list a .link-mark {
   flex-basis: 24px;
   border-radius: 6px;
   background: transparent;
   overflow: hidden;
 }
+.nav-drawer-nav a .link-mark img,
+.nav-drawer-nav a .link-mark svg,
 .nav-drawer-apps-list a .link-mark img,
 .nav-drawer-apps-list a .link-mark svg {
   width: 22px;

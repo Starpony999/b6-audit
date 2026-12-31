@@ -1,6 +1,6 @@
 import { api, apiBatch, apiWithToken, batchResult, clearToken, getToken, scriptConfigured, sendKeepalive, setToken } from "./api.js";
 import { createStoreIpadController } from "./store-ipad-controller.js";
-import { mountMyShifts, resetMyShiftsMemo } from "./my-shifts.js";
+import { canSeeMyShifts, canSeeStoreSchedule, mountMyShifts, renderMyShiftsPage, resetMyShiftsMemo } from "./my-shifts.js";
 import { captureValuesById, focusedControl, restoreValuesById, sameJson } from "./refresh-guard.js";
 import { dateInputValue, formatCalendarDay, formatChicagoWhen, formatTodoDueShort, effectiveTodoDueTime } from "./dates.js";
 import {
@@ -672,6 +672,12 @@ function applyRoute(route) {
     showHome();
     return;
   }
+  if (state.user && route.name === "schedule" && !canSeeMyShifts(state.user, viewingStores())) {
+    if ((location.hash || "") !== "#/home") history.replaceState(null, "", "#/home");
+    activate("home");
+    showHome();
+    return;
+  }
   const kioskChecklist = storeIpad && storeIpad.isPerson() && ["logs", "logs-fill", "logs-open"].indexOf(route.name) !== -1;
   if (state.user && !kioskChecklist && !canOpenScreen(state.user, route.name)) {
     if ((location.hash || "") !== "#/home") history.replaceState(null, "", "#/home");
@@ -770,12 +776,17 @@ function applyRoute(route) {
     });
   }
   if (route.name === "schedule") {
-    renderStoreSchedulePage(document.getElementById("scheduleRoot"), route, {
-      api,
-      onAuthError: (err) => {
-        if (err && (err.code === "unauthorized" || err.code === "session-expired")) showView("login");
-      },
-    });
+    const root = document.getElementById("scheduleRoot");
+    if (canSeeStoreSchedule(state.user, viewingStores())) {
+      renderStoreSchedulePage(root, route, {
+        api,
+        onAuthError: (err) => {
+          if (err && (err.code === "unauthorized" || err.code === "session-expired")) showView("login");
+        },
+      });
+    } else {
+      renderMyShiftsPage(root, { user: state.user, stores: viewingStores(), viewingAs: state.viewingAs, api });
+    }
   }
   if (route.name === "snapshots") {
     renderSnapshotsPage(document.getElementById("snapshotsRoot"), route, {

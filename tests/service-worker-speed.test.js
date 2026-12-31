@@ -145,5 +145,5 @@ test("activating keeps the current cache and removes older ones", async () => {
   w.stores.set("old-cache", new Map());
   await w.activate();
   assert.equal(w.stores.has("old-cache"), false);
-  assert.equal(w.stores.has("b6-static-v11"), true);
+  assert.equal(w.stores.has("b6-static-v12"), true);
 });

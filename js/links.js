@@ -155,6 +155,9 @@ const SHEETS_ICON = '<svg viewBox="0 0 24 24" width="28" height="28" aria-hidden
 // Opus Training mark: deep teal square with the circle-and-cup icon.
 const OPUS_ICON = '<svg viewBox="0 0 24 24" width="28" height="28" aria-hidden="true" focusable="false"><rect x="1.5" y="1.5" width="21" height="21" rx="4" fill="#004540"/><circle cx="12" cy="8.1" r="2.35" fill="#fff"/><path d="M7.4 12.1h9.2c0 3.3-2 5.5-4.6 5.5s-4.6-2.2-4.6-5.5z" fill="#fff"/></svg>';
 
+// RanchNet lives on SharePoint, whose favicon is often a blank tile. Draw a globe instead.
+export const RANCHNET_ICON = '<svg viewBox="0 0 24 24" width="28" height="28" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="8" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M4 12h16M12 4c2.4 2.6 3.6 5.4 3.6 8s-1.2 5.4-3.6 8c-2.4-2.6-3.6-5.4-3.6-8s1.2-5.4 3.6-8z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+
 export function isInAppHref(href) {
   return String(href || "").trim().charAt(0) === "#";
 }
@@ -365,6 +368,7 @@ export function createLinkMark(doc, label, href, brand) {
   if (label === "Team Member Tuesday Form") return svgMark(doc, SHEETS_ICON);
   if (label === "Payroll/HR") return svgMark(doc, hrIcon(brand));
   if (label === "Opus") return svgMark(doc, OPUS_ICON);
+  if (label === "RanchNet") return svgMark(doc, RANCHNET_ICON);
   const mark = doc.createElement("span");
   mark.className = "link-mark";
   mark.setAttribute("aria-hidden", "true");

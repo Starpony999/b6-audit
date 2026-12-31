@@ -215,7 +215,8 @@ var HOME_LAYOUT_WIDGET_IDS_ = {
   certifications: true,
   alertFeed: true,
   shortcuts: true,
-  links: true
+  links: true,
+  myShifts: true
 };
 var HOME_LAYOUT_COLUMNS_ = { half: true, one: true, two: true, left: true, right: true, full: true };
 var HOME_LAYOUT_PINNED_WIDGETS_ = { salesLabor: true };

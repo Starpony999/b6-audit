@@ -5,6 +5,7 @@ import { adminNavItems } from "./admin-nav.js";
 import { canSeeNewsLink } from "./news.js";
 import { canOpenScreen, hasCapability, isAdmin, rankAtStore, ROLE_RANK } from "./roles.js";
 import { showTeamMemberTuesdayMenu } from "./team-member-tuesday.js";
+import { canSeeMyShifts } from "./my-shifts.js";
 import {
   accessForLinks,
   funZoneMenuLink,
@@ -23,7 +24,7 @@ export const MENU_GROUPS = [
   { id: "daily-ops", label: "Daily Ops", items: ["daily-recap", "checklists", "inventory", "funzone", "ranchNet"] },
   { id: "audits", label: "Audits", items: ["audits", "snapshots"] },
   { id: "training", label: "Training", items: ["certs", "drink-quiz", "pru", "opus"] },
-  { id: "schedule-pay", label: "Schedule & Pay", items: ["7shifts", "wheniwork", "payroll"] },
+  { id: "schedule-pay", label: "Schedule & Pay", items: ["my-schedule", "7shifts", "wheniwork", "payroll"] },
   { id: "admin", label: "Admin", items: ["bills", "users", "builder", "reports"] },
   { id: "more", label: "More", items: ["team-member-tuesday", "news", "faq", "handbook", "social"] },
 ];
@@ -107,6 +108,7 @@ export const MENU_ITEMS = {
   "drink-quiz": { id: "drink-quiz", nav: "ziggis-quiz", href: "#/ziggis-quiz", label: "Drink Quiz", icon: "ziggis-quiz" },
   pru: { id: "pru", nav: "pru", href: "https://pizzaranch.discoverlink.com", label: "Pizza Ranch University (PRU)", shortLabel: "PRU", icon: "pru", external: true, app: true },
   opus: { id: "opus", nav: "opus", href: "https://auth.opus.so/login", label: "Opus", icon: "opus", external: true, app: true },
+  "my-schedule": { id: "my-schedule", nav: "schedule", href: "#/schedule", label: "My Schedule", icon: "mySchedule" },
   "7shifts": { id: "7shifts", nav: "7shifts", href: "https://app.7shifts.com/", label: "7shifts", icon: "7shifts", external: true, app: true },
   wheniwork: { id: "wheniwork", nav: "wheniwork", href: "https://login.wheniwork.com/", label: "When I Work", icon: "wheniwork", external: true, app: true },
   payroll: { id: "payroll", nav: "payroll", href: "", label: "Payroll/HR", icon: "payroll", external: true, app: true },
@@ -146,6 +148,7 @@ export function menuItemVisible(id, ctx) {
   if (id === "drink-quiz") return canOpenScreen(user, "ziggis-quiz");
   if (id === "pru") return usefulVisible("PRU", user, stores);
   if (id === "opus") return usefulVisible("Opus", user, stores);
+  if (id === "my-schedule") return canSeeMyShifts(user, stores);
   if (id === "7shifts") return usefulVisible("7shifts", user, stores);
   if (id === "wheniwork") return usefulVisible("When I Work", user, stores);
   if (id === "bills") return hasCapability(user, "bills");
@@ -201,6 +204,7 @@ export function menuItemForView(viewName) {
     const item = MENU_ITEMS[ids[i]];
     if (item.nav === name) return item;
   }
+  if (name === "schedule") return MENU_ITEMS["my-schedule"];
   if (name === "builder-detail" || name === "cert-builder" || name === "builder-checklists" || name === "builder-checklist") {
     return MENU_ITEMS.builder;
   }

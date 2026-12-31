@@ -27,6 +27,7 @@ const NAV_ICONS = {
   handbook: '<svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M6 4h11v16H6z"/><path d="M9 8h5M9 12h5"/></svg>',
   social: '<svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><circle cx="8" cy="12" r="2.4"/><circle cx="16" cy="7" r="2.4"/><circle cx="16" cy="17" r="2.4"/><path d="M10.2 11.1 13.8 8.2M10.2 12.9 13.8 15.8"/></svg>',
   ranchNet: '<svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="8"/><path d="M4 12h16M12 4c2.4 2.6 3.6 5.4 3.6 8s-1.2 5.4-3.6 8c-2.4-2.6-3.6-5.4-3.6-8s1.2-5.4 3.6-8z"/></svg>',
+  mySchedule: '<svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><rect x="4" y="5" width="16" height="15" rx="2"/><path d="M4 10h16M8 3v4M16 3v4"/><circle cx="12" cy="15" r="2.4"/><path d="M12 15v-1.4"/></svg>',
   "daily-ops": '<svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><rect x="4" y="5" width="16" height="15" rx="2"/><path d="M8 3v4M16 3v4M4 10h16"/></svg>',
   audits: '<svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><rect x="6" y="4" width="12" height="16" rx="2"/><path d="M9 4h6v3H9z"/><path d="M9 13l2 2 4-4"/></svg>',
   training: '<svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M3 10l9-5 9 5-9 5z"/><path d="M7 12.5v4.2c0 1.4 2.2 2.5 5 2.5s5-1.1 5-2.5v-4.2"/></svg>',
