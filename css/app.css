@@ -3718,3 +3718,63 @@ a[data-nav="mytodos"][data-todo-overdue="1"]::after {
 }
 
 .todo-open-modal { z-index: 50; }
+
+/* My Shifts (Home) */
+.my-shifts-host { display: block; }
+.my-shifts-standalone { margin: 16px 0; }
+.my-shifts-list { list-style: none; margin: 0; padding: 0; }
+.my-shifts-row { display: flex; flex-direction: column; gap: 2px; padding: 10px 0; border-top: 1px solid var(--line); }
+.my-shifts-row:first-child { border-top: 0; }
+.my-shifts-when { font-weight: 600; }
+.my-shifts-row.is-now .my-shifts-when { color: var(--brand-text); }
+.my-shifts-note { font-size: 0.9em; }
+.my-shifts-toggle { margin-top: 6px; }
+.my-shifts-foot { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; margin-top: 12px; }
+.my-shifts-store { font-weight: 600; }
+.my-shifts-open { font-size: 0.9em; margin-left: auto; }
+
+/* Store Schedule */
+.store-schedule { max-width: 900px; margin: 0 auto; }
+.sched-top { margin-bottom: 8px; }
+.sched-title { margin: 4px 0 12px; }
+.sched-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-bottom: 16px; }
+.sched-nav, .sched-views { display: flex; align-items: center; gap: 6px; }
+.sched-views .is-active { font-weight: 700; text-decoration: underline; }
+.sched-date { font: inherit; min-height: 44px; padding: 6px 8px; border: 1px solid var(--line); border-radius: 8px; }
+.sched-store { font: inherit; min-height: 44px; }
+.sched-print-store { display: none; }
+.sched-day-title { margin: 0 0 12px; }
+.sched-group { margin: 0 0 16px; break-inside: avoid; page-break-inside: avoid; }
+.sched-group-title { margin: 0 0 6px; padding-bottom: 4px; border-bottom: 2px solid var(--line); }
+.sched-list { list-style: none; margin: 0; padding: 0; }
+.sched-row { display: grid; grid-template-columns: 9.5em minmax(0, 1.4fr) minmax(0, 1fr); gap: 4px 12px; padding: 8px 0; border-bottom: 1px solid var(--line); }
+.sched-time { font-variant-numeric: tabular-nums; white-space: nowrap; }
+.sched-name { font-weight: 600; }
+.sched-row.is-open .sched-name { font-style: italic; }
+.sched-note { grid-column: 2 / -1; font-size: 0.9em; }
+.sched-week-day { margin: 0 0 20px; }
+.sched-week-day.is-today .sched-week-title { color: var(--brand-text); }
+@media (max-width: 520px) {
+  .sched-row { grid-template-columns: 8.5em minmax(0, 1fr); }
+  .sched-role { grid-column: 2; }
+}
+
+/* Store Schedule print: one clean page, no app chrome. */
+#schedule-print { display: none; }
+@media print {
+  body.schedule-printing .site-header,
+  body.schedule-printing .site-footer,
+  body.schedule-printing #app > :not(#view-schedule),
+  body.schedule-printing .no-print,
+  body.schedule-printing .sched-top,
+  body.schedule-printing .sched-controls,
+  body.schedule-printing .sched-title { display: none !important; }
+  body.schedule-printing { background: #fff !important; color: #000 !important; }
+  body.schedule-printing .store-schedule { max-width: none; margin: 0; color: #000; }
+  body.schedule-printing .sched-print-store { display: block; font-size: 22pt; font-weight: 700; margin: 0 0 2pt; }
+  body.schedule-printing .sched-day-title { font-size: 17pt; margin: 0 0 10pt; }
+  body.schedule-printing .sched-group-title { font-size: 14pt; border-bottom: 1.5pt solid #000; }
+  body.schedule-printing .sched-row { font-size: 13pt; padding: 4pt 0; border-bottom: 0.5pt solid #999; grid-template-columns: 2.4in 1fr 1fr; }
+  body.schedule-printing .sched-role { grid-column: auto; }
+  @page { margin: 0.5in; }
+}

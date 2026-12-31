@@ -59,6 +59,7 @@ export const HOME_WIDGETS = [
   { id: "alertFeed", title: "Alert feed" },
   { id: "shortcuts", title: "Shortcuts" },
   { id: "links", title: "Quick apps" },
+  { id: "myShifts", title: "My Shifts" },
 ];
 
 const LAYOUT_IDS = HOME_LAYOUTS.map((item) => item.id);
@@ -177,6 +178,7 @@ export function widgetAllowed(widgetId, model) {
   if (widgetId === "recentActivity") return !!(access.certs || access.audits);
   if (widgetId === "certifications") return !!access.certs;
   if (widgetId === "shortcuts") return !!(access.people || (model && model.isAdmin));
+  if (widgetId === "myShifts") return ((model && model.stores) || []).some((store) => RANCH[String((store && store.code) || store || "").toUpperCase()]);
   return false;
 }
 

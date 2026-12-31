@@ -54,6 +54,8 @@ export const VIEW_AS_READ_ACTIONS = [
   "getGuestComments",
   "getHomeLayoutConfig",
   "getInventoryHome",
+  "getMyShifts",
+  "getStoreSchedule",
   "getInventorySession",
   "listInventoryHistory",
   "getZiggisInventory",

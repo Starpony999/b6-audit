@@ -61,6 +61,7 @@ export function routeFromHash(hash) {
   if (head === "social") return { name: "social" };
   if (head === "funzone") return { name: "funzone" };
   if (head === "handbook") return { name: "handbook" };
+  if (head === "schedule") return { name: "schedule" };
   if (head === "login") return { name: "login" };
   if (head === "reset-password") return { name: "reset-password", query };
   if (head === "password") return { name: "password" };
@@ -225,6 +226,7 @@ export function hashForRoute(route) {
   if (name === "social") return "#/social";
   if (name === "funzone") return "#/funzone";
   if (name === "handbook") return "#/handbook";
+  if (name === "schedule") return "#/schedule";
   if (name === "password") return "#/password";
   if (name === "photo") return "#/photo";
   if (name === "settings") {

@@ -185,6 +185,7 @@ import {
   syncExistingPushSubscription,
 } from "./todo-alerts.js";
 import { renderSnapshotsPage, resetSnapshotsPage } from "./store-snapshots.js";
+import { renderStoreSchedulePage } from "./store-schedule.js";
 import { canSeeNewsLink, renderNewsPage, renderNewsSettingsCard } from "./news.js";
 import { createCompletedRequestStore } from "./completed-requests.js";
 import {
@@ -222,7 +223,7 @@ import {
 } from "./login-submit.js";
 import { bindForgotPassword, isResetRoute, resetParamsFromHash } from "./forgot-password.js";
 
-const VIEWS = ["login", "password", "photo", "settings", "feedback", "home", "social", "funzone", "handbook", "templates", "users", "audit", "todos", "mytodos", "pastdue", "start", "builder", "builder-detail", "builder-checklists", "certs", "cert-builder", "logs", "bills", "inventory", "ziggis-quiz", "daily-recap", "snapshots", "team-member-tuesday", "news"];
+const VIEWS = ["login", "password", "photo", "settings", "feedback", "home", "social", "funzone", "handbook", "templates", "users", "audit", "todos", "mytodos", "pastdue", "start", "builder", "builder-detail", "builder-checklists", "certs", "cert-builder", "logs", "bills", "inventory", "ziggis-quiz", "daily-recap", "snapshots", "schedule", "team-member-tuesday", "news"];
 
 let photoModal = { open() {}, close() {}, isOpen() { return false; } };
 let photoGate = null;
@@ -754,6 +755,14 @@ function applyRoute(route) {
     renderNewsPage(document.getElementById("newsRoot"), {
       user: state.user,
       viewingAs: state.viewingAs,
+      onAuthError: (err) => {
+        if (err && (err.code === "unauthorized" || err.code === "session-expired")) showView("login");
+      },
+    });
+  }
+  if (route.name === "schedule") {
+    renderStoreSchedulePage(document.getElementById("scheduleRoot"), route, {
+      api,
       onAuthError: (err) => {
         if (err && (err.code === "unauthorized" || err.code === "session-expired")) showView("login");
       },
