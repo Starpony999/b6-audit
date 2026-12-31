@@ -2380,17 +2380,14 @@ button.cert-picked { outline: 3px solid var(--accent); }
     zoom: var(--home-widget-box-scale, 1);
     transform-origin: top left;
   }
-  .home-custom-widget-scale :is(h1, h2, h3, h4, p, strong, small, label, li, em, .home-quick-app-name, .sales-kpi-label, .sales-kpi-value, .sales-kpi-sub) {
-    zoom: var(--home-widget-type-comp, 1);
-  }
-  .home-custom-widget-scale :is(.link-mark, .score-ring, .home-sales-collapse-icon) {
+  .home-custom-widget-scale .home-widget-type {
     zoom: var(--home-widget-type-comp, 1);
   }
   .home-custom-widget[data-widget="scorecards"] .score-card {
     padding: 10px 12px;
   }
-  .home-custom-widget[data-widget="scorecards"] .score-card > p,
-  .home-custom-widget[data-widget="scorecards"] .score-stats p {
+  .home-custom-widget.is-two[data-widget="scorecards"] .score-card > p,
+  .home-custom-widget.is-two[data-widget="scorecards"] .score-stats p {
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
@@ -2414,8 +2411,18 @@ button.cert-picked { outline: 3px solid var(--accent); }
     padding: 2px 8px;
   }
 }
+.home .sales-kpi-label,
+.home .sales-kpi-sub,
+.home .sales-delta,
+.home .sales-target-pill {
+  font-size: 0.82rem;
+}
 @media (min-width: 1140px) {
+  main:has(.home),
   main:has(.home-layout-workspace) { max-width: 1132px; }
+}
+@media (min-width: 1380px) {
+  main:has(.home-layout-workspace) { max-width: 1364px; }
   .home-layout-workspace {
     grid-template-columns: 220px minmax(0, 1fr);
     align-items: start;

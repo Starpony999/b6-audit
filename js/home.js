@@ -63,6 +63,7 @@ let layoutNotice = null;
 let renameLayoutId = "";
 let draggingWidgetId = "";
 let homeWidgetScaleObserver = null;
+let homeWidgetScaleMutations = null;
 let homeWidgetScaleResize = null;
 let editorFocusRestore = null;
 
@@ -925,6 +926,7 @@ function salesPanelHost(ctx) {
     api: ctx.memoPanels ? memoPanelApi(ctx, "getSalesDashboard") : ctx.api,
     activeStore,
     data: given || null,
+    stores: ctx.stores || [],
   };
   if (!options.data && ctx.memoPanels) {
     const hit = panelMemo.get(panelMemoKey(ctx, "getSalesDashboard"));
@@ -1087,6 +1089,10 @@ function clearHomeWidgetScaleWatch() {
     homeWidgetScaleObserver.disconnect();
     homeWidgetScaleObserver = null;
   }
+  if (homeWidgetScaleMutations) {
+    homeWidgetScaleMutations.disconnect();
+    homeWidgetScaleMutations = null;
+  }
   if (homeWidgetScaleResize && typeof window !== "undefined" && window.removeEventListener) {
     window.removeEventListener("resize", homeWidgetScaleResize);
     homeWidgetScaleResize = null;
@@ -1220,6 +1226,24 @@ function customLayoutView(model, ctx, layout, options) {
   return page;
 }
 
+function markHomeWidgetType(root) {
+  if (!root || typeof root.querySelectorAll !== "function") return;
+  Array.from(root.querySelectorAll(".home-widget-type")).forEach((node) => node.classList.remove("home-widget-type"));
+  const walk = (node) => {
+    if (!node || node.nodeType !== 1) return;
+    const tag = String(node.tagName || "").toUpperCase();
+    const directText = Array.from(node.childNodes || []).some((child) => child.nodeType === 3 && String(child.textContent || "").trim());
+    const control = tag === "BUTTON" || tag === "A" || tag === "INPUT" || tag === "SELECT" || tag === "TEXTAREA" || tag === "SVG" || tag === "IMG";
+    const icon = node.classList && (node.classList.contains("score-ring") || node.classList.contains("link-mark") || node.classList.contains("home-sales-collapse-icon"));
+    if (directText || control || icon) {
+      node.classList.add("home-widget-type");
+      return;
+    }
+    Array.from(node.children || []).forEach(walk);
+  };
+  Array.from(root.children || []).forEach(walk);
+}
+
 function bindHomeWidgetScale(page) {
   clearHomeWidgetScaleWatch();
   if (!page || typeof page.querySelectorAll !== "function") return;
@@ -1231,6 +1255,7 @@ function bindHomeWidgetScale(page) {
       const body = holder.querySelector(".home-custom-widget-body");
       const scaleEl = holder.querySelector(".home-custom-widget-scale");
       if (!body || !scaleEl) return;
+      markHomeWidgetType(scaleEl);
       const actual = body.clientWidth || 0;
       const defaultSize = homeWidgetDefaultSize(holder.dataset.widget);
       const defaultWidth = desktop ? homeWidgetColumnWidth(defaultSize, canvas) : actual;
@@ -1271,7 +1296,14 @@ function bindHomeWidgetScale(page) {
     homeWidgetScaleObserver = new ResizeObserver(apply);
     homeWidgetScaleObserver.observe(page);
     Array.from(page.querySelectorAll(".home-custom-widget-body")).forEach((body) => homeWidgetScaleObserver.observe(body));
-  } else if (typeof window !== "undefined" && window.addEventListener) {
+  }
+  if (typeof MutationObserver === "function") {
+    homeWidgetScaleMutations = new MutationObserver(() => {
+      Array.from(page.querySelectorAll(".home-custom-widget-scale")).forEach((scaleEl) => markHomeWidgetType(scaleEl));
+    });
+    homeWidgetScaleMutations.observe(page, { childList: true, subtree: true });
+  }
+  if (typeof ResizeObserver !== "function" && typeof window !== "undefined" && window.addEventListener) {
     homeWidgetScaleResize = apply;
     window.addEventListener("resize", homeWidgetScaleResize);
   }
@@ -1406,6 +1438,7 @@ function layoutEditorView(model, ctx, redraw) {
   const save = el("button", "", "Save");
   save.type = "button";
   save.addEventListener("click", () => {
+    if (!layoutEditor || !name) return;
     layoutEditor.name = name.value;
     const nameErrorText = validateLayoutName(layoutEditor.name);
     if (nameErrorText) {
