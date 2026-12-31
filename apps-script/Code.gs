@@ -407,6 +407,9 @@ var READ_ACTIONS_ = {
   getHomeLayoutConfig: true,
   getInventoryHome: true,
   getMyShifts: true,
+  storeIpadStatus: true,
+  storeIpadRoster: true,
+  listStoreIpads: true,
   getStoreSchedule: true,
   getInventorySession: true,
   listInventoryHistory: true,
@@ -468,6 +471,7 @@ var VIEW_AS_ACTIVE_ = false;
 var SCHEMA_READONLY_ = false;
 
 function beginRequest_() {
+  STORE_IPAD_SESSION_ = null;
   SS_CACHE_ = null;
   ROW_CACHE_ = {};
   TABLE_MEMO_ = null;
@@ -529,6 +533,10 @@ function dispatch_(body) {
     if (action === 'bootstrapAdmin') return bootstrapAdmin_(body);
     if (action === 'logout') return logout_(body);
     if (action === 'requestPasswordReset') return requestPasswordReset_(body);
+    // Store iPad: these use the device token, not a person's sign-in.
+    if (action === 'storeIpadStatus') return storeIpadStatus_(body);
+    if (action === 'storeIpadRoster') return storeIpadRoster_(body);
+    if (action === 'storeIpadSignIn') return storeIpadSignIn_(body);
     if (action === 'completePasswordReset') return completePasswordReset_(body);
     if (action === 'listHomeTips') return listHomeTips_();
     // Server-to-server: the Bills backend asks for the people who can use Bills.
@@ -539,6 +547,8 @@ function dispatch_(body) {
     if (body.workerKey !== undefined && /^(claimZiggisOrderJob|completeZiggisOrderJob|saveZiggisFeed|getZiggisWorkerCatalog)$/.test(action)) return zigWorkerDispatch_(action, body);
 
     var realUser = requireUser_(body);
+    STORE_IPAD_SESSION_ = storeIpadCheckSession_(realUser.__storeIpadSession, action);
+    try { delete realUser.__storeIpadSession; } catch (kioskErr) {}
     var viewAs = resolveViewAs_(body, realUser);
     if (viewAs && viewAsReadActions_().indexOf(action) === -1) {
       throw fail_(VIEW_AS_READONLY_MESSAGE_, 'view-as-readonly');
@@ -546,7 +556,12 @@ function dispatch_(body) {
     var user = viewAs ? viewAs.user : realUser;
     VIEW_AS_ACTIVE_ = !!viewAs;
     if (action === 'batch') return batchReads_(body);
-    if (action === 'me') return meFor_(realUser, user, viewAs);
+    if (action === 'me') return storeIpadMePayload_(meFor_(realUser, user, viewAs));
+    if (action === 'enableStoreIpad') return enableStoreIpad_(body, realUser);
+    if (action === 'listStoreIpads') return listStoreIpads_(realUser);
+    if (action === 'revokeStoreIpad') return revokeStoreIpad_(body, realUser);
+    if (action === 'disableStoreIpad') return disableStoreIpad_(body, realUser);
+    if (action === 'setStoreIpadStores') return setStoreIpadStores_(body, realUser);
     // Any signed-in person can read the FAQ, including someone who still
     // needs a new password or a profile photo. The page used to open after
     // "me", which is allowed at this same point.
@@ -572,7 +587,7 @@ function dispatch_(body) {
     if (action === 'getHomeLayoutConfig') return getHomeLayoutConfig_(realUser);
     if (action === 'changeOwnPassword') return changeOwnPassword_(body, realUser);
 
-    if (isTruthyActive_(realUser.mustChangePassword)) {
+    if (!STORE_IPAD_SESSION_ && isTruthyActive_(realUser.mustChangePassword)) {
       throw fail_('Choose a new password before continuing.', 'must-change-password');
     }
 
@@ -583,7 +598,7 @@ function dispatch_(body) {
 
     // A preview uses the other person's permissions, but it does not make
     // them add a photo or change a password. The signed-in admin already passed those steps.
-    if (!viewAs && !hasProfilePhoto_(realUser)) {
+    if (!viewAs && !STORE_IPAD_SESSION_ && !hasProfilePhoto_(realUser)) {
       throw fail_('Add your profile photo before continuing.', 'needs-profile-photo');
     }
 
@@ -608,7 +623,7 @@ function dispatch_(body) {
     if (action === 'createTodosFromReview') return createTodos_(body, requireCapability_(user, 'audits'));
     if (action === 'listTodoCreateForm') return listTodoCreateForm_(requireCapability_(user, 'todos'));
     if (action === 'createStandaloneTodo') return createStandaloneTodo_(body, requireCapability_(user, 'todos'));
-    if (action === 'listMyTodos') return { ok: true, todos: listMyTodos_(user), completedRequests: listCompletedRequestTodos_(user) };
+    if (action === 'listMyTodos') return storeIpadFilterTodos_({ ok: true, todos: listMyTodos_(user), completedRequests: listCompletedRequestTodos_(user) }, user);
     if (action === 'updateTodoDueDate') return updateDue_(body, user);
     if (action === 'markTodoDone') return markDone_(body, user);
     if (action === 'setTodoStatus') return setTodoStatus_(body, user);
@@ -678,13 +693,14 @@ function dispatch_(body) {
     if (action === 'deleteEquipment') return deleteEquipment_(body, requireAdmin_(user));
     if (action === 'signIssuePhoto') return signIssuePhoto_(body, user);
 
-    if (action === 'listLogsToday') return listLogsToday_(body, requireCapability_(user, 'logs'));
+    if (action === 'listLogsToday') return logDecorateToday_(listLogsToday_(body, requireCapability_(user, 'logs')), user);
     if (action === 'ensureChecklistSheets') return ensureChecklistSheets_(requireCapability_(user, 'logs'));
     if (action === 'runChecklistReminders') return runChecklistReminders_(requireCapability_(user, 'logs'));
     if (action === 'getLogForm') return getLogForm_(body, requireCapability_(user, 'logs'));
     if (action === 'submitLog') return submitLog_(body, requireCapability_(user, 'logs'));
     if (action === 'openLog') return openLog_(body, requireCapability_(user, 'logs'));
-    if (action === 'listLogReport') return listLogReport_(body, requireCapability_(user, 'logs.report'));
+    if (action === 'listLogReport') return logDecorateReport_(listLogReport_(body, requireCapability_(user, 'logs.report')), user, body);
+    if (action === 'saveLogJob') return saveLogJob_(body, requireCapability_(user, 'logs'));
     if (action === 'resolveLogFollowUp') return resolveLogFollowUp_(body, requireCapability_(user, 'logs.report'));
     if (action === 'listLogTemplates') return listLogTemplates_(requireCapability_(user, 'logs.edit'));
     if (action === 'setIncompleteChecklistEmails') return setIncompleteChecklistEmails_(body, requireAdmin_(user));
@@ -1796,6 +1812,7 @@ function baseHasCapability_(user, cap) {
 function userHasCapability_(user, cap) {
   if (!user) return false;
   cap = canonicalCapability_(cap);
+  if (cap === 'logs' && storeIpadGrantsLogs_('')) return true;
   if (CORE_CAPABILITIES_.indexOf(cap) !== -1 && baseHasCapability_(user, cap)) return true;
   var overrides = userOverrides_(user);
   if (overrides.removedPermissions.indexOf(cap) !== -1) return false;
@@ -1806,6 +1823,9 @@ function userHasCapability_(user, cap) {
 function userHasCapabilityAtStore_(user, storeCode, cap) {
   if (!user) return false;
   cap = canonicalCapability_(cap);
+  // On a store iPad, Checklists are limited to the iPad's own store.
+  if (STORE_IPAD_SESSION_ && cap === 'logs') return storeIpadGrantsLogs_(storeCode) && userCanAccessStore_(user, normalizePhysicalStore_(storeCode));
+  if (STORE_IPAD_SESSION_ && (cap === 'logs.report' || cap === 'logs.edit')) return false;
   if (!userHasCapability_(user, cap)) return false;
   if (isAdmin_(user)) return userCanAccessStore_(user, storeCode);
   var overrides = userOverrides_(user);
@@ -2460,7 +2480,7 @@ function cachedSession_(tokenHash) {
     if (!raw) return null;
     var hit = JSON.parse(raw);
     if (!hit || hit.rev !== authRev_() || !hit.userId) return null;
-    return { userId: hit.userId, expiresAt: hit.expiresAt, revoked: false };
+    return { userId: hit.userId, expiresAt: hit.expiresAt, revoked: false, kiosk: !!hit.kiosk, kioskStore: hit.kioskStore || '', kioskDeviceId: hit.kioskDeviceId || '' };
   } catch (err) {
     return null;
   }
@@ -2479,7 +2499,10 @@ function rememberSession_(tokenHash, rec) {
     cache.put(sessionCacheKey_(tokenHash), JSON.stringify({
       rev: authRev_(),
       userId: String(rec.userId || ''),
-      expiresAt: exp
+      expiresAt: exp,
+      kiosk: isTruthyActive_(rec.kiosk),
+      kioskStore: String(rec.kioskStore || ''),
+      kioskDeviceId: String(rec.kioskDeviceId || '')
     }), ttl);
   } catch (err) {}
 }
@@ -2508,6 +2531,11 @@ function requireUser_(body) {
   var user = findUserById_(session.userId);
   if (!user || !isTruthyActive_(user.active)) {
     throw fail_('Your account is inactive.', 'unauthorized');
+  }
+  // Store iPad sessions remember which device they came from.
+  if (isTruthyActive_(session.kiosk)) {
+    user = Object.assign({}, user);
+    user.__storeIpadSession = { kiosk: true, kioskStore: session.kioskStore, kioskDeviceId: session.kioskDeviceId };
   }
   return user;
 }
@@ -9153,6 +9181,10 @@ function logClockKey_(minutes) {
 
 function logSlots_(schedule) {
   var kind = String(schedule && schedule.scheduleKind || 'daily');
+  if (kind === 'weekly') {
+    var wday = logWeeklyDay_(schedule);
+    return [{ start: 0, due: 24 * 60, key: 'week', label: 'Complete by ' + LOG_WEEKDAY_NAMES_[wday] }];
+  }
   if (kind === 'windows') {
     var from = logParseClock_(schedule.windowFrom);
     var to = logParseClock_(schedule.windowTo);
@@ -9257,6 +9289,7 @@ function logKindId_(row) {
 
 function logStoresFor_(user, cap) {
   var codes = [];
+  if (STORE_IPAD_SESSION_ && cap === 'logs') return [STORE_IPAD_SESSION_.store];
   PHYSICAL_STORE_CODES.forEach(function (code) {
     if (userHasCapabilityAtStore_(user, code, cap)) codes.push(code);
   });
@@ -9428,6 +9461,8 @@ function publicLogTemplate_(row, items, user) {
     windowEveryHours: logBlankNumber_(row.windowEveryHours),
     windowFrom: logClockText_(row.windowFrom),
     windowTo: logClockText_(row.windowTo),
+    weeklyDay: logIsWeekly_(row) ? logWeeklyDay_(row) : '',
+    jobSignoff: logJobSignoff_(row),
     active: logRowActive_(row.active),
     seedKey: String(row.seedKey || ''),
     canEdit: !!(user && logCanEditScope_(user, applies.value)),
@@ -9464,6 +9499,7 @@ function normalizeLogKind_(body) {
 
 function normalizeLogSchedule_(body) {
   var kind = String(body.scheduleKind || 'daily').toLowerCase().trim();
+  if (kind === 'weekly') return logNormalizeWeekly_(body, null);
   if (kind === 'windows' || kind === 'window' || kind === 'repeating') {
     var every = Number(body.windowEveryHours);
     if (!isFinite(every) || every < 1 || every > 12) throw fail_('Repeat every 1 to 12 hours.', 'bad-request');
@@ -9495,7 +9531,7 @@ function normalizeLogSchedule_(body) {
 function normalizeLogItems_(kind, rawItems) {
   var list = Array.isArray(rawItems) ? rawItems : [];
   if (!list.length) throw fail_('Add at least one line.', 'bad-request');
-  if (list.length > 40) throw fail_('A checklist can have up to 40 lines.', 'bad-request');
+  if (list.length > LOG_MAX_LINES_) throw fail_('A checklist can have up to ' + LOG_MAX_LINES_ + ' lines.', 'bad-request');
   return list.map(function (raw) {
     var label = clipText_(raw && raw.label, 140, 'Line name');
     if (!label) throw fail_('Every line needs a name.', 'bad-request');
@@ -9547,6 +9583,8 @@ function saveLogTemplate_(body, user) {
   if (!name) throw fail_('Checklist name is required.', 'bad-request');
   var kind = normalizeLogKind_(body);
   var schedule = normalizeLogSchedule_(body);
+  var jobSignoff = logNormalizeSignoff_(body, schedule.scheduleKind);
+  logEnsureJobColumns_();
   var appliesTo = normalizeAppliesToValue_(body.appliesTo);
   if (!logCanEditScope_(user, appliesTo)) {
     throw fail_('You can only build checklists for stores where you are Senior Management.', 'forbidden');
@@ -9568,6 +9606,8 @@ function saveLogTemplate_(body, user) {
       windowEveryHours: schedule.windowEveryHours,
       windowFrom: schedule.windowFrom,
       windowTo: schedule.windowTo,
+      weeklyDay: schedule.weeklyDay || '',
+      jobSignoff: jobSignoff,
       active: active ? 'true' : 'false',
       seedKey: '',
       createdAt: stamp,
@@ -9588,6 +9628,8 @@ function saveLogTemplate_(body, user) {
       windowEveryHours: schedule.windowEveryHours,
       windowFrom: schedule.windowFrom,
       windowTo: schedule.windowTo,
+      weeklyDay: schedule.weeklyDay || '',
+      jobSignoff: jobSignoff,
       active: active ? 'true' : 'false',
       updatedAt: stamp
     });
@@ -9919,9 +9961,13 @@ function getLogForm_(body, user) {
   var store = requireCapabilityAtStore_(user, body.store, 'logs');
   var template = findLogTemplate_(body.templateId);
   if (!templateAppliesToStore_(template, store)) throw fail_('That checklist is not used at ' + store + '.', 'bad-store');
+  if (logIsWeekly_(template)) {
+    var weekly = logResolveFormDay_(template, body.dayKey);
+    return logDecorateForm_(logFormPayload_(template, store, weekly.dayKey, logWeeklySlot_(template, weekly.dayKey), user), user);
+  }
   var dayKey = logAssertDay_(body.dayKey || chicagoNowClock_().key);
   var slot = logFindSlot_(template, body.slotKey);
-  return logFormPayload_(template, store, dayKey, slot, user);
+  return logDecorateForm_(logFormPayload_(template, store, dayKey, slot, user), user);
 }
 
 function logMediaKeys_(raw, store) {
@@ -9940,6 +9986,7 @@ function submitLog_(body, user) {
   var template = findLogTemplate_(body.templateId);
   if (!logRowActive_(template.active)) throw fail_('That checklist is turned off.', 'bad-request');
   if (!templateAppliesToStore_(template, store)) throw fail_('That checklist is not used at ' + store + '.', 'bad-store');
+  if (logJobSignoff_(template)) throw fail_('This checklist saves each job as it is checked.', 'bad-request');
   var dayKey = logAssertDay_(body.dayKey || chicagoNowClock_().key);
   var slot = logFindSlot_(template, body.slotKey);
   var items = logItemsFor_(template.templateId);
@@ -10111,7 +10158,9 @@ function openLog_(body, user) {
   var store = requireCapabilityAtStore_(user, asked, 'logs');
   if (!templateAppliesToStore_(template, store)) throw fail_('That checklist is not used at ' + store + '.', 'bad-store');
   var clock = chicagoNowClock_();
-  var items = logOccurrencesFor_(template, store, clock.key, clock);
+  var items = logIsWeekly_(template)
+    ? [logWeeklyOccurrence_(template, store, clock)]
+    : logOccurrencesFor_(template, store, clock.key, clock);
   var best = null;
   items.forEach(function (item) {
     if (!best || logRank_(item) < logRank_(best) || (logRank_(item) === logRank_(best) && item.dueMinutes < best.dueMinutes)) best = item;
@@ -10164,6 +10213,7 @@ function logStoreDayStats_(store, dayKey, templates) {
   templates.forEach(function (template) {
     if (!logRowActive_(template.active)) return;
     if (parseAppliesTo_(template.appliesTo).stores.indexOf(store) === -1) return;
+    if (logIsWeekly_(template) && logWeekEndFor_(dayKey, logWeeklyDay_(template)) !== dayKey) return;
     logSlots_(template).forEach(function (slot) {
       var key = logWindowKey_(template.templateId, store, dayKey, slot.key);
       var entry = entries[key];
@@ -10224,7 +10274,12 @@ function listLogReport_(body, user) {
   var entryRows = logEntries_().filter(function (row) {
     if (stores.indexOf(String(row.store)) === -1) return false;
     var day = logDayKey_(row.dayKey);
-    if (!day || day < from || day > to) return false;
+    // A weekly entry is stored under its complete-by date, which can be later
+    // than today. Show it when its week overlaps the chosen dates.
+    var weeklyTpl = logTemplates_().filter(function (t) { return String(t.templateId) === String(row.templateId) && logIsWeekly_(t); })[0];
+    if (weeklyTpl && day) {
+      if (day < from || logAddDays_(day, -6) > to) return false;
+    } else if (!day || day < from || day > to) return false;
     if (templateFilter && String(row.templateId) !== templateFilter) return false;
     return true;
   });
@@ -10497,6 +10552,7 @@ function checklistReminders_(opts) {
   [yesterdayKey, clock.key].forEach(function (dayKey) {
     templates.forEach(function (template) {
       parseAppliesTo_(template.appliesTo).stores.forEach(function (store) {
+        if (logIsWeekly_(template) && logWeekEndFor_(dayKey, logWeeklyDay_(template)) !== dayKey) return;
         logSlots_(template).forEach(function (slot) {
           var key = logWindowKey_(template.templateId, store, dayKey, slot.key);
           var entry = byWindow[key] || null;
