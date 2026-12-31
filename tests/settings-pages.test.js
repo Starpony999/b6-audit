@@ -86,7 +86,6 @@ test("the main Settings page is Admin, profile picture, mobile number, password,
   const root = mount(person("admin"), { stores: both, canViewAs: true });
   assert.deepEqual(cardIds(root), [
     "settings-admin",
-    "settings-news",
     "settings-photo",
     "settings-mobile",
     "settings-password",
@@ -94,6 +93,8 @@ test("the main Settings page is Admin, profile picture, mobile number, password,
     "secondary settings-logout",
   ]);
   assert.equal(root.querySelector("#settings-admin h2").textContent, "Admin");
+  assert.ok(root.querySelector("#settings-admin #settings-news"));
+  assert.equal(root.querySelector("#settings-news h3").textContent, "News");
   assert.deepEqual(pageIds(root), ["view-as", "store-requests", "daily-recap", "store-ipads", "handbook"]);
   assert.equal(root.querySelector("#settings-feedback"), null);
   assert.equal(root.querySelector("#settings-layout"), null);

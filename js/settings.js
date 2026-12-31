@@ -154,8 +154,24 @@ function adminArea(user, ctx) {
     pages.forEach((page) => list.appendChild(adminPageRow(page)));
     card.appendChild(list);
   }
+  if (newsCard) {
+    const news = document.createElement("div");
+    news.id = "settings-news";
+    news.className = "settings-admin-news";
+    while (newsCard.firstChild) {
+      const child = newsCard.firstChild;
+      if (child.tagName === "H2") {
+        const sub = document.createElement("h3");
+        sub.textContent = child.textContent;
+        news.appendChild(sub);
+        newsCard.removeChild(child);
+      } else {
+        news.appendChild(child);
+      }
+    }
+    card.appendChild(news);
+  }
   nodes.push(card);
-  if (newsCard) nodes.push(newsCard);
   return nodes;
 }
 
