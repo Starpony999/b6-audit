@@ -12458,11 +12458,11 @@ function saveZiggisUnitName_(body, user) {
 
 // Monthly Inventory items counted as cases plus a smaller unit (such as
 // sleeves), one record per store, separate from the catalog and every count.
-// Units that count single pieces. An item stored in one of these defaults to
-// writing the smaller unit to the sheet.
-function zigSingleUnit_(uom) {
-  var u = String(uom == null ? '' : uom).trim().toLowerCase().replace(/\.$/, '').trim();
-  return /^(each|ea|eaches|unit|units|un|single|singles|piece|pieces|pc|pcs|can|cans|bottle|bottles|btl|individual|item|items|count|ct)$/.test(u);
+// The sheet keeps the item's own UOM unless a manager explicitly changes it.
+// Case-type UOMs are the larger unit; every other UOM is the smaller unit.
+function zigDefaultSheetUnit_(item) {
+  var u = String(item && item.uom != null ? item.uom : '').trim().toLowerCase().replace(/[\.]$/, '').trim();
+  return /^(case|cs|cases|box|bx|carton|ctn)$/.test(u) ? 'larger' : 'smaller';
 }
 
 function zigSplitItem_(catalog, id) {
@@ -12489,18 +12489,23 @@ function zigCaseSplitRecord_(store, catalog) {
     var perCase = Number(s.perCase);
     var whole = Math.floor(perCase) === perCase && perCase > 0;
     var legacy = s.sheetUnit !== 'larger' && s.sheetUnit !== 'smaller';
-    var sheetUnit = s.sheetUnit;
+    var chosen = s.sheetUnitChosen === true && !legacy;
     var itemLookup = function () {
       cat = cat || zigCatalog_(store);
       return zigSplitItem_(cat, id);
     };
-    if (legacy) {
+    var sheetUnit = s.sheetUnit;
+    if (!chosen) {
       var item = itemLookup();
-      sheetUnit = item && zigSingleUnit_(item.uom) ? 'smaller' : 'larger';
+      if (item) sheetUnit = zigDefaultSheetUnit_(item);
+      else if (legacy) sheetUnit = 'larger';
     }
     var out = { on: s.on === true && !!label && whole, caseLabel: caseLabel, label: label, perCase: whole ? perCase : null, sheetUnit: sheetUnit };
     if (legacy) out.legacy = true;
+    if (chosen) out.sheetUnitChosen = true;
     Object.defineProperty(out, 'itemLookup', { value: itemLookup, enumerable: false });
+    var previousUnit = legacy ? 'larger' : s.sheetUnit;
+    if (!chosen && previousUnit !== sheetUnit) Object.defineProperty(out, 'staleSheetUnit', { value: previousUnit, enumerable: false });
     items[id] = out;
   });
   return { items: items, revision: entry ? Number(entry.revision) || 0 : 0 };
@@ -12555,12 +12560,33 @@ function zigMigrateEntry_(entry, setting) {
   return out;
 }
 
+// Recomputes the sheet quantity from the raw entries without changing them.
+function zigCorrectEntry_(entry, setting) {
+  var e = zigMigrateEntry_(entry, setting);
+  if (!e || typeof e !== 'object' || !setting || !(setting.perCase > 0)) return e;
+  var frozen = !setting.on || !setting.label;
+  if (frozen && !setting.staleSheetUnit) return e;
+  var out = e;
+  ZIG_SPLIT_SIDES_.forEach(function (side) {
+    var raw = zigRawSide_(e, side[0]);
+    if (!raw) return;
+    // Turned off earlier: correct only the quantity that the earlier setting froze.
+    if (frozen && !zigSameAmount_(e[side[1]], zigSplitQuantity_(raw.cases, raw.parts, { perCase: setting.perCase, sheetUnit: setting.staleSheetUnit }))) return;
+    var value = zigSplitQuantity_(raw.cases, raw.parts, setting);
+    if (!zigSameAmount_(e[side[1]], value)) {
+      if (out === e) out = Object.assign({}, e);
+      out[side[1]] = value;
+    }
+  });
+  return out;
+}
+
 function zigMigrateCounts_(counts, splits) {
   var out = counts || {};
   var copied = false;
   Object.keys(out).forEach(function (id) {
     var setting = splits && Object.prototype.hasOwnProperty.call(splits, id) ? splits[id] : null;
-    var next = zigMigrateEntry_(out[id], setting);
+    var next = zigCorrectEntry_(out[id], setting);
     if (next !== out[id]) {
       if (!copied) { out = Object.assign({}, out); copied = true; }
       out[id] = next;
@@ -12595,7 +12621,7 @@ function zigSetSingleSide_(entry, side, value, smaller, mark) {
 function zigRefreshCaseSplitDrafts_(store, id, before, after, user) {
   var was = zigCaseSplitFor_(before, id);
   var now = zigCaseSplitFor_(after, id);
-  var migrating = !!(before[id] && before[id].legacy);
+  var migrating = !!(before[id] && (before[id].legacy || before[id].staleSheetUnit));
   if (!migrating && !!was === !!now && (!now || (was.perCase === now.perCase && was.sheetUnit === now.sheetUnit))) return;
   zigSessions_(store).forEach(function (session) {
     if (session.status !== 'draft' || session.workflow !== 'monthly') return;
@@ -12603,7 +12629,7 @@ function zigRefreshCaseSplitDrafts_(store, id, before, after, user) {
     var counts = data.counts || {};
     var entry = counts[id];
     if (!entry || typeof entry !== 'object') return;
-    var base = zigMigrateEntry_(entry, before[id]);
+    var base = before[id] && before[id].on ? zigMigrateEntry_(entry, before[id]) : zigCorrectEntry_(entry, before[id]);
     var next = Object.assign({}, base);
     ZIG_SPLIT_SIDES_.forEach(function (side) {
       var key = side[1];
@@ -12635,7 +12661,7 @@ function saveZiggisCaseSplit_(body, user) {
   if (typeof body.on !== 'boolean') throw fail_('Choose on or off.', 'bad-request');
   var saved = zigCaseSplitRecord_(store, catalog);
   var existed = Object.prototype.hasOwnProperty.call(saved.items, id);
-  var old = existed ? saved.items[id] : { on: false, caseLabel: 'Case', label: '', perCase: null, sheetUnit: zigSingleUnit_(item.uom) ? 'smaller' : 'larger' };
+  var old = existed ? saved.items[id] : { on: false, caseLabel: 'Case', label: '', perCase: null, sheetUnit: zigDefaultSheetUnit_(item) };
   var clean = function (v) { return v.replace(/[\u0000-\u001f\u007f]/g, ' ').trim(); };
   var label = old.label;
   if (body.label !== undefined) {
@@ -12650,9 +12676,14 @@ function saveZiggisCaseSplit_(body, user) {
   }
   if (Array.from(caseLabel).length > 20) throw fail_('The larger unit name can be up to 20 characters.', 'bad-request');
   var sheetUnit = old.sheetUnit;
+  var sheetUnitChosen = old.sheetUnitChosen === true;
   if (body.sheetUnit !== undefined) {
     if (body.sheetUnit !== 'larger' && body.sheetUnit !== 'smaller') throw fail_('Choose which unit the sheet counts in.', 'bad-request');
-    sheetUnit = body.sheetUnit;
+    // Older screens always send their sheet unit. Only an explicit choice changes it.
+    if (body.sheetUnitChosen === true) {
+      sheetUnit = body.sheetUnit;
+      sheetUnitChosen = true;
+    }
   }
   var perCase = old.perCase;
   if (body.perCase !== undefined && body.perCase !== null && body.perCase !== '') {
@@ -12665,7 +12696,8 @@ function saveZiggisCaseSplit_(body, user) {
   if (body.on && !label) throw fail_('Name the smaller unit, such as Sleeves.', 'bad-request');
   if (body.on && !(perCase > 0)) throw fail_('Enter how many ' + label + ' make one case.', 'bad-request');
   var next = { on: body.on, caseLabel: caseLabel, label: label, perCase: perCase, sheetUnit: sheetUnit };
-  if (old.legacy || old.on !== next.on || (existed && old.caseLabel !== next.caseLabel) || old.label !== next.label || old.perCase !== next.perCase || (existed && old.sheetUnit !== next.sheetUnit)) {
+  if (sheetUnitChosen) next.sheetUnitChosen = true;
+  if (old.legacy || (old.sheetUnitChosen === true) !== sheetUnitChosen || old.on !== next.on || (existed && old.caseLabel !== next.caseLabel) || old.label !== next.label || old.perCase !== next.perCase || (existed && old.sheetUnit !== next.sheetUnit)) {
     var before = {};
     before[id] = old;
     var after = {};
@@ -12679,6 +12711,9 @@ function saveZiggisCaseSplit_(body, user) {
       // Other items keep their earlier form until they are saved, so their drafts still migrate correctly.
       stored[key] = v.legacy ? { on: v.on, label: v.label, perCase: v.perCase }
         : { on: v.on, caseLabel: v.caseLabel || 'Case', label: v.label, perCase: v.perCase, sheetUnit: v.sheetUnit };
+      if (v.sheetUnitChosen === true) stored[key].sheetUnitChosen = true;
+      // Keep other turned-off items recognizable until their own frozen counts are corrected.
+      else if (key !== id && !v.on && v.staleSheetUnit && !v.legacy) stored[key].sheetUnit = v.staleSheetUnit;
     });
     var written = zigPut_(store, 'caseSplit', { items: stored }, user);
     saved.revision = written ? Number(written.revision) || saved.revision + 1 : saved.revision + 1;
@@ -13372,13 +13407,13 @@ function getZiggisSession_(body, user) {
 function zigOldSingle_(setting) {
   if (!setting || typeof setting.itemLookup !== 'function') return false;
   var item = setting.itemLookup();
-  return !!(item && zigSingleUnit_(item.uom));
+  return !!(item && zigDefaultSheetUnit_(item) === 'smaller');
 }
 
 function zigSplitFields_(before, entry, next, splits, id, currentClient) {
   var setting = splits && Object.prototype.hasOwnProperty.call(splits, id) ? splits[id] : null;
   var split = splits ? zigCaseSplitFor_(splits, id) : null;
-  before = zigMigrateEntry_(before, setting);
+  before = zigCorrectEntry_(before, setting);
   var aware = ['sc', 'sp', 'fc', 'fp'].some(function (k) { return entry[k] !== undefined; });
   var fromCurrent = currentClient === true && entry.legacySplitEntry !== true;
   var mark = !!(setting && setting.legacy && setting.sheetUnit === 'smaller');
@@ -13657,10 +13692,12 @@ function zigSnapshot_(store, workflow, catalog, settings, feed, counts, orders, 
     snap.period = period;
     // Items counted in two units: cases come from the raw entries and the current per-case.
     var splits = {};
-    try { splits = zigCaseSplitRecord_(store).items; } catch (err) { splits = {}; }
+    try { splits = zigCaseSplitRecord_(store, catalog).items; } catch (err) { splits = {}; }
     var sideQty = function (item, e, side) {
       var split = zigCaseSplitFor_(splits, item.id);
-      var v = split ? zigSideCases_(e, side, split) : (side === 'floor' ? e.e : e.c);
+      var savedSplit = !split && splits && Object.prototype.hasOwnProperty.call(splits, item.id) ? splits[item.id] : null;
+      var frozenEntry = savedSplit && savedSplit.staleSheetUnit ? zigCorrectEntry_(e, savedSplit) : e;
+      var v = split ? zigSideCases_(e, side, split) : (side === 'floor' ? frozenEntry.e : frozenEntry.c);
       return zigN_(v);
     };
     var sumQty = function (item, storage, floor) {
