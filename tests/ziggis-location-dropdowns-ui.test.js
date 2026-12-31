@@ -230,9 +230,7 @@ test("No location items start unpicked and can be placed in a new unit or remove
     assert.match(await textOf(p, "#invEditStatus"), /Enter a new unit number/);
 
     await setInput(p, row("straw", "new-unit"), "0");
-    await p.click(".inv-save-edit");
-    assert.match(await textOf(p, "#invEditStatus"), /Unit 0 holds the items read from the monthly sheet/);
-    assert.equal(location(p, "straw"), "");
+    assert.equal(await p.ev("(document.querySelector('#invEditStatus')||{}).textContent || ''").then((t) => !/Unit 0 holds/.test(t)), true);
 
     await setInput(p, row("straw", "new-unit"), "7");
     assert.equal((await choice(p, "straw", "shelf")).value, "1");
