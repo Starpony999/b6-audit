@@ -206,13 +206,16 @@ export function countItems(workflow, items, milkWindow) {
     }
     if (workflow === "monthly") {
       fields = ["Storage", "On Floor"];
-      if (item.isLocal) area = { code: "998", name: "Location Specific Items" };
+      if (item.isLocal) area = { code: "000", name: unitLabel(0) };
       if (item.uom) meta.push(item.uom);
     }
-    const split = workflow === "monthly" ? Z.caseSplitFor(caseSplits(), item.id) : null;
+    const savedSplits = workflow === "monthly" ? caseSplits() : {};
+    const split = workflow === "monthly" ? Z.caseSplitFor(savedSplits, item.id) : null;
+    const savedSplit = Object.prototype.hasOwnProperty.call(savedSplits, item.id) ? savedSplits[item.id] : null;
     return {
       area: area.code, areaName: area.name, itemNo: item.id, description: item.name, fields, meta: meta.join(" · "),
-      caseSplit: split ? { label: split.label, perCase: split.perCase, caseLabel: item.uom || "Case" } : null,
+      splitSheetUnit: savedSplit ? savedSplit.sheetUnit : null,
+      caseSplit: split ? Object.assign({ label: split.label, perCase: split.perCase, caseLabel: split.caseLabel || "Case", sheetUnit: split.sheetUnit }, split.legacy ? { legacy: true } : {}) : null,
       par: workflow !== "monthly" && workflow !== "frozen" && Z.num(shownPar(workflow, item, milkWindow)) !== null ? shortQty(shownPar(workflow, item, milkWindow)) : "",
       callout: item.callout || (item.coldFoam ? Z.COLD_FOAM_REMINDER : ""), source: item,
     };
@@ -242,8 +245,8 @@ export function floorListIds(items, floorOrder) {
 }
 
 function withFloorSection(out, floorOrder) {
-  // Location Specific Items start the monthly walk at every store.
-  out = out.filter((item) => item.area === "998").concat(out.filter((item) => item.area !== "998"));
+  // Unit 0 starts the monthly walk at every store.
+  out = out.filter((item) => item.area === "000").concat(out.filter((item) => item.area !== "000"));
   out.forEach((item) => { if (item.fields.length === 2) item.storageOnly = true; });
   const byId = new Map(floorEligible(out).map((item) => [item.itemNo, item]));
   const floor = floorListIds(out, floorOrder).map((id) => {
@@ -332,8 +335,30 @@ async function openSession(id) {
   let items = countItems(session.workflow, sourceItems(session.workflow));
   const saver = createDraftSaver({
     session, user: B.ctx.user, localSplit: session.workflow === "monthly", counts: toScreen(reply.counts, keyMap(items)), orders: reply.orders,
+    restoreLegacy: session.workflow === "monthly" ? (name, entry) => {
+      const id = name.slice(name.indexOf("|") + 1);
+      const splits = caseSplits();
+      const setting = Object.prototype.hasOwnProperty.call(splits, id) ? splits[id] : null;
+      if (!setting || !(setting.perCase > 0) || !entry || !["sc", "sp", "fc", "fp"].some((k) => entry[k] !== undefined)) return entry;
+      const item = (data.catalog.monthly || []).concat(data.catalog.local || []).find((i) => String(i.id) === id);
+      const out = Object.assign({}, entry);
+      delete out.legacySplitEntry;
+      if (setting.sheetUnit === "smaller" && item && Z.isSingleUnit(item.uom)) {
+        const server = (reply.counts || {})[id] || {};
+        [["storage", "sc", "sp", "sv"], ["floor", "fc", "fp", "fv"]].forEach(([side, a, b, marker]) => {
+          const raw = Z.rawSide(entry, side);
+          if (!raw || entry[marker] === 2) return;
+          const currentRaw = Z.rawSide(server, side);
+          // A side already shown to the earlier screen in migrated form stays as it is.
+          if (currentRaw && currentRaw.cases === raw.cases && currentRaw.parts === raw.parts) return;
+          out[a] = null;
+          out[b] = Z.splitCases(raw.cases, raw.parts, setting.perCase);
+        });
+      }
+      return out;
+    } : null,
     send: B.readOnly() ? null : async (payload, opts) => {
-      const r = await api("saveZiggisDraft", payload, opts);
+      const r = await api("saveZiggisDraft", Object.assign({}, payload, { splitVersion: 2 }), opts);
       if (r.counts) r.counts = toScreen(r.counts, saver.map);
       return r;
     },
@@ -373,7 +398,7 @@ function customFor(session) {
       if (session.workflow === "milk") nodes.push(milkWindowPicker(session));
       return B.el("div", { class: "zig-count-banner" }, nodes);
     },
-    startEdit: (area) => startEdit(session, area),
+    startEdit: (area) => startEdit(session, area === "998" && session.workflow === "monthly" ? "000" : area),
     editFound: (key) => {
       const open = B && B.count();
       if (!open || B.readOnly()) return false;
@@ -445,7 +470,7 @@ function cleanUnitName(value) {
 }
 
 function caseSplits() {
-  return Z.normalizeCaseSplits(data && data.caseSplits);
+  return Z.normalizeCaseSplits(data && data.caseSplits, data && data.catalog);
 }
 
 function savedUnitName(unit) {
@@ -494,7 +519,7 @@ function applyUnitNamesToScreen(session) {
     const seen = {};
     (open.items || []).concat(open.required || []).forEach((item) => {
       const unit = areaUnit(item.area);
-      if (!unit || item.floorOnly) return;
+      if ((!unit && item.area !== "000") || item.floorOnly) return;
       const before = item.areaName || "";
       const after = unitLabel(unit);
       if (before !== after) {
@@ -551,13 +576,16 @@ function applyUnitNamesToScreen(session) {
     const base = node.getAttribute("data-unit-base") || "";
     const location = node.getAttribute("data-unit-label") || "";
     const kind = node.getAttribute("data-unit-kind") || "";
-    const name = namedUnitForLocation(location);
+    const name = kind === "floor-local" ? (savedUnitName(0) ? unitLabel(0) : "Unit 0") : namedUnitForLocation(location);
     if (kind === "order") {
       node.textContent = name;
       node.hidden = !name;
     } else {
       node.textContent = base + (name ? " \u00b7 " + name : "");
     }
+  });
+  Array.from(host.querySelectorAll("[data-edit-unit-option]")).forEach((option) => {
+    option.textContent = unitLabel(Number(option.getAttribute("data-edit-unit-option")));
   });
   const editPanel = host.querySelector(".zig-unit-name");
   if (editPanel && editPanel.syncUnitName) editPanel.syncUnitName();
@@ -733,7 +761,7 @@ function editHasChanges(state) {
   if ((state.removed || []).length) return true;
   if (state.rows.some((r) => r.isNew)) return true;
   if (state.rows.map((r) => r.id).join(",") !== state.order) return true;
-  return state.rows.some((r) => Object.keys(r.start).some((k) => r[k] !== r.start[k]));
+  return state.rows.some((r) => (r.enteringUnit && r.unit === "") || Object.keys(r.start).some((k) => r[k] !== r.start[k]));
 }
 
 function editAreaName(session, code) {
@@ -743,6 +771,7 @@ function editAreaName(session, code) {
     const item = open.items.find((i) => i.area === code && !i.floorOnly);
     return item ? item.areaName : "No location";
   }
+  if (session.workflow === "monthly" && (code === "000" || code === "998")) return unitLabel(0);
   if (session.workflow !== "frozen" && areaUnit(code)) return unitLabel(areaUnit(code));
   const item = open.items.find((i) => i.area === code);
   return item ? item.areaName : String(code);
@@ -976,6 +1005,20 @@ function paintEdit(session, state) {
       status.textContent = "";
     } catch (err) { status.textContent = err.message; }
   };
+  const storeUnits = new Set();
+  Object.keys(data.catalog || {}).forEach((name) => {
+    const entries = data.catalog[name];
+    if (Array.isArray(entries)) entries.forEach((item) => {
+      const loc = item && typeof item === "object" ? Z.parseLocation(item.location) : null;
+      if (loc) storeUnits.add(loc.unit);
+    });
+  });
+  Object.keys(data.unitNames || {}).forEach((key) => {
+    if (/^(0|[1-9][0-9]?)$/.test(key) && savedUnitName(Number(key))) storeUnits.add(Number(key));
+  });
+  if ((data.catalog.local || []).length) storeUnits.add(0);
+
+  const locationSyncs = [];
   state.rows.forEach((row, index) => {
     const handle = el("button", { type: "button", class: "inv-drag", "aria-label": "Drag to move " + row.name, text: "≡" });
     const label = row.name || "new item";
@@ -983,12 +1026,95 @@ function paintEdit(session, state) {
     const box = (key, text, max, mode) => {
       const input = el("input", { type: "text", inputmode: mode || (key === "unit" || key === "shelf" ? "numeric" : "decimal"), maxlength: String(max), value: row[key],
         class: (mode === "text" ? "zig-edit-text" : "inv-edit-par") + " zig-edit-" + key,         "aria-label": text + " for " + label,
-        placeholder: key === "unit" && row.start.unit === "" ? "1–99" : key === "shelf" && row.start.unit === "" ? "1" : null,
         oninput: () => { row[key] = mode === "text" ? input.value : input.value.trim(); preview(); } });
       return el("label", { class: "inv-edit-field" }, [el("span", { text }), input]);
     };
+    const unitSelect = el("select", { class: "zig-edit-unit", "aria-label": "Unit for " + label });
+    const shelfSelect = el("select", { class: "zig-edit-shelf", "aria-label": "Shelf for " + label });
+    const newUnit = el("input", {
+      type: "text", inputmode: "numeric", maxlength: "2", value: row.enteringUnit ? row.unit : "",
+      class: "zig-edit-new-unit", "aria-label": "New unit number for " + label, placeholder: "0–99",
+    });
+    const newUnitField = el("label", { class: "inv-edit-field zig-edit-new-unit-field", hidden: true }, [el("span", { text: "New unit number (0–99)" }), newUnit]);
+    const syncLocation = () => {
+      const units = new Set(storeUnits);
+      state.rows.forEach((r) => {
+        if (/^\d{1,2}$/.test(r.unit)) units.add(Number(r.unit));
+      });
+      const unlocated = row.start.unit === "";
+      const unitKey = Array.from(units).sort((a, b) => a - b).map((u) => u + ":" + unitLabel(u)).join("|");
+      if (unitSelect.unitKey !== unitKey) {
+        unitSelect.unitKey = unitKey;
+        unitSelect.textContent = "";
+        unitSelect.append(el("option", { value: "", text: unlocated ? "Pick a unit" : "No location" }));
+        Array.from(units).sort((a, b) => a - b).forEach((u) => {
+          unitSelect.append(el("option", { value: String(u), text: unitLabel(u), "data-edit-unit-option": String(u) }));
+        });
+        unitSelect.append(el("option", { value: "new", text: "New unit…" }));
+      }
+      unitSelect.value = row.enteringUnit ? "new" : row.unit === "" ? "" : /^\d{1,2}$/.test(row.unit) ? String(Number(row.unit)) : "";
+      newUnitField.hidden = !row.enteringUnit;
+
+      const shelves = [1, 2, 3, 4, 5, 6, 7, 8, 9].map(String);
+      // Keep a shelf 0 that an item already had, unless the manager changes it.
+      if (row.start.shelf === "0" || row.shelf === "0") shelves.unshift("0");
+      const shelfKey = shelves.join(",");
+      if (shelfSelect.shelfKey !== shelfKey) {
+        shelfSelect.shelfKey = shelfKey;
+        shelfSelect.textContent = "";
+        shelfSelect.append(el("option", { value: "", text: "Pick a unit" }));
+        shelves.forEach((n) => shelfSelect.append(el("option", { value: n, text: n })));
+      }
+      shelfSelect.value = row.shelf !== "" ? row.shelf : row.unit !== "" ? "1" : "";
+      const blankShelf = shelfSelect.children[0];
+      blankShelf.hidden = row.unit !== "";
+      blankShelf.disabled = row.unit !== "";
+    };
+    const syncAllLocations = () => locationSyncs.forEach((sync) => sync());
+    const changeUnit = () => {
+      const value = unitSelect.value;
+      if (value === "new") {
+        if (row.enteringUnit) return;
+        row.enteringUnit = true;
+        row.unit = "";
+        newUnit.value = "";
+        preview();
+        syncAllLocations();
+        newUnit.focus();
+        return;
+      }
+      if (!row.enteringUnit) {
+        const shown = row.unit === "" ? "" : /^\d{1,2}$/.test(row.unit) ? String(Number(row.unit)) : "";
+        if (value === shown) return;
+      }
+      delete row.enteringUnit;
+      row.unit = value;
+      if (row.unit !== "" && row.shelf === "") row.shelf = "1";
+      preview();
+      syncAllLocations();
+    };
+    unitSelect.addEventListener("input", changeUnit);
+    unitSelect.addEventListener("change", changeUnit);
+    newUnit.addEventListener("input", () => {
+      row.unit = newUnit.value.trim();
+      if (row.unit !== "" && row.shelf === "") row.shelf = "1";
+      else if (row.unit === "" && row.shelf === "1" && row.start.shelf === "") row.shelf = "";
+      preview();
+      syncAllLocations();
+    });
+    const changeShelf = () => {
+      const value = shelfSelect.value;
+      const shown = row.shelf !== "" ? row.shelf : row.unit !== "" ? "1" : "";
+      if (value === shown) return;
+      row.shelf = value;
+      preview();
+      syncAllLocations();
+    };
+    shelfSelect.addEventListener("input", changeShelf);
+    shelfSelect.addEventListener("change", changeShelf);
+    locationSyncs.push(syncLocation);
     const li = el("li", {
-      class: "inv-edit-row" + (state.focusId === row.id ? " zig-edit-found" : ""),
+      class: "inv-edit-row zig-edit-location-row" + (state.focusId === row.id ? " zig-edit-found" : ""),
       "data-edit-index": String(index), "data-edit-id": String(row.id),
     }, [
       handle,
@@ -996,13 +1122,17 @@ function paintEdit(session, state) {
         vendor ? box("name", "Item name", 120, "text") : el("strong", { text: row.name }),
         el("p", { class: "inv-item-meta", "data-loc": String(index), text: "Location " + (row.item.location || "none") }),
         vendor ? el("div", { class: "inv-edit-fields" }, [box("uom", "Unit of measure", 40, "text"), box("productId", "Vendor item #", 40, "text"), box("caseQty", "Per case", 6)]) : null,
-        el("div", { class: "inv-edit-fields" }, [
-          box("unit", "Unit", 2), box("shelf", "Shelf", 1),
+        el("div", { class: "zig-edit-location" }, [
+          el("label", { class: "inv-edit-field" }, [el("span", { text: "Unit" }), unitSelect]),
+          el("label", { class: "inv-edit-field" }, [el("span", { text: "Shelf" }), shelfSelect]),
+          newUnitField,
+        ]),
+        hasPar ? el("div", { class: "inv-edit-fields" }, [
           hasPar && !isMilk ? box("par", "Par / safety floor", 8) : null,
           isMilk ? box("parWed", Z.milkWindow("wed").parLabel, 8) : null,
           isMilk ? box("parFri", Z.milkWindow("fri").parLabel, 8) : null,
           hasPar ? box("usage", "Daily usage", 8) : null,
-        ]),
+        ]) : null,
         session.workflow === "monthly" && !row.isNew ? caseSplitEditor(session, row) : null,
         vendor ? el("div", { class: "inv-row zig-edit-tools" }, [
           button("Par from usage", () => {
@@ -1036,6 +1166,8 @@ function paintEdit(session, state) {
     B.addDrag(handle, li, list);
     list.append(li);
   });
+  const syncLocationControls = () => locationSyncs.forEach((sync) => sync());
+  syncLocationControls();
   const addItem = vendor ? button("+ Add " + (session.workflow === "milk" ? "Milk" : "Pepsi") + " item", () => {
     state.added += 1;
     const last = state.rows[state.rows.length - 1];
@@ -1058,7 +1190,9 @@ function paintEdit(session, state) {
     }
     for (const r of state.rows) {
       if (vendor && !r.name.trim()) { status.textContent = "Give each item a name."; return; }
+      if (r.enteringUnit && r.unit === "") { status.textContent = "Enter a new unit number for " + r.name + ", or pick a unit."; return; }
       if (r.unit === "" && r.start.unit === "" && r.shelf !== "") { status.textContent = "Pick a unit for " + r.name + "."; return; }
+      if (/^0{1,2}$/.test(r.unit)) { status.textContent = "Unit 0 holds the items read from the monthly sheet. Pick a unit from 1 to 99 for " + r.name + "."; return; }
       if (r.unit !== "" && (!/^\d{1,2}$/.test(r.unit) || Number(r.unit) < 1 || !/^\d?$/.test(r.shelf))) { status.textContent = "Unit for " + r.name + " should be 1–99 and shelf 0–9."; return; }
       for (const k of ["par", "parWed", "parFri", "usage", "caseQty"]) if (r[k] !== "" && !/^(\d+\.?\d*|\.\d+)$/.test(r[k])) { status.textContent = "Check the numbers for " + r.name + "."; return; }
     }
@@ -1103,10 +1237,10 @@ function paintEdit(session, state) {
     el("div", { class: "inv-count-bar" }, [button("← Cancel", B.leaveEdit, "secondary inv-back"),
       el("div", { class: "inv-count-head" }, [el("div", { class: "inv-count-title" }, [el("strong", { text: vendor ? "Edit " + workflowOf(session.workflow).label + " items" : "Edit locations" })])])]),
     editNavigation(session, state),
-    session.workflow !== "frozen" && areaUnit(state.area) ? unitNamePanel(session, state, areaUnit(state.area)) : null,
+    session.workflow !== "frozen" && (areaUnit(state.area) || (session.workflow === "monthly" && state.area === "000")) ? unitNamePanel(session, state, areaUnit(state.area)) : null,
     state.area === "999" ? el("div", { class: "zig-edit-group card" }, [
       el("strong", { text: editAreaName(session, "999") }),
-      session.workflow !== "frozen" ? el("p", { class: "muted", text: "To place an item, enter its Unit and Shelf and tap Save. Shelf 1 is the top. Leave Shelf blank for shelf 1." }) : null,
+      session.workflow !== "frozen" ? el("p", { class: "muted", text: "To place an item, choose its Unit and Shelf and tap Save. Shelf 1 is the top. If no shelf is picked, the item goes on shelf 1." }) : null,
     ]) : null,
     el("p", { class: "muted inv-hint", text: session.workflow === "milk" ? "Add, rename, or remove items and set each Par for the Wednesday order (Friday delivery) and the Friday order (Tuesday delivery). \"Par from usage\" fills in " + Z.PAR_DAYS + " days of daily usage for both." : vendor ? "Add, rename, or remove items and set each Par. \"Par from usage\" fills in " + Z.PAR_DAYS + " days of daily usage." : "Locations are Unit, Shelf (1 = top), then position 10, 20, 30… Reorder or change the unit and shelf; positions renumber on Save." }),
     list,
@@ -1122,11 +1256,14 @@ const CASE_SPLIT_LABEL_MAX = Z.CASE_SPLIT_LABEL_MAX;
 
 function caseSplitEditor(session, row) {
   const { el, button } = B;
-  const saved = caseSplits()[row.id] || { on: false, label: "", perCase: null };
-  const draft = { on: !!saved.on, label: saved.label || "", perCase: saved.perCase ? String(saved.perCase) : "" };
+  const saved = caseSplits()[row.id] || { on: false, caseLabel: "Case", label: "", perCase: null, sheetUnit: Z.defaultSheetUnit(row.item) };
+  const draft = {
+    on: !!saved.on, caseLabel: saved.caseLabel || "Case", label: saved.label || "",
+    perCase: saved.perCase ? String(saved.perCase) : "", sheetUnit: saved.sheetUnit || Z.defaultSheetUnit(row.item),
+  };
   const box = el("div", { class: "zig-split-edit", "data-split-id": String(row.id) });
   const status = el("p", { class: "zig-split-status", role: "status" });
-  const caseWord = (row.item && row.item.uom) || "Case";
+  const clean = (v) => String(v == null ? "" : v).replace(/[\u0000-\u001f\u007f]/g, " ").trim();
 
   const draw = () => {
     box.textContent = "";
@@ -1138,38 +1275,76 @@ function caseSplitEditor(session, row) {
     toggle.addEventListener("change", () => { draft.on = toggle.checked; status.textContent = ""; draw(); });
     box.append(el("label", { class: "zig-split-toggle" }, [toggle, el("span", { text: "Count in two units" })]));
     if (draft.on) {
+      const bigger = el("input", {
+        type: "text", class: "zig-edit-text zig-split-case-label", maxlength: "40", value: draft.caseLabel,
+        placeholder: "Case", autocomplete: "off", "aria-label": "Larger unit name for " + row.name,
+      });
+      bigger.value = draft.caseLabel;
       const label = el("input", {
         type: "text", class: "zig-edit-text zig-split-label", maxlength: "40", value: draft.label,
         placeholder: "Sleeves", autocomplete: "off", "aria-label": "Smaller unit name for " + row.name,
       });
       label.value = draft.label;
-      label.addEventListener("input", () => { draft.label = label.value; status.textContent = ""; });
       const per = el("input", {
         type: "text", inputmode: "numeric", class: "inv-edit-par zig-split-per", maxlength: "6", value: draft.perCase,
-        "aria-label": "How many make one " + caseWord + " for " + row.name,
+        "aria-label": "How many smaller units make one larger unit for " + row.name,
       });
       per.value = draft.perCase;
-      per.addEventListener("input", () => { draft.perCase = per.value.trim(); status.textContent = ""; });
+      const perText = el("span");
+      const largerOption = el("option", { value: "larger" });
+      const smallerOption = el("option", { value: "smaller" });
+      const sheet = el("select", { class: "zig-split-sheet", "aria-label": "Sheet counts in for " + row.name, disabled: B.readOnly() || null },
+        [largerOption, smallerOption]);
+      const help = el("p", { class: "muted zig-split-help" });
+      const update = () => {
+        const big = clean(draft.caseLabel) || "Case";
+        const small = clean(draft.label) || "the smaller unit";
+        perText.textContent = "How many in one " + big;
+        largerOption.textContent = big;
+        smallerOption.textContent = clean(draft.label) || "Smaller unit";
+        sheet.value = draft.sheetUnit;
+        const n = Number(draft.perCase);
+        const example = Number.isInteger(n) && n > 0
+          ? " 1 " + big + " = " + n + " " + small + "."
+          : "";
+        help.textContent = "The app writes " + (draft.sheetUnit === "smaller" ? small : big) + " to the sheet." + example;
+      };
+      bigger.addEventListener("input", () => { draft.caseLabel = bigger.value; status.textContent = ""; update(); });
+      label.addEventListener("input", () => { draft.label = label.value; status.textContent = ""; update(); });
+      per.addEventListener("input", () => { draft.perCase = per.value.trim(); status.textContent = ""; update(); });
+      sheet.addEventListener("change", () => { draft.sheetUnit = sheet.value; status.textContent = ""; update(); });
+      update();
       box.append(
         el("div", { class: "inv-edit-fields zig-split-fields" }, [
+          el("label", { class: "inv-edit-field" }, [el("span", { text: "Larger unit name" }), bigger]),
           el("label", { class: "inv-edit-field" }, [el("span", { text: "Smaller unit name" }), label]),
-          el("label", { class: "inv-edit-field" }, [el("span", { text: "How many in one " + caseWord }), per]),
+          el("label", { class: "inv-edit-field" }, [perText, per]),
+          el("label", { class: "inv-edit-field" }, [el("span", { text: "Sheet counts in" }), sheet]),
         ]),
-        el("p", { class: "muted zig-split-help", text: "Counters enter " + caseWord + " and " + (draft.label.trim() || "the smaller unit") + ". The app writes cases to the sheet." }),
+        help,
       );
     }
     const save = button("Save two-unit setting", async () => {
-      const label = draft.label.replace(/[\u0000-\u001f\u007f]/g, " ").trim();
+      const label = clean(draft.label);
+      const caseLabel = clean(draft.caseLabel) || "Case";
       if (draft.on && !label) { status.textContent = "Name the smaller unit, such as Sleeves."; return; }
+      if (draft.on && Array.from(caseLabel).length > CASE_SPLIT_LABEL_MAX) { status.textContent = "The larger unit name can be up to " + CASE_SPLIT_LABEL_MAX + " characters."; return; }
       if (draft.on && Array.from(label).length > CASE_SPLIT_LABEL_MAX) { status.textContent = "The smaller unit name can be up to " + CASE_SPLIT_LABEL_MAX + " characters."; return; }
-      if (draft.on && !/^\d+$/.test(draft.perCase)) { status.textContent = "Enter how many " + (label || "smaller units") + " make one " + caseWord + ", as a whole number."; return; }
-      if (draft.on && Number(draft.perCase) < 1) { status.textContent = "How many in one " + caseWord + " should be 1 or more."; return; }
+      if (draft.on && !/^\d+$/.test(draft.perCase)) { status.textContent = "Enter how many " + (label || "smaller units") + " make one " + caseLabel + ", as a whole number."; return; }
+      if (draft.on && Number(draft.perCase) < 1) { status.textContent = "How many in one " + caseLabel + " should be 1 or more."; return; }
       save.disabled = true;
       status.textContent = "Saving…";
       try {
         const body = { store: store(), id: row.id, on: draft.on };
         if (draft.on || label) body.label = label;
-        if (draft.on) body.perCase = Number(draft.perCase);
+        if (draft.on) {
+          body.perCase = Number(draft.perCase);
+          body.caseLabel = caseLabel;
+          body.sheetUnit = draft.sheetUnit;
+        }
+        // Send counts typed before this change first, under the previous setting.
+        const openBefore = B.count();
+        if (openBefore && openBefore.session && openBefore.session.workflow === "monthly") await openBefore.saver.flush();
         const reply = await api("saveZiggisCaseSplit", body);
         remember({ caseSplits: reply.caseSplits || {}, caseSplitsRevision: reply.caseSplitsRevision });
         const open = B.count();
@@ -1183,7 +1358,7 @@ function caseSplitEditor(session, row) {
           open.saver.counts = toScreen(before, open.saver.map);
           B.setItems(items);
         }
-        status.textContent = draft.on ? "Saved. Counters see " + caseWord + " and " + label + "." : "Saved. This item is counted in " + caseWord + " only.";
+        status.textContent = draft.on ? "Saved. Counters see " + caseLabel + " and " + label + "." : "Saved. This item is counted in one unit.";
       } catch (err) {
         save.disabled = false;
         status.textContent = err.message;
@@ -1206,10 +1381,11 @@ function otherItems(session, state) {
 function floorLocationLine(row, index) {
   const base = (index + 1) + " · " + (row.item.meta || row.item.areaName || "");
   const location = row.item.source ? row.item.source.location || "" : "";
-  const named = namedUnitForLocation(location);
+  const local = !!(row.item.source && row.item.source.isLocal);
+  const named = local ? (savedUnitName(0) ? unitLabel(0) : "Unit 0") : namedUnitForLocation(location);
   return B.el("p", {
     class: "inv-item-meta", text: base + (named ? " · " + named : ""),
-    "data-unit-label": named ? location : location || null, "data-unit-base": base, "data-unit-kind": "floor",
+    "data-unit-label": named ? location : location || null, "data-unit-base": base, "data-unit-kind": local ? "floor-local" : "floor",
   });
 }
 
@@ -1393,7 +1569,7 @@ function paintReview(session, blank) {
       orders._weeks = opts.targetWeeks;
       linesFor(session).forEach((l) => { orders["s:" + l.id] = l.unitsSold; });
     }
-    saved = await api("submitZiggisSession", { sessionId: session.id, counts: batch.counts, orders });
+    saved = await api("submitZiggisSession", { sessionId: session.id, counts: batch.counts, orders, splitVersion: 2 });
     saver.forget();
     return saved;
   };

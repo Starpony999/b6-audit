@@ -660,8 +660,8 @@ export function localPrice(item, feed, override) {
 
 // counts: { id: { c: storage, e: onFloor } }. Supplies (J) are not valued.
 export function monthlySnapshot(catalog, counts, period, prices, caseSplits) {
-  counts = effectiveCounts(counts, normalizeCaseSplits(caseSplits));
-  const splits = normalizeCaseSplits(caseSplits);
+  const splits = normalizeCaseSplits(caseSplits, catalog);
+  counts = effectiveCounts(counts, splits);
   const p = prices || {};
   const totals = { beverage: 0, food: 0, retail: 0 };
   const add = (type, value) => {
@@ -814,17 +814,33 @@ export function round4(value) {
   return Math.round(value * 10000) / 10000;
 }
 
-// Settings as saved: { id: { on, label, perCase } }. Bad entries are dropped.
-export function normalizeCaseSplits(saved) {
+export function isSingleUnit(uom) {
+  const u = String(uom == null ? "" : uom).trim().toLowerCase().replace(/\.$/, "").trim();
+  return /^(each|ea|eaches|unit|units|un|single|singles|piece|pieces|pc|pcs|can|cans|bottle|bottles|btl|individual|item|items|count|ct)$/.test(u);
+}
+
+export function defaultSheetUnit(item) {
+  return item && isSingleUnit(item.uom) ? "smaller" : "larger";
+}
+
+// Settings as saved: { id: { on, caseLabel, label, perCase, sheetUnit } }.
+// Earlier settings get the larger label "Case" and the default sheet unit.
+export function normalizeCaseSplits(saved, catalog) {
   const out = {};
   const source = saved && typeof saved === "object" ? saved : {};
+  const items = catalog ? ((catalog.monthly || []).concat(catalog.local || [])) : [];
   Object.keys(source).forEach((id) => {
     const s = source[id];
     if (!/^[A-Za-z0-9_-]{1,40}$/.test(id) || !s || typeof s !== "object") return;
     const label = typeof s.label === "string" ? s.label.trim() : "";
+    const caseLabel = typeof s.caseLabel === "string" && s.caseLabel.trim() ? s.caseLabel.trim() : "Case";
     const perCase = Number(s.perCase);
     const whole = Number.isInteger(perCase) && perCase > 0;
-    out[id] = { on: s.on === true && !!label && whole, label, perCase: whole ? perCase : null };
+    const legacy = s.legacy === true || (s.sheetUnit !== "larger" && s.sheetUnit !== "smaller");
+    const item = items.find((i) => String(i.id) === id);
+    const sheetUnit = s.sheetUnit === "larger" || s.sheetUnit === "smaller" ? s.sheetUnit : defaultSheetUnit(item);
+    out[id] = { on: s.on === true && !!label && whole, caseLabel, label, perCase: whole ? perCase : null, sheetUnit };
+    if (legacy && (s.legacy === true || catalog)) out[id].legacy = true;
   });
   return out;
 }
@@ -852,21 +868,50 @@ export function splitCases(cases, parts, perCase) {
   return round4(n0(cases) + n0(parts) / perCase);
 }
 
-// The case quantity for one side under the current setting.
+// The quantity for the sheet: decimal larger units, or whole smaller units
+// (larger × per case + smaller).
+export function splitQuantity(cases, parts, split) {
+  if (blank(cases) && blank(parts)) return null;
+  if (split.sheetUnit === "smaller") return round4(n0(cases) * split.perCase + n0(parts));
+  return splitCases(cases, parts, split.perCase);
+}
+
+// Earlier entries for an item whose sheet counts in the smaller unit: what
+// they wrote moves into the smaller unit, keeping the written quantity.
+export function migrateSplitEntry(entry, split) {
+  if (!entry || typeof entry !== "object" || !split || !split.legacy || split.sheetUnit !== "smaller" || !(split.perCase > 0)) return entry;
+  let out = entry;
+  [["storage", "sc", "sp", "sv"], ["floor", "fc", "fp", "fv"]].forEach(([side, a, b, marker]) => {
+    const raw = rawSide(entry, side);
+    if (!raw || entry[marker] === 2) return;
+    if (out === entry) out = Object.assign({}, entry);
+    out[a] = null;
+    out[b] = splitCases(raw.cases, raw.parts, split.perCase);
+    out[marker] = 2;
+  });
+  return out;
+}
+
+// The sheet quantity for one side under the current setting.
 export function sideCases(entry, side, split) {
-  const e = entry || {};
+  const e = migrateSplitEntry(entry || {}, split);
   const stored = side === "floor" ? e.e : e.c;
   const raw = split ? rawSide(e, side) : null;
   if (!raw) return blank(stored) ? null : num(stored);
-  return splitCases(raw.cases, raw.parts, split.perCase);
+  return splitQuantity(raw.cases, raw.parts, split);
 }
 
-// What the two boxes show: the raw entries, or an older single number as cases.
+// What the two boxes show. An earlier single number is in the sheet's unit.
 export function splitBoxes(entry, side, split) {
-  const raw = rawSide(entry, side);
+  const e = migrateSplitEntry(entry || {}, split);
+  const raw = rawSide(e, side);
   if (raw) return raw;
-  const stored = sideCases(entry, side, null);
-  return { cases: stored, parts: null };
+  const stored = sideCases(e, side, null);
+  return split && split.sheetUnit === "smaller" ? { cases: null, parts: stored } : { cases: stored, parts: null };
+}
+
+export function sheetUnitLabel(split) {
+  return split.sheetUnit === "smaller" ? split.label : (split.caseLabel || "Case");
 }
 
 // Counts with c/e recomputed from the raw entries for items counted in two units.

@@ -836,7 +836,7 @@ function rowFields(item) {
 
 function fieldLabel(item, field) {
   if (field === "sp" || field === "fp") return item.caseSplit.label;
-  if (splitSideOf(item)) return item.caseSplit.caseLabel;
+  if (splitSideOf(item)) return item.caseSplit.caseLabel || "Case";
   if (field === "e") return item.fields ? item.fields[1] : "Each";
   return item.fields ? item.fields[0] : "Cases";
 }
@@ -846,16 +846,17 @@ function splitTotalText(item, key) {
   if (!side) return "";
   const total = ZS.sideCases(storedCountOf(key), side, item.caseSplit);
   if (total === null) return "";
-  return "= " + ZS.showCases(total) + " " + item.caseSplit.caseLabel;
+  return "= " + ZS.showCases(total) + " " + ZS.sheetUnitLabel(item.caseSplit);
 }
 
 // Saves the two boxes of a two-unit row and keeps the other side as it was.
 function writeSplit(key, item, cases, parts) {
   const stored = countKeyOf(key);
   const prev = current.saver.counts[stored] || {};
-  const next = Object.assign({}, prev);
+  const next = Object.assign({}, ZS.migrateSplitEntry(prev, item.caseSplit));
+  delete next.legacySplitEntry;
   const side = splitSideOf(item);
-  const total = ZS.splitCases(cases, parts, item.caseSplit.perCase);
+  const total = ZS.splitQuantity(cases, parts, item.caseSplit);
   if (side === "floor") {
     next.fc = cases; next.fp = parts; next.e = total;
     if (next.c === undefined) next.c = null;
@@ -886,10 +887,17 @@ function rowCounted(item, counts) {
   return isEntered(entry);
 }
 
+// Ziggi's Monthly Inventory items with no location are optional: they are left
+// out of the remaining counts and the jump button, but can still be counted.
+function optionalNoLocation(item) {
+  return !!(current && current.custom && current.session && current.session.workflow === "monthly" && item.area === "999");
+}
+
 function nextUncountedRow(items, afterKey) {
   const start = items.findIndex((item) => itemKey(item) === afterKey) + 1;
   for (let i = 0; i < items.length; i += 1) {
     const item = items[(start + i) % items.length];
+    if (optionalNoLocation(item)) continue;
     if (!rowCounted(item, current.saver.counts)) return item;
   }
   return null;
@@ -911,19 +919,24 @@ function writeCount(key, c, e) {
   const stored = countKeyOf(key);
   const prev = current.saver.counts[stored] || {};
   const keepRaw = (next, fields) => {
-    fields.forEach((k) => { if (prev[k] !== undefined) next[k] = prev[k]; });
+    fields.concat(["sv", "fv"]).forEach((k) => { if (prev[k] !== undefined) next[k] = prev[k]; });
     return next;
   };
+  const smaller = !!(item && item.splitSheetUnit === "smaller");
   if (item && item.floorOnly) {
     const next = keepRaw({ c: missingCount(prev.c) ? null : prev.c, e }, ["sc", "sp"]);
-    // Counted as cases only: a changed number replaces the raw floor entries.
-    if ((prev.fc !== undefined || prev.fp !== undefined) && !sameAmount(e, prev.e)) { next.fc = e; next.fp = null; }
+    // Counted in one unit: a changed number replaces the raw floor entries.
+    if ((prev.fc !== undefined || prev.fp !== undefined) && !sameAmount(e, prev.e)) {
+      next.fc = smaller ? null : e; next.fp = smaller ? e : null;
+    }
     current.saver.setCount(stored, next);
     return;
   }
   if (item && item.storageOnly) {
     const next = keepRaw({ c, e: missingCount(prev.e) ? null : prev.e }, ["fc", "fp"]);
-    if ((prev.sc !== undefined || prev.sp !== undefined) && !sameAmount(c, prev.c)) { next.sc = c; next.sp = null; }
+    if ((prev.sc !== undefined || prev.sp !== undefined) && !sameAmount(c, prev.c)) {
+      next.sc = smaller ? null : c; next.sp = smaller ? c : null;
+    }
     current.saver.setCount(stored, next);
     return;
   }
@@ -1560,7 +1573,11 @@ function updateProgress() {
   const { required, saver, session } = current;
   const areas = areaProgressRows(required, saver.counts);
   let left = 0;
-  areas.forEach((area) => { left += area.total - area.counted; });
+  let requiredTotal = required.length;
+  areas.forEach((area) => {
+    if (optionalNoLocation({ area: area.code })) { requiredTotal -= area.total; return; }
+    left += area.total - area.counted;
+  });
   const here = areas.find((area) => area.code === current.area);
   const progress = document.getElementById("invAreaProgress");
   if (progress && here) {
@@ -1573,7 +1590,7 @@ function updateProgress() {
   const text = document.getElementById("invLeft");
   if (text) text.textContent = left ? left + (left === 1 ? " item left" : " items left") : "Everything is counted";
   const bar = document.getElementById("invBarProgress");
-  if (bar) { bar.textContent = ""; bar.append(progressBar(required.length - left, required.length)); }
+  if (bar) { bar.textContent = ""; bar.append(progressBar(requiredTotal - left, requiredTotal)); }
   const jump = document.getElementById("invJump");
   if (jump) jump.textContent = left ? "Jump to next uncounted" : (session.mode === "inventory" ? "Review & submit" : "Review order");
 }
@@ -2174,6 +2191,7 @@ function paintReview() {
     unbindListKeys();
     const onFloor = new Set(current.required.filter((item) => item.floorOnly).map((item) => item.itemNo));
     const blank = current.required.filter((item) => {
+      if (optionalNoLocation(item)) return false;
       const e = countOf(itemKey(item));
       if (item.floorOnly) return missingCount(e.e);
       if (item.storageOnly) return missingCount(e.c) || (missingCount(e.e) && !onFloor.has(item.itemNo));

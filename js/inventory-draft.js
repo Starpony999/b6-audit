@@ -13,6 +13,10 @@ function browserStorage() {
   try { return typeof localStorage !== "undefined" ? localStorage : null; } catch (err) { return null; }
 }
 
+function isLocalAreaKey(name) {
+  return name.indexOf("000|") === 0 || name.indexOf("998|") === 0;
+}
+
 function same(a, b) {
   return JSON.stringify(a) === JSON.stringify(b);
 }
@@ -49,7 +53,7 @@ export function createDraftSaver(options) {
 
   function writeLocal() {
     if (!options.send) return;
-    try { storage.setItem(key, JSON.stringify({ counts: dirty.counts, orders: dirty.orders, lastArea: saver.lastArea })); } catch (err) {}
+    try { storage.setItem(key, JSON.stringify(Object.assign({ counts: dirty.counts, orders: dirty.orders, lastArea: saver.lastArea }, options.restoreLegacy ? { splitVersion: 2 } : {}))); } catch (err) {}
   }
 
   function put(target, name, value) {
@@ -141,7 +145,7 @@ export function createDraftSaver(options) {
 
   saver.setCount = (name, entry) => {
     put(saver.counts, name, entry);
-    dirty.counts[name] = options.localSplit && name.indexOf("998|") === 0 && entry
+    dirty.counts[name] = options.localSplit && isLocalAreaKey(name) && entry
       ? Object.assign({}, entry, { localSplit: true }) : entry;
     changed();
   };
@@ -260,10 +264,24 @@ export function createDraftSaver(options) {
   if (saved) {
     dirty = { counts: saved.counts || {}, orders: saved.orders || {} };
     saver.lastArea = saved.lastArea || "";
+    // The earlier Location Specific Items area (998) is now Unit 0 (000).
+    if (options.localSplit) {
+      if (saver.lastArea === "998") saver.lastArea = "000";
+      const moved = {};
+      Object.keys(dirty.counts).forEach((name) => {
+        if (name.indexOf("998|") !== 0) moved[name] = dirty.counts[name];
+      });
+      Object.keys(dirty.counts).forEach((name) => {
+        if (name.indexOf("998|") !== 0) return;
+        const now = "000|" + name.slice(4);
+        if (!Object.prototype.hasOwnProperty.call(moved, now)) moved[now] = dirty.counts[name];
+      });
+      dirty.counts = moved;
+    }
     // Unsent quantities from the older single-box screen keep the On Floor count.
     if (options.localSplit) Object.keys(dirty.counts).forEach((name) => {
       const entry = dirty.counts[name];
-      if (name.indexOf("998|") !== 0 || !entry || entry.localSplit) return;
+      if (!isLocalAreaKey(name) || !entry || entry.localSplit) return;
       const before = (options.counts || {})[name] || {};
       if (before.e !== null && before.e !== undefined && before.e !== "") {
         dirty.counts[name] = { c: entry.c, e: before.e, localSplit: true };
@@ -271,6 +289,10 @@ export function createDraftSaver(options) {
         dirty.counts[name] = Object.assign({}, entry, { localSplit: true });
       }
     });
+    // Unsent entries left on this device by the earlier two-unit screen.
+    if (options.restoreLegacy && saved.splitVersion !== 2) {
+      Object.keys(dirty.counts).forEach((name) => { dirty.counts[name] = options.restoreLegacy(name, dirty.counts[name]); });
+    }
     overlay();
   }
   if (options.send && typeof document !== "undefined" && document.addEventListener) document.addEventListener("visibilitychange", onHide);
