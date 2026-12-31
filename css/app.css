@@ -3778,3 +3778,208 @@ a[data-nav="mytodos"][data-todo-overdue="1"]::after {
   body.schedule-printing .sched-role { grid-column: auto; }
   @page { margin: 0.5in; }
 }
+
+/* ---------- Store iPad mode ---------- */
+.store-ipad-who,
+.store-ipad-home {
+  max-width: 960px;
+  margin: 0 auto;
+  padding: 12px 8px 40px;
+  text-align: center;
+}
+.store-ipad-store {
+  font-size: 1.05rem;
+  margin: 8px 0 0;
+}
+.store-ipad-title {
+  font-size: 2.2rem;
+  margin: 4px 0 12px;
+}
+.store-ipad-notice {
+  display: inline-block;
+  background: #fff6dc;
+  border: 1px solid #e6cf8a;
+  border-radius: 10px;
+  padding: 8px 14px;
+}
+.store-ipad-names {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
+  gap: 14px;
+  margin: 18px 0;
+}
+.store-ipad-name {
+  min-height: 84px;
+  font-size: 1.35rem;
+  font-weight: 600;
+  border-radius: 16px;
+  padding: 12px;
+}
+.store-ipad-else {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  margin: 26px auto 10px;
+  max-width: 420px;
+}
+.store-ipad-else label {
+  font-weight: 600;
+}
+.store-ipad-else select {
+  width: 100%;
+  min-height: 56px;
+  font-size: 1.2rem;
+  padding: 8px 12px;
+}
+.store-ipad-admin {
+  margin-top: 36px;
+  background: none;
+  border: 0;
+  color: inherit;
+  opacity: 0.6;
+  text-decoration: underline;
+  font-size: 0.95rem;
+}
+.store-ipad-tiles {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 18px;
+  margin-top: 24px;
+}
+.store-ipad-tile {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  min-height: 200px;
+  border-radius: 20px;
+  background: #fff;
+  border: 2px solid rgba(0, 0, 0, 0.12);
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.06);
+  text-decoration: none;
+  color: inherit;
+  font-size: 1.5rem;
+  font-weight: 700;
+}
+.store-ipad-tile-icon {
+  font-size: 3rem;
+}
+@media (max-width: 700px) {
+  .store-ipad-tiles {
+    grid-template-columns: 1fr;
+  }
+}
+.store-ipad-bar {
+  position: sticky;
+  top: 0;
+  z-index: 60;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 16px;
+  background: #2f2a26;
+  color: #fff;
+}
+.store-ipad-bar[hidden] {
+  display: none;
+}
+.store-ipad-bar-who {
+  font-size: 1.15rem;
+  font-weight: 600;
+}
+.store-ipad-done {
+  min-height: 48px;
+  font-size: 1.1rem;
+  padding: 8px 20px;
+  border-radius: 12px;
+}
+.store-ipad-warn {
+  position: fixed;
+  left: 50%;
+  bottom: 24px;
+  transform: translateX(-50%);
+  z-index: 80;
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  background: #fff8e6;
+  border: 2px solid #d9a441;
+  border-radius: 16px;
+  padding: 12px 18px;
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.18);
+  max-width: calc(100vw - 32px);
+}
+.store-ipad-warn[hidden] {
+  display: none;
+}
+.store-ipad-warn p {
+  margin: 0;
+  font-size: 1.15rem;
+  font-weight: 600;
+}
+.store-ipad-stay {
+  min-height: 48px;
+  padding: 8px 18px;
+  border-radius: 12px;
+}
+html.store-ipad-who-mode .header-account,
+html.store-ipad-who-mode #navToggle,
+html.store-ipad-person .header-account,
+html.store-ipad-admin #navToggle {
+  visibility: hidden;
+}
+html.store-ipad-person a[href="#/logs/templates"],
+html.store-ipad-person #myTodosTabs,
+html.store-ipad-person #myTodosActions,
+html.store-ipad-person #completedRequests,
+html.store-ipad-person .my-shifts-foot,
+html.store-ipad-admin #settingsRoot > :not(#settings-store-ipad) {
+  display: none !important;
+}
+.store-ipad-settings-enable {
+  display: grid;
+  gap: 6px;
+  max-width: 420px;
+  margin-bottom: 14px;
+}
+.store-ipad-device-list {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+}
+.store-ipad-device {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 0;
+  border-top: 1px solid rgba(0, 0, 0, 0.08);
+}
+.store-ipad-device-text {
+  display: flex;
+  flex-direction: column;
+}
+.store-ipad-rollout-row {
+  display: block;
+  padding: 4px 0;
+}
+html.store-ipad .nav-drawer-install,
+html.store-ipad-person .todo-push-card,
+html.store-ipad-person .site-footer a,
+html.store-ipad-who-mode .site-footer a,
+html.store-ipad-admin .site-footer a {
+  display: none !important;
+}
+
+/* Weekly checklists and per-job sign-off */
+.log-job-progress { margin: 0.5rem 0 1rem; padding: 0.75rem 1rem; border: 1px solid #d8d2c8; border-radius: 12px; background: #fff; }
+.log-job-counts { font-size: 1.15rem; }
+.log-job-bar { height: 10px; margin: 0.5rem 0; border-radius: 6px; background: #ece7df; overflow: hidden; }
+.log-job-bar span { display: block; height: 100%; background: #3f8f4f; }
+.log-job-credit { display: block; color: #2f6b3c; font-weight: 600; }
+.log-job-missed, .log-job-detail-list .is-missed { color: #b3261e; font-weight: 600; }
+.log-job .log-check input { width: 28px; height: 28px; }
+.log-pill.missed { background: #f9dedc; color: #8c1d18; }
