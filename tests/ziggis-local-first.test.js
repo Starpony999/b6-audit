@@ -42,7 +42,7 @@ function monthlyTab(items) {
 }
 
 for (const store of ["SPZ", "WZ"]) {
-  test(store + ": refresh imports local items from the latest monthly tab and keeps ids and counts", () => {
+  test(store + ": refresh falls back to the latest monthly tab and keeps ids and counts", () => {
     const s = setup(store);
     const counts = {
       "998|l1": { c: 3, e: null },
@@ -65,7 +65,7 @@ for (const store of ["SPZ", "WZ"]) {
         ["R", "Sample Creamer", "", "32 oz", 8],
       ]),
       "2026 09": monthlyTab([["R", "Older Item", 1, "Each", 1]]),
-      "2023 Inventory Form": monthlyTab([["R", "Template Item", 1, "Each", 1]]),
+      "Copy of 2023 Inventory Form": monthlyTab([["R", "Template Copy Item", 1, "Each", 1]]),
     });
     s.h.props["ZIGGIS_SOURCE_SHEET_" + store] = "sample-book";
     const got = ok(s.call("refreshInventory", { store }));
@@ -176,3 +176,103 @@ test("an unsent local quantity from an older screen keeps the saved On Floor cou
   assert.deepEqual(sent[0].counts["000|l1"], { c: 7, e: 0.5, localSplit: true });
   current.stop();
 });
+
+
+for (const store of ["SPZ", "WZ"]) {
+  test(store + ": refresh reads local items from 2023 Inventory Form before monthly tabs", () => {
+    const s = setup(store);
+    ok(s.call("saveZiggisDraft", { sessionId: s.session, revision: 1, counts: {
+      "998|l1": { c: 3, e: null },
+      "998|l3": { c: 0, e: null },
+      "998|l5": { c: null, e: 0.5, localSplit: true },
+    } }));
+    const floor = { ids: ["l1", "i1"], removed: ["l3"] };
+    ok(s.call("saveZiggisFloorOrder", { store, ...floor }));
+    const before = s.inventory().catalog.local;
+    const countsBefore = ok(s.call("getZiggisSession", { sessionId: s.session })).counts;
+    s.h.addExternalBook("sample-book", {
+      "2026 11": monthlyTab([["R", "Monthly Only Item", 1, "Each", 1]]),
+      "Copy of 2023 Inventory Form": monthlyTab([["R", "Copy Only Item", 1, "Each", 1]]),
+      "2027 Inventory Form": monthlyTab([["R", "Other Template Item", 1, "Each", 1]]),
+      "2023 Inventory Form": monthlyTab([
+        ["B", "Sample Milk", "", "Gallon", 5],
+        ["F", "Sample Template Item", "", "Each", ""],
+      ]),
+    });
+    s.h.props["ZIGGIS_SOURCE_SHEET_" + store] = "sample-book";
+    const got = ok(s.call("refreshInventory", { store }));
+    const local = got.catalog.local;
+    assert.deepEqual(local.map((i) => i.name), ["Sample Milk", "Sample Counted", "Sample Floor Only", "Sample Template Item"]);
+    assert.deepEqual(local[0], Object.assign({}, before[0], { type: "B", price: 5 }));
+    assert.deepEqual(local.slice(1, 3).map((i) => i.id), ["l3", "l5"]);
+    assert.equal(local[3].price, undefined);
+    assert.deepEqual(got.floorOrder, floor);
+    assert.deepEqual(ok(s.call("getZiggisSession", { sessionId: s.session })).counts, countsBefore);
+  });
+}
+
+test("refresh falls back from a template without a local section to monthly tabs, newest first", () => {
+  const s = setup();
+  s.h.props.ZIGGIS_SOURCE_SHEET_SPZ = "sample-book";
+  s.h.addExternalBook("sample-book", {
+    "2023 Inventory Form": [["MONTHLY INVENTORY FORM"]],
+    "2023 Inventory Form.OLD": monthlyTab([["R", "Old Template Item", 1, "Each", 1]]),
+    "2026 10": monthlyTab([["B", "October Item", 1, "Each", 1]]),
+    "2026 11": [["MONTHLY INVENTORY FORM"]],
+    "2026 09": monthlyTab([["B", "September Item", 1, "Each", 1]]),
+  });
+  assert.deepEqual(ok(s.call("refreshInventory", { store: "SPZ" })).catalog.local.map((i) => i.name), ["October Item"]);
+
+  s.h.addExternalBook("sample-book", {
+    "2026 12": monthlyTab([["B", "December Item", 1, "Each", 1]]),
+    "2024 Inventory Form": monthlyTab([["B", "Alternate Template Item", 1, "Each", 1]]),
+    "Copy of 2024 Inventory Form": monthlyTab([["B", "Copy Item", 1, "Each", 1]]),
+  });
+  assert.deepEqual(ok(s.call("refreshInventory", { store: "SPZ" })).catalog.local.map((i) => i.name), ["Alternate Template Item"]);
+});
+
+for (const store of ["SPZ", "WZ"]) {
+  test(store + ": refresh falls back when the master local section is present but empty", () => {
+    const s = setup(store);
+    ok(s.call("saveZiggisDraft", { sessionId: s.session, revision: 1, counts: {
+      "998|l1": { c: 3, e: 0.5, localSplit: true },
+    } }));
+    const before = s.inventory().catalog.local;
+    const countsBefore = ok(s.call("getZiggisSession", { sessionId: s.session })).counts;
+    s.h.props["ZIGGIS_SOURCE_SHEET_" + store] = "sample-book";
+    s.h.addExternalBook("sample-book", {
+      "2023 Inventory Form": monthlyTab([]),
+      "2026 10": monthlyTab([["R", "October Item", 1, "Each", 1]]),
+      "2026 11": monthlyTab([
+        ["", "Sample Milk", 99, "Gallon", ""],
+        ["B", "November Item", 42, "Each", 2],
+      ]),
+    });
+    const local = ok(s.call("refreshInventory", { store })).catalog.local;
+    assert.deepEqual(local.map((i) => i.name), ["Sample Milk", "November Item"]);
+    assert.deepEqual(local[0], Object.assign({}, before[0], { type: "" }));
+    assert.deepEqual(Object.keys(local[1]).sort(), ["id", "name", "price", "type", "uom"]);
+    assert.deepEqual(ok(s.call("getZiggisSession", { sessionId: s.session })).counts, countsBefore);
+
+    s.h.addExternalBook("sample-book", {
+      "2023 Inventory Form": monthlyTab([
+        ["", "Sample Milk", 99, "Gallon", ""],
+        ["B", "Master Item", 42, "Each", 3],
+      ]),
+      "2026 11": monthlyTab([["R", "Monthly Only Item", 1, "Each", 1]]),
+    });
+    const master = ok(s.call("refreshInventory", { store })).catalog.local;
+    assert.deepEqual(master.map((i) => i.name), ["Sample Milk", "Master Item"]);
+    assert.deepEqual(master[0], Object.assign({}, before[0], { type: "" }));
+    assert.deepEqual(Object.keys(master[1]).sort(), ["id", "name", "price", "type", "uom"]);
+    assert.deepEqual(ok(s.call("getZiggisSession", { sessionId: s.session })).counts, countsBefore);
+
+    s.h.addExternalBook("sample-book", {
+      "2023 Inventory Form": monthlyTab([]),
+      "2026 12": monthlyTab([]),
+      "2026 11": monthlyTab([["R", "Older Monthly Item", 1, "Each", 1]]),
+    });
+    assert.deepEqual(ok(s.call("refreshInventory", { store })).catalog.local, master);
+    assert.deepEqual(ok(s.call("getZiggisSession", { sessionId: s.session })).counts, countsBefore);
+  });
+}
