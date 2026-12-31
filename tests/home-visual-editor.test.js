@@ -350,11 +350,12 @@ test("desktop Home grid CSS uses 4 tracks and phones stack widgets in one column
   assert.match(css, /\.home-custom-widget\.is-one\s*\{\s*grid-column:\s*span 2;/);
   assert.match(css, /\.home-custom-widget\.is-two\s*\{\s*grid-column:\s*span 4;/);
   assert.match(css, /\.home-custom-widget\s*\{[^}]*container-type:\s*inline-size/);
-  assert.match(css, /@media \(max-width: 799px\)[\s\S]*@container home-widget \(max-width: 279px\)[\s\S]*\.sales-kpi-grid[\s\S]*grid-template-columns:\s*1fr/);
+  assert.match(css, /@container home-widget \(max-width: 279px\)[\s\S]*\.sales-kpi-grid[\s\S]*grid-template-columns:\s*1fr/);
   assert.match(css, /@container home-widget \(min-width: 280px\) and \(max-width: 519px\)[\s\S]*repeat\(2,\s*minmax\(0,\s*1fr\)\)/);
   assert.match(css, /@container home-widget \(min-width: 520px\)[\s\S]*repeat\(4,\s*minmax\(0,\s*1fr\)\)/);
-  assert.match(css, /@media \(min-width: 800px\)[\s\S]*\.home-custom-widget-scale[\s\S]*zoom:\s*calc\(100cqw \/ var\(--home-widget-ref\)\)/);
-  assert.match(css, /@media \(min-width: 800px\)[\s\S]*\.home-custom-widget \.sales-kpi-grid[\s\S]*repeat\(2,\s*minmax\(0,\s*1fr\)\)/);
+  assert.equal(/zoom:\s*calc\(100cqw \/ var\(--home-widget-ref\)\)/.test(css), false);
+  assert.equal(/\.home-custom-widget-scale[\s\S]{0,80}zoom:/.test(css), false);
+  assert.match(css, /@container home-widget \(min-width: 520px\)[\s\S]*\.score-cards[\s\S]*repeat\(4,\s*minmax\(0,\s*1fr\)\)/);
   assert.match(css, /\.home-custom-widget \.score-cards[\s\S]*grid-template-columns:\s*1fr/);
   assert.match(css, /\.home-sales-collapse-btn[\s\S]*min-width:\s*44px/);
   assert.match(css, /\.home-widget-handle[\s\S]*min-width:\s*44px/);

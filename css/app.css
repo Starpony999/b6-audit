@@ -2319,42 +2319,40 @@ button.cert-picked { outline: 3px solid var(--accent); }
 .home-custom-widget .sales-kpi-grid {
   grid-template-columns: 1fr;
 }
-@media (max-width: 799px) {
-  @container home-widget (max-width: 279px) {
-    .home-custom-widget .home-tiles,
-    .home-custom-widget .score-cards,
-    .home-custom-widget .home-actions,
-    .home-custom-widget .sales-kpi-grid {
-      grid-template-columns: 1fr;
-    }
-    .sales-kpi-card,
-    .score-card,
-    .home-action {
-      padding: 12px;
-    }
+@container home-widget (max-width: 279px) {
+  .home-custom-widget .home-tiles,
+  .home-custom-widget .score-cards,
+  .home-custom-widget .home-actions,
+  .home-custom-widget .sales-kpi-grid {
+    grid-template-columns: 1fr;
   }
-  @container home-widget (min-width: 280px) and (max-width: 519px) {
-    .home-custom-widget .home-tiles,
-    .home-custom-widget .score-cards,
-    .home-custom-widget .home-actions,
-    .home-custom-widget .sales-kpi-grid {
-      grid-template-columns: repeat(2, minmax(0, 1fr));
-    }
+  .sales-kpi-card,
+  .score-card,
+  .home-action {
+    padding: 12px;
   }
-  @container home-widget (min-width: 520px) {
-    .home-custom-widget .home-tiles,
-    .home-custom-widget .score-cards,
-    .home-custom-widget .sales-kpi-grid {
-      grid-template-columns: repeat(4, minmax(0, 1fr));
-    }
-    .home-custom-widget .home-actions {
-      grid-template-columns: repeat(4, minmax(0, 1fr));
-    }
+}
+@container home-widget (min-width: 280px) and (max-width: 519px) {
+  .home-custom-widget .home-tiles,
+  .home-custom-widget .score-cards,
+  .home-custom-widget .home-actions,
+  .home-custom-widget .sales-kpi-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
-  @container home-widget (min-width: 760px) {
-    .home-custom-widget .home-actions {
-      grid-template-columns: repeat(5, minmax(0, 1fr));
-    }
+}
+@container home-widget (min-width: 520px) {
+  .home-custom-widget .home-tiles,
+  .home-custom-widget .score-cards,
+  .home-custom-widget .sales-kpi-grid {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+  .home-custom-widget .home-actions {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+}
+@container home-widget (min-width: 760px) {
+  .home-custom-widget .home-actions {
+    grid-template-columns: repeat(5, minmax(0, 1fr));
   }
 }
 .home-sales-collapse strong { min-width: 0; }
@@ -2379,24 +2377,6 @@ button.cert-picked { outline: 3px solid var(--accent); }
   .home-custom-widget.is-half { grid-column: span 1; }
   .home-custom-widget.is-one { grid-column: span 2; }
   .home-custom-widget.is-two { grid-column: span 4; }
-  .home-custom-widget {
-    --home-widget-ref: 440px;
-  }
-  .home-custom-widget-body {
-    container-type: inline-size;
-    container-name: home-widget-body;
-    overflow: hidden;
-  }
-  .home-custom-widget-scale {
-    width: var(--home-widget-ref);
-    zoom: calc(100cqw / var(--home-widget-ref));
-  }
-  .home-custom-widget .home-tiles,
-  .home-custom-widget .score-cards,
-  .home-custom-widget .home-actions,
-  .home-custom-widget .sales-kpi-grid {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
 }
 .home-chips { flex-wrap: wrap; }
 .home-chip {

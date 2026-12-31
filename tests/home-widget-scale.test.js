@@ -95,19 +95,19 @@ test("widget size labels are Small, Medium, and Large while saved columns stay h
   assert.equal(cleanColumn("2 cols"), "two");
 });
 
-test("desktop widget scale follows width against the 1-column design size, and phones stay at 1", () => {
+test("widget type stays at the normal app size at every width", () => {
   assert.equal(HOME_WIDGET_DESIGN_WIDTH, 440);
   assert.equal(homeWidgetScale(440, { viewportWidth: 1100 }), 1);
-  assert.equal(homeWidgetScale(220, { viewportWidth: 1100 }), 0.5);
-  assert.equal(homeWidgetScale(880, { viewportWidth: 1100 }), 2);
+  assert.equal(homeWidgetScale(220, { viewportWidth: 1100 }), 1);
+  assert.equal(homeWidgetScale(880, { viewportWidth: 1100 }), 1);
   assert.equal(homeWidgetScale(220, { viewportWidth: 390 }), 1);
   assert.equal(homeWidgetScale(640, { viewportWidth: 799 }), 1);
-  assert.equal(homeWidgetScaledHeight(300, 0.5), 150);
-  assert.equal(homeWidgetScaledHeight(300, 2), 600);
-  assert.equal(homeWidgetScaleForSize("half"), 0.5);
+  assert.equal(homeWidgetScaledHeight(300, 0.5), 300);
+  assert.equal(homeWidgetScaledHeight(300, 2), 300);
+  assert.equal(homeWidgetScaleForSize("half"), 1);
   assert.equal(homeWidgetScaleForSize("one"), 1);
-  assert.equal(homeWidgetScaleForSize("two"), 2);
-  assert.equal(homeWidgetScaleForSize("small"), 0.5);
+  assert.equal(homeWidgetScaleForSize("two"), 1);
+  assert.equal(homeWidgetScaleForSize("small"), 1);
 });
 
 test("custom Home widgets wrap contents in a scale frame and keep saved style values", () => {

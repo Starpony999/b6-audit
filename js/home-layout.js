@@ -44,7 +44,7 @@ export const HOME_STARTERS = [
 ];
 export const HOME_WIDGET_DESIGN_WIDTH = 440;
 export const HOME_DESKTOP_MIN_WIDTH = 800;
-export const HOME_WIDGET_SIZE_SCALE = { half: 0.5, one: 1, two: 2 };
+export const HOME_WIDGET_SIZE_SCALE = { half: 1, one: 1, two: 1 };
 export const HOME_WIDGETS = [
   { id: "salesLabor", title: "Sales & Labor" },
   { id: "scorecards", title: "Store Scorecards" },
@@ -209,27 +209,19 @@ export function homeWidgetDesignWidth() {
   return HOME_WIDGET_DESIGN_WIDTH;
 }
 
-export function homeWidgetScale(actualWidth, options) {
-  const opts = options || {};
-  const viewport = opts.viewportWidth;
-  if (viewport != null && Number(viewport) < HOME_DESKTOP_MIN_WIDTH) return 1;
-  const width = Number(actualWidth);
-  const design = Number(opts.designWidth) > 0 ? Number(opts.designWidth) : HOME_WIDGET_DESIGN_WIDTH;
-  if (!Number.isFinite(width) || width <= 0 || !design) return 1;
-  return width / design;
+export function homeWidgetScale() {
+  // Width changes layout, not type size. Keep a 1x scale so saved callers stay safe.
+  return 1;
 }
 
-export function homeWidgetScaledHeight(designHeight, scale) {
+export function homeWidgetScaledHeight(designHeight) {
   const height = Number(designHeight);
-  const factor = Number(scale);
   if (!Number.isFinite(height) || height < 0) return 0;
-  if (!Number.isFinite(factor) || factor <= 0) return height;
-  return height * factor;
+  return height;
 }
 
-export function homeWidgetScaleForSize(size) {
-  const key = cleanColumn(size);
-  return HOME_WIDGET_SIZE_SCALE[key] || 1;
+export function homeWidgetScaleForSize() {
+  return 1;
 }
 
 export function cleanStyle(value) {
