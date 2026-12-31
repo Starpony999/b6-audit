@@ -296,7 +296,7 @@ function doPost(e) {
     // Reads do not take the script lock. One slow page used to hold that lock
     // for the whole spreadsheet, so every other open tab waited 20 seconds and
     // then came back as "The app is busy." Writes still take the lock.
-    if (isReadAction_(action)) {
+    if (isReadAction_(action) || (action === 'addZiggisReceived' && body.dryRun === true)) {
       // Only Home and "who am I" skip setup writes; other reads still seed as before.
       // Every read skips setup writes (creating tabs, adding columns, seeding).
       SCHEMA_READONLY_ = true;
@@ -418,6 +418,7 @@ var READ_ACTIONS_ = {
   getZiggisSession: true,
   getZiggisOrderJob: true,
   getZiggisWorkerCatalog: true,
+  getZiggisOpenSession: true,
   getQuizData: true,
   getDailyRecap: true,
   getDailyRecapStatus: true,
@@ -545,7 +546,7 @@ function dispatch_(body) {
     if (action === 'billsCarryMobile') return billsCarryMobile_(body);
     if (action === 'ingestSalesDashboard') return ingestSalesDashboard_(body);
     if (action === 'ingestGuestComments') return ingestGuestComments_(body);
-    if (body.workerKey !== undefined && /^(claimZiggisOrderJob|completeZiggisOrderJob|saveZiggisFeed|getZiggisWorkerCatalog)$/.test(action)) return zigWorkerDispatch_(action, body);
+    if (body.workerKey !== undefined && /^(claimZiggisOrderJob|completeZiggisOrderJob|saveZiggisFeed|getZiggisWorkerCatalog|addZiggisReceived|getZiggisOpenSession)$/.test(action)) return zigWorkerDispatch_(action, body);
 
     var realUser = requireUser_(body);
     STORE_IPAD_SESSION_ = storeIpadCheckSession_(realUser.__storeIpadSession, action);
@@ -741,6 +742,8 @@ function dispatch_(body) {
     if (action === 'emailZiggisMonthly') return emailZiggisMonthly_(body, requireCapability_(user, 'inventory'));
     if (action === 'importZiggisCatalog') return importZiggisCatalog_(body, requireAdmin_(user));
     if (action === 'saveZiggisFeed') return saveZiggisFeed_(body, requireAdmin_(user));
+    if (action === 'addZiggisReceived') return addZiggisReceived_(body, requireAdmin_(user));
+    if (action === 'getZiggisOpenSession') return getZiggisOpenSession_(body, requireAdmin_(user));
 
     if (action === 'getDailyRecap') return getDailyRecap_(body, user);
     if (action === 'getDailyRecapStatus') return getDailyRecapStatus_(body, user);
@@ -13717,12 +13720,14 @@ function saveZiggisFeed_(body, user) {
 
 function zigPublicSession_(entry) {
   var s = entry.summaryObj || {};
-  return {
+  var out = {
     id: String(entry.docId), store: String(entry.store), workflow: String(entry.workflow), status: String(entry.status),
     createdAt: String(entry.createdAt || ''), updatedAt: String(entry.updatedAt || ''), updatedByName: String(entry.updatedByName || ''),
     revision: Number(entry.revision) || 0, submittedAt: s.submittedAt || '', submittedByName: s.submittedByName || '',
     period: s.period || '', cases: s.cases || 0, totals: s.totals || null, portal: s.portal || '', emailedAt: s.emailedAt || ''
   };
+  if (Array.isArray(s.receivedIds) && s.receivedIds.length) out.receivedIds = s.receivedIds.slice();
+  return out;
 }
 
 function zigSessions_(store) {
@@ -14067,12 +14072,12 @@ function saveZiggisDraft_(body, user) {
     return { ok: true, discarded: true };
   }
   var before = Number(entry.revision) || 0;
-  data.counts = zigMergeSessionCounts_(entry, data.counts || {}, body.counts, body.splitVersion === 2);
+  data.counts = zigMergeReceivedClient_(entry, data, body, false);
   data.orders = zigMergeOrders_(data.orders || {}, body.orders);
   fields.revision = before + 1;
   var saved = zigWrite_(entry, fields, data);
   var result = { ok: true, session: zigPublicSession_(saved) };
-  if (Number(body.revision) !== before) {
+  if (Number(body.revision) !== before || zigRecvLedger_(data).length) {
     result.counts = data.counts;
     if (entry.workflow === 'monthly') {
       try { result.counts = zigMigrateCounts_(data.counts, zigCaseSplitRecord_(String(entry.store)).items); } catch (err) {}
@@ -14273,8 +14278,8 @@ function zigPrimarySpot_(item, local) {
   var text = String(item.location || '').replace(/\.0+$/, '');
   if (!text || text === '99999') return '999';
   if (/^\d{3}$/.test(text)) return '000';
-  if (/^\d{4}$/.test(text)) return '0' + text.charAt(0);
-  if (/^\d{5}$/.test(text)) return ('0' + text.slice(0, 2)).slice(-3);
+  if (/^\d{4}$/.test(text)) return '00' + text.charAt(0);
+  if (/^\d{5}$/.test(text)) return '0' + text.slice(0, 2);
   return '999';
 }
 
@@ -14360,7 +14365,7 @@ function submitZiggisSession_(body, user) {
   var store = String(entry.store);
   var workflow = String(entry.workflow);
   var data = zigData_(entry);
-  var counts = zigMergeSessionCounts_(entry, data.counts || {}, body.counts, body.splitVersion === 2);
+  var counts = zigMergeReceivedClient_(entry, data, body, true);
   var orders = zigMergeOrders_(data.orders || {}, body.orders);
   if (workflow === 'monthly' && body.countDefaults === 1) counts = zigApplyCountDefaults_(store, zigCatalog_(store), counts);
   var summary = entry.summaryObj || {};
@@ -14374,7 +14379,7 @@ function submitZiggisSession_(body, user) {
   var saved = zigWrite_(entry, {
     status: 'submitted', updatedAt: stamp, updatedBy: String(user.email || ''), updatedByName: String(user.name || ''),
     revision: (Number(entry.revision) || 0) + 1, summary: JSON.stringify(summary)
-  }, { counts: counts, orders: orders, snapshot: snap });
+  }, zigRecvLedger_(data).length ? { counts: counts, orders: orders, snapshot: snap, receivedReceipts: data.receivedReceipts } : { counts: counts, orders: orders, snapshot: snap });
   var tabNote = workflow === 'monthly' ? zigWriteMonthlyTab_(store, snap) : '';
   return { ok: true, session: zigPublicSession_(saved), snapshot: snap, tabNote: tabNote };
 }
@@ -14704,15 +14709,418 @@ function zigWorkerDispatch_(action, body) {
   if (action === 'completeZiggisOrderJob') return completeZiggisOrderJob_(body, worker);
   if (action === 'saveZiggisFeed') return saveZiggisFeed_(body, worker);
   if (action === 'getZiggisWorkerCatalog') return getZiggisWorkerCatalog_(body, worker);
+  if (action === 'addZiggisReceived') return addZiggisReceived_(body, worker);
+  if (action === 'getZiggisOpenSession') return getZiggisOpenSession_(body, worker);
   return null;
 }
 
 function getZiggisWorkerCatalog_(body, user) {
   var store = requireZigStore_(user, body.store);
   var catalog = zigCatalog_(store);
-  return { ok: true, store: store, catalog: { frozen: catalog.frozen, milk: catalog.milk, pepsi: catalog.pepsi, local: catalog.local },
+  var out = { ok: true, store: store, catalog: { frozen: catalog.frozen, milk: catalog.milk, pepsi: catalog.pepsi, local: catalog.local },
     settings: zigSettings_(store), feed: zigGet_(store, 'feed') || {} };
+  if (body.includeMonthly === true) {
+    out.catalog.monthly = catalog.monthly;
+    out.catalog.dry = catalog.dry;
+    out.caseSplits = zigCaseSplitRecord_(store, catalog).items;
+  }
+  return out;
 }
+
+// ---- received deliveries ---------------------------------------------------
+// The delivered amount is added to the draft so every screen shows one total.
+// The receipt ledger stays on the session: a screen that saves a count from
+// before the delivery gets the delivery added back by the server.
+
+function zigRecvCopy_(v) { return v === undefined ? v : JSON.parse(JSON.stringify(v)); }
+function zigRecvOwn_(o, k) { return !!o && Object.prototype.hasOwnProperty.call(o, k); }
+function zigRecvRound_(v) { return Math.round(v * 1000000) / 1000000; }
+
+function zigRecvPeriod_(value) {
+  var p = String(value === undefined || value === null ? '' : value).trim().replace(/^(\d{4})-(\d{2})$/, '$1 $2');
+  if (!/^\d{4} (0[1-9]|1[0-2])$/.test(p)) throw fail_('Pick a month, like 2026 12 or 2026-12.', 'bad-request');
+  return p;
+}
+
+function zigRecvOpen_(store, period) {
+  var monthly = zigSessions_(store).filter(function (e) {
+    return e.workflow === 'monthly' && String((e.summaryObj || {}).period || '') === period;
+  });
+  var open = monthly.filter(function (e) { return e.status === 'draft'; });
+  if (!open.length) {
+    var submitted = monthly.some(function (e) { return e.status === 'submitted'; });
+    throw fail_(submitted
+      ? 'The ' + store + ' Monthly Inventory for ' + period + ' was already submitted. There is no open draft, and submitted counts are never changed.'
+      : 'There is no open ' + store + ' Monthly Inventory draft for ' + period + '.', submitted ? 'already-submitted' : 'no-open-session');
+  }
+  if (open.length > 1) throw fail_('There are ' + open.length + ' open ' + store + ' Monthly Inventory drafts for ' + period + '. Keep only one before adding a delivery.', 'multiple-open-sessions');
+  return open[0];
+}
+
+function zigRecvLedger_(data) {
+  return data && Array.isArray(data.receivedReceipts) ? data.receivedReceipts : [];
+}
+
+function zigRecvContext_(entry) {
+  var store = String(entry.store);
+  var catalog = zigCatalog_(store);
+  var locals = {};
+  (catalog.local || []).forEach(function (item) { locals[String(item.id)] = true; });
+  return { store: store, catalog: catalog, locals: locals, splits: zigCaseSplitRecord_(store, catalog).items, extra: zigExtraLocationRecord_(store) };
+}
+
+function zigRecvItem_(ctx, id) {
+  var item = zigSplitItem_(ctx.catalog, id);
+  var split = zigCaseSplitFor_(ctx.splits, id);
+  var setting = zigRecvOwn_(ctx.splits, id) ? ctx.splits[id] : null;
+  var spot = item ? zigPrimarySpot_(item, !!ctx.locals[id]) : '999';
+  var defs = ctx.extra.boxes[id] && ctx.extra.boxes[id][spot];
+  var defaults = ctx.extra.defaults[id] && ctx.extra.defaults[id][spot];
+  return { item: item, split: split, setting: setting, spot: spot, defs: defs && defs.length >= 2 ? defs : null, defaults: defaults || {} };
+}
+
+function zigRecvUnitLabel_(info) {
+  var item = info.item, split = info.split;
+  if (split && split.sheetUnitChosen && split.sheetUnit !== zigDefaultSheetUnit_(item)) {
+    return split.sheetUnit === 'smaller' ? split.label : (split.caseLabel || 'Case');
+  }
+  return String(item && item.uom || '');
+}
+
+// Converts a recorded delivery into the unit this item's count uses now.
+function zigRecvConvert_(line, info) {
+  var before = line.basis;
+  if (!before) return line.qty;
+  var split = info.split;
+  var fromUnit = before.split ? before.sheetUnit : zigDefaultSheetUnit_({ uom: before.uom });
+  var toUnit = split ? split.sheetUnit : zigDefaultSheetUnit_(info.item);
+  if (fromUnit === toUnit) return line.qty;
+  var per = Number(before.perCase) || (split ? split.perCase : 0) || (info.setting ? Number(info.setting.perCase) || 0 : 0);
+  if (!per) throw fail_('The unit for ' + info.item.name + ' changed after a delivery was added. Reopen the count and check this item.', 'unit-changed');
+  return zigRecvRound_(fromUnit === 'larger' ? line.qty * per : line.qty / per);
+}
+
+function zigRecvBlank_(h) {
+  return !h || (zigBlank_(h.c) && zigBlank_(h.sc) && zigBlank_(h.sp));
+}
+
+function zigRecvPrimaryQty_(entry, split) {
+  if (!entry || typeof entry !== 'object') return null;
+  if (entry.b && typeof entry.b === 'object') return zigBoxesSum_(entry.b, split);
+  if (split) return zigSideCases_(entry, 'storage', split);
+  return zigBlank_(entry.c) ? null : inventoryNumber_(entry.c);
+}
+
+// Adds qty to one value holder (the item itself or one count box).
+function zigRecvAddHolder_(holder, qty, info) {
+  var h = Object.assign({}, holder || { c: null });
+  var split = info.split, setting = info.setting;
+  if (setting) h = Object.assign({}, zigCorrectEntry_(h, setting));
+  if (split) {
+    var raw = zigRawSide_(h, 'storage');
+    var sc, sp;
+    if (raw) {
+      sc = raw.cases; sp = raw.parts;
+    } else if (!zigBlank_(h.c)) {
+      sc = split.sheetUnit === 'larger' ? inventoryNumber_(h.c) : null;
+      sp = split.sheetUnit === 'smaller' ? inventoryNumber_(h.c) : null;
+    } else {
+      sc = null; sp = null;
+    }
+    if (split.sheetUnit === 'smaller') sp = zigRecvRound_(zigN_(sp) + qty);
+    else sc = zigRecvRound_(zigN_(sc) + qty);
+    h.sc = sc;
+    h.sp = sp;
+    if (setting && setting.legacy) h.sv = 2;
+    h.c = zigSplitQuantity_(sc, sp, split);
+  } else {
+    var oldRaw = setting && setting.perCase > 0 ? zigRawSide_(h, 'storage') : null;
+    h.c = zigRecvRound_(zigN_(h.c) + qty);
+    if (oldRaw) {
+      // Keep frozen two-unit entries in step, in case two-unit counting is turned back on.
+      if (setting.sheetUnit === 'smaller') h.sp = zigRecvRound_(zigN_(oldRaw.parts) + qty);
+      else h.sc = zigRecvRound_(zigN_(oldRaw.cases) + qty);
+      if (setting.legacy && setting.sheetUnit === 'smaller') h.sv = 2;
+    }
+  }
+  zigAmount_(h.c, 'Count');
+  if (!zigBlank_(h.sc)) zigAmount_(h.sc, 'Count');
+  if (!zigBlank_(h.sp)) zigAmount_(h.sp, 'Count');
+  return h;
+}
+
+function zigRecvAdd_(counts, id, qty, info) {
+  var entry = Object.assign({ c: null, e: null }, zigRecvCopy_(counts[id]) || {});
+  if (info.setting) entry = Object.assign({}, zigCorrectEntry_(entry, info.setting));
+  var hasBoxes = !!(info.defs || (entry.b && typeof entry.b === 'object'));
+  var first = '';
+  if (hasBoxes) {
+    var map;
+    if (entry.b && typeof entry.b === 'object') map = Object.assign({}, entry.b);
+    else {
+      // The first time this location uses count boxes, its existing count moves into the first box.
+      map = {};
+    }
+    if (info.defs) first = info.defs[0].id;
+    else first = Object.keys(map).sort(function (a, b) { return Number(a.slice(1)) - Number(b.slice(1)); })[0] || 'b1';
+    var initial = !(entry.b && typeof entry.b === 'object');
+    if (initial && !zigRecvBlank_(entry)) {
+      map[first] = { c: entry.c === undefined ? null : entry.c };
+      ['sc', 'sp', 'sv'].forEach(function (k) { if (entry[k] !== undefined) map[first][k] = entry[k]; });
+    }
+    var box = map[first];
+    if (zigRecvBlank_(box)) {
+      var bd = zigDefaultValue_(info.defaults[first], info.split);
+      if (bd) box = bd;
+    }
+    map[first] = zigRecvAddHolder_(box || { c: null }, qty, info);
+    entry.b = map;
+    entry.c = zigBoxesSum_(info.defs ? zigBoxList_(map, info.defs) : map, info.split);
+    // The submitted snapshot reads the primary total from these fields too.
+    if (info.split) {
+      var scSum = null, spSum = null;
+      (info.defs ? zigBoxList_(map, info.defs) : Object.keys(map).map(function (k) { return map[k]; })).forEach(function (b) {
+        if (!b) return;
+        var corrected = info.setting ? zigCorrectEntry_(b, info.setting) : b;
+        var rawBox = zigRawSide_(corrected, 'storage');
+        var a = null, z = null;
+        if (rawBox) { a = rawBox.cases; z = rawBox.parts; }
+        else if (!zigBlank_(corrected.c)) {
+          if (info.split.sheetUnit === 'smaller') z = inventoryNumber_(corrected.c);
+          else a = inventoryNumber_(corrected.c);
+        }
+        if (!zigBlank_(a)) scSum = zigRecvRound_(zigN_(scSum) + Number(a));
+        if (!zigBlank_(z)) spSum = zigRecvRound_(zigN_(spSum) + Number(z));
+      });
+      entry.sc = scSum;
+      entry.sp = spSum;
+      if (info.setting && info.setting.legacy) entry.sv = 2;
+    } else if (entry.sc !== undefined || entry.sp !== undefined) {
+      zigSetSingleSide_(entry, ZIG_SPLIT_SIDES_[0], entry.c, !!(info.setting && info.setting.sheetUnit === 'smaller'), !!(info.setting && info.setting.legacy));
+    }
+  } else {
+    if (zigRecvBlank_(entry)) {
+      var d = zigDefaultValue_(info.defaults[''], info.split);
+      if (d) {
+        entry.c = d.c;
+        if (d.sc !== undefined) entry.sc = d.sc;
+        if (d.sp !== undefined) entry.sp = d.sp;
+      }
+    }
+    entry = zigRecvAddHolder_(entry, qty, info);
+  }
+  counts[id] = entry;
+  return { entry: entry, box: first };
+}
+
+function zigRecvSummary_(entry, info) {
+  entry = entry || {};
+  var split = info.split;
+  var primary = zigRecvPrimaryQty_(entry, split);
+  var first = entry, boxId = '', usedDefault = false;
+  if (info.defs || (entry.b && typeof entry.b === 'object')) {
+    boxId = info.defs ? info.defs[0].id : (Object.keys(entry.b || {}).sort(function (a, b) { return Number(a.slice(1)) - Number(b.slice(1)); })[0] || 'b1');
+    first = entry.b && typeof entry.b === 'object' ? (entry.b[boxId] || {}) : entry;
+    if (zigRecvBlank_(first)) {
+      var bd = zigDefaultValue_(info.defaults[boxId], split);
+      if (bd) { first = bd; usedDefault = true; }
+    }
+  } else if (zigRecvBlank_(entry)) {
+    var plainDefault = zigDefaultValue_(info.defaults[''], split);
+    if (plainDefault) { first = plainDefault; usedDefault = true; }
+  }
+  var firstQty = split ? zigSideCases_(first, 'storage', split) : (zigBlank_(first.c) ? null : inventoryNumber_(first.c));
+  if (primary === null && first !== entry) primary = firstQty;
+  var extra = 0;
+  if (entry.x && typeof entry.x === 'object') Object.keys(entry.x).forEach(function (slot) {
+    var part = entry.x[slot] || {};
+    extra += zigN_(part.b && typeof part.b === 'object' ? zigBoxesSum_(part.b, split) : (split ? zigSideCases_(part, 'storage', split) : part.c));
+  });
+  var floor = zigN_(entry.fb && typeof entry.fb === 'object' ? zigBoxesSum_(entry.fb, split) : (split ? zigSideCases_(entry, 'floor', split) : entry.e));
+  var out = {
+    storage: primary, firstBox: zigRecvRound_(zigN_(firstQty)),
+    extraLocations: zigRecvRound_(extra), floor: zigRecvRound_(floor),
+    total: zigRecvRound_(zigN_(primary) + extra + floor)
+  };
+  if (usedDefault) out.usesDefault = true;
+  if (boxId) out.box = boxId;
+  if (split) out.raw = { sc: zigBlank_(first.sc) ? null : first.sc, sp: zigBlank_(first.sp) ? null : first.sp };
+  return out;
+}
+
+function addZiggisReceived_(body, user) {
+  var store = requireZigStore_(user, body.store);
+  var period = zigRecvPeriod_(body.period);
+  var receiptId = typeof body.receiptId === 'string' ? body.receiptId.trim() : '';
+  if (!/^[A-Za-z0-9_.:-]{1,100}$/.test(receiptId)) throw fail_('A delivery needs a receipt id (letters, numbers, and . _ : -).', 'bad-request');
+  if (body.dryRun !== undefined && typeof body.dryRun !== 'boolean') throw fail_('dryRun must be true or false.', 'bad-request');
+  var dryRun = body.dryRun === true;
+  if (!Array.isArray(body.lines) || !body.lines.length) throw fail_('Add at least one delivered item.', 'bad-request');
+  if (body.lines.length > INVENTORY_MAX_ITEMS_) throw fail_('Too many items at once.', 'bad-request');
+  var seen = {};
+  var lines = body.lines.map(function (line) {
+    if (!line || typeof line !== 'object') throw fail_('A delivered item was not recognized.', 'bad-request');
+    var id = typeof line.itemId === 'string' ? line.itemId : '';
+    if (!/^[A-Za-z0-9_-]{1,40}$/.test(id)) throw fail_('A delivered item was not recognized.', 'bad-request');
+    if (seen[id]) throw fail_('Item ' + id + ' is on this delivery more than once.', 'bad-request');
+    seen[id] = true;
+    if (typeof line.qty !== 'number' || !isFinite(line.qty) || line.qty < 0 || line.qty > 1000000) throw fail_('Enter a delivered quantity of 0 or more for ' + id + '.', 'bad-request');
+    if (line.unit !== 'sheet') throw fail_('Delivered quantities must be converted to the sheet unit.', 'bad-request');
+    return { itemId: id, qty: line.qty, unit: 'sheet', uom: line.uom };
+  });
+  var signature = JSON.stringify(lines.map(function (l) { return [l.itemId, l.qty]; }).sort(function (a, b) { return a[0] < b[0] ? -1 : (a[0] > b[0] ? 1 : 0); }));
+
+  // A retry stays harmless even if the draft has since been submitted.
+  var sessions = zigSessions_(store);
+  for (var i = 0; i < sessions.length; i++) {
+    var s = sessions[i];
+    if (s.workflow !== 'monthly' || s.status === 'discarded') continue;
+    var known = (s.summaryObj || {}).receivedIds;
+    if (Array.isArray(known) && known.indexOf(receiptId) === -1) continue;
+    if (!Array.isArray(known) || !known.length) continue;
+    var prior = zigRecvLedger_(zigData_(s)).filter(function (r) { return r.receiptId === receiptId; })[0];
+    if (!prior) continue;
+    if (s.status !== 'draft' && s.status !== 'submitted') continue;
+    var priorPeriod = String((s.summaryObj || {}).period || '');
+    if (priorPeriod !== period || prior.signature !== signature) {
+      throw fail_('Delivery ' + receiptId + ' was already applied with different items, quantities, or month. Nothing was changed.', 'receipt-conflict');
+    }
+    return { ok: true, alreadyApplied: true, dryRun: dryRun, store: store, period: period, receiptId: receiptId,
+      session: zigPublicSession_(s), status: String(s.status), appliedAt: prior.appliedAt, lines: [] };
+  }
+
+  var entry = zigRecvOpen_(store, period);
+  if (body.sessionId && String(body.sessionId) !== String(entry.docId)) throw fail_('The open draft changed. Run the preview again.', 'session-changed');
+  var ctx = zigRecvContext_(entry);
+  var data = zigData_(entry) || {};
+  var counts = data.counts || {};
+  var recorded = [];
+  var result = lines.map(function (line) {
+    var info = zigRecvItem_(ctx, line.itemId);
+    if (!info.item) throw fail_('Item ' + line.itemId + ' is not on the Monthly Inventory list. Nothing was changed.', 'bad-request');
+    var label = zigRecvUnitLabel_(info);
+    if (line.uom !== undefined && String(line.uom) !== label) {
+      throw fail_('The sheet unit for ' + info.item.name + ' changed from ' + String(line.uom) + ' to ' + label + '. Check the conversion again. Nothing was changed.', 'unit-changed');
+    }
+    var before = zigRecvSummary_(counts[line.itemId], info);
+    var added = { box: '' };
+    if (line.qty > 0) {
+      added = zigRecvAdd_(counts, line.itemId, line.qty, info);
+      recorded.push({ itemId: line.itemId, qty: line.qty, basis: {
+        split: !!info.split, sheetUnit: info.split ? info.split.sheetUnit : zigDefaultSheetUnit_(info.item),
+        perCase: info.split ? info.split.perCase : (info.setting && info.setting.perCase || 0), uom: String(info.item.uom || '')
+      } });
+    }
+    return { itemId: line.itemId, name: info.item.name, unit: 'sheet', sheetUnit: label, qty: line.qty,
+      box: added.box || '', before: before, after: line.qty > 0 ? zigRecvSummary_(counts[line.itemId], info) : before };
+  });
+  if (dryRun) {
+    return { ok: true, dryRun: true, alreadyApplied: false, store: store, period: period, receiptId: receiptId,
+      session: zigPublicSession_(entry), lines: result };
+  }
+  if (!recorded.length) throw fail_('Every delivered quantity is 0. Nothing was changed.', 'bad-request');
+  var stamp = now_().toISOString();
+  var revision = (Number(entry.revision) || 0) + 1;
+  data.counts = counts;
+  data.receivedReceipts = zigRecvLedger_(data).concat([{ receiptId: receiptId, appliedAt: stamp, revision: revision, signature: signature, lines: recorded }]);
+  var summary = Object.assign({}, entry.summaryObj || {});
+  summary.receivedIds = data.receivedReceipts.map(function (r) { return r.receiptId; });
+  var saved = zigWrite_(entry, {
+    updatedAt: stamp, updatedBy: String(user.email || ''), updatedByName: String(user.name || ''),
+    revision: revision, summary: JSON.stringify(summary)
+  }, data);
+  return { ok: true, dryRun: false, alreadyApplied: false, store: store, period: period, receiptId: receiptId,
+    session: zigPublicSession_(saved), lines: result };
+}
+
+function getZiggisOpenSession_(body, user) {
+  var store = requireZigStore_(user, body.store);
+  var period = zigRecvPeriod_(body.period);
+  var entry = zigRecvOpen_(store, period);
+  var data = zigData_(entry) || {};
+  var original = data.counts || {};
+  var counts = original;
+  try { counts = zigMigrateCounts_(original, zigCaseSplitRecord_(store).items); } catch (err) { counts = original; }
+  var ids = Object.keys(counts);
+  var filled = 0, storage = 0, floor = 0;
+  ids.forEach(function (id) {
+    var e = counts[id];
+    if (e && typeof e === 'object') {
+      filled++;
+      storage += zigN_(e.b && typeof e.b === 'object' ? zigBoxesSum_(e.b, null) : e.c);
+      floor += zigN_(e.fb && typeof e.fb === 'object' ? zigBoxesSum_(e.fb, null) : e.e);
+      if (e.x && typeof e.x === 'object') Object.keys(e.x).forEach(function (slot) { storage += zigN_((e.x[slot] || {}).c); });
+    }
+  });
+  var pub = zigPublicSession_(entry);
+  return {
+    ok: true, store: store, period: period, sessionId: pub.id, id: pub.id, status: pub.status,
+    revision: pub.revision, updatedAt: pub.updatedAt,
+    countsSummary: { items: ids.length, entered: filled, storage: zigRecvRound_(storage), floor: zigRecvRound_(floor), total: zigRecvRound_(storage + floor) },
+    receivedReceipts: zigRecvLedger_(data).map(function (r) {
+      return { receiptId: r.receiptId, appliedAt: r.appliedAt, revision: r.revision,
+        lines: r.lines.map(function (l) { return { itemId: l.itemId, qty: l.qty }; }) };
+    })
+  };
+}
+
+// Merges a device's changes and keeps deliveries that device had not seen.
+// Only primary item keys write primary Storage; extra-location keys leave it alone.
+function zigMergeReceivedClient_(entry, data, body, submitting) {
+  var current = data.counts || {};
+  var ledger = entry.workflow === 'monthly' ? zigRecvLedger_(data) : [];
+  if (!ledger.length || !body.counts || typeof body.counts !== 'object') {
+    return zigMergeSessionCounts_(entry, current, body.counts, body.splitVersion === 2);
+  }
+  var patch = body.counts;
+  var touched = {};
+  Object.keys(patch).forEach(function (key) {
+    var parsed = zigCountKey_(key);
+    if (!parsed.slot) (touched[parsed.id] = touched[parsed.id] || []).push(key);
+  });
+  var previous = null;
+  var pending = {};
+  var clientRevision = body.revision === undefined || body.revision === null || body.revision === '' ? NaN : Number(body.revision);
+  var meta = body.receivedSeen && typeof body.receivedSeen === 'object' ? body.receivedSeen : null;
+  ledger.forEach(function (receipt) {
+    receipt.lines.forEach(function (line) {
+      var keys = zigRecvOwn_(touched, line.itemId) ? touched[line.itemId] : null;
+      if (!keys) return;
+      var missing = false;
+      keys.forEach(function (key) {
+        if (meta && zigRecvOwn_(meta, key) && Array.isArray(meta[key])) {
+          if (meta[key].indexOf(receipt.receiptId) === -1) missing = true;
+        } else if (isFinite(clientRevision)) {
+          if (clientRevision < receipt.revision) missing = true;
+        } else if (submitting) {
+          throw fail_('A delivery was added to this count. Close and reopen the app, check the counts, and submit again.', 'delivery-conflict');
+        } else {
+          missing = true;
+        }
+      });
+      if (missing) (pending[line.itemId] = pending[line.itemId] || []).push(line);
+    });
+  });
+  previous = {};
+  Object.keys(pending).forEach(function (id) { previous[id] = zigRecvCopy_(current[id]); });
+  var merged = zigMergeSessionCounts_(entry, current, patch, body.splitVersion === 2);
+  if (!Object.keys(pending).length) return merged;
+  var ctx = zigRecvContext_(entry);
+  Object.keys(pending).forEach(function (id) {
+    var info = zigRecvItem_(ctx, id);
+    if (!info.item) {
+      // The item left the list; keep the stored count rather than lose the delivery.
+      if (previous[id] !== undefined) merged[id] = previous[id];
+      return;
+    }
+    pending[id].forEach(function (line) {
+      zigRecvAdd_(merged, id, zigRecvConvert_(line, info), info);
+    });
+  });
+  return merged;
+}
+
+
 
 function emailZiggisMonthly_(body, user) {
   var entry = zigSessionById_(user, body.sessionId);
