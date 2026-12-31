@@ -27,6 +27,15 @@ export function isPizzaRanchUser(user, stores) {
   return roles.map(storeCode).some((code) => RANCH[code]);
 }
 
+// Same people who see the My Shifts Home widget for the stores currently in view
+// (company switch, View as, and mixed store roles all flow through `stores`).
+export function canSeeMyShifts(user, stores) {
+  if (!user) return false;
+  const list = Array.isArray(stores) ? stores.map(storeCode).filter(Boolean) : [];
+  if (list.length) return list.some((code) => RANCH[code]);
+  return isPizzaRanchUser(user, stores);
+}
+
 export function canSeeStoreSchedule(user, stores) {
   if (!user) return false;
   const admin = user.admin === true || String(user.role || "").toLowerCase() === "admin";
@@ -196,4 +205,25 @@ export function mountMyShifts(host, ctx) {
   }
   host.classList.add("my-shifts-host");
   return memo.promise;
+}
+
+// In-app My Schedule page for people who can see My Shifts but not the store schedule.
+export function renderMyShiftsPage(root, ctx) {
+  if (!root) return null;
+  root.textContent = "";
+  const page = el("div", "store-schedule my-schedule-page");
+  const top = el("div", "sched-top no-print");
+  const back = el("a", "button secondary", "← Home");
+  back.href = "#/home";
+  top.appendChild(back);
+  page.appendChild(top);
+  const head = el("div", "sched-head");
+  head.appendChild(el("h1", "sched-title", "My Schedule"));
+  page.appendChild(head);
+  const host = el("div", "my-shifts-host");
+  page.appendChild(host);
+  root.appendChild(page);
+  resetMyShiftsMemo();
+  mountMyShifts(host, ctx || {});
+  return page;
 }

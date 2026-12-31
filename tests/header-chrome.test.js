@@ -188,6 +188,15 @@ test("the slide-out drawer lists brand-gated app links with icons below the page
   paintHeaderApps(person("manager", "WPR"), ranch);
   assertDrawerApps(["WhatsApp", "RanchNet", "PRU", "7shifts", "Payroll/HR"], "pizza ranch");
   assert.equal(document.getElementById("navDrawerNav").textContent.includes("Opus"), false);
+  const ranchNet = document.querySelector('#navDrawerNav a[data-app="RanchNet"]');
+  assert.ok(ranchNet);
+  assert.match(String(ranchNet.querySelector(".link-mark").innerHTML || ""), /<svg/);
+  assert.equal(ranchNet.querySelector(".link-mark img"), null);
+  const mySchedule = document.querySelector('#navDrawerNav a[data-menu-id="my-schedule"]');
+  assert.ok(mySchedule);
+  assert.equal(mySchedule.getAttribute("href"), "#/schedule");
+  assert.ok(mySchedule.querySelector(".nav-icon"));
+  assert.match(String(mySchedule.querySelector(".nav-icon").innerHTML || ""), /<svg/);
 
   paintHeaderApps(person("manager", "SPZ"), ziggis);
   assertDrawerApps(["WhatsApp", "Opus", "When I Work", "Payroll/HR"], "ziggis");

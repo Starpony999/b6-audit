@@ -13,11 +13,13 @@ import {
   PAYROLL_HREF,
   payrollBrand,
   payrollHref,
+  createLinkMark,
   renderUsefulLinks,
   STORE_SOCIALS,
   USEFUL_LINKS,
   visibleLinks,
 } from "../js/links.js";
+import { installDom } from "./dom-harness.js";
 import { THEME_COLORS } from "../js/theme.js";
 
 const FORM = "https://docs.google.com/forms/d/e/1FAIpQLSfTtLq1g46gHuJmjVOQACQf6borQ-U-Gmp5nxNovkAsyvf_iA/viewform?usp=sharing&ouid=105390389904437266502";
@@ -375,6 +377,14 @@ test("Pizza Ranch people see Ranch tools, Ziggi's people do not, and admins see 
   assert.equal(faviconSources(PAYROLL).some((src) => src.includes("domain=ipsonline.net")), true);
   assert.equal(faviconSources(PAYROLL_ZIGGIS).some((src) => src.includes("yourpayrollhr.com")), true);
   assert.equal(faviconSources(RANCHNET).some((src) => src.includes("domain=sharepoint.com")), true);
+  installDom();
+  const ranchMark = createLinkMark(document, "RanchNet", RANCHNET, "pizza-ranch");
+  assert.match(String(ranchMark.innerHTML || ""), /<svg/);
+  assert.equal(ranchMark.querySelector("img"), null);
+  const ranchCard = ranchPage.list.children.find((node) => cardLabel(node) === "RanchNet");
+  assert.ok(ranchCard);
+  assert.match(cardMark(ranchCard).innerHTML, /<svg/);
+  assert.equal((cardMark(ranchCard).children || []).some((child) => child.tag === "img"), false);
   assert.equal(faviconSources(OPUS).some((src) => src.includes("opus.so")), true);
   assert.match(faviconSrc(FORM), /domain=docs\.google\.com/);
   assert.equal(faviconSrc("not a url"), "");

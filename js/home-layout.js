@@ -12,7 +12,7 @@ export const HOME_LAYOUTS = [
   {
     id: "launcher",
     title: "Action-First Launcher",
-    blurb: "Large buttons for audits, certifications, past due, and links.",
+    blurb: "Large buttons for audits, certifications, past due, and Quick apps.",
   },
   {
     id: "feed",
@@ -38,7 +38,7 @@ export const PINNED_HOME_WIDGETS = ["salesLabor"];
 export const HOME_STARTERS = [
   { id: "scorecard", title: "Store Scorecard", blurb: "A card for each store, This Week's To-Do's, and certification progress." },
   { id: "today", title: "Today Dashboard", blurb: "See today's checklists, This Week's To-Do's, audits, and past due work." },
-  { id: "launcher", title: "Action-First Launcher", blurb: "Large buttons for audits, certifications, past due, and links." },
+  { id: "launcher", title: "Action-First Launcher", blurb: "Large buttons for audits, certifications, past due, and Quick apps." },
   { id: "feed", title: "Alert Feed", blurb: "One list sorted by what is most urgent, with a store filter." },
   { id: "scratch", title: "Start from scratch", blurb: "Turn on only the widgets you want." },
 ];

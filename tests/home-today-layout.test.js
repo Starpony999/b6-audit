@@ -246,6 +246,13 @@ test("Store Scorecard still keeps Certifications and This Week's To-Do's", () =>
   assert.ok(root.querySelector("a.week-line"));
 });
 
+test("Action-First Launcher layout picker blurb names Quick apps", () => {
+  const launcher = HOME_LAYOUTS.find((item) => item.id === "launcher");
+  assert.ok(launcher);
+  assert.match(launcher.blurb, /Quick apps/);
+  assert.equal(/\blinks\b/i.test(launcher.blurb), false);
+});
+
 test("Today Dashboard layout picker blurb no longer mentions certifications", () => {
   const today = HOME_LAYOUTS.find((item) => item.id === "today");
   assert.ok(today);
