@@ -9,6 +9,12 @@ import {
   HOME_WIDGET_SIZE_LABELS,
   HOME_WIDGET_SIZES,
   HOME_WIDGETS,
+  HOME_DESKTOP_MIN_WIDTH,
+  homeWidgetBoxScale,
+  homeWidgetColumnWidth,
+  homeWidgetDefaultSize,
+  homeWidgetTypeScale,
+  homeWidgetUsesOwnLayout,
   MAX_CUSTOM_LAYOUTS,
   MAX_LAYOUT_NAME,
   addWidget,
@@ -56,6 +62,8 @@ let layoutEditor = null;
 let layoutNotice = null;
 let renameLayoutId = "";
 let draggingWidgetId = "";
+let homeWidgetScaleObserver = null;
+let homeWidgetScaleResize = null;
 let editorFocusRestore = null;
 
 export function invalidateHome() {
@@ -65,6 +73,7 @@ export function invalidateHome() {
   layoutNotice = null;
   renameLayoutId = "";
   editorFocusRestore = null;
+  clearHomeWidgetScaleWatch();
   clearHomeBundleCache();
   panelMemo.clear();
 }
@@ -516,13 +525,16 @@ function linksCallout(ctx) {
   const brand = payrollBrand(user, stores);
   homeQuickMenuItems(user, stores).forEach((item) => {
     const link = el("a", "home-quick-app");
+    const name = item.shortLabel || item.label;
     link.href = item.href;
+    link.setAttribute("aria-label", item.label);
+    link.setAttribute("title", item.label);
     if (item.external) {
       link.target = "_blank";
       link.rel = "noopener noreferrer";
     }
     const mark = createLinkMark(document, item.label, item.href, brand);
-    link.append(mark, el("span", "", item.shortLabel || item.label));
+    link.append(mark, el("span", "home-quick-app-name", name));
     grid.appendChild(link);
   });
   wrap.appendChild(grid);
@@ -1070,6 +1082,17 @@ function restoreEditorFocus(root) {
   if (handle && typeof handle.focus === "function") handle.focus();
 }
 
+function clearHomeWidgetScaleWatch() {
+  if (homeWidgetScaleObserver) {
+    homeWidgetScaleObserver.disconnect();
+    homeWidgetScaleObserver = null;
+  }
+  if (homeWidgetScaleResize && typeof window !== "undefined" && window.removeEventListener) {
+    window.removeEventListener("resize", homeWidgetScaleResize);
+    homeWidgetScaleResize = null;
+  }
+}
+
 function widgetEditBar(item, index, total, nameInput, redraw) {
   const bar = el("div", "home-widget-edit");
   bar.dataset.widget = item.id;
@@ -1193,7 +1216,65 @@ function customLayoutView(model, ctx, layout, options) {
     page.appendChild(holder);
   });
   if (editing) bindCanvasDrop(page, "", model, redraw);
+  bindHomeWidgetScale(page);
   return page;
+}
+
+function bindHomeWidgetScale(page) {
+  clearHomeWidgetScaleWatch();
+  if (!page || typeof page.querySelectorAll !== "function") return;
+  const apply = () => {
+    const viewport = typeof window !== "undefined" && window.innerWidth ? window.innerWidth : 1024;
+    const canvas = page.clientWidth || (typeof page.getBoundingClientRect === "function" ? page.getBoundingClientRect().width : 0) || 0;
+    const desktop = viewport >= HOME_DESKTOP_MIN_WIDTH;
+    Array.from(page.querySelectorAll(".home-custom-widget")).forEach((holder) => {
+      const body = holder.querySelector(".home-custom-widget-body");
+      const scaleEl = holder.querySelector(".home-custom-widget-scale");
+      if (!body || !scaleEl) return;
+      const actual = body.clientWidth || 0;
+      const defaultSize = homeWidgetDefaultSize(holder.dataset.widget);
+      const defaultWidth = desktop ? homeWidgetColumnWidth(defaultSize, canvas) : actual;
+      const boxRatio = homeWidgetBoxScale(actual, defaultWidth || actual);
+      const typeScale = desktop ? homeWidgetTypeScale(boxRatio) : 1;
+      const ownLayout = homeWidgetUsesOwnLayout(holder.dataset.widget);
+      const boxScale = !desktop || ownLayout || !actual ? 1 : boxRatio;
+      holder.dataset.boxScale = String(Math.round(boxScale * 1000) / 1000);
+      holder.dataset.typeScale = String(Math.round(typeScale * 1000) / 1000);
+      holder.style.setProperty("--home-widget-box-scale", String(boxScale));
+      holder.style.setProperty("--home-widget-type-scale", String(typeScale));
+      holder.style.setProperty("--home-widget-type-comp", String(boxScale ? typeScale / boxScale : 1));
+      holder.style.setProperty("--home-widget-default-width", (ownLayout || !desktop ? actual : defaultWidth) + "px");
+      if (!desktop || !actual || ownLayout) {
+        scaleEl.style.width = "";
+        scaleEl.style.zoom = "";
+        scaleEl.style.transform = "";
+        scaleEl.style.transformOrigin = "";
+        body.style.height = "";
+        return;
+      }
+      scaleEl.style.width = defaultWidth + "px";
+      const zoomOk = typeof CSS !== "undefined" && CSS.supports && CSS.supports("zoom", "1");
+      if (zoomOk) {
+        scaleEl.style.zoom = String(boxScale);
+        scaleEl.style.transform = "";
+        body.style.height = "";
+      } else {
+        scaleEl.style.zoom = "";
+        scaleEl.style.transformOrigin = "top left";
+        scaleEl.style.transform = "scale(" + boxScale + ")";
+        body.style.height = Math.ceil((scaleEl.scrollHeight || scaleEl.offsetHeight || 0) * boxScale) + "px";
+      }
+    });
+  };
+  apply();
+  if (typeof ResizeObserver === "function") {
+    homeWidgetScaleObserver = new ResizeObserver(apply);
+    homeWidgetScaleObserver.observe(page);
+    Array.from(page.querySelectorAll(".home-custom-widget-body")).forEach((body) => homeWidgetScaleObserver.observe(body));
+  } else if (typeof window !== "undefined" && window.addEventListener) {
+    homeWidgetScaleResize = apply;
+    window.addEventListener("resize", homeWidgetScaleResize);
+  }
 }
 
 function editorWidgetList(model) {
@@ -1489,6 +1570,7 @@ export function paintHome(root, model, ctx) {
   viewState.filter = settleHomeStore(pageCtx.storage, pageCtx.user && pageCtx.user.email, model.stores);
   const redraw = () => paintHome(root, model, pageCtx);
   pageCtx._redraw = redraw;
+  clearHomeWidgetScaleWatch();
   root.innerHTML = "";
   clearNode(root);
   const page = el("div", "home");

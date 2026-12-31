@@ -6,13 +6,20 @@ import { invalidateHome, paintHome } from "../js/home.js";
 import {
   DEFAULT_CUSTOM_STARTER,
   HOME_STARTERS,
+  HOME_WIDGET_DEFAULT_SIZE,
   HOME_WIDGET_DESIGN_WIDTH,
   HOME_WIDGET_SIZE_LABELS,
+  HOME_WIDGET_TYPE_MAX,
+  HOME_WIDGET_TYPE_MIN,
   buildHomeModel,
   cleanColumn,
+  homeWidgetBoxScale,
+  homeWidgetColumnWidth,
+  homeWidgetDefaultSize,
   homeWidgetScale,
   homeWidgetScaleForSize,
   homeWidgetScaledHeight,
+  homeWidgetTypeScale,
   parseHomeLayoutConfig,
   readHomeLayoutConfig,
   starterWidgets,
@@ -95,19 +102,32 @@ test("widget size labels are Small, Medium, and Large while saved columns stay h
   assert.equal(cleanColumn("2 cols"), "two");
 });
 
-test("widget type stays at the normal app size at every width", () => {
+test("each widget scales from its own default width, and type stays in a modest clamp", () => {
   assert.equal(HOME_WIDGET_DESIGN_WIDTH, 440);
-  assert.equal(homeWidgetScale(440, { viewportWidth: 1100 }), 1);
-  assert.equal(homeWidgetScale(220, { viewportWidth: 1100 }), 1);
-  assert.equal(homeWidgetScale(880, { viewportWidth: 1100 }), 1);
+  assert.equal(HOME_WIDGET_TYPE_MIN, 0.85);
+  assert.equal(HOME_WIDGET_TYPE_MAX, 1.2);
+  assert.equal(homeWidgetDefaultSize("scorecards"), "two");
+  assert.equal(homeWidgetDefaultSize("links"), "two");
+  assert.equal(homeWidgetDefaultSize("weekTodos"), "one");
+  assert.equal(homeWidgetDefaultSize("certifications"), "one");
+  assert.deepEqual(HOME_WIDGET_DEFAULT_SIZE.salesLabor, "two");
+  const canvas = 860;
+  const small = homeWidgetColumnWidth("half", canvas);
+  const medium = homeWidgetColumnWidth("one", canvas);
+  const large = homeWidgetColumnWidth("two", canvas);
+  assert.equal(Math.round(large), 860);
+  assert.ok(homeWidgetBoxScale(small, large) < 0.3);
+  assert.equal(homeWidgetTypeScale(0.5), 0.85);
+  assert.equal(homeWidgetTypeScale(1), 1);
+  assert.equal(homeWidgetTypeScale(2), 1.2);
+  assert.equal(homeWidgetScale(small, { viewportWidth: 1100, widgetId: "scorecards", canvasWidth: canvas }), homeWidgetBoxScale(small, large));
+  assert.equal(homeWidgetScale(medium, { viewportWidth: 1100, widgetId: "weekTodos", canvasWidth: canvas }), 1);
   assert.equal(homeWidgetScale(220, { viewportWidth: 390 }), 1);
-  assert.equal(homeWidgetScale(640, { viewportWidth: 799 }), 1);
-  assert.equal(homeWidgetScaledHeight(300, 0.5), 300);
-  assert.equal(homeWidgetScaledHeight(300, 2), 300);
-  assert.equal(homeWidgetScaleForSize("half"), 1);
-  assert.equal(homeWidgetScaleForSize("one"), 1);
-  assert.equal(homeWidgetScaleForSize("two"), 1);
-  assert.equal(homeWidgetScaleForSize("small"), 1);
+  assert.equal(homeWidgetScaledHeight(300, 0.5), 150);
+  assert.equal(homeWidgetScaledHeight(300, 2), 600);
+  assert.equal(homeWidgetScaleForSize("half", "scorecards"), 0.25);
+  assert.equal(homeWidgetScaleForSize("one", "weekTodos"), 1);
+  assert.equal(homeWidgetScaleForSize("two", "links"), 1);
 });
 
 test("custom Home widgets wrap contents in a scale frame and keep saved style values", () => {

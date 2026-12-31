@@ -45,6 +45,28 @@ export const HOME_STARTERS = [
 export const HOME_WIDGET_DESIGN_WIDTH = 440;
 export const HOME_DESKTOP_MIN_WIDTH = 800;
 export const HOME_WIDGET_SIZE_SCALE = { half: 1, one: 1, two: 1 };
+export const HOME_WIDGET_TYPE_MIN = 0.85;
+export const HOME_WIDGET_TYPE_MAX = 1.2;
+export const HOME_WIDGET_TYPE_DAMPING = 0.3;
+export const HOME_WIDGET_GRID_GAP = 16;
+// Designed size from the default Store Scorecard starter, or the size used
+// consistently by the other starters when a widget is off that default board.
+export const HOME_WIDGET_DEFAULT_SIZE = {
+  salesLabor: "two",
+  scorecards: "two",
+  summaryTiles: "two",
+  checklists: "one",
+  weekTodos: "one",
+  audits: "one",
+  pastDue: "one",
+  quickActions: "two",
+  recentActivity: "one",
+  certifications: "one",
+  alertFeed: "two",
+  shortcuts: "one",
+  links: "two",
+  myShifts: "two",
+};
 export const HOME_WIDGETS = [
   { id: "salesLabor", title: "Sales & Labor" },
   { id: "scorecards", title: "Store Scorecards" },
@@ -205,23 +227,68 @@ export function cleanColumn(value) {
   return "two";
 }
 
-export function homeWidgetDesignWidth() {
-  return HOME_WIDGET_DESIGN_WIDTH;
+export function homeWidgetDefaultSize(widgetId) {
+  return HOME_WIDGET_DEFAULT_SIZE[widgetId] || "one";
 }
 
-export function homeWidgetScale() {
-  // Width changes layout, not type size. Keep a 1x scale so saved callers stay safe.
-  return 1;
+export function homeWidgetDesignWidth(widgetId) {
+  return homeWidgetDefaultSize(widgetId);
 }
 
-export function homeWidgetScaledHeight(designHeight) {
+export function homeWidgetColumnWidth(column, canvasWidth, gap) {
+  const size = cleanColumn(column);
+  const tracks = size === "half" ? 1 : size === "one" ? 2 : 4;
+  const width = Number(canvasWidth);
+  const space = Number(gap);
+  const gutter = Number.isFinite(space) ? space : HOME_WIDGET_GRID_GAP;
+  if (!Number.isFinite(width) || width <= 0) return 0;
+  const track = (width - gutter * 3) / 4;
+  return track * tracks + gutter * (tracks - 1);
+}
+
+export function homeWidgetBoxScale(actualWidth, defaultWidth) {
+  const actual = Number(actualWidth);
+  const design = Number(defaultWidth);
+  if (!Number.isFinite(actual) || actual <= 0 || !Number.isFinite(design) || design <= 0) return 1;
+  return actual / design;
+}
+
+export function homeWidgetTypeScale(boxScale) {
+  const box = Number(boxScale);
+  if (!Number.isFinite(box) || box <= 0) return 1;
+  const raw = 1 + (box - 1) * HOME_WIDGET_TYPE_DAMPING;
+  return Math.min(HOME_WIDGET_TYPE_MAX, Math.max(HOME_WIDGET_TYPE_MIN, raw));
+}
+
+export function homeWidgetScale(actualWidth, options) {
+  const opts = options || {};
+  const viewport = opts.viewportWidth;
+  if (viewport != null && Number(viewport) < HOME_DESKTOP_MIN_WIDTH) return 1;
+  const defaultWidth = Number(opts.designWidth) > 0
+    ? Number(opts.designWidth)
+    : homeWidgetColumnWidth(homeWidgetDefaultSize(opts.widgetId), opts.canvasWidth);
+  return homeWidgetBoxScale(actualWidth, defaultWidth);
+}
+
+export function homeWidgetScaledHeight(designHeight, scale) {
   const height = Number(designHeight);
+  const factor = Number(scale);
   if (!Number.isFinite(height) || height < 0) return 0;
-  return height;
+  if (!Number.isFinite(factor) || factor <= 0) return height;
+  return height * factor;
 }
 
-export function homeWidgetScaleForSize() {
-  return 1;
+export function homeWidgetScaleForSize(size, widgetId) {
+  const chosen = cleanColumn(size);
+  const designed = homeWidgetDefaultSize(widgetId);
+  const chosenTracks = chosen === "half" ? 1 : chosen === "one" ? 2 : 4;
+  const designedTracks = designed === "half" ? 1 : designed === "one" ? 2 : 4;
+  return chosenTracks / designedTracks;
+}
+
+export function homeWidgetUsesOwnLayout(widgetId) {
+  // Quick apps choose columns from the rendered width so names stay readable.
+  return widgetId === "links";
 }
 
 export function cleanStyle(value) {

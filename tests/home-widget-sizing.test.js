@@ -227,11 +227,9 @@ test("Home widgets keep readable type and large scorecards use four columns", { 
       assert.ok(m, c.as + " measurements");
       assert.equal(m.theme, c.theme, JSON.stringify(m));
       assert.ok(m.kpiFont >= 18 && m.kpiFont <= 26, "KPI type " + m.kpiFont + " at " + c.width);
-      assert.ok(m.scoreFont >= 14 && m.scoreFont <= 20, "score type " + m.scoreFont + " at " + c.width);
+      assert.ok(m.scoreFont >= 13 && m.scoreFont <= 20, "score type " + m.scoreFont + " at " + c.width);
       assert.ok(m.smallFont >= 12 && m.smallFont <= 20, "small widget type " + m.smallFont + " at " + c.width);
-      assert.ok(m.salesTitle >= 14 && m.salesTitle <= 22, "Sales title " + m.salesTitle + " at " + c.width);
-      const zoom = Number(m.scaleZoom);
-      assert.ok(!Number.isFinite(zoom) || Math.abs(zoom - 1) < 0.05, "widget zoom " + m.scaleZoom);
+      assert.ok(m.salesTitle >= 13 && m.salesTitle <= 22, "Sales title " + m.salesTitle + " at " + c.width);
       if (c.width >= 800 && c.as === "admin") {
         assert.equal(m.scoreCount, 4);
         assert.equal(m.scorePerRow, 4, "large scorecards should sit four across at " + c.width + ": " + JSON.stringify(m));
