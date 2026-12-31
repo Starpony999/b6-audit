@@ -245,13 +245,13 @@ test("admins edit closing times from Settings; other people do not see the card"
   const root = doc.createElement("div");
   doc.body.appendChild(root);
   const adminUser = { role: "admin", admin: true, userId: "a", name: "Test Admin" };
-  renderSettings(root, { user: s.gm.user, stores: [], storage: memory(), api: apiFor(s.gm) });
+  renderSettings(root, { user: s.gm.user, stores: [], storage: memory(), api: apiFor(s.gm), section: "daily-recap" });
   assert.equal(doc.getElementById("settings-recap-closing"), null);
-  renderSettings(root, { user: adminUser, stores: [], storage: memory(), viewingAs: {}, api: apiFor(s.admin) });
+  renderSettings(root, { user: adminUser, stores: [], storage: memory(), viewingAs: {}, api: apiFor(s.admin), section: "daily-recap" });
   assert.equal(doc.getElementById("settings-recap-closing"), null);
   assert.equal(calls.includes("getDailyRecapClosingTimes"), false);
 
-  renderSettings(root, { user: adminUser, stores: [], storage: memory(), api: apiFor(s.admin) });
+  renderSettings(root, { user: adminUser, stores: [], storage: memory(), api: apiFor(s.admin), section: "daily-recap" });
   await settle();
   assert.ok(doc.getElementById("settings-recap-closing"));
   assert.equal(doc.getElementById("recapClosing-WZ").value, "21:00");

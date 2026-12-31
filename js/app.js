@@ -170,7 +170,7 @@ import {
   storesForTodoCreate,
 } from "./todo-create.js";
 import { detectPhotoEnvironment, mountRequiredPhoto } from "./profile-photo.js";
-import { bindPhotoModal, renderSettings, settingsPeopleRefreshNeeded } from "./settings.js";
+import { bindPhotoModal, paintSettingsChrome, renderSettings, settingsPeopleRefreshNeeded } from "./settings.js";
 import { renderFeedback } from "./feedback.js";
 import { renderTeamMemberTuesday, showTeamMemberTuesdayMenu } from "./team-member-tuesday.js";
 import { renderBillsPage, resetBillsPage } from "./bills-page.js";
@@ -1065,9 +1065,20 @@ function showHome() {
   });
 }
 
+let settingsRenderGen = 0;
+
+function currentSettingsRoute() {
+  const current = routeFromHash(location.hash || "");
+  return current.name === "settings" ? current : null;
+}
+
 function paintSettingsPage(route, people, peopleError, peopleLoading) {
   const root = document.getElementById("settingsRoot");
-  if (!root || routeFromHash(location.hash || "").name !== "settings") return;
+  const current = currentSettingsRoute();
+  if (!root || !current) return;
+  // A delayed refresh must not redraw a Settings page the person already left.
+  if (String((route && route.section) || "") !== String(current.section || "")) return;
+  paintSettingsChrome(current);
   const canViewAs = state.actorAdmin && !state.viewingAs;
   renderSettings(root, {
     user: state.user,
@@ -1075,7 +1086,7 @@ function paintSettingsPage(route, people, peopleError, peopleLoading) {
     storage: localStorage,
     api,
     viewingAs: state.viewingAs,
-    section: route && route.section,
+    section: current.section,
     theme: document.documentElement.getAttribute("data-theme") || "",
     canViewAs,
     people,
@@ -1103,6 +1114,7 @@ function paintSettingsPage(route, people, peopleError, peopleLoading) {
 }
 
 async function renderSettingsPage(route) {
+  const gen = ++settingsRenderGen;
   const canViewAs = state.actorAdmin && !state.viewingAs;
   const cachedPeople = canViewAs ? readScreenCache(state.user, "viewAsTargets") : null;
   let people = [];
@@ -1148,11 +1160,14 @@ async function renderSettingsPage(route) {
     if (canViewAs) peopleLoaded = true;
   }
   const afterLayout = JSON.stringify((state.user && state.user.homeLayoutConfig) || null);
+  if (gen !== settingsRenderGen) return;
+  const current = currentSettingsRoute();
+  if (!current) return;
   if (!settingsPeopleRefreshNeeded(
     { peopleJson: beforePeople, layoutJson: beforeLayout, peopleLoaded: beforePeopleLoaded },
     { peopleJson: JSON.stringify(people), layoutJson: afterLayout, peopleError, peopleLoaded },
   )) return;
-  paintSettingsPage(route, people, peopleError, canViewAs && !peopleLoaded);
+  paintSettingsPage(current, people, peopleError, canViewAs && !peopleLoaded);
 }
 
 function setCompany(companyId) {
@@ -4412,6 +4427,11 @@ async function init() {
       closeSiteNav();
       closeAccountMenu();
       if (nav.dataset.nav === "settings") {
+        const href = typeof nav.getAttribute === "function" ? String(nav.getAttribute("href") || "") : "";
+        if (href.charAt(0) === "#") {
+          go(routeFromHash(href));
+          return;
+        }
         go({ name: "settings", section: nav.dataset.section || "" });
         return;
       }

@@ -292,7 +292,7 @@ export function createStoreIpadController(hooks) {
     startWatch(Date.now());
     setClasses();
     paintBar();
-    h.go({ name: "settings" }, { replace: true });
+    h.go({ name: "settings", section: "store-ipads" }, { replace: true });
     return true;
   }
 
@@ -312,7 +312,7 @@ export function createStoreIpadController(hooks) {
         setClasses();
         paintBar();
         if (mode === "admin") {
-          h.go({ name: "settings" }, { replace: true });
+          h.go({ name: "settings", section: "store-ipads" }, { replace: true });
         } else {
           const route = h.routeFromHash(location.hash || "");
           if (!storeIpadRouteAllowed(route.name) || route.name === "store-ipad") {
@@ -343,8 +343,8 @@ export function createStoreIpadController(hooks) {
       return true;
     }
     if (mode === "admin") {
-      if (name === "settings") return false;
-      h.go({ name: "settings" }, { replace: true });
+      if (name === "settings" && route && route.section === "store-ipads") return false;
+      h.go({ name: "settings", section: "store-ipads" }, { replace: true });
       return true;
     }
     if (mode === "admin-login") {

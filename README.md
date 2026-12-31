@@ -326,6 +326,11 @@ Each screen has its own address after the `#`. The host cannot route paths like 
 | Sign in | `#/login` |
 | Change password | `#/password` |
 | Settings | `#/settings` |
+| Settings, View as | `#/settings/view-as` (old `#/settings?section=view-as` still opens it) |
+| Settings, Store requests | `#/settings/store-requests` |
+| Settings, Daily Recap | `#/settings/daily-recap` |
+| Settings, Store iPads | `#/settings/store-ipads` |
+| Settings, Employee Handbook | `#/settings/handbook` |
 | Feedback | `#/feedback` |
 | Store picker | `#/audits` or `#/audits/CPR` (also WPR, WZ, SPZ) |
 | Audit section | `#/audit/<audit id>/section/0` (0 is the first section, then 1, 2, …) |

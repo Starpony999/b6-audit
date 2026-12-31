@@ -69,6 +69,10 @@ export function routeFromHash(hash) {
   if (head === "password") return { name: "password" };
   if (head === "photo") return { name: "photo" };
   if (head === "settings") {
+    const page = String(parts[1] || "").toLowerCase();
+    if (["view-as", "store-requests", "daily-recap", "store-ipads", "handbook"].includes(page)) {
+      return { name: "settings", section: page };
+    }
     const section = ["password", "view-as", "mobile"].includes(query.section) ? query.section : "";
     return { name: "settings", section: section };
   }
@@ -235,8 +239,12 @@ export function hashForRoute(route) {
   if (name === "photo") return "#/photo";
   if (name === "settings") {
     if (route.section === "password") return "#/settings?section=password";
-    if (route.section === "view-as") return "#/settings?section=view-as";
     if (route.section === "mobile") return "#/settings?section=mobile";
+    if (route.section === "view-as") return "#/settings/view-as";
+    if (route.section === "store-requests") return "#/settings/store-requests";
+    if (route.section === "daily-recap") return "#/settings/daily-recap";
+    if (route.section === "store-ipads") return "#/settings/store-ipads";
+    if (route.section === "handbook") return "#/settings/handbook";
     return "#/settings";
   }
   if (name === "feedback") return "#/feedback";
