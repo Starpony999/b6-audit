@@ -343,6 +343,12 @@ function closeEditor() {
   renameLayoutId = "";
 }
 
+function syncEditorName(nameInput) {
+  if (!layoutEditor) return false;
+  if (nameInput) layoutEditor.name = nameInput.value;
+  return true;
+}
+
 function startNewLayout() {
   layoutEditor = {
     mode: "new",
@@ -1060,7 +1066,7 @@ function bindCanvasDrop(node, targetId, model, redraw) {
 }
 
 function moveEditedWidget(item, delta, nameInput, redraw, focusControl) {
-  if (nameInput) layoutEditor.name = nameInput.value;
+  if (!syncEditorName(nameInput)) return;
   layoutEditor.widgets = movePlacedWidget(layoutEditor.widgets, item.id, delta);
   editorFocusRestore = { widget: item.id, control: focusControl || "handle" };
   redraw();
@@ -1147,7 +1153,7 @@ function widgetEditBar(item, index, total, nameInput, redraw) {
     button.setAttribute("aria-label", widgetTitle(item.id) + " " + label);
     button.setAttribute("title", label);
     button.addEventListener("click", () => {
-      if (nameInput) layoutEditor.name = nameInput.value;
+      if (!syncEditorName(nameInput)) return;
       layoutEditor.widgets = resizeWidget(layoutEditor.widgets, item.id, size);
       redraw();
     });
@@ -1158,7 +1164,7 @@ function widgetEditBar(item, index, total, nameInput, redraw) {
     const remove = el("button", "secondary home-widget-remove", "Remove");
     remove.type = "button";
     remove.addEventListener("click", () => {
-      if (nameInput) layoutEditor.name = nameInput.value;
+      if (!syncEditorName(nameInput)) return;
       layoutEditor.widgets = removeWidget(layoutEditor.widgets, item.id);
       redraw();
     });
@@ -1310,6 +1316,7 @@ function bindHomeWidgetScale(page) {
 }
 
 function editorWidgetList(model) {
+  if (!layoutEditor) return [];
   const allowed = {};
   allowedWidgets(model).forEach((item) => { allowed[item.id] = item; });
   const widgets = ensurePinnedWidgets(layoutEditor.widgets || []);
@@ -1343,7 +1350,7 @@ function unusedTray(model, nameInput, redraw) {
     add.type = "button";
     add.setAttribute("aria-label", "Add " + item.title);
     add.addEventListener("click", () => {
-      if (nameInput) layoutEditor.name = nameInput.value;
+      if (!syncEditorName(nameInput)) return;
       layoutEditor.widgets = addWidget(layoutEditor.widgets, item.id);
       redraw();
     });
@@ -1382,7 +1389,7 @@ function bindUnusedDrop(tray, nameInput, redraw) {
     if (!fromId || !layoutEditor || isPinnedWidget(fromId)) return;
     const placed = placedWidgets(layoutEditor.widgets).some((item) => item.id === fromId);
     if (!placed) return;
-    if (nameInput) layoutEditor.name = nameInput.value;
+    if (!syncEditorName(nameInput)) return;
     layoutEditor.widgets = removeWidget(layoutEditor.widgets, fromId);
     redraw();
   });
@@ -1401,7 +1408,7 @@ function layoutEditorView(model, ctx, redraw) {
   name.maxLength = MAX_LAYOUT_NAME;
   name.value = layoutEditor.name || "";
   name.setAttribute("aria-required", "true");
-  name.addEventListener("input", () => { layoutEditor.name = name.value; });
+  name.addEventListener("input", () => { syncEditorName(name); });
   const nameError = el("p", "error home-layout-error", layoutEditor.error || "");
   nameError.hidden = !layoutEditor.error;
   toolbar.append(nameLabel, name, nameError);
@@ -1414,7 +1421,7 @@ function layoutEditorView(model, ctx, redraw) {
       choice.type = "button";
       choice.append(el("strong", "", item.title), el("span", "muted", item.blurb));
       choice.addEventListener("click", () => {
-        layoutEditor.name = name.value;
+        if (!syncEditorName(name)) return;
         layoutEditor.starter = item.id;
         layoutEditor.widgets = starterWidgets(item.id);
         redraw();
@@ -1429,7 +1436,7 @@ function layoutEditorView(model, ctx, redraw) {
     const reset = el("button", "secondary", "Reset to starter template");
     reset.type = "button";
     reset.addEventListener("click", () => {
-      layoutEditor.name = name.value;
+      if (!syncEditorName(name) || !layoutEditor.starter) return;
       layoutEditor.widgets = starterWidgets(layoutEditor.starter);
       redraw();
     });
@@ -1438,7 +1445,10 @@ function layoutEditorView(model, ctx, redraw) {
   const save = el("button", "", "Save");
   save.type = "button";
   save.addEventListener("click", () => {
-    if (!layoutEditor || !name) return;
+    if (!layoutEditor || !name) {
+      redraw();
+      return;
+    }
     layoutEditor.name = name.value;
     const nameErrorText = validateLayoutName(layoutEditor.name);
     if (nameErrorText) {
@@ -1471,6 +1481,7 @@ function layoutEditorView(model, ctx, redraw) {
       return;
     }
     closeEditor();
+    redraw();
     persistLayoutConfig(ctx, checked.config, redraw, "Saved " + nextLayout.name + ".");
   });
   const cancel = el("button", "secondary", "Cancel");
