@@ -37,11 +37,11 @@ function setup() {
   return { h, call, catalog, session, save, setting, counts, inv, stored, setStored, legacy };
 }
 
-test("sheet unit defaults to the smaller unit for single-type UOMs", () => {
-  for (const uom of ["Each", "each", "EACH", "Ea", "EA", " ea. ", "Unit", "UNIT", "pc", "Can"]) {
+test("sheet unit defaults to the item's UOM unless it is a case-type unit", () => {
+  for (const uom of ["Each", "each", "EACH", "Ea", "EA", " ea. ", "Unit", "UNIT", "pc", "Can", "Sleeve", "Bag", "Pack", "Bottle", "Gallon", "", undefined]) {
     assert.equal(Z.defaultSheetUnit({ uom }), "smaller", uom);
   }
-  for (const uom of ["Case", "CS", "Box", "Gallon", "", undefined]) {
+  for (const uom of ["Case", "CS", "cases", "Box", "bx", "Carton", "CTN"]) {
     assert.equal(Z.defaultSheetUnit({ uom }), "larger", String(uom));
   }
   const s = setup();
@@ -55,8 +55,8 @@ test("sheet unit defaults to the smaller unit for single-type UOMs", () => {
 
 test("both labels and the sheet unit are editable, saved per item, and validated", () => {
   const s = setup();
-  const saved = s.setting("i1", { caseLabel: "  Boxes ", label: " Cans ", perCase: 24, sheetUnit: "larger" });
-  assert.deepEqual(saved.caseSplits.i1, { on: true, caseLabel: "Boxes", label: "Cans", perCase: 24, sheetUnit: "larger" });
+  const saved = s.setting("i1", { caseLabel: "  Boxes ", label: " Cans ", perCase: 24, sheetUnit: "larger", sheetUnitChosen: true });
+  assert.deepEqual(saved.caseSplits.i1, { on: true, caseLabel: "Boxes", label: "Cans", perCase: 24, sheetUnit: "larger", sheetUnitChosen: true });
   assert.equal(s.setting("i1", { caseLabel: "" }).caseSplits.i1.caseLabel, "Case");
   const before = JSON.stringify(s.h.sheets.ZiggisInventory._rows);
   for (const bad of [
@@ -115,9 +115,9 @@ test("changing labels, per-case, or sheet unit mid-count keeps and recomputes ra
   s.save({ "001|i1": { c: 0, e: 0, sc: 6, sp: 3, fc: 1, fp: 0 } });
   s.setting("i1", { caseLabel: "Cases", label: "Cans" });
   assert.deepEqual(s.counts().i1, { c: 147, e: 24, sc: 6, sp: 3, fc: 1, fp: 0 });
-  s.setting("i1", { sheetUnit: "larger" });
+  s.setting("i1", { sheetUnit: "larger", sheetUnitChosen: true });
   assert.deepEqual(s.counts().i1, { c: 6.125, e: 1, sc: 6, sp: 3, fc: 1, fp: 0 });
-  s.setting("i1", { sheetUnit: "smaller", perCase: 12 });
+  s.setting("i1", { sheetUnit: "smaller", sheetUnitChosen: true, perCase: 12 });
   assert.deepEqual(s.counts().i1, { c: 75, e: 12, sc: 6, sp: 3, fc: 1, fp: 0 });
   s.setting("i1", { on: false });
   assert.deepEqual([s.counts().i1.c, s.counts().i1.e], [75, 12]);

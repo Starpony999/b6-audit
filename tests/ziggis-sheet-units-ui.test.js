@@ -190,16 +190,17 @@ test("Edit sets both labels and defaults the sheet unit; counting shows the shee
     await p.until("!!document.querySelector('[data-split-id=i1] .zig-split-switch')", "edit");
     await p.click('[data-split-id="i1"] .zig-split-switch');
     assert.equal(await value(p, '[data-split-id="i1"] .zig-split-case-label'), "Case");
-    assert.equal(await value(p, '[data-split-id="i1"] .zig-split-sheet'), "smaller");
+    assert.equal(await textOf(p, '[data-split-id="i1"] .zig-split-sheet-summary'), "Sheet counts in: Each (same as today)");
     await setInput(p, '[data-split-id="i1"] .zig-split-case-label', "Cases");
     await setInput(p, '[data-split-id="i1"] .zig-split-label', "Cans");
     await setInput(p, '[data-split-id="i1"] .zig-split-per', "24");
-    assert.deepEqual(await p.ev("[...document.querySelectorAll('[data-split-id=\"i1\"] .zig-split-sheet option')].map(o=>o.textContent)"), ["Cases", "Cans"]);
+    assert.deepEqual(await p.ev("[...document.querySelectorAll('[data-split-id=\"i1\"] .zig-split-sheet option')].map(o=>o.textContent).slice(1)"), ["Cases", "Cans"]);
 
     await p.click('[data-split-id="i3"] .zig-split-switch');
-    assert.equal(await value(p, '[data-split-id="i3"] .zig-split-sheet'), "larger");
-    await setSelect(p, '[data-split-id="i3"] .zig-split-sheet', "smaller");
+    assert.equal(await textOf(p, '[data-split-id="i3"] .zig-split-sheet-summary'), "Sheet counts in: Case (same as today)");
     await setInput(p, '[data-split-id="i3"] .zig-split-label', "Sleeves");
+    await p.click('[data-split-id="i3"] .zig-split-sheet-change');
+    await setSelect(p, '[data-split-id="i3"] .zig-split-sheet', "smaller");
     await setInput(p, '[data-split-id="i3"] .zig-split-per', "20");
     await p.click('[data-split-id="i3"] .zig-split-save');
     await p.until("/Saved/.test((document.querySelector('[data-split-id=\"i3\"] .zig-split-status')||{}).textContent||'')", "saved override");
