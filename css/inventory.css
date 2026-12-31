@@ -377,3 +377,36 @@ button.inv-load-now.inv-refresh-link:disabled { text-decoration: none; cursor: d
 /* Another person changed this item. Shown for a few seconds. */
 .inv .inv-remote-updated { background: #e8f3fc; box-shadow: inset 0 0 0 2px #8bbde3; border-radius: 8px; }
 .inv .inv-remote-hint { display: inline-block; margin-left: 6px; padding: 1px 6px; border-radius: 999px; background: #d6eafa; color: #164e78; font-size: 0.72rem; line-height: 1.3; font-weight: 600; vertical-align: middle; }
+
+/* Find an item across every area of a Ziggi's count. */
+.inv .inv-count-search-toggle { flex: 0 0 36px; display: flex; align-items: center; justify-content: center; width: 36px; min-width: 36px; height: 36px; min-height: 36px; box-sizing: border-box; margin: 0; padding: 0; border: 1px solid var(--maroon); border-radius: 50%; background: var(--maroon); color: var(--on-brand); touch-action: manipulation; }
+.inv .inv-list-status.has-count-search { gap: 4px; padding-left: 0; padding-right: 0; }
+.inv .inv-list-status.has-count-search > #invJump,
+.inv .inv-list-status.has-count-search > #invPadToggle { padding: 4px 5px; }
+.inv .inv-focus-pad-bar.has-count-search { align-items: center; gap: 8px; }
+@media (max-width: 480px) {
+  .inv .inv-list-status.has-count-search > #invJump,
+  .inv .inv-list-status.has-count-search > #invPadToggle { font-size: 0.75rem; }
+  .inv .inv-list-status.has-count-search .inv-bar-text > span { font-size: 0.74rem; }
+}
+@media (max-width: 340px) {
+  .inv .inv-list-status.has-count-search .inv-bar-text > span { white-space: normal; }
+}
+.inv .inv-count-search-toggle:focus-visible { outline: 3px solid var(--ink); outline-offset: 2px; }
+.inv-count-search { position: fixed; left: 8px; right: 8px; bottom: calc(64px + env(safe-area-inset-bottom)); z-index: 28; max-width: 520px; box-sizing: border-box; margin: 0 auto; padding: 8px; overflow-y: auto; background: var(--card); border: 1px solid var(--line); border-radius: 12px; box-shadow: 0 6px 24px rgba(0, 0, 0, 0.2); animation: inv-search-open 0.18s ease-out; }
+.inv-focus-mode .inv-count-search { bottom: calc(12px + env(safe-area-inset-bottom)); }
+@keyframes inv-search-open { from { opacity: 0; transform: translateY(16px); } to { opacity: 1; transform: translateY(0); } }
+@media (prefers-reduced-motion: reduce) { .inv-count-search { animation: none; } }
+.inv-count-search-row { display: flex; align-items: center; gap: 8px; }
+.inv .inv-count-search input { display: block; flex: 1 1 auto; min-width: 0; width: 100%; box-sizing: border-box; min-height: 48px; margin: 0; padding: 10px 12px; font-size: 16px; color: var(--ink); background: var(--card); border: 1px solid #b7a48a; border-radius: 10px; -webkit-appearance: none; appearance: none; }
+.inv .inv-count-search input:focus { outline: 3px solid var(--maroon); outline-offset: 1px; }
+.inv-count-search-clear { flex: 0 0 auto; min-height: 48px; padding: 8px 12px; }
+.inv-count-search-panel { margin-top: 6px; }
+.inv-count-search-status { margin: 2px 4px 6px; font-size: 0.85rem; color: var(--ink); }
+.inv-count-search-list { list-style: none; margin: 0; padding: 0 0 2px; max-height: 48vh; max-height: 48dvh; overflow-y: auto; overscroll-behavior: contain; -webkit-overflow-scrolling: touch; }
+.inv-count-search-list li + li { margin-top: 4px; }
+.inv .inv-count-search-result { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; width: 100%; min-height: 48px; margin: 0; padding: 8px 10px; text-align: left; background: var(--cream); color: var(--ink); border: 1px solid var(--line); border-radius: 8px; overflow-wrap: anywhere; word-break: break-word; touch-action: manipulation; }
+.inv .inv-count-search-result:active, .inv .inv-count-search-result:focus-visible { outline: 2px solid var(--maroon); outline-offset: -2px; }
+.inv-count-search-result span { font-size: 0.85rem; font-weight: 400; color: #4a4036; }
+.inv.inv-searching #invListPad, .inv.inv-searching #invFocusPad { display: none !important; }
+.inv .inv-item.is-active.inv-search-found { box-shadow: inset 0 0 0 2px var(--maroon); }
