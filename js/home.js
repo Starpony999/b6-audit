@@ -9,8 +9,6 @@ import {
   HOME_WIDGET_SIZE_LABELS,
   HOME_WIDGET_SIZES,
   HOME_WIDGETS,
-  homeWidgetDesignWidth,
-  homeWidgetScale,
   MAX_CUSTOM_LAYOUTS,
   MAX_LAYOUT_NAME,
   addWidget,
@@ -58,8 +56,6 @@ let layoutEditor = null;
 let layoutNotice = null;
 let renameLayoutId = "";
 let draggingWidgetId = "";
-let homeWidgetScaleObserver = null;
-let homeWidgetScaleResize = null;
 let editorFocusRestore = null;
 
 export function invalidateHome() {
@@ -69,7 +65,6 @@ export function invalidateHome() {
   layoutNotice = null;
   renameLayoutId = "";
   editorFocusRestore = null;
-  clearHomeWidgetScaleWatch();
   clearHomeBundleCache();
   panelMemo.clear();
 }
@@ -1075,17 +1070,6 @@ function restoreEditorFocus(root) {
   if (handle && typeof handle.focus === "function") handle.focus();
 }
 
-function clearHomeWidgetScaleWatch() {
-  if (homeWidgetScaleObserver) {
-    homeWidgetScaleObserver.disconnect();
-    homeWidgetScaleObserver = null;
-  }
-  if (homeWidgetScaleResize && typeof window !== "undefined" && window.removeEventListener) {
-    window.removeEventListener("resize", homeWidgetScaleResize);
-    homeWidgetScaleResize = null;
-  }
-}
-
 function widgetEditBar(item, index, total, nameInput, redraw) {
   const bar = el("div", "home-widget-edit");
   bar.dataset.widget = item.id;
@@ -1209,60 +1193,8 @@ function customLayoutView(model, ctx, layout, options) {
     page.appendChild(holder);
   });
   if (editing) bindCanvasDrop(page, "", model, redraw);
-  bindHomeWidgetScale(page);
   return page;
 }
-
-function bindHomeWidgetScale(page) {
-  clearHomeWidgetScaleWatch();
-  if (!page || typeof page.querySelectorAll !== "function") return;
-  const apply = () => {
-    const viewport = typeof window !== "undefined" && window.innerWidth ? window.innerWidth : HOME_DESKTOP_FALLBACK;
-    Array.from(page.querySelectorAll(".home-custom-widget")).forEach((holder) => {
-      const body = holder.querySelector(".home-custom-widget-body");
-      const scaleEl = holder.querySelector(".home-custom-widget-scale");
-      if (!body || !scaleEl) return;
-      const width = body.clientWidth || 0;
-      const scale = homeWidgetScale(width, {
-        viewportWidth: viewport,
-        designWidth: homeWidgetDesignWidth(holder.dataset.widget),
-      });
-      holder.dataset.scale = String(Math.round(scale * 1000) / 1000);
-      holder.style.setProperty("--home-widget-scale", String(scale));
-      if (viewport < 800 || !width) {
-        scaleEl.style.width = "";
-        scaleEl.style.zoom = "";
-        scaleEl.style.transform = "";
-        scaleEl.style.transformOrigin = "";
-        body.style.height = "";
-        return;
-      }
-      scaleEl.style.width = homeWidgetDesignWidth(holder.dataset.widget) + "px";
-      const zoomOk = typeof CSS !== "undefined" && CSS.supports && CSS.supports("zoom", "1");
-      if (zoomOk) {
-        scaleEl.style.zoom = String(scale);
-        scaleEl.style.transform = "";
-        body.style.height = "";
-      } else {
-        scaleEl.style.zoom = "";
-        scaleEl.style.transformOrigin = "top left";
-        scaleEl.style.transform = "scale(" + scale + ")";
-        body.style.height = Math.ceil((scaleEl.scrollHeight || scaleEl.offsetHeight || 0) * scale) + "px";
-      }
-    });
-  };
-  apply();
-  if (typeof ResizeObserver === "function") {
-    homeWidgetScaleObserver = new ResizeObserver(apply);
-    homeWidgetScaleObserver.observe(page);
-    Array.from(page.querySelectorAll(".home-custom-widget-body")).forEach((body) => homeWidgetScaleObserver.observe(body));
-  } else if (typeof window !== "undefined" && window.addEventListener) {
-    homeWidgetScaleResize = apply;
-    window.addEventListener("resize", homeWidgetScaleResize);
-  }
-}
-
-const HOME_DESKTOP_FALLBACK = 1024;
 
 function editorWidgetList(model) {
   const allowed = {};
@@ -1557,7 +1489,6 @@ export function paintHome(root, model, ctx) {
   viewState.filter = settleHomeStore(pageCtx.storage, pageCtx.user && pageCtx.user.email, model.stores);
   const redraw = () => paintHome(root, model, pageCtx);
   pageCtx._redraw = redraw;
-  clearHomeWidgetScaleWatch();
   root.innerHTML = "";
   clearNode(root);
   const page = el("div", "home");
