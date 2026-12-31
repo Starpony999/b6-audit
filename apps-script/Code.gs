@@ -730,6 +730,8 @@ function dispatch_(body) {
     if (action === 'saveZiggisFloorOrder') return saveZiggisFloorOrder_(body, requireCapability_(user, 'inventory'));
     if (action === 'saveZiggisUnitName') return saveZiggisUnitName_(body, requireCapability_(user, 'inventory'));
     if (action === 'saveZiggisCaseSplit') return saveZiggisCaseSplit_(body, requireCapability_(user, 'inventory'));
+    if (action === 'saveZiggisExtraLocations') return saveZiggisExtraLocations_(body, requireCapability_(user, 'inventory'));
+    if (action === 'saveZiggisCountBoxes') return saveZiggisCountBoxes_(body, requireCapability_(user, 'inventory'));
     if (action === 'saveZiggisParSheet') return saveZiggisParSheet_(body, requireCapability_(user, 'inventory'));
     if (action === 'submitZiggisPortal') return submitZiggisPortal_(body, requireCapability_(user, 'inventory'));
     if (action === 'getZiggisOrderJob') return getZiggisOrderJob_(body, requireCapability_(user, 'inventory'));
@@ -12313,7 +12315,9 @@ function zigText_(value, max) {
 function zigLocation_(value) {
   var text = zigText_(value, 10).replace(/\.0+$/, '');
   if (!text || text === '99999') return '';
-  if (!/^\d{4,5}$/.test(text) || Number(text.slice(0, text.length - 3)) < 1) throw fail_('Location "' + text + '" should look like 1210 (unit, shelf, position).', 'bad-request');
+  // Unit 0 locations are 0 + shelf + position (0110); a sheet may drop the leading zero (110).
+  if (/^\d{3}$/.test(text)) return text;
+  if (!/^\d{4,5}$/.test(text)) throw fail_('Location "' + text + '" should look like 1210 (unit, shelf, position).', 'bad-request');
   return text;
 }
 
@@ -12456,6 +12460,350 @@ function saveZiggisUnitName_(body, user) {
   return { ok: true, store: store, unitNames: saved.names, unitNamesRevision: saved.revision };
 }
 
+// Extra storage locations for Monthly Inventory items, one record per store,
+// separate from the catalog and every count. Keyed by item id. Each extra has
+// a stable slot id (x1, x2, ...) so its count stays with it when it moves.
+// unit0 is the saved order of Unit 0 when extra locations sit there.
+function zigExtraLocationRecord_(store) {
+  var entry = zigFind_(store + ':extraLocations');
+  var saved = entry ? zigData_(entry) : null;
+  var items = {};
+  var source = saved && saved.items && typeof saved.items === 'object' ? saved.items : {};
+  Object.keys(source).forEach(function (id) {
+    if (!/^[A-Za-z0-9_-]{1,40}$/.test(id) || !Array.isArray(source[id])) return;
+    var seen = {};
+    var list = [];
+    source[id].forEach(function (x) {
+      if (!x || typeof x !== 'object') return;
+      var slot = String(x.slot || '');
+      var unit = Number(x.unit), shelf = Number(x.shelf), pos = Number(x.pos);
+      if (!/^x[0-9]{1,4}$/.test(slot) || seen[slot]) return;
+      if (!Number.isInteger(unit) || unit < 0 || unit > 99) return;
+      if (!Number.isInteger(shelf) || shelf < 0 || shelf > 9) return;
+      if (!Number.isInteger(pos) || pos < 0 || pos > 99) pos = 0;
+      seen[slot] = true;
+      list.push({ slot: slot, unit: unit, shelf: shelf, pos: pos });
+    });
+    if (list.length) items[id] = list;
+  });
+  var unit0 = [];
+  (saved && Array.isArray(saved.unit0) ? saved.unit0 : []).forEach(function (key) {
+    key = String(key);
+    if (/^[A-Za-z0-9_-]{1,40}(~x[0-9]{1,4})?$/.test(key) && unit0.indexOf(key) === -1) unit0.push(key);
+  });
+  // Count boxes: per item, per spot ("FLOOR", an area code, or area~slot for an
+  // extra location), a list of boxes with stable ids and optional labels.
+  var boxes = {};
+  var boxSource = saved && saved.boxes && typeof saved.boxes === 'object' ? saved.boxes : {};
+  Object.keys(boxSource).forEach(function (id) {
+    if (!/^[A-Za-z0-9_-]{1,40}$/.test(id) || !boxSource[id] || typeof boxSource[id] !== 'object') return;
+    var spots = {};
+    Object.keys(boxSource[id]).forEach(function (spot) {
+      var list = boxSource[id][spot];
+      if (!/^(FLOOR|[0-9]{3}(~x[0-9]{1,4})?)$/.test(spot) || !Array.isArray(list)) return;
+      var seen = {};
+      var clean = [];
+      list.forEach(function (b) {
+        if (!b || typeof b !== 'object') return;
+        var bid = String(b.id || '');
+        if (!/^b[0-9]{1,3}$/.test(bid) || seen[bid]) return;
+        seen[bid] = true;
+        clean.push({ id: bid, label: typeof b.label === 'string' ? b.label.trim().slice(0, 15) : '' });
+      });
+      if (clean.length >= 2) spots[spot] = clean;
+    });
+    if (Object.keys(spots).length) boxes[id] = spots;
+  });
+  // Default counts: per item, per spot, per box id ("" when the spot has one box).
+  // A default is { c } or, for two-unit counting, the raw boxes { sc, sp }.
+  var defaults = {};
+  var defSource = saved && saved.defaults && typeof saved.defaults === 'object' ? saved.defaults : {};
+  Object.keys(defSource).forEach(function (id) {
+    if (!/^[A-Za-z0-9_-]{1,40}$/.test(id) || !defSource[id] || typeof defSource[id] !== 'object') return;
+    var spots = {};
+    Object.keys(defSource[id]).forEach(function (spot) {
+      var map = defSource[id][spot];
+      if (!/^(FLOOR|[0-9]{3}(~x[0-9]{1,4})?)$/.test(spot) || !map || typeof map !== 'object') return;
+      var clean = {};
+      Object.keys(map).forEach(function (bid) {
+        var d = map[bid];
+        if ((bid !== '' && !/^b[0-9]{1,3}$/.test(bid)) || !d || typeof d !== 'object') return;
+        var one = {};
+        ['c', 'sc', 'sp'].forEach(function (k) {
+          if (d[k] !== undefined && d[k] !== null && d[k] !== '' && isFinite(Number(d[k])) && Number(d[k]) >= 0) one[k] = Number(d[k]);
+        });
+        if (Object.keys(one).length) clean[bid] = one;
+      });
+      if (Object.keys(clean).length) spots[spot] = clean;
+    });
+    if (Object.keys(spots).length) defaults[id] = spots;
+  });
+  return { items: items, unit0: unit0, boxes: boxes, defaults: defaults, revision: entry ? Number(entry.revision) || 0 : 0 };
+}
+
+function zigBoxSpotKey_(item, spot) {
+  return spot;
+}
+
+// Sum of the boxes for one side, in the sheet's unit. Null when no box has an entry.
+function zigBoxesSum_(list, split) {
+  var total = 0;
+  var any = false;
+  (Array.isArray(list) ? list : Object.keys(list || {}).map(function (k) { return list[k]; })).forEach(function (b) {
+    if (!b || typeof b !== 'object') return;
+    var v = split ? zigSideCases_(b, 'storage', split) : b.c;
+    if (zigBlank_(v)) return;
+    any = true;
+    total += zigN_(v);
+  });
+  if (!any) return null;
+  return split ? zigRound4_(total) : Math.round(total * 1000000) / 1000000;
+}
+
+function zigBoxList_(map, defs) {
+  var out = [];
+  (defs || []).forEach(function (d) { if (map && map[d.id]) out.push(map[d.id]); });
+  return out;
+}
+
+function zigExtraItem_(catalog, id) {
+  var found = null;
+  (catalog.monthly || []).concat(catalog.local || []).forEach(function (item) {
+    if (!found && String(item.id) === id) found = item;
+  });
+  return found;
+}
+
+// Removes the counts of dropped extra locations from open monthly drafts.
+// Only that location's entry is dropped; the primary Storage and On Floor stay.
+function zigDropExtraCounts_(store, drops, user) {
+  if (!drops.length) return;
+  zigSessions_(store).forEach(function (session) {
+    if (session.status !== 'draft' || session.workflow !== 'monthly') return;
+    var data = zigData_(session);
+    var counts = data.counts || {};
+    var changed = false;
+    drops.forEach(function (d) {
+      var entry = counts[d.id];
+      if (!entry || !entry.x || !Object.prototype.hasOwnProperty.call(entry.x, d.slot)) return;
+      entry = Object.assign({}, entry);
+      entry.x = Object.assign({}, entry.x);
+      delete entry.x[d.slot];
+      if (!Object.keys(entry.x).length) delete entry.x;
+      if (!entry.x && zigBlank_(entry.c) && zigBlank_(entry.e)) delete counts[d.id];
+      else counts[d.id] = entry;
+      changed = true;
+    });
+    if (!changed) return;
+    data.counts = counts;
+    zigWrite_(session, { revision: (Number(session.revision) || 0) + 1, updatedAt: now_().toISOString(), updatedBy: String((user && user.email) || ''), updatedByName: String((user && user.name) || '') }, data);
+  });
+}
+
+function saveZiggisExtraLocations_(body, user) {
+  var store = requireZigStore_(user, body.store);
+  var changes = Array.isArray(body.changes) ? body.changes : [];
+  if (!changes.length && !Array.isArray(body.unit0)) throw fail_('Nothing to save.', 'bad-request');
+  if (changes.length > INVENTORY_MAX_ITEMS_) throw fail_('Too many items at once.', 'bad-request');
+  var catalog = zigCatalog_(store);
+  var saved = zigExtraLocationRecord_(store);
+  var drops = [];
+  var dirty = false;
+  changes.forEach(function (change) {
+    var id = String(change && change.id || '');
+    if (!zigExtraItem_(catalog, id)) throw fail_('That item was not recognized.', 'bad-request');
+    if (!Array.isArray(change.extras)) throw fail_('Send the extra locations for this item.', 'bad-request');
+    if (change.extras.length > 8) throw fail_('An item can have up to 8 extra locations.', 'bad-request');
+    var before = saved.items[id] || [];
+    var used = {};
+    before.forEach(function (x) { used[x.slot] = true; });
+    var nextSlot = 1;
+    var seen = {};
+    var list = [];
+    change.extras.forEach(function (x) {
+      x = x || {};
+      var unit = Number(x.unit), shelf = Number(x.shelf), pos = x.pos === undefined || x.pos === null || x.pos === '' ? 0 : Number(x.pos);
+      if (!Number.isInteger(unit) || unit < 0 || unit > 99) throw fail_('Unit should be 0 to 99.', 'bad-request');
+      if (!Number.isInteger(shelf) || shelf < 0 || shelf > 9) throw fail_('Shelf should be 0 to 9.', 'bad-request');
+      if (!Number.isInteger(pos) || pos < 0 || pos > 99) throw fail_('Position should be 0 to 99.', 'bad-request');
+      var slot = x.slot === undefined || x.slot === null || x.slot === '' ? '' : String(x.slot);
+      if (slot) {
+        if (!/^x[0-9]{1,4}$/.test(slot) || !used[slot]) throw fail_('That extra location was not recognized. Refresh and try again.', 'bad-request');
+      } else {
+        while (used['x' + nextSlot] || seen['x' + nextSlot]) nextSlot++;
+        slot = 'x' + nextSlot;
+        used[slot] = true;
+      }
+      if (seen[slot]) throw fail_('That extra location was listed twice.', 'bad-request');
+      seen[slot] = true;
+      list.push({ slot: slot, unit: unit, shelf: shelf, pos: pos });
+    });
+    before.forEach(function (x) { if (!seen[x.slot]) drops.push({ id: id, slot: x.slot }); });
+    if (JSON.stringify(before) !== JSON.stringify(list)) {
+      dirty = true;
+      if (list.length) saved.items[id] = list;
+      else delete saved.items[id];
+    }
+  });
+  if (Array.isArray(body.unit0)) {
+    var unit0 = [];
+    body.unit0.forEach(function (key) {
+      key = String(key);
+      if (/^[A-Za-z0-9_-]{1,40}(~x[0-9]{1,4})?$/.test(key) && unit0.indexOf(key) === -1) unit0.push(key);
+    });
+    if (unit0.length > INVENTORY_MAX_ITEMS_ * 2) throw fail_('Too many items at once.', 'bad-request');
+    if (JSON.stringify(unit0) !== JSON.stringify(saved.unit0)) { saved.unit0 = unit0; dirty = true; }
+  }
+  // Forget Unit 0 order entries for extra locations that no longer exist.
+  var live = {};
+  Object.keys(saved.items).forEach(function (id) { saved.items[id].forEach(function (x) { live[id + '~' + x.slot] = true; }); });
+  var kept = saved.unit0.filter(function (key) { return key.indexOf('~') === -1 || live[key]; });
+  if (kept.length !== saved.unit0.length) { saved.unit0 = kept; dirty = true; }
+  if (dirty) {
+    var written = zigPut_(store, 'extraLocations', { items: saved.items, unit0: saved.unit0, boxes: saved.boxes, defaults: saved.defaults }, user);
+    saved.revision = written ? Number(written.revision) || saved.revision + 1 : saved.revision + 1;
+  }
+  zigDropExtraCounts_(store, drops, user);
+  return { ok: true, store: store, extraLocations: saved.items, unit0Order: saved.unit0, countBoxes: saved.boxes, countDefaults: saved.defaults, extraLocationsRevision: saved.revision, dropped: drops };
+}
+
+// Saves the count boxes for one item at one spot. Removed boxes lose only
+// their own entry in open monthly drafts.
+function saveZiggisCountBoxes_(body, user) {
+  var store = requireZigStore_(user, body.store);
+  var id = String(body.id || '');
+  var spot = String(body.spot || '');
+  if (!zigExtraItem_(zigCatalog_(store), id)) throw fail_('That item was not recognized.', 'bad-request');
+  if (!/^(FLOOR|[0-9]{3}(~x[0-9]{1,4})?)$/.test(spot)) throw fail_('That spot was not recognized.', 'bad-request');
+  if (!Array.isArray(body.boxes) && body.defaults === undefined) throw fail_('Send the count boxes.', 'bad-request');
+  if (body.boxes !== undefined && !Array.isArray(body.boxes)) throw fail_('Send the count boxes.', 'bad-request');
+  if (Array.isArray(body.boxes) && body.boxes.length > 6) throw fail_('An item can have up to 6 count boxes at one spot.', 'bad-request');
+  var saved = zigExtraLocationRecord_(store);
+  var before = (saved.boxes[id] && saved.boxes[id][spot]) || [];
+  var boxesSent = Array.isArray(body.boxes);
+  var used = {};
+  before.forEach(function (b) { used[b.id] = true; });
+  var next = 1;
+  var seen = {};
+  var list = [];
+  (boxesSent ? body.boxes : before.map(function (b) { return { id: b.id, label: b.label }; })).forEach(function (b) {
+    b = b || {};
+    var label = typeof b.label === 'string' ? b.label.replace(/[\u0000-\u001f\u007f]/g, ' ').trim() : '';
+    if (Array.from(label).length > 15) throw fail_('A box label can be up to 15 characters.', 'bad-request');
+    var bid = b.id === undefined || b.id === null ? '' : String(b.id);
+    if (bid) {
+      if (!/^b[0-9]{1,3}$/.test(bid)) throw fail_('That count box was not recognized. Refresh and try again.', 'bad-request');
+      used[bid] = true;
+    } else {
+      while (used['b' + next] || seen['b' + next]) next++;
+      bid = 'b' + next;
+      used[bid] = true;
+    }
+    if (seen[bid]) throw fail_('That count box was listed twice.', 'bad-request');
+    seen[bid] = true;
+    list.push({ id: bid, label: label });
+  });
+  var collapseTo = list.length === 1 ? list[0].id : '';
+  if (list.length === 1) list = [];
+  var removed = before.filter(function (b) { return !seen[b.id] || b.id === collapseTo; }).map(function (b) { return b.id; }).filter(function (bid) { return bid !== collapseTo; });
+  if (!saved.boxes[id]) saved.boxes[id] = {};
+  if (list.length) saved.boxes[id][spot] = list; else delete saved.boxes[id][spot];
+  if (!Object.keys(saved.boxes[id]).length) delete saved.boxes[id];
+  if (body.defaults !== undefined) {
+    var defs = {};
+    if (body.defaults && typeof body.defaults === 'object') {
+      Object.keys(body.defaults).forEach(function (bid) {
+        var d = body.defaults[bid];
+        if ((bid !== '' && !/^b[0-9]{1,3}$/.test(bid)) || !d || typeof d !== 'object') return;
+        if (list.length ? !seen[bid] : bid !== '') return;
+        var one = {};
+        ['c', 'sc', 'sp'].forEach(function (k) {
+          if (d[k] === undefined || d[k] === null || d[k] === '') return;
+          var n = zigAmount_(d[k], 'Default count');
+          if (n !== null) one[k] = n;
+        });
+        if (Object.keys(one).length) defs[bid] = one;
+      });
+    }
+    if (!saved.defaults[id]) saved.defaults[id] = {};
+    if (Object.keys(defs).length) saved.defaults[id][spot] = defs; else delete saved.defaults[id][spot];
+    if (!Object.keys(saved.defaults[id]).length) delete saved.defaults[id];
+  } else if (saved.defaults[id] && saved.defaults[id][spot]) {
+    // Boxes that were removed lose their default.
+    var keptDefs = {};
+    Object.keys(saved.defaults[id][spot]).forEach(function (bid) {
+      if (list.length ? seen[bid] : bid === '') keptDefs[bid] = saved.defaults[id][spot][bid];
+    });
+    if (Object.keys(keptDefs).length) saved.defaults[id][spot] = keptDefs; else delete saved.defaults[id][spot];
+  }
+  var written = zigPut_(store, 'extraLocations', { items: saved.items, unit0: saved.unit0, boxes: saved.boxes, defaults: saved.defaults }, user);
+  zigDropBoxCounts_(store, id, spot, removed, list, user, collapseTo);
+  return { ok: true, store: store, extraLocations: saved.items, unit0Order: saved.unit0, countBoxes: saved.boxes, countDefaults: saved.defaults, extraLocationsRevision: written ? Number(written.revision) || saved.revision + 1 : saved.revision + 1 };
+}
+
+function zigDropBoxCounts_(store, id, spot, removed, list, user, collapseTo) {
+  zigSessions_(store).forEach(function (session) {
+    if (session.status !== 'draft' || session.workflow !== 'monthly') return;
+    var data = zigData_(session);
+    var counts = data.counts || {};
+    var entry = counts[id];
+    if (!entry || typeof entry !== 'object') return;
+    var splits = {};
+    try { splits = zigCaseSplitRecord_(store).items; } catch (err) { splits = {}; }
+    var split = zigCaseSplitFor_(splits, id);
+    var next = Object.assign({}, entry);
+    var changed = false;
+    var fix = function (holder, key, sumKey) {
+      var map = holder[key];
+      if (!map || typeof map !== 'object') return holder;
+      var copy = Object.assign({}, holder);
+      map = Object.assign({}, map);
+      removed.forEach(function (bid) { delete map[bid]; });
+      if (!list.length) {
+        // Back to one box: the box that stayed becomes the plain entry.
+        var keptBox = collapseTo && map[collapseTo] && typeof map[collapseTo] === 'object' ? map[collapseTo] : null;
+        delete copy[key];
+        if (keptBox) {
+          copy[sumKey] = keptBox.c === undefined ? null : keptBox.c;
+          var raw = sumKey === 'e' ? ['fc', 'fp', 'fv'] : ['sc', 'sp', 'sv'];
+          var src = ['sc', 'sp', 'sv'];
+          raw.forEach(function (k, i) {
+            if (keptBox[src[i]] !== undefined) copy[k] = keptBox[src[i]]; else delete copy[k];
+          });
+        } else if (collapseTo) {
+          copy[sumKey] = null;
+        }
+      } else {
+        copy[key] = map;
+        copy[sumKey] = zigBoxesSum_(zigBoxList_(map, list), split);
+      }
+      return copy;
+    };
+    var slotAt = spot.indexOf('~');
+    if (slotAt !== -1) {
+      var slot = spot.slice(slotAt + 1);
+      if (next.x && next.x[slot]) {
+        next.x = Object.assign({}, next.x);
+        var before = JSON.stringify(next.x[slot]);
+        next.x[slot] = fix(next.x[slot], 'b', 'c');
+        changed = JSON.stringify(next.x[slot]) !== before;
+      }
+    } else if (spot === 'FLOOR') {
+      var b1 = JSON.stringify(next);
+      next = fix(next, 'fb', 'e');
+      changed = JSON.stringify(next) !== b1;
+    } else {
+      var b2 = JSON.stringify(next);
+      next = fix(next, 'b', 'c');
+      changed = JSON.stringify(next) !== b2;
+    }
+    if (!changed) return;
+    counts[id] = next;
+    data.counts = counts;
+    zigWrite_(session, { revision: (Number(session.revision) || 0) + 1 }, data);
+  });
+}
+
 // Monthly Inventory items counted as cases plus a smaller unit (such as
 // sleeves), one record per store, separate from the catalog and every count.
 // The sheet keeps the item's own UOM unless a manager explicitly changes it.
@@ -12581,12 +12929,27 @@ function zigCorrectEntry_(entry, setting) {
   return out;
 }
 
+function zigMigrateExtraSlots_(entry, setting) {
+  if (!entry || typeof entry !== 'object' || !entry.x || typeof entry.x !== 'object') return entry;
+  var x = entry.x;
+  var changed = false;
+  Object.keys(x).forEach(function (slot) {
+    var next = zigMigrateEntry_(x[slot], setting);
+    if (next !== x[slot]) {
+      if (!changed) x = Object.assign({}, x);
+      x[slot] = next;
+      changed = true;
+    }
+  });
+  return changed ? Object.assign({}, entry, { x: x }) : entry;
+}
+
 function zigMigrateCounts_(counts, splits) {
   var out = counts || {};
   var copied = false;
   Object.keys(out).forEach(function (id) {
     var setting = splits && Object.prototype.hasOwnProperty.call(splits, id) ? splits[id] : null;
-    var next = zigCorrectEntry_(out[id], setting);
+    var next = zigMigrateExtraSlots_(zigCorrectEntry_(out[id], setting), setting);
     if (next !== out[id]) {
       if (!copied) { out = Object.assign({}, out); copied = true; }
       out[id] = next;
@@ -12644,6 +13007,24 @@ function zigRefreshCaseSplitDrafts_(store, id, before, after, user) {
         next[key] = zigSplitQuantity_(raw.cases, raw.parts, was);
       }
     });
+    // Extra locations keep their own Storage entries; refresh them the same way.
+    if (base.x && typeof base.x === 'object') {
+      var nx = {};
+      Object.keys(base.x).forEach(function (slot) {
+        var part = base.x[slot];
+        if (!part || typeof part !== 'object') { nx[slot] = part; return; }
+        var np = Object.assign({}, part);
+        var praw = zigRawSide_(part, 'storage');
+        if (now) {
+          if (praw) np.c = zigSplitQuantity_(praw.cases, praw.parts, now);
+          else if (!was && !zigBlank_(part.c)) zigSetSingleSide_(np, ZIG_SPLIT_SIDES_[0], inventoryNumber_(part.c), now.sheetUnit === 'smaller', false);
+        } else if (was && praw) {
+          np.c = zigSplitQuantity_(praw.cases, praw.parts, was);
+        }
+        nx[slot] = np;
+      });
+      next.x = nx;
+    }
     if (JSON.stringify(next) === JSON.stringify(entry)) return;
     counts[id] = next;
     data.counts = counts;
@@ -12997,7 +13378,7 @@ function zigSyncSource_(store, user) {
     if (col !== -1) locs.slice(1).forEach(function (r) {
       var key = zigNameKey_(r[nameCol]);
       var text = String(r[col] || '').trim();
-      if (key && !where[key] && /^\d{4,5}$/.test(text) && text !== '99999' && Number(text.slice(0, text.length - 3)) >= 1) where[key] = text;
+      if (key && !where[key] && /^\d{3,5}$/.test(text) && text !== '99999') where[key] = text;
     });
   }
   var master = zigTab_(book, 'DT Inventory Master');
@@ -13386,6 +13767,15 @@ function getZiggisInventory_(body, user) {
     out.caseSplits = caseSplits.items;
     out.caseSplitsRevision = caseSplits.revision;
   } catch (err) { console.error('Ziggi two-unit settings could not be read.'); }
+  // Extra locations are optional. If they cannot be read, the count still opens.
+  try {
+    var extras = zigExtraLocationRecord_(store);
+    out.extraLocations = extras.items;
+    out.unit0Order = extras.unit0;
+    out.countBoxes = extras.boxes;
+    out.countDefaults = extras.defaults;
+    out.extraLocationsRevision = extras.revision;
+  } catch (err) { console.error('Ziggi extra locations could not be read.'); }
   return out;
 }
 
@@ -13451,26 +13841,147 @@ function zigSplitFields_(before, entry, next, splits, id, currentClient) {
   return next;
 }
 
+// Screen keys for an extra location end in ~slot, e.g. "000|i2~x1".
+function zigCountKey_(key) {
+  var id = key.indexOf('|') === -1 ? key : key.split('|')[1];
+  var slot = '';
+  var at = id.indexOf('~');
+  if (at !== -1) { slot = id.slice(at + 1); id = id.slice(0, at); }
+  return { id: id, slot: slot };
+}
+
+
+// Count boxes on one entry. holder.b (or holder.fb for On Floor) maps box id
+// to that box's own entry { c, sc, sp }. The side's c (or e) is their sum, so
+// screens that show one box see the sum.
+function zigCleanBox_(b, splits, id, currentClient) {
+  if (!b || typeof b !== 'object') return null;
+  var c = zigAmount_(b.c, 'Count');
+  var next = { c: c };
+  if (splits && (b.sc !== undefined || b.sp !== undefined)) {
+    var tempNext = { c: c, e: null };
+    zigSplitFields_(null, { c: c, e: null, sc: b.sc, sp: b.sp }, tempNext, splits, id, currentClient);
+    next.c = tempNext.c;
+    ['sc', 'sp', 'sv'].forEach(function (k) { if (tempNext[k] !== undefined) next[k] = tempNext[k]; });
+  } else {
+    ['sc', 'sp', 'sv'].forEach(function (k) { if (b[k] !== undefined && b[k] !== null) next[k] = zigAmount_(b[k], 'Count'); });
+  }
+  return next;
+}
+
+function zigApplyBoxes_(oldHolder, entry, next, key, sumKey, splits, id, currentClient) {
+  oldHolder = oldHolder && typeof oldHolder === 'object' ? oldHolder : {};
+  var oldMap = oldHolder[key] && typeof oldHolder[key] === 'object' ? oldHolder[key] : null;
+  if (entry[key] !== undefined && entry[key] !== null && typeof entry[key] === 'object') {
+    var map = {};
+    Object.keys(entry[key]).forEach(function (bid) {
+      if (!/^b[0-9]{1,3}$/.test(bid)) return;
+      var clean = zigCleanBox_(entry[key][bid], splits, id, currentClient);
+      if (clean) map[bid] = clean;
+    });
+    next[key] = map;
+    next[sumKey] = zigBoxesSum_(map, splits ? zigCaseSplitFor_(splits, id) : null);
+    return;
+  }
+  if (!oldMap) return;
+  // A screen that sends one number (older cached screens, or the plain box):
+  // keep every box entry. If that number changed, the difference goes on the first box.
+  var map = Object.assign({}, oldMap);
+  var split = splits ? zigCaseSplitFor_(splits, id) : null;
+  var oldSum = zigBoxesSum_(oldMap, split);
+  var incoming = next[sumKey];
+  if (!zigSameAmount_(incoming, oldSum)) {
+    var ids = Object.keys(map).sort(function (a, b) { return Number(a.slice(1)) - Number(b.slice(1)); });
+    var first = ids[0] || 'b1';
+    var others = 0;
+    ids.forEach(function (bid) {
+      if (bid === first) return;
+      var v = split ? zigSideCases_(map[bid], 'storage', split) : map[bid].c;
+      others += zigN_(v);
+    });
+    var rest = zigBlank_(incoming) ? null : Math.round((zigN_(incoming) - others) * 10000) / 10000;
+    var fb = { c: rest };
+    if (split && rest !== null) zigSetSingleSide_(fb, ZIG_SPLIT_SIDES_[0], rest, split.sheetUnit === 'smaller', false);
+    map[first] = fb;
+  }
+  next[key] = map;
+  var sum = zigBoxesSum_(map, split);
+  if (zigBlank_(incoming) && sum !== null) next[sumKey] = sum;
+}
+
+// Saves one extra location's Storage entry. It keeps its own raw two-unit
+// boxes (sc/sp), handled like the Storage side of the item.
+function zigMergeExtraCount_(current, id, slot, entry, splits, currentClient) {
+  if (!/^x[0-9]{1,4}$/.test(slot)) throw fail_('That item was not recognized.', 'bad-request');
+  var before = current[id] && typeof current[id] === 'object' ? current[id] : null;
+  var x = before && before.x && typeof before.x === 'object' ? Object.assign({}, before.x) : {};
+  var old = x[slot] && typeof x[slot] === 'object' ? x[slot] : null;
+  var c = zigAmount_(entry.c, 'Count');
+  var aware = entry.sc !== undefined || entry.sp !== undefined;
+  if (c === null && !aware && entry.b === undefined) {
+    delete x[slot];
+  } else {
+    var next = { c: c };
+    if (splits) {
+      var tempBefore = old ? { c: old.c === undefined ? null : old.c } : null;
+      if (old && old.sc !== undefined) tempBefore.sc = old.sc;
+      if (old && old.sp !== undefined) tempBefore.sp = old.sp;
+      if (old && old.sv !== undefined) tempBefore.sv = old.sv;
+      var tempNext = { c: c, e: null };
+      zigSplitFields_(tempBefore, { c: c, e: null, sc: entry.sc, sp: entry.sp }, tempNext, splits, id, currentClient);
+      next.c = tempNext.c;
+      ['sc', 'sp', 'sv'].forEach(function (k) { if (tempNext[k] !== undefined) next[k] = tempNext[k]; });
+    } else if (old) {
+      ['sc', 'sp', 'sv'].forEach(function (k) { if (old[k] !== undefined) next[k] = old[k]; });
+    }
+    zigApplyBoxes_(old, entry, next, 'b', 'c', splits, id, currentClient);
+    if (!next.b && zigBlank_(next.c) && zigBlank_(next.sc) && zigBlank_(next.sp)) delete x[slot];
+    else x[slot] = next;
+  }
+  if (c === null && !aware && old && old.b) {
+    // Clearing from a screen that shows one box keeps the per-box entries.
+    x[slot] = Object.assign({}, old);
+  }
+  var out = before ? Object.assign({}, before) : { c: null, e: null };
+  if (Object.keys(x).length) out.x = x; else delete out.x;
+  if (!out.x && zigBlank_(out.c) && zigBlank_(out.e)) delete current[id];
+  else current[id] = out;
+}
+
 function zigMergeCounts_(current, patch, splits, currentClient) {
   var keys = Object.keys(patch || {});
   if (keys.length > INVENTORY_MAX_ITEMS_) throw fail_('Too many items at once.', 'bad-request');
   keys.forEach(function (key) {
-    var id = key.indexOf('|') === -1 ? key : key.split('|')[1];
+    var parsed = zigCountKey_(key);
+    var id = parsed.id;
     if (!/^[A-Za-z0-9_-]{1,40}$/.test(id)) throw fail_('That item was not recognized.', 'bad-request');
     var entry = patch[key] || {};
+    if (parsed.slot) { zigMergeExtraCount_(current, id, parsed.slot, entry, splits, currentClient); return; }
     var c = zigAmount_(entry.c, 'Count');
     var e = zigAmount_(entry.e, 'Count');
-    if (c === null && e === null) { delete current[id]; return; }
+    var keptX = current[id] && current[id].x && typeof current[id].x === 'object' && Object.keys(current[id].x).length ? current[id].x : null;
+    // Clearing the primary Storage and On Floor keeps other locations' entries.
+    var keptBoxes = current[id] && (current[id].b || current[id].fb);
+    if (c === null && e === null && !keptX && !keptBoxes) { delete current[id]; return; }
     var before = current[id];
     // Entries saved with the marker by an earlier build lose it.
     if (before && before.caseSplit !== undefined) { before = Object.assign({}, before); delete before.caseSplit; }
     var next = { c: c, e: e };
     if (splits) zigSplitFields_(before, entry, next, splits, id, currentClient);
     else if (before) ['sc', 'sp', 'fc', 'fp'].forEach(function (k) { if (before[k] !== undefined) next[k] = before[k]; });
+    // Per-location entries are only changed by their own keys, so older screens
+    // that send one Storage number never drop them.
+    if (keptX) {
+      // Extra locations that have count boxes keep them unless their own key changes them.
+      next.x = keptX;
+    }
+    zigApplyBoxes_(before, entry, next, 'b', 'c', splits, id, currentClient);
+    zigApplyBoxes_(before, entry, next, 'fb', 'e', splits, id, currentClient);
     current[id] = next;
   });
   return current;
 }
+
 
 // Older counting screens show a location-specific item as one quantity (c)
 // and send e as null. Keep the On Floor count they did not show.
@@ -13698,7 +14209,19 @@ function zigSnapshot_(store, workflow, catalog, settings, feed, counts, orders, 
       var savedSplit = !split && splits && Object.prototype.hasOwnProperty.call(splits, item.id) ? splits[item.id] : null;
       var frozenEntry = savedSplit && savedSplit.staleSheetUnit ? zigCorrectEntry_(e, savedSplit) : e;
       var v = split ? zigSideCases_(e, side, split) : (side === 'floor' ? frozenEntry.e : frozenEntry.c);
-      return zigN_(v);
+      var total = zigN_(v);
+      // Storage is the sum of the primary location and every extra location,
+      // each converted on its own when the item is counted in two units.
+      if (side === 'storage' && e && e.x && typeof e.x === 'object') {
+        Object.keys(e.x).forEach(function (slot) {
+          var part = e.x[slot];
+          if (!part || typeof part !== 'object') return;
+          var frozenPart = savedSplit && savedSplit.staleSheetUnit ? zigCorrectEntry_(part, savedSplit) : part;
+          total += zigN_(split ? zigSideCases_(part, 'storage', split) : frozenPart.c);
+        });
+        total = split ? zigRound4_(total) : Math.round(total * 1000000) / 1000000;
+      }
+      return total;
     };
     var sumQty = function (item, storage, floor) {
       return (zigCaseSplitFor_(splits, item.id) ? zigRound4_ : function (v) { return Math.round(v * 1000000) / 1000000; })(storage + floor);
@@ -13728,6 +14251,92 @@ function zigSnapshot_(store, workflow, catalog, settings, feed, counts, orders, 
   return snap;
 }
 
+
+function zigPrimarySpot_(item, local) {
+  if (local) return '000';
+  var text = String(item.location || '').replace(/\.0+$/, '');
+  if (!text || text === '99999') return '999';
+  if (/^\d{3}$/.test(text)) return '000';
+  if (/^\d{4}$/.test(text)) return '0' + text.charAt(0);
+  if (/^\d{5}$/.test(text)) return ('0' + text.slice(0, 2)).slice(-3);
+  return '999';
+}
+
+function zigDefaultValue_(d, split) {
+  if (!d || typeof d !== 'object') return null;
+  if (split && (d.sc !== undefined || d.sp !== undefined)) return { c: zigSplitQuantity_(d.sc, d.sp, split), sc: d.sc === undefined ? null : d.sc, sp: d.sp === undefined ? null : d.sp };
+  if (d.c === undefined || d.c === null) return null;
+  return { c: d.c };
+}
+
+// Fills blank entries from the saved default counts. Only for new screens,
+// and only when the count is submitted.
+function zigApplyCountDefaults_(store, catalog, counts) {
+  var rec;
+  try { rec = zigExtraLocationRecord_(store); } catch (err) { return counts; }
+  var defaults = rec.defaults || {};
+  if (!Object.keys(defaults).length) return counts;
+  var splits = {};
+  try { splits = zigCaseSplitRecord_(store).items; } catch (err) { splits = {}; }
+  var extras = rec.items || {};
+  var boxes = rec.boxes || {};
+  var out = Object.assign({}, counts);
+  var locals = {};
+  (catalog.local || []).forEach(function (item) { locals[String(item.id)] = true; });
+  (catalog.monthly || []).concat(catalog.local || []).forEach(function (item) {
+    var id = String(item.id);
+    var defs = defaults[id];
+    if (!defs) return;
+    var split = zigCaseSplitFor_(splits, id);
+    var entry = out[id] && typeof out[id] === 'object' ? Object.assign({}, out[id]) : { c: null, e: null };
+    var fillSide = function (holder, mapKey, sumKey, spot) {
+      var spotDefs = defs[spot];
+      if (!spotDefs) return holder;
+      var list = boxes[id] && boxes[id][spot];
+      var copy = Object.assign({}, holder);
+      if (list && list.length >= 2) {
+        var map = copy[mapKey] && typeof copy[mapKey] === 'object' ? Object.assign({}, copy[mapKey]) : {};
+        var changed = false;
+        list.forEach(function (b) {
+          var cur = map[b.id];
+          var filled = cur && typeof cur === 'object' && (!zigBlank_(cur.c) || !zigBlank_(cur.sc) || !zigBlank_(cur.sp));
+          if (filled) return;
+          var dv = zigDefaultValue_(spotDefs[b.id], split);
+          if (!dv) return;
+          map[b.id] = dv;
+          changed = true;
+        });
+        if (changed) {
+          copy[mapKey] = map;
+          copy[sumKey] = zigBoxesSum_(zigBoxList_(map, list), split);
+        }
+        return copy;
+      }
+      if (copy[mapKey]) return copy;
+      var blankSide = zigBlank_(copy[sumKey]) && zigBlank_(copy[sumKey === 'e' ? 'fc' : 'sc']) && zigBlank_(copy[sumKey === 'e' ? 'fp' : 'sp']);
+      if (!blankSide) return copy;
+      var dv = zigDefaultValue_(spotDefs[''], split);
+      if (!dv) return copy;
+      copy[sumKey] = dv.c;
+      if (dv.sc !== undefined) copy[sumKey === 'e' ? 'fc' : 'sc'] = dv.sc;
+      if (dv.sp !== undefined) copy[sumKey === 'e' ? 'fp' : 'sp'] = dv.sp;
+      return copy;
+    };
+    entry = fillSide(entry, 'b', 'c', zigPrimarySpot_(item, !!locals[id]));
+    entry = fillSide(entry, 'fb', 'e', 'FLOOR');
+    (extras[id] || []).forEach(function (x) {
+      var spot = String(Number(x.unit)).padStart(3, '0') + '~' + x.slot;
+      if (!defs[spot]) return;
+      var xmap = entry.x && typeof entry.x === 'object' ? Object.assign({}, entry.x) : {};
+      var part = xmap[x.slot] && typeof xmap[x.slot] === 'object' ? xmap[x.slot] : { c: null };
+      xmap[x.slot] = fillSide(part, 'b', 'c', spot);
+      entry.x = xmap;
+    });
+    out[id] = entry;
+  });
+  return out;
+}
+
 function submitZiggisSession_(body, user) {
   var entry = zigSessionById_(user, body.sessionId);
   if (entry.status === 'submitted') return { ok: true, alreadySubmitted: true, session: zigPublicSession_(entry), snapshot: zigData_(entry).snapshot };
@@ -13737,6 +14346,7 @@ function submitZiggisSession_(body, user) {
   var data = zigData_(entry);
   var counts = zigMergeSessionCounts_(entry, data.counts || {}, body.counts, body.splitVersion === 2);
   var orders = zigMergeOrders_(data.orders || {}, body.orders);
+  if (workflow === 'monthly' && body.countDefaults === 1) counts = zigApplyCountDefaults_(store, zigCatalog_(store), counts);
   var summary = entry.summaryObj || {};
   var snap = zigSnapshot_(store, workflow, zigCatalog_(store), zigSettings_(store), zigGet_(store, 'feed') || {}, counts, orders, summary.period);
   var stamp = now_().toISOString();
