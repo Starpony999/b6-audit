@@ -861,7 +861,233 @@ function countHeader(area) {
   ]);
 }
 
+// ---- search the whole count -----------------------------------------------
+
+function countSearch() {
+  const open = current;
+  const input = el("input", {
+    id: "invCountFind", type: "search", placeholder: "Find an item in any area", "aria-label": "Find an item",
+    autocomplete: "off", autocorrect: "off", autocapitalize: "none", spellcheck: "false", enterkeyhint: "search",
+    "aria-controls": "invCountFindPanel",
+  });
+  input.value = open.countSearch || "";
+  const list = el("ul", { class: "inv-count-search-list", id: "invCountFindResults", "aria-label": "Matching items" });
+  const status = el("p", { class: "inv-count-search-status", role: "status", "aria-live": "polite" });
+  const clear = button("Close", () => closeSearch(true), "secondary inv-count-search-clear", { "aria-label": "Close search" });
+  const panel = el("div", { class: "inv-count-search-panel", id: "invCountFindPanel" }, [status, list]);
+  const wrap = el("div", { class: "inv-count-search", id: "invCountSearch", role: "search", hidden: !open.countSearchOpen }, [
+    el("div", { class: "inv-count-search-row" }, [input, clear]),
+    panel,
+  ]);
+  wrap.hidden = !open.countSearchOpen;
+  const toggle = el("button", {
+    type: "button", id: "invCountFindOpen", class: "inv-count-search-toggle", "aria-label": "Find an item",
+    title: "Find an item", "aria-controls": "invCountSearch", "aria-expanded": String(!!open.countSearchOpen),
+    hidden: !!open.countSearchOpen,
+  });
+  toggle.hidden = !!open.countSearchOpen;
+  if (document.createElementNS) {
+    const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+    svg.setAttribute("viewBox", "0 0 24 24");
+    svg.setAttribute("width", "22");
+    svg.setAttribute("height", "22");
+    svg.setAttribute("fill", "none");
+    svg.setAttribute("stroke", "currentColor");
+    svg.setAttribute("stroke-width", "2.2");
+    svg.setAttribute("stroke-linecap", "round");
+    svg.setAttribute("aria-hidden", "true");
+    const circle = document.createElementNS("http://www.w3.org/2000/svg", "circle");
+    circle.setAttribute("cx", "10.5");
+    circle.setAttribute("cy", "10.5");
+    circle.setAttribute("r", "6.5");
+    const handle = document.createElementNS("http://www.w3.org/2000/svg", "path");
+    handle.setAttribute("d", "M16 16l5 5");
+    svg.append(circle, handle);
+    toggle.append(svg);
+  } else toggle.textContent = "⌕";
+  let shown = [];
+  let focused = false;
+
+  const viewport = typeof window !== "undefined" && window.visualViewport ? window.visualViewport : null;
+  let viewportBound = false;
+
+  function placeSearch() {
+    if (!viewportBound) return;
+    if (!rootContains()) { unbindViewport(); return; }
+    const bottom = Math.max(0, window.innerHeight - (viewport.height + viewport.offsetTop));
+    const keyboard = bottom > 100;
+    wrap.style.bottom = keyboard ? (bottom + 8) + "px" : "";
+    wrap.style.maxHeight = Math.max(120, viewport.height - 16) + "px";
+  }
+  function rootContains() { return !!wrap.closest(".inv") && !!host && host.contains(wrap); }
+  function unbindViewport() {
+    if (!viewportBound) return;
+    viewport.removeEventListener("resize", placeSearch);
+    viewport.removeEventListener("scroll", placeSearch);
+    viewportBound = false;
+    wrap.style.bottom = "";
+    wrap.style.maxHeight = "";
+  }
+  function syncSearch() {
+    const expanded = !!open.countSearchOpen;
+    wrap.hidden = !expanded;
+    toggle.hidden = expanded;
+    if (expanded) { wrap.removeAttribute("hidden"); toggle.setAttribute("hidden", ""); }
+    else { wrap.setAttribute("hidden", ""); toggle.removeAttribute("hidden"); }
+    toggle.setAttribute("aria-expanded", String(expanded));
+    const root = wrap.closest(".inv");
+    if (root) root.classList.toggle("inv-searching", expanded);
+    if (expanded && viewport && !viewportBound) {
+      viewport.addEventListener("resize", placeSearch);
+      viewport.addEventListener("scroll", placeSearch);
+      viewportBound = true;
+    } else if (!expanded) unbindViewport();
+  }
+  const markSearching = syncSearch;
+
+  function closeSearch(returnFocus) {
+    open.countSearch = "";
+    open.countSearchOpen = false;
+    input.value = "";
+    focused = false;
+    if (input.blur) input.blur();
+    fill();
+    if (returnFocus) toggle.focus({ preventScroll: true });
+  }
+
+  toggle.addEventListener("click", () => {
+    if (current !== open) return;
+    open.countSearchOpen = true;
+    syncSearch();
+    placeSearch();
+    // Focus during the tap itself so iPhone and iPad open the keyboard.
+    input.focus({ preventScroll: true });
+  });
+
+  function jump(key) {
+    if (current !== open) return;
+    const item = open.required.find((entry) => itemKey(entry) === key);
+    if (!item) { fill(); return; }
+    open.countSearch = "";
+    open.countSearchOpen = false;
+    input.value = "";
+    unbindViewport();
+    const entry = open.saver.counts[key] || {};
+    const missing = (v) => v === null || v === undefined || v === "";
+    const field = splits(item) && !missing(entry.c) && missing(entry.e) ? "e" : "c";
+    commitFocus();
+    setActive(key, field);
+    open.listDraft = null;
+    open.listReplace = true;
+    open.saver.setArea(open.area);
+    open.saver.flush();
+    paintCount(false);
+    const card = descendants(host).find((node) =>
+      (node.classList.contains("inv-item") || node.classList.contains("inv-focus-card")) && node.getAttribute("data-key") === key);
+    if (!card) return;
+    const box = descendants(card).filter((node) => node.classList.contains("inv-qty-box") || node.classList.contains("inv-focus-box"))
+      .find((node) => node.dataset.field === field && !node.disabled);
+    let target = box;
+    if (!target) {
+      card.setAttribute("tabindex", "-1");
+      target = card;
+    }
+    card.classList.add("inv-search-found");
+    if (card.scrollIntoView) {
+      try { card.scrollIntoView({ block: "center", behavior: "auto" }); } catch (err) { card.scrollIntoView(); }
+    }
+    target.focus({ preventScroll: true });
+  }
+
+  function fill() {
+    if (current !== open) return;
+    const query = String(open.countSearch || "").trim().toLowerCase();
+    list.textContent = "";
+    status.textContent = "";
+    shown = [];
+    panel.hidden = !query;
+    if (query) panel.removeAttribute("hidden"); else panel.setAttribute("hidden", "");
+    markSearching();
+    if (!query) return;
+
+    const has = (v) => v !== null && v !== undefined && String(v).trim() !== "";
+    const words = query.split(/\s+/);
+    const matches = [];
+    open.required.forEach((item, index) => {
+      const name = String(has(item.description) ? item.description : "").toLowerCase();
+      const src = item.source || {};
+      const numbers = [item.itemNo, src.productId, src.itemNumber, src.itemNo, src.sku].filter(has).map((v) => String(v).toLowerCase());
+      const texts = [name].concat(numbers);
+      if (!words.every((word) => texts.some((text) => text.indexOf(word) !== -1))) return;
+      let rank = 3;
+      if (numbers.indexOf(query) !== -1 || name === query) rank = 0;
+      else if (name.indexOf(query) === 0) rank = 1;
+      else if (name.indexOf(query) !== -1) rank = 2;
+      matches.push({ item, index, rank });
+    });
+    matches.sort((a, b) => a.rank - b.rank || a.index - b.index);
+    shown = matches.slice(0, 6).map((m) => m.item);
+    shown.forEach((item) => {
+      const key = itemKey(item);
+      const src = item.source || {};
+      const number = has(src.productId) ? String(src.productId) : (has(item.itemNo) && words.some((w) => String(item.itemNo).toLowerCase().indexOf(w) !== -1 && String(item.description || "").toLowerCase().indexOf(w) === -1) ? String(item.itemNo) : "");
+      const area = areaTitle({ code: item.area, name: item.areaName || "" });
+      list.append(el("li", {}, [
+        el("button", { type: "button", class: "inv-count-search-result", "data-search-key": key,
+          onmousedown: (event) => event.preventDefault(),
+          onclick: () => jump(key) }, [
+          el("strong", { text: item.description }),
+          el("span", { text: area + (number ? " · Item " + number : "") }),
+        ]),
+      ]));
+    });
+    if (!matches.length) status.textContent = "No items found. Try another name or item number.";
+    else if (matches.length > shown.length) status.textContent = "Showing " + shown.length + " of " + matches.length + " items. Keep typing to see fewer.";
+    else status.textContent = matches.length === 1 ? "1 item found" : matches.length + " items found";
+  }
+
+  const changed = () => {
+    if (current !== open) return;
+    open.countSearch = input.value;
+    fill();
+  };
+  input.addEventListener("input", changed);
+  input.addEventListener("search", changed);
+  input.addEventListener("focus", () => { focused = true; markSearching(); });
+  input.addEventListener("blur", () => { focused = false; markSearching(); });
+  input.addEventListener("keydown", (event) => {
+    if (event.isComposing) return;
+    if (event.key === "Enter") {
+      event.preventDefault();
+      if (shown.length) jump(itemKey(shown[0]));
+    } else if (event.key === "Escape") {
+      event.preventDefault();
+      closeSearch(true);
+    } else if (event.key === "ArrowDown") {
+      const first = list.querySelector("button");
+      if (first) { event.preventDefault(); first.focus(); }
+    }
+  });
+  fill();
+  wrap.syncSearching = markSearching;
+  wrap.clearSearch = () => closeSearch(false);
+  wrap.toggle = toggle;
+  wrap.dispose = unbindViewport;
+  return wrap;
+}
+
+// Going straight to a count box ends the search and brings the keypad back.
+function clearCountSearch() {
+  if (!current || (!current.countSearch && !current.countSearchOpen)) return;
+  const wrap = host && host.querySelector(".inv-count-search");
+  if (wrap && wrap.clearSearch) wrap.clearSearch();
+  current.countSearch = "";
+  current.countSearchOpen = false;
+}
+
 function paintCount(focusActive) {
+  const previousSearch = host && host.querySelector(".inv-count-search");
+  if (previousSearch && previousSearch.dispose) previousSearch.dispose();
   const { required, saver } = current;
   if (!current.layout) current.layout = readCountLayout(ctx.user);
   const item = activeItem();
@@ -872,6 +1098,7 @@ function paintCount(focusActive) {
     return;
   }
   const focus = layout() === "focus";
+  const searchBox = current.custom && current.custom.search ? countSearch() : null;
   paint([
     el("div", { class: "inv-count-bar" }, [
       button("← Back", () => { commitFocus(); go("home"); }, "secondary inv-back"),
@@ -879,11 +1106,20 @@ function paintCount(focusActive) {
       saveLine(),
     ]),
     current.custom && current.custom.banner ? current.custom.banner() : null,
+    current.custom && current.custom.search ? searchBox : null,
     focus ? focusView(item) : listView(area),
     focus ? null : listBar(),
   ].filter(Boolean));
   const root = host.querySelector(".inv");
   root.classList.toggle("inv-counting", true);
+  if (searchBox) {
+    const bar = root.querySelector(".inv-list-status") || root.querySelector(".inv-focus-pad-bar");
+    if (bar) {
+      bar.classList.add("has-count-search");
+      bar.append(searchBox.toggle);
+    }
+    searchBox.syncSearching();
+  }
   root.classList.toggle("inv-focus-mode", focus);
   root.classList.toggle("inv-list-mode", !focus);
   root.classList.toggle("inv-list-pad-hidden", !focus && !!current.listPadHidden);
@@ -1016,6 +1252,7 @@ function paintListBoxes() {
 }
 
 function pickListBox(key, field) {
+  clearCountSearch();
   noteEntry();
   setActive(key, field);
   listDraftFor(key);
@@ -1028,6 +1265,7 @@ function pickListBox(key, field) {
 
 function listPress(k) {
   if (readOnly() || !current || !host || !host.querySelector(".inv-list")) return;
+  clearCountSearch();
   noteEntry();
   const key = current.activeKey;
   if (!key) return;
@@ -1521,7 +1759,7 @@ function focusView(item) {
     }
     const node = el("button", {
       type: "button", class: "inv-focus-box", "data-field": field, "aria-pressed": String(current.field === field), disabled: readOnly(),
-      onclick: () => { noteEntry(); current.field = field; replace = true; showBoxes(); },
+      onclick: () => { clearCountSearch(); noteEntry(); current.field = field; replace = true; showBoxes(); },
     }, [el("span", { class: "inv-focus-label", text: label }), el("span", { class: "inv-focus-value" })]);
     boxes[field] = node;
     return node;
@@ -1634,7 +1872,7 @@ function focusView(item) {
       if (shown) shown.textContent = countText(neighbor) || (neighbor.area !== current.area ? neighbor.area + " " + neighbor.areaName : "");
     });
   };
-  current.focusKeys = { press, advance, previous };
+  current.focusKeys = { press(k) { clearCountSearch(); press(k); }, advance, previous };
   showBoxes();
   const card = view.querySelector(".inv-focus-card");
   addSwipe(card, (step) => goTo(at + step));

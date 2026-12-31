@@ -315,6 +315,7 @@ function customFor(session) {
   const w = workflowOf(session.workflow);
   return {
     title: w.label,
+    search: true,
     banner: () => {
       const nodes = [B.el("p", { class: "zig-count-title", text: w.label + (session.period ? " · " + session.period : "") })];
       if (session.workflow === "frozen") {
