@@ -469,3 +469,22 @@ button.inv-load-now.inv-refresh-link:disabled { text-decoration: none; cursor: d
   .inv-edit-row.zig-edit-location-row > .inv-edit-moves { grid-column: 3; grid-row: 1; flex-direction: row; align-self: center; }
   .inv-edit-row.zig-edit-location-row > .inv-edit-info > :not(:first-child) { grid-column: 1 / -1; }
 }
+.zig-extra-edit { margin-top: 8px; }
+.zig-extra-title { margin: 4px 0; font-weight: 700; }
+.zig-extra-row { display: grid; grid-template-columns: minmax(0, 2fr) minmax(64px, 1fr) auto; align-items: end; gap: 6px 8px; margin: 4px 0 8px; }
+.zig-extra-badge { display: inline-block; margin: 2px 0; padding: 1px 6px; border-radius: 6px; font-size: 12px; font-weight: 700; background: #eef3fb; }
+.zig-extra-note { grid-column: 1 / -1; margin: 4px 0 0; font-size: 13px; }
+.zig-extra-total { grid-column: 1 / -1; margin: 2px 0 0; font-weight: 700; text-align: right; font-variant-numeric: tabular-nums; }
+.inv-focus .zig-extra-total { text-align: center; }
+
+/* Count boxes and default counts */
+.zig-count-box { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.zig-count-box-label { font-size: 12px; font-weight: 600; color: #444; }
+.zig-count-box-inputs { display: flex; gap: 6px; }
+.zig-count-boxes .inv-entry, .zig-count-box-focus { display: flex; flex-wrap: wrap; gap: 8px; }
+.zig-box-total { margin: 4px 0 0; font-size: 13px; font-weight: 600; }
+.inv-qty-box.is-default .inv-qty-value, .inv-focus-box.is-default .inv-focus-value { color: #8a8f98; font-style: italic; }
+.zig-default-tag { display: block; font-size: 10px; color: #8a8f98; text-align: center; }
+.zig-box-edit { margin-top: 6px; display: flex; flex-direction: column; gap: 6px; }
+.zig-box-row, .zig-default-row { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+.zig-box-label, .zig-default-input { max-width: 9em; }
