@@ -1,5 +1,6 @@
 import { escapeHtml } from "./audit-ui.js";
 import { formatCalendarDay, formatTodoDueShort } from "./dates.js";
+import { isPizzaRanchUser, mountMyShifts } from "./my-shifts.js";
 import {
   CUSTOM_LAYOUT_CAP_MESSAGE,
   DEFAULT_CUSTOM_STARTER,
@@ -992,6 +993,11 @@ function widgetNode(id, model, ctx) {
   if (id === "alertFeed") return feedView(model, ctx, { includeWeekTodos: false });
   if (id === "shortcuts") return shortcutsPanel(model);
   if (id === "links") return linksCallout();
+  if (id === "myShifts") {
+    const host = el("div", "my-shifts-host");
+    mountMyShifts(host, ctx || {});
+    return host;
+  }
   return null;
 }
 
@@ -1513,6 +1519,17 @@ function usingCustomLayout(pageCtx) {
   return !!findCustomLayout(pageCtx.layoutConfig, pageCtx.layout);
 }
 
+// My Shifts sits under the Home content for Pizza Ranch people. A custom layout
+// that already places the widget keeps it where it was placed.
+function appendMyShifts(page, model, ctx, custom) {
+  if (!isPizzaRanchUser(ctx && ctx.user, model && model.stores)) return;
+  if (ctx && ctx.lowerState && ctx.lowerState !== "ready") return;
+  if (custom && page.querySelector && page.querySelector('[data-widget="myShifts"]')) return;
+  const host = el("div", "my-shifts-host my-shifts-standalone");
+  mountMyShifts(host, ctx || {});
+  page.appendChild(host);
+}
+
 export function paintHome(root, model, ctx) {
   const pageCtx = ctx || {};
   pageCtx._root = root;
@@ -1549,6 +1566,7 @@ export function paintHome(root, model, ctx) {
       const custom = findCustomLayout(pageCtx.layoutConfig, pageCtx.layout);
       page.appendChild(custom ? customLayoutView(model, pageCtx, custom) : scoreView(model, pageCtx));
     }
+    appendMyShifts(page, model, pageCtx, true);
     root.appendChild(page);
     restoreEditorFocus(root);
     return;
@@ -1569,6 +1587,7 @@ export function paintHome(root, model, ctx) {
     const custom = findCustomLayout(pageCtx.layoutConfig, pageCtx.layout);
     page.appendChild(custom ? customLayoutView(model, pageCtx, custom) : scoreView(model, pageCtx));
   }
+  appendMyShifts(page, model, pageCtx, false);
   root.appendChild(page);
   restoreEditorFocus(root);
 }

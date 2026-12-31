@@ -58,6 +58,7 @@ export function routeFromHash(hash) {
   const head = (parts[0] || "home").toLowerCase();
   if (head === "home") return { name: "home" };
   if (head === "links") return { name: "links" };
+  if (head === "schedule") return { name: "schedule" };
   if (head === "login") return { name: "login" };
   if (head === "reset-password") return { name: "reset-password", query };
   if (head === "password") return { name: "password" };
@@ -219,6 +220,7 @@ export function hashForRoute(route) {
   if (name === "login") return "#/login";
   if (name === "reset-password") return "#/reset-password";
   if (name === "links") return "#/links";
+  if (name === "schedule") return "#/schedule";
   if (name === "password") return "#/password";
   if (name === "photo") return "#/photo";
   if (name === "settings") {
