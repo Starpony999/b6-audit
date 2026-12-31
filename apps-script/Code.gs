@@ -13299,8 +13299,24 @@ function zigSyncLocal_(store, book, catalog) {
     return m ? { sheet: sheet, month: m[1] + m[2] } : null;
   }).filter(function (t) { return t; });
   tabs.sort(function (a, b) { return a.month < b.month ? 1 : a.month > b.month ? -1 : 0; });
+  // The inventory form template is the master list for location-specific items.
+  var templates = [];
+  var primary = book.getSheetByName('2023 Inventory Form');
+  if (primary) templates.push({ sheet: primary });
+  book.getSheets().forEach(function (sheet) {
+    var name = String(sheet.getName()).trim();
+    if (name === '2023 Inventory Form') return;
+    if (!/(^|\s)inventory form$/i.test(name) || /^copy of\s/i.test(name)) return;
+    if (typeof sheet.isSheetHidden === 'function' && sheet.isSheetHidden()) return;
+    templates.push({ sheet: sheet });
+  });
+  tabs = templates.concat(tabs);
   var rows = null;
-  for (var i = 0; i < tabs.length && rows === null; i++) rows = zigReadLocalRows_(tabs[i].sheet);
+  for (var i = 0; i < tabs.length && rows === null; i++) {
+    rows = zigReadLocalRows_(tabs[i].sheet);
+    // An empty template section falls through to the next source.
+    if (i < templates.length && rows !== null && !rows.length) rows = null;
+  }
   if (!rows || !rows.length) return;
 
   var old = Object.create(null);
