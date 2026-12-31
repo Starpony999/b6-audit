@@ -1174,6 +1174,8 @@ function setCompany(companyId) {
   if (!state.user) return;
   writeCompany(localStorage, state.user.email, companyId, accountStores());
   closeAccountMenu();
+  settleHomeStore(localStorage, state.user.email, viewingStores());
+  invalidateHome();
   applyRoute(routeFromHash(location.hash || "#/home"));
 }
 

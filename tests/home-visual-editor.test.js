@@ -362,7 +362,9 @@ test("desktop Home grid CSS uses 4 tracks and phones stack widgets in one column
   assert.match(css, /\.home-widget-handle[\s\S]*min-width:\s*44px/);
   assert.match(css, /\.home-widget-move[\s\S]*min-height:\s*44px/);
   assert.match(css, /@media \(min-width: 1140px\)[\s\S]*\.home-unused-tray[\s\S]*position:\s*sticky/);
-  assert.match(css, /main:has\(\.home-layout-workspace\)\s*\{\s*max-width:\s*1132px;/);
+  assert.match(css, /main:has\(\.home\)\s*\{\s*max-width:\s*1132px;/);
+  assert.match(css, /main:has\(\.home-layout-workspace\)\s*\{\s*max-width:\s*1364px;/);
+  assert.match(css, /\.home-custom-widget-scale \.home-widget-type/);
   assert.match(css, /\.home-unused-list[\s\S]*overflow-x:\s*auto/);
   assert.match(css, /\.home-unused-tray\.is-drop-target/);
   assert.match(salesCss, /\.sales-kpi-label[\s\S]*overflow-wrap:\s*break-word/);

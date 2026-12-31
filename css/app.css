@@ -2380,17 +2380,18 @@ button.cert-picked { outline: 3px solid var(--accent); }
     zoom: var(--home-widget-box-scale, 1);
     transform-origin: top left;
   }
-  .home-custom-widget-scale :is(h1, h2, h3, h4, p, strong, small, label, li, em, .home-quick-app-name, .sales-kpi-label, .sales-kpi-value, .sales-kpi-sub) {
+  .home-custom-widget-scale .home-widget-type {
     zoom: var(--home-widget-type-comp, 1);
   }
-  .home-custom-widget-scale :is(.link-mark, .score-ring, .home-sales-collapse-icon) {
-    zoom: var(--home-widget-type-comp, 1);
+  .home-custom-widget[data-widget="scorecards"] .score-cards,
+  .home-custom-widget[data-widget="scorecards"] .score-card {
+    width: 100%;
   }
   .home-custom-widget[data-widget="scorecards"] .score-card {
     padding: 10px 12px;
   }
-  .home-custom-widget[data-widget="scorecards"] .score-card > p,
-  .home-custom-widget[data-widget="scorecards"] .score-stats p {
+  .home-custom-widget.is-two[data-widget="scorecards"] .score-card > p,
+  .home-custom-widget.is-two[data-widget="scorecards"] .score-stats p {
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
@@ -2415,7 +2416,8 @@ button.cert-picked { outline: 3px solid var(--accent); }
   }
 }
 @media (min-width: 1140px) {
-  main:has(.home-layout-workspace) { max-width: 1132px; }
+  main:has(.home) { max-width: 1132px; }
+  main:has(.home-layout-workspace) { max-width: 1364px; }
   .home-layout-workspace {
     grid-template-columns: 220px minmax(0, 1fr);
     align-items: start;
@@ -2608,6 +2610,8 @@ a.week-line:focus-visible {
   .home-split-3 { grid-template-columns: 1fr 1fr 0.8fr; }
   .home-actions { grid-template-columns: repeat(5, minmax(0, 1fr)); }
   .score-cards { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  .home-score .score-cards,
+  .home-score .score-card { width: 100%; }
 }
 @media (max-width: 699px) {
   .home-layout-panel { right: 0; left: auto; }

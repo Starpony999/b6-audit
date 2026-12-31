@@ -925,6 +925,7 @@ function salesPanelHost(ctx) {
     api: ctx.memoPanels ? memoPanelApi(ctx, "getSalesDashboard") : ctx.api,
     activeStore,
     data: given || null,
+    stores: ctx.stores || [],
   };
   if (!options.data && ctx.memoPanels) {
     const hit = panelMemo.get(panelMemoKey(ctx, "getSalesDashboard"));
@@ -1220,6 +1221,24 @@ function customLayoutView(model, ctx, layout, options) {
   return page;
 }
 
+function markHomeWidgetType(root) {
+  if (!root || typeof root.querySelectorAll !== "function") return;
+  Array.from(root.querySelectorAll(".home-widget-type")).forEach((node) => node.classList.remove("home-widget-type"));
+  const walk = (node) => {
+    if (!node || node.nodeType !== 1) return;
+    const tag = String(node.tagName || "").toUpperCase();
+    const directText = Array.from(node.childNodes || []).some((child) => child.nodeType === 3 && String(child.textContent || "").trim());
+    const control = tag === "BUTTON" || tag === "A" || tag === "INPUT" || tag === "SELECT" || tag === "TEXTAREA" || tag === "SVG" || tag === "IMG";
+    const icon = node.classList && (node.classList.contains("score-ring") || node.classList.contains("link-mark") || node.classList.contains("home-sales-collapse-icon"));
+    if (directText || control || icon) {
+      node.classList.add("home-widget-type");
+      return;
+    }
+    Array.from(node.children || []).forEach(walk);
+  };
+  Array.from(root.children || []).forEach(walk);
+}
+
 function bindHomeWidgetScale(page) {
   clearHomeWidgetScaleWatch();
   if (!page || typeof page.querySelectorAll !== "function") return;
@@ -1231,6 +1250,7 @@ function bindHomeWidgetScale(page) {
       const body = holder.querySelector(".home-custom-widget-body");
       const scaleEl = holder.querySelector(".home-custom-widget-scale");
       if (!body || !scaleEl) return;
+      markHomeWidgetType(scaleEl);
       const actual = body.clientWidth || 0;
       const defaultSize = homeWidgetDefaultSize(holder.dataset.widget);
       const defaultWidth = desktop ? homeWidgetColumnWidth(defaultSize, canvas) : actual;
@@ -1406,6 +1426,7 @@ function layoutEditorView(model, ctx, redraw) {
   const save = el("button", "", "Save");
   save.type = "button";
   save.addEventListener("click", () => {
+    if (!layoutEditor || !name) return;
     layoutEditor.name = name.value;
     const nameErrorText = validateLayoutName(layoutEditor.name);
     if (nameErrorText) {

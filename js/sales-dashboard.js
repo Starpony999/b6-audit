@@ -1682,7 +1682,10 @@ export function renderSalesDashboard(host, options) {
     const d = state.data;
     if (!d) return [];
     const auth = Array.isArray(d.authorizedStores) ? d.authorizedStores : Object.keys(d.stores || {});
-    return STORE_ORDER.filter((code) => auth.indexOf(code) !== -1);
+    const visible = Array.isArray(opts.stores)
+      ? opts.stores.map((store) => String((store && store.code) || store || "").trim().toUpperCase()).filter(Boolean)
+      : [];
+    return STORE_ORDER.filter((code) => auth.indexOf(code) !== -1 && (!visible.length || visible.indexOf(code) !== -1));
   }
 
   let combinedCache = { data: null, byCode: {} };

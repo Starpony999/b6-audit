@@ -127,7 +127,7 @@ function measureScript() {
         return Math.min(min, box.width, box.height);
       }, 999),
       icon: marks[0] ? marks[0].getBoundingClientRect().width : 0,
-      zoom: first ? getComputedStyle(first).zoom : "1",
+      zoom: widget && widget.querySelector(".home-custom-widget-scale") ? getComputedStyle(widget.querySelector(".home-custom-widget-scale")).zoom : "1",
       widgetWidth: widget ? widget.getBoundingClientRect().width : 0,
     };
   })()`;

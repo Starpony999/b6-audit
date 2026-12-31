@@ -144,6 +144,8 @@ test("widget boxes scale from each default, type stays clamped, and the editor m
           assert.equal(home.scorePerRow, 4, JSON.stringify(home));
           assert.ok(home.cardHeight < 260, "wide scorecard should be shorter than a stretched Small card: " + home.cardWidth + "x" + home.cardHeight);
           assert.ok(home.cardWidth > 160, "wide scorecard should use a wider arrangement: " + home.cardWidth + "x" + home.cardHeight);
+          const fill = await page.ev(`(() => { const cards = Array.from(document.querySelectorAll('.home-custom-widget[data-widget="scorecards"] .score-card')); const grid = document.querySelector('.home-custom-widget[data-widget="scorecards"] .score-cards'); if (!cards.length || !grid) return 0; const boxes = cards.map((card) => card.getBoundingClientRect()); return (Math.max(...boxes.map((box) => box.right)) - Math.min(...boxes.map((box) => box.left))) / grid.getBoundingClientRect().width; })()`);
+          assert.ok(fill > 0.96, "large scorecards should fill the row at " + view.width + ": " + fill);
           const wrapped = await page.ev(`Array.from(document.querySelectorAll('.home-custom-widget[data-widget="scorecards"] .score-card > p, .home-custom-widget[data-widget="scorecards"] .score-stats p')).some((node) => node.scrollWidth > node.clientWidth + 1 || node.getBoundingClientRect().height > (parseFloat(getComputedStyle(node).lineHeight) || parseFloat(getComputedStyle(node).fontSize) * 1.4) * 1.35)`);
           assert.equal(wrapped, false, "Large scorecard name and certification lines should stay on one line at " + view.width);
           const week = home.widgets.find((item) => item.id === "weekTodos");
