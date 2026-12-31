@@ -151,6 +151,8 @@ var VIEW_AS_READ_ACTIONS_ = [
   'getGuestComments',
   'getHomeLayoutConfig',
   'getInventoryHome',
+  'getMyShifts',
+  'getStoreSchedule',
   'getInventorySession',
   'listInventoryHistory',
   'getZiggisInventory',
@@ -398,6 +400,8 @@ var READ_ACTIONS_ = {
   getGuestComments: true,
   getHomeLayoutConfig: true,
   getInventoryHome: true,
+  getMyShifts: true,
+  getStoreSchedule: true,
   getInventorySession: true,
   listInventoryHistory: true,
   getZiggisInventory: true,
@@ -571,6 +575,8 @@ function dispatch_(body) {
     if (action === 'submitTeamMemberTuesday') return submitTeamMemberTuesday_(body, user);
     if (action === 'getSalesDashboard') return getSalesDashboard_(user, body);
     if (action === 'getGuestComments') return getGuestComments_(user);
+    if (action === 'getMyShifts') return getMyShifts_(user);
+    if (action === 'getStoreSchedule') return getStoreSchedule_(body, user);
 
     if (action === 'listTemplatesForStore') return listTemplatesForStore_(body, requireCapability_(user, 'audits'));
     if (action === 'beginAudit') return beginAudit_(body, requireCapability_(user, 'audits'));
