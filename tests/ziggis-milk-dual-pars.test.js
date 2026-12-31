@@ -152,8 +152,10 @@ test("backend keeps both milk Pars and uses the draft's order window", () => {
   // Cream has no daily usage: Wed 3, Fri 9.
   assert.equal(fri.snapshot.lines.find((l) => l.id === cream.id).orderQty, 9);
   // No saved window: the next upcoming order day decides.
+  // The backend uses the Chicago day, which can differ from the UTC day.
   const auto = submit({});
-  const want = Z.nextMilkWindow(new Date());
+  const chicagoDay = new Intl.DateTimeFormat("en-US", { timeZone: "America/Chicago", weekday: "short" }).format(new Date());
+  const want = chicagoDay === "Thu" || chicagoDay === "Fri" ? "fri" : "wed";
   assert.equal(auto.snapshot.milkWindow, want);
   assert.equal(auto.snapshot.lines.find((l) => l.id === "m1").orderQty, want === "fri" ? 11 : 19);
 });
