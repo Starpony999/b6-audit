@@ -659,7 +659,9 @@ export function localPrice(item, feed, override) {
 }
 
 // counts: { id: { c: storage, e: onFloor } }. Supplies (J) are not valued.
-export function monthlySnapshot(catalog, counts, period, prices) {
+export function monthlySnapshot(catalog, counts, period, prices, caseSplits) {
+  counts = effectiveCounts(counts, normalizeCaseSplits(caseSplits));
+  const splits = normalizeCaseSplits(caseSplits);
   const p = prices || {};
   const totals = { beverage: 0, food: 0, retail: 0 };
   const add = (type, value) => {
@@ -671,7 +673,7 @@ export function monthlySnapshot(catalog, counts, period, prices) {
     const storage = n0(e.c);
     const floor = n0(e.e);
     const price = n0(item.price);
-    const qty = round6(storage + floor);
+    const qty = (caseSplitFor(splits, item.id) ? round4 : round6)(storage + floor);
     const value = qty * price;
     add(item.type, value);
     return { id: item.id, location: item.location || "", type: item.type || "", category: item.category || "", name: item.name, storage, floor, qty, uom: item.uom || "", price, value: cents(value) };
@@ -679,7 +681,7 @@ export function monthlySnapshot(catalog, counts, period, prices) {
   const local = ((catalog && catalog.local) || []).map((item) => {
     const e = (counts || {})[item.id] || {};
     const storage = n0(e.c), floor = n0(e.e);
-    const qty = round6(storage + floor);
+    const qty = (caseSplitFor(splits, item.id) ? round4 : round6)(storage + floor);
     const priced = localPrice(item, p.feed, (p.overrides || {})[item.id]);
     const price = n0(priced.price);
     const value = qty * price;
@@ -797,4 +799,91 @@ export function vendorCsvName(store, workflow, when) {
 export function orderCsv(store, workflow, lines, when) {
   if (isVendorList(workflow)) return { name: vendorCsvName(store, workflow, when), text: vendorCsv(lines) };
   return { name: goldSealCsvName(store, workflow, when), text: goldSealCsv(lines) };
+}
+
+// ---- two-unit counts (cases plus a smaller unit) -----------------------------
+// Some Monthly Inventory items are counted as whole cases plus a smaller unit,
+// such as sleeves. Managers set the smaller unit's label and how many make one
+// case. The draft keeps the raw entries (sc/sp for Storage, fc/fp for On Floor)
+// and c/e hold the same counts in cases, so older screens keep working.
+
+export const CASE_SPLIT_LABEL_MAX = 20;
+export const CASE_SPLIT_FIELDS = ["sc", "sp", "fc", "fp"];
+
+export function round4(value) {
+  return Math.round(value * 10000) / 10000;
+}
+
+// Settings as saved: { id: { on, label, perCase } }. Bad entries are dropped.
+export function normalizeCaseSplits(saved) {
+  const out = {};
+  const source = saved && typeof saved === "object" ? saved : {};
+  Object.keys(source).forEach((id) => {
+    const s = source[id];
+    if (!/^[A-Za-z0-9_-]{1,40}$/.test(id) || !s || typeof s !== "object") return;
+    const label = typeof s.label === "string" ? s.label.trim() : "";
+    const perCase = Number(s.perCase);
+    const whole = Number.isInteger(perCase) && perCase > 0;
+    out[id] = { on: s.on === true && !!label && whole, label, perCase: whole ? perCase : null };
+  });
+  return out;
+}
+
+export function caseSplitFor(splits, id) {
+  const s = splits && Object.prototype.hasOwnProperty.call(splits, id) ? splits[id] : null;
+  return s && s.on && s.label && s.perCase > 0 ? s : null;
+}
+
+const blank = (v) => v === null || v === undefined || v === "";
+
+// Raw entries for one side ("storage" or "floor"), or null when that side was
+// never entered in two units.
+export function rawSide(entry, side) {
+  const e = entry || {};
+  const a = side === "floor" ? "fc" : "sc";
+  const b = side === "floor" ? "fp" : "sp";
+  if (e[a] === undefined && e[b] === undefined) return null;
+  return { cases: blank(e[a]) ? null : num(e[a]), parts: blank(e[b]) ? null : num(e[b]) };
+}
+
+// Cases plus smaller units, in cases, to 4 places. Blank when both are blank.
+export function splitCases(cases, parts, perCase) {
+  if (blank(cases) && blank(parts)) return null;
+  return round4(n0(cases) + n0(parts) / perCase);
+}
+
+// The case quantity for one side under the current setting.
+export function sideCases(entry, side, split) {
+  const e = entry || {};
+  const stored = side === "floor" ? e.e : e.c;
+  const raw = split ? rawSide(e, side) : null;
+  if (!raw) return blank(stored) ? null : num(stored);
+  return splitCases(raw.cases, raw.parts, split.perCase);
+}
+
+// What the two boxes show: the raw entries, or an older single number as cases.
+export function splitBoxes(entry, side, split) {
+  const raw = rawSide(entry, side);
+  if (raw) return raw;
+  const stored = sideCases(entry, side, null);
+  return { cases: stored, parts: null };
+}
+
+// Counts with c/e recomputed from the raw entries for items counted in two units.
+export function effectiveCounts(counts, splits) {
+  const out = {};
+  Object.keys(counts || {}).forEach((id) => {
+    const entry = counts[id];
+    const split = caseSplitFor(splits, id);
+    if (!split || !entry || typeof entry !== "object") { out[id] = entry; return; }
+    out[id] = Object.assign({}, entry, { c: sideCases(entry, "storage", split), e: sideCases(entry, "floor", split) });
+  });
+  return out;
+}
+
+// "2.25" style text for a converted total, 2 places.
+export function showCases(value) {
+  const n = num(value);
+  if (n === null) return "";
+  return String(Math.round(n * 100) / 100);
 }

@@ -209,8 +209,10 @@ export function countItems(workflow, items, milkWindow) {
       if (item.isLocal) area = { code: "998", name: "Location Specific Items" };
       if (item.uom) meta.push(item.uom);
     }
+    const split = workflow === "monthly" ? Z.caseSplitFor(caseSplits(), item.id) : null;
     return {
       area: area.code, areaName: area.name, itemNo: item.id, description: item.name, fields, meta: meta.join(" · "),
+      caseSplit: split ? { label: split.label, perCase: split.perCase, caseLabel: item.uom || "Case" } : null,
       par: workflow !== "monthly" && workflow !== "frozen" && Z.num(shownPar(workflow, item, milkWindow)) !== null ? shortQty(shownPar(workflow, item, milkWindow)) : "",
       callout: item.callout || (item.coldFoam ? Z.COLD_FOAM_REMINDER : ""), source: item,
     };
@@ -440,6 +442,10 @@ let knownUnitNames = {};
 
 function cleanUnitName(value) {
   return String(value == null ? "" : value).replace(/[\u0000-\u001f\u007f]/g, " ").trim();
+}
+
+function caseSplits() {
+  return Z.normalizeCaseSplits(data && data.caseSplits);
 }
 
 function savedUnitName(unit) {
@@ -997,6 +1003,7 @@ function paintEdit(session, state) {
           isMilk ? box("parFri", Z.milkWindow("fri").parLabel, 8) : null,
           hasPar ? box("usage", "Daily usage", 8) : null,
         ]),
+        session.workflow === "monthly" && !row.isNew ? caseSplitEditor(session, row) : null,
         vendor ? el("div", { class: "inv-row zig-edit-tools" }, [
           button("Par from usage", () => {
             const par = Z.suggestedPar(row.usage);
@@ -1108,6 +1115,85 @@ function paintEdit(session, state) {
   ]);
   attachEditSearch();
   preview();
+}
+
+// Edit: turn on counting an item as cases plus a smaller unit, such as sleeves.
+const CASE_SPLIT_LABEL_MAX = Z.CASE_SPLIT_LABEL_MAX;
+
+function caseSplitEditor(session, row) {
+  const { el, button } = B;
+  const saved = caseSplits()[row.id] || { on: false, label: "", perCase: null };
+  const draft = { on: !!saved.on, label: saved.label || "", perCase: saved.perCase ? String(saved.perCase) : "" };
+  const box = el("div", { class: "zig-split-edit", "data-split-id": String(row.id) });
+  const status = el("p", { class: "zig-split-status", role: "status" });
+  const caseWord = (row.item && row.item.uom) || "Case";
+
+  const draw = () => {
+    box.textContent = "";
+    const toggle = el("input", {
+      type: "checkbox", role: "switch", class: "zig-split-switch", "aria-label": "Count " + row.name + " in two units",
+      disabled: B.readOnly() || null,
+    });
+    toggle.checked = draft.on;
+    toggle.addEventListener("change", () => { draft.on = toggle.checked; status.textContent = ""; draw(); });
+    box.append(el("label", { class: "zig-split-toggle" }, [toggle, el("span", { text: "Count in two units" })]));
+    if (draft.on) {
+      const label = el("input", {
+        type: "text", class: "zig-edit-text zig-split-label", maxlength: "40", value: draft.label,
+        placeholder: "Sleeves", autocomplete: "off", "aria-label": "Smaller unit name for " + row.name,
+      });
+      label.value = draft.label;
+      label.addEventListener("input", () => { draft.label = label.value; status.textContent = ""; });
+      const per = el("input", {
+        type: "text", inputmode: "numeric", class: "inv-edit-par zig-split-per", maxlength: "6", value: draft.perCase,
+        "aria-label": "How many make one " + caseWord + " for " + row.name,
+      });
+      per.value = draft.perCase;
+      per.addEventListener("input", () => { draft.perCase = per.value.trim(); status.textContent = ""; });
+      box.append(
+        el("div", { class: "inv-edit-fields zig-split-fields" }, [
+          el("label", { class: "inv-edit-field" }, [el("span", { text: "Smaller unit name" }), label]),
+          el("label", { class: "inv-edit-field" }, [el("span", { text: "How many in one " + caseWord }), per]),
+        ]),
+        el("p", { class: "muted zig-split-help", text: "Counters enter " + caseWord + " and " + (draft.label.trim() || "the smaller unit") + ". The app writes cases to the sheet." }),
+      );
+    }
+    const save = button("Save two-unit setting", async () => {
+      const label = draft.label.replace(/[\u0000-\u001f\u007f]/g, " ").trim();
+      if (draft.on && !label) { status.textContent = "Name the smaller unit, such as Sleeves."; return; }
+      if (draft.on && Array.from(label).length > CASE_SPLIT_LABEL_MAX) { status.textContent = "The smaller unit name can be up to " + CASE_SPLIT_LABEL_MAX + " characters."; return; }
+      if (draft.on && !/^\d+$/.test(draft.perCase)) { status.textContent = "Enter how many " + (label || "smaller units") + " make one " + caseWord + ", as a whole number."; return; }
+      if (draft.on && Number(draft.perCase) < 1) { status.textContent = "How many in one " + caseWord + " should be 1 or more."; return; }
+      save.disabled = true;
+      status.textContent = "Saving…";
+      try {
+        const body = { store: store(), id: row.id, on: draft.on };
+        if (draft.on || label) body.label = label;
+        if (draft.on) body.perCase = Number(draft.perCase);
+        const reply = await api("saveZiggisCaseSplit", body);
+        remember({ caseSplits: reply.caseSplits || {}, caseSplitsRevision: reply.caseSplitsRevision });
+        const open = B.count();
+        if (open && open.session && open.session.workflow === "monthly") {
+          await open.saver.flush();
+          const fresh = await api("getZiggisSession", { sessionId: open.session.id });
+          if (fresh && fresh.counts) open.saver.mergeRemote(Object.assign({}, fresh, { counts: toScreen(fresh.counts, open.saver.map || keyMap(open.items)) }));
+          const items = countItems(session.workflow, sourceItems(session.workflow));
+          const before = byId(open.saver.counts);
+          open.saver.map = keyMap(items);
+          open.saver.counts = toScreen(before, open.saver.map);
+          B.setItems(items);
+        }
+        status.textContent = draft.on ? "Saved. Counters see " + caseWord + " and " + label + "." : "Saved. This item is counted in " + caseWord + " only.";
+      } catch (err) {
+        save.disabled = false;
+        status.textContent = err.message;
+      }
+    }, "secondary zig-split-save");
+    if (!B.readOnly()) box.append(save);
+    box.append(status);
+  };
+  draw();
+  return box;
 }
 
 function otherItems(session, state) {
@@ -1496,7 +1582,7 @@ function monthlyReview(session, saver) {
   const snap = () => {
     const overrides = {};
     data.catalog.local.forEach((i) => { const v = Z.num(saver.orders["p:" + i.id]); if (v !== null) overrides[i.id] = v; });
-    return Z.monthlySnapshot(data.catalog, byId(saver.counts), session.period, { feed, overrides });
+    return Z.monthlySnapshot(data.catalog, byId(saver.counts), session.period, { feed, overrides }, caseSplits());
   };
   const refresh = () => { totalsBox.textContent = ""; totalsBox.append(totalsTable(snap().totals, last)); };
   const local = el("div", { class: "card" }, [
