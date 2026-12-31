@@ -729,6 +729,7 @@ function dispatch_(body) {
     if (action === 'saveZiggisItems') return saveZiggisItems_(body, requireCapability_(user, 'inventory'));
     if (action === 'saveZiggisFloorOrder') return saveZiggisFloorOrder_(body, requireCapability_(user, 'inventory'));
     if (action === 'saveZiggisUnitName') return saveZiggisUnitName_(body, requireCapability_(user, 'inventory'));
+    if (action === 'saveZiggisCaseSplit') return saveZiggisCaseSplit_(body, requireCapability_(user, 'inventory'));
     if (action === 'saveZiggisParSheet') return saveZiggisParSheet_(body, requireCapability_(user, 'inventory'));
     if (action === 'submitZiggisPortal') return submitZiggisPortal_(body, requireCapability_(user, 'inventory'));
     if (action === 'getZiggisOrderJob') return getZiggisOrderJob_(body, requireCapability_(user, 'inventory'));
@@ -12455,6 +12456,130 @@ function saveZiggisUnitName_(body, user) {
   return { ok: true, store: store, unitNames: saved.names, unitNamesRevision: saved.revision };
 }
 
+// Monthly Inventory items counted as cases plus a smaller unit (such as
+// sleeves), one record per store, separate from the catalog and every count.
+function zigCaseSplitRecord_(store) {
+  var entry = zigFind_(store + ':caseSplit');
+  var saved = entry ? zigData_(entry) : null;
+  var items = {};
+  var source = saved && saved.items && typeof saved.items === 'object' ? saved.items : {};
+  Object.keys(source).forEach(function (id) {
+    var s = source[id];
+    if (!/^[A-Za-z0-9_-]{1,40}$/.test(id) || !s || typeof s !== 'object') return;
+    var label = typeof s.label === 'string' ? s.label.trim() : '';
+    var perCase = Number(s.perCase);
+    var whole = Math.floor(perCase) === perCase && perCase > 0;
+    items[id] = { on: s.on === true && !!label && whole, label: label, perCase: whole ? perCase : null };
+  });
+  return { items: items, revision: entry ? Number(entry.revision) || 0 : 0 };
+}
+
+function zigCaseSplitFor_(splits, id) {
+  var s = splits && Object.prototype.hasOwnProperty.call(splits, id) ? splits[id] : null;
+  return s && s.on && s.label && s.perCase > 0 ? s : null;
+}
+
+function zigRound4_(v) { return Math.round(v * 10000) / 10000; }
+
+function zigBlank_(v) { return v === null || v === undefined || v === ''; }
+
+// Raw two-unit entries for one side, or null when that side was never entered that way.
+function zigRawSide_(entry, side) {
+  var e = entry || {};
+  var a = side === 'floor' ? 'fc' : 'sc';
+  var b = side === 'floor' ? 'fp' : 'sp';
+  if (e[a] === undefined && e[b] === undefined) return null;
+  return { cases: zigBlank_(e[a]) ? null : inventoryNumber_(e[a]), parts: zigBlank_(e[b]) ? null : inventoryNumber_(e[b]) };
+}
+
+function zigSplitCases_(cases, parts, perCase) {
+  if (zigBlank_(cases) && zigBlank_(parts)) return null;
+  return zigRound4_(zigN_(cases) + zigN_(parts) / perCase);
+}
+
+function zigSideCases_(entry, side, split) {
+  var e = entry || {};
+  var stored = side === 'floor' ? e.e : e.c;
+  var raw = split ? zigRawSide_(entry, side) : null;
+  if (!raw) return zigBlank_(stored) ? null : inventoryNumber_(stored);
+  return zigSplitCases_(raw.cases, raw.parts, split.perCase);
+}
+
+function zigSameAmount_(a, b) {
+  if (zigBlank_(a) || zigBlank_(b)) return zigBlank_(a) && zigBlank_(b);
+  return Number(a) === Number(b);
+}
+
+// Keeps c and e in cases after a setting changes, using the raw entries.
+// Turning the setting off freezes the converted cases and keeps the raw entries
+// so turning it back on shows them again.
+function zigRefreshCaseSplitDrafts_(store, id, before, after, user) {
+  var was = zigCaseSplitFor_(before, id);
+  var now = zigCaseSplitFor_(after, id);
+  if (!!was === !!now && (!now || was.perCase === now.perCase)) return;
+  zigSessions_(store).forEach(function (session) {
+    if (session.status !== 'draft' || session.workflow !== 'monthly') return;
+    var data = zigData_(session);
+    var counts = data.counts || {};
+    var entry = counts[id];
+    if (!entry || typeof entry !== 'object') return;
+    var next = Object.assign({}, entry);
+    ['storage', 'floor'].forEach(function (side) {
+      var key = side === 'floor' ? 'e' : 'c';
+      var raw = zigRawSide_(entry, side);
+      if (now) {
+        if (raw) next[key] = zigSplitCases_(raw.cases, raw.parts, now.perCase);
+      } else if (was && raw) {
+        next[key] = zigSplitCases_(raw.cases, raw.parts, was.perCase);
+      }
+    });
+    if (zigSameAmount_(next.c, entry.c) && zigSameAmount_(next.e, entry.e)) return;
+    counts[id] = next;
+    data.counts = counts;
+    zigWrite_(session, { revision: (Number(session.revision) || 0) + 1 }, data);
+  });
+}
+
+function saveZiggisCaseSplit_(body, user) {
+  var store = requireZigStore_(user, body.store);
+  var id = typeof body.id === 'string' ? body.id.trim() : '';
+  if (!/^[A-Za-z0-9_-]{1,40}$/.test(id)) throw fail_('That item was not recognized.', 'bad-request');
+  var catalog = zigCatalog_(store);
+  var known = (catalog.monthly || []).concat(catalog.local || []).some(function (item) { return String(item.id) === id; });
+  if (!known) throw fail_('That item is not on the Monthly Inventory list.', 'bad-request');
+  if (typeof body.on !== 'boolean') throw fail_('Choose on or off.', 'bad-request');
+  var saved = zigCaseSplitRecord_(store);
+  var old = Object.prototype.hasOwnProperty.call(saved.items, id) ? saved.items[id] : { on: false, label: '', perCase: null };
+  var label = old.label;
+  if (body.label !== undefined) {
+    if (typeof body.label !== 'string') throw fail_('Type a name for the smaller unit.', 'bad-request');
+    label = body.label.replace(/[\u0000-\u001f\u007f]/g, ' ').trim();
+  }
+  if (Array.from(label).length > 20) throw fail_('The smaller unit name can be up to 20 characters.', 'bad-request');
+  var perCase = old.perCase;
+  if (body.perCase !== undefined && body.perCase !== null && body.perCase !== '') {
+    var n = typeof body.perCase === 'number' ? body.perCase : (/^\d+$/.test(String(body.perCase).trim()) ? Number(String(body.perCase).trim()) : NaN);
+    if (!(Math.floor(n) === n && n > 0 && n <= 100000)) throw fail_('Enter how many make one case as a whole number, 1 or more.', 'bad-request');
+    perCase = n;
+  } else if (body.perCase === null || body.perCase === '') {
+    perCase = null;
+  }
+  if (body.on && !label) throw fail_('Name the smaller unit, such as Sleeves.', 'bad-request');
+  if (body.on && !(perCase > 0)) throw fail_('Enter how many ' + label + ' make one case.', 'bad-request');
+  var next = { on: body.on, label: label, perCase: perCase };
+  if (old.on !== next.on || old.label !== next.label || old.perCase !== next.perCase) {
+    var before = {};
+    before[id] = old;
+    saved.items[id] = next;
+    var written = zigPut_(store, 'caseSplit', { items: saved.items }, user);
+    saved.revision = written ? Number(written.revision) || saved.revision + 1 : saved.revision + 1;
+    var after = {};
+    after[id] = next;
+    zigRefreshCaseSplitDrafts_(store, id, before, after, user);
+  }
+  return { ok: true, store: store, caseSplits: saved.items, caseSplitsRevision: saved.revision };
+}
+
 // Locations, Pars, and daily usage. A location follows the item's name into
 // the other lists, so the monthly count walks the same shelves.
 // Milk and Pepsi items can also be added, renamed, and removed.
@@ -13114,6 +13239,12 @@ function getZiggisInventory_(body, user) {
     out.unitNames = unitNames.names;
     out.unitNamesRevision = unitNames.revision;
   }
+  // Two-unit settings are only used for items that have them. If they cannot be read, the count still opens.
+  try {
+    var caseSplits = zigCaseSplitRecord_(store);
+    out.caseSplits = caseSplits.items;
+    out.caseSplitsRevision = caseSplits.revision;
+  } catch (err) { console.error('Ziggi two-unit settings could not be read.'); }
   return out;
 }
 
@@ -13125,7 +13256,46 @@ function getZiggisSession_(body, user) {
   return out;
 }
 
-function zigMergeCounts_(current, patch) {
+// Two-unit entries. A screen that counts in two units sends caseSplit: true
+// with the raw cases and smaller units (sc/sp for Storage, fc/fp for On Floor).
+// Any other screen sends cases only: if it changes a side, that side's raw
+// entries become the cases it sent; if it leaves a side as it was, they stay.
+function zigSplitFields_(before, entry, next, splits, id) {
+  var raw = {};
+  // A screen that counts in two units sends the raw fields; older screens never do.
+  var aware = ['sc', 'sp', 'fc', 'fp'].some(function (k) { return entry[k] !== undefined; });
+  var sides = [['storage', 'c', 'sc', 'sp'], ['floor', 'e', 'fc', 'fp']];
+  sides.forEach(function (side) {
+    var a = side[2], b = side[3];
+    if (aware && (entry[a] !== undefined || entry[b] !== undefined)) {
+      raw[a] = zigBlank_(entry[a]) ? null : zigAmount_(entry[a], 'Count');
+      raw[b] = zigBlank_(entry[b]) ? null : zigAmount_(entry[b], 'Count');
+    } else if (before && (before[a] !== undefined || before[b] !== undefined)) {
+      raw[a] = before[a] === undefined ? null : before[a];
+      raw[b] = before[b] === undefined ? null : before[b];
+    }
+  });
+  var split = splits ? zigCaseSplitFor_(splits, id) : null;
+  if (!aware || !split) {
+    sides.forEach(function (side) {
+      var a = side[2], b = side[3];
+      if (raw[a] === undefined) return;
+      if (!before || !zigSameAmount_(next[side[1]], before[side[1]])) {
+        raw[a] = next[side[1]];
+        raw[b] = null;
+      }
+    });
+  }
+  Object.keys(raw).forEach(function (k) { next[k] = raw[k]; });
+  if (split) {
+    sides.forEach(function (side) {
+      if (raw[side[2]] !== undefined) next[side[1]] = zigSplitCases_(raw[side[2]], raw[side[3]], split.perCase);
+    });
+  }
+  return next;
+}
+
+function zigMergeCounts_(current, patch, splits) {
   var keys = Object.keys(patch || {});
   if (keys.length > INVENTORY_MAX_ITEMS_) throw fail_('Too many items at once.', 'bad-request');
   keys.forEach(function (key) {
@@ -13135,7 +13305,13 @@ function zigMergeCounts_(current, patch) {
     var c = zigAmount_(entry.c, 'Count');
     var e = zigAmount_(entry.e, 'Count');
     if (c === null && e === null) { delete current[id]; return; }
-    current[id] = { c: c, e: e };
+    var before = current[id];
+    // Entries saved with the marker by an earlier build lose it.
+    if (before && before.caseSplit !== undefined) { before = Object.assign({}, before); delete before.caseSplit; }
+    var next = { c: c, e: e };
+    if (splits) zigSplitFields_(before, entry, next, splits, id);
+    else if (before) ['sc', 'sp', 'fc', 'fp'].forEach(function (k) { if (before[k] !== undefined) next[k] = before[k]; });
+    current[id] = next;
   });
   return current;
 }
@@ -13144,8 +13320,10 @@ function zigMergeCounts_(current, patch) {
 // and send e as null. Keep the On Floor count they did not show.
 function zigMergeSessionCounts_(entry, current, patch) {
   if (entry.workflow !== 'monthly' || !patch || typeof patch !== 'object') return zigMergeCounts_(current, patch);
+  var splits = null;
+  try { splits = zigCaseSplitRecord_(String(entry.store)).items; } catch (err) { splits = {}; }
   var keys = Object.keys(patch);
-  if (keys.length > INVENTORY_MAX_ITEMS_) return zigMergeCounts_(current, patch);
+  if (keys.length > INVENTORY_MAX_ITEMS_) return zigMergeCounts_(current, patch, splits);
   var copy = null;
   keys.forEach(function (key) {
     if (key.indexOf('998|') !== 0) return;
@@ -13155,7 +13333,7 @@ function zigMergeSessionCounts_(entry, current, patch) {
     copy = copy || Object.assign({}, patch);
     copy[key] = Object.assign({}, incoming, { e: before.e });
   });
-  return zigMergeCounts_(current, copy || patch);
+  return zigMergeCounts_(current, copy || patch, splits);
 }
 
 function zigMergeOrders_(current, patch) {
@@ -13349,17 +13527,28 @@ function zigSnapshot_(store, workflow, catalog, settings, feed, counts, orders, 
       if (k) totals[k] += v;
     };
     snap.period = period;
+    // Items counted in two units: cases come from the raw entries and the current per-case.
+    var splits = {};
+    try { splits = zigCaseSplitRecord_(store).items; } catch (err) { splits = {}; }
+    var sideQty = function (item, e, side) {
+      var split = zigCaseSplitFor_(splits, item.id);
+      var v = split ? zigSideCases_(e, side, split) : (side === 'floor' ? e.e : e.c);
+      return zigN_(v);
+    };
+    var sumQty = function (item, storage, floor) {
+      return (zigCaseSplitFor_(splits, item.id) ? zigRound4_ : function (v) { return Math.round(v * 1000000) / 1000000; })(storage + floor);
+    };
     snap.rows = catalog.monthly.map(function (item) {
       var e = counts[item.id] || {};
-      var storage = zigN_(e.c), floor = zigN_(e.e), price = zigN_(item.price);
-      var qty = Math.round((storage + floor) * 1000000) / 1000000;
+      var storage = sideQty(item, e, 'storage'), floor = sideQty(item, e, 'floor'), price = zigN_(item.price);
+      var qty = sumQty(item, storage, floor);
       add(item.type, qty * price);
       return { id: item.id, location: item.location || '', type: item.type || '', category: item.category || '', name: item.name, storage: storage, floor: floor, qty: qty, uom: item.uom || '', price: price, value: zigCents_(qty * price) };
     });
     snap.local = catalog.local.map(function (item) {
       var e = counts[item.id] || {};
-      var storage = zigN_(e.c), floor = zigN_(e.e);
-      var qty = Math.round((storage + floor) * 1000000) / 1000000;
+      var storage = sideQty(item, e, 'storage'), floor = sideQty(item, e, 'floor');
+      var qty = sumQty(item, storage, floor);
       var typed = inventoryNumber_(orders['p:' + item.id]);
       var fed = (feed.prices || {})[item.id];
       var source = typed !== null ? 'manual' : fed ? 'invoice' : 'catalog';
