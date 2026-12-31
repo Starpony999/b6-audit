@@ -63,6 +63,11 @@ export function friendlyClock(value) {
 
 export function scheduleSummary(template) {
   const item = template || {};
+  if (String(item.scheduleKind || "") === "weekly") {
+    const days = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
+    const day = Number(item.weeklyDay);
+    return "Weekly, complete by " + (days[day] || "Thursday");
+  }
   if (String(item.scheduleKind || "") === "windows") {
     const from = friendlyClock(item.windowFrom) || String(item.windowFrom || "");
     const to = friendlyClock(item.windowTo) || String(item.windowTo || "");
@@ -183,6 +188,7 @@ export function statusLabel(status) {
   if (status === "overdue") return "Overdue";
   if (status === "done") return "Done";
   if (status === "done_issues") return "Done with issues";
+  if (status === "missed") return "Missed";
   return "Due";
 }
 

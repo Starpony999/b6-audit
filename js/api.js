@@ -1,4 +1,5 @@
 import { SCRIPT_URL } from "./config.js";
+import { storeIpadRequestToken, STORE_IPAD_SESSION_KEY } from "./store-ipad.js";
 import {
   VIEW_AS_BLOCKED_MESSAGE,
   clearViewAs,
@@ -45,8 +46,22 @@ export function scriptConfigured() {
   return !!activeScriptUrl();
 }
 
+// On a store iPad, the person who tapped their name has a short session kept
+// in sessionStorage. It is used instead of any normal sign-in on the device.
 export function getToken() {
+  try {
+    const kiosk = storeIpadRequestToken(sessionStore());
+    if (kiosk) return kiosk;
+  } catch (err) {}
   try { return localStorage.getItem(TOKEN_KEY) || ""; } catch (err) { return ""; }
+}
+
+export function usingStoreIpadSession() {
+  try { return !!storeIpadRequestToken(sessionStore()); } catch (err) { return false; }
+}
+
+function clearStoreIpadSession() {
+  try { const store = sessionStore(); if (store) store.removeItem(STORE_IPAD_SESSION_KEY); } catch (err) {}
 }
 
 export function setToken(token) {
@@ -154,7 +169,15 @@ async function sendApi(action, payload, opts) {
   if (!data || data.ok === false) {
     const err = new Error((data && data.message) || "The request was not accepted.");
     err.code = (data && data.error) || "error";
-    if (err.code === "unauthorized" || err.code === "session-expired") {
+    if (err.code === "store-ipad-revoked" && typeof window !== "undefined" && typeof window.dispatchEvent === "function") {
+      try { window.dispatchEvent(new CustomEvent("b6-store-ipad-revoked")); } catch (eventErr) {}
+    }
+    if ((err.code === "unauthorized" || err.code === "session-expired") && usingStoreIpadSession()) {
+      clearStoreIpadSession();
+      if (typeof window !== "undefined" && typeof window.dispatchEvent === "function") {
+        try { window.dispatchEvent(new CustomEvent("b6-store-ipad-signed-out")); } catch (eventErr) {}
+      }
+    } else if (err.code === "unauthorized" || err.code === "session-expired") {
       clearToken();
       clearViewAs(sessionStore());
       try { clearScreenCaches(); } catch (cacheErr) {}
@@ -235,4 +258,23 @@ export function batchResult(result) {
     throw err;
   }
   return result;
+}
+
+// Sends an action with a specific session token (used to sign out a store
+// iPad session that was already cleared from this device).
+export async function apiWithToken(action, token, payload) {
+  const url = activeScriptUrl();
+  if (!url || !token) return null;
+  try {
+    const response = await fetch(url, {
+      method: "POST",
+      redirect: "follow",
+      keepalive: true,
+      headers: { "Content-Type": "text/plain;charset=utf-8" },
+      body: JSON.stringify(Object.assign({ action, token }, payload || {})),
+    });
+    return JSON.parse(await response.text());
+  } catch (err) {
+    return null;
+  }
 }

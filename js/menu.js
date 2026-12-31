@@ -172,6 +172,15 @@ export function resolvedMenuItem(id, ctx) {
 }
 
 export function groupedMenu(ctx) {
+  // Store iPad: only Checklists, To-Dos, and My Schedule.
+  const kiosk = (ctx && ctx.storeIpad) || (typeof document !== "undefined" && document.documentElement && document.documentElement.classList.contains("store-ipad-person"));
+  if (kiosk) {
+    return [
+      { type: "item", groupId: "top", item: Object.assign({}, MENU_ITEMS.checklists) },
+      { type: "item", groupId: "top", item: Object.assign({}, MENU_ITEMS.todos) },
+      { type: "item", groupId: "top", item: { id: "my-schedule", nav: "store-ipad-schedule", href: "#/my-schedule", label: "My Schedule", icon: "7shifts" } },
+    ];
+  }
   const rows = [];
   MENU_GROUPS.forEach((group) => {
     const items = group.items.map((id) => resolvedMenuItem(id, ctx)).filter((item) => item && menuItemVisible(item.id, ctx));

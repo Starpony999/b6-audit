@@ -1,4 +1,6 @@
-import { api, apiBatch, batchResult, clearToken, getToken, scriptConfigured, sendKeepalive, setToken } from "./api.js";
+import { api, apiBatch, apiWithToken, batchResult, clearToken, getToken, scriptConfigured, sendKeepalive, setToken } from "./api.js";
+import { createStoreIpadController } from "./store-ipad-controller.js";
+import { mountMyShifts, resetMyShiftsMemo } from "./my-shifts.js";
 import { captureValuesById, focusedControl, restoreValuesById, sameJson } from "./refresh-guard.js";
 import { dateInputValue, formatCalendarDay, formatChicagoWhen, formatTodoDueShort, effectiveTodoDueTime } from "./dates.js";
 import {
@@ -223,7 +225,7 @@ import {
 } from "./login-submit.js";
 import { bindForgotPassword, isResetRoute, resetParamsFromHash } from "./forgot-password.js";
 
-const VIEWS = ["login", "password", "photo", "settings", "feedback", "home", "social", "funzone", "handbook", "templates", "users", "audit", "todos", "mytodos", "pastdue", "start", "builder", "builder-detail", "builder-checklists", "certs", "cert-builder", "logs", "bills", "inventory", "ziggis-quiz", "daily-recap", "snapshots", "schedule", "team-member-tuesday", "news"];
+const VIEWS = ["store-ipad", "store-ipad-schedule", "login", "password", "photo", "settings", "feedback", "home", "social", "funzone", "handbook", "templates", "users", "audit", "todos", "mytodos", "pastdue", "start", "builder", "builder-detail", "builder-checklists", "certs", "cert-builder", "logs", "bills", "inventory", "ziggis-quiz", "daily-recap", "snapshots", "schedule", "team-member-tuesday", "news"];
 
 let photoModal = { open() {}, close() {}, isOpen() { return false; } };
 let photoGate = null;
@@ -461,7 +463,7 @@ function holdDestination(next) {
 
 function go(route, opts) {
   let next = route;
-  const forced = forcedSessionRoute(state.user, route, state.viewingAs);
+  const forced = storeIpad && storeIpad.isDevice() ? null : forcedSessionRoute(state.user, route, state.viewingAs);
   if (forced) {
     if (forced.remember) rememberDestination(route);
     next = { name: forced.name };
@@ -641,11 +643,15 @@ function applyRoute(route) {
   rewriteLegacySchedulesHash();
   rewriteLegacyIssuesHash();
   rewriteLegacyLinksHash();
+  if (storeIpad && storeIpad.isDevice()) {
+    const wanted = routeFromHash(location.hash || "#/home");
+    if (storeIpad.guardRoute(wanted)) return;
+  }
   if (holdRecapLeave(location.hash || "#/home")) return;
   route = routeFromHash(location.hash || "#/home");
   state.focusedStore = "";
   state.storeFocusSet = false;
-  const forced = forcedSessionRoute(state.user, route, state.viewingAs);
+  const forced = storeIpad && storeIpad.isDevice() ? null : forcedSessionRoute(state.user, route, state.viewingAs);
   if (forced) {
     if (forced.remember) rememberDestination(route);
     const hash = hashForRoute({ name: forced.name });
@@ -665,7 +671,8 @@ function applyRoute(route) {
     showHome();
     return;
   }
-  if (state.user && !canOpenScreen(state.user, route.name)) {
+  const kioskChecklist = storeIpad && storeIpad.isPerson() && ["logs", "logs-fill", "logs-open"].indexOf(route.name) !== -1;
+  if (state.user && !kioskChecklist && !canOpenScreen(state.user, route.name)) {
     if ((location.hash || "") !== "#/home") history.replaceState(null, "", "#/home");
     activate("home");
     showHome();
@@ -682,6 +689,7 @@ function applyRoute(route) {
   }
   activate(route.name, route);
   shownHash = location.hash || "#/home";
+  if (storeIpad && storeIpad.isDevice()) storeIpad.onRoute(route);
   if (route.name === "home") showHome();
   if (route.name === "photo") renderPhotoGate();
   if (route.name === "settings") renderSettingsPage(route);
@@ -1068,6 +1076,7 @@ function paintSettingsPage(route, people, peopleError, peopleLoading) {
     onCompany: setCompany,
     onLayout: () => refreshTheme(),
     onLogout: () => logout(),
+    storeIpad: Object.assign({ api }, storeIpad ? storeIpad.settingsContext() : {}),
     onPhoto: () => photoModal.open(),
     onRemovePhoto: removeProfilePhoto,
     onUser: (user) => {
@@ -1264,6 +1273,7 @@ function paintLinks() {
     user: state.user,
     stores: state.user ? viewingStores() : [],
     handbook: state.user && state.user.handbook,
+    storeIpad: !!(storeIpad && storeIpad.isPerson()),
   });
 }
 
@@ -1427,6 +1437,10 @@ function acceptSession(data) {
   resetRecapAutoOpen();
   resetTodoPopup();
   setToken(data.token);
+  if (storeIpad && storeIpad.isDevice()) {
+    storeIpad.afterPasswordLogin(data);
+    return;
+  }
   state.viewingAs = null;
   state.user = withNewsFlags(data.user, data);
   state.stores = data.stores || [];
@@ -2738,7 +2752,7 @@ function buildMyTodoCard(todo, all) {
   const assigned = document.createElement("p");
   assigned.className = "muted todo-card-assigned";
   assigned.innerHTML = "Assigned to: " + escapeHtml(formatTodoAssignees(todo.assignedTo)) + assignedByYou;
-  if (todoCanReassign(todo) && !state.viewingAs) {
+  if (todoCanReassign(todo) && !state.viewingAs && !(storeIpad && storeIpad.isPerson())) {
     meta.appendChild(todoAssigneeDropdown(todo, "Assigned to:", (saved) => {
       todoAssigneeChoicesCache.delete(todo.todoId);
       if (saved && Array.isArray(saved.todos)) {
@@ -2764,7 +2778,8 @@ function buildMyTodoCard(todo, all) {
   }
   const due = document.createElement("div");
   due.className = "todo-card-due";
-  const dueEditable = todoDueDateCanEdit(todo);
+  // On a store iPad the due date and time are shown, but read-only.
+  const dueEditable = todoDueDateCanEdit(todo) && !(storeIpad && storeIpad.isPerson());
   if (dueLocked) due.innerHTML = todoDueDateLockedHtml(todo, dueText, escapeHtml);
   else if (!dueEditable) due.innerHTML = '<p class="muted todo-due-label">Due: ' + escapeHtml(dueText) + "</p>";
   if (dueEditable) {
@@ -4303,6 +4318,10 @@ async function onPassword(event) {
 
 async function logout() {
   closeChecklistPoster();
+  if (storeIpad && storeIpad.isDevice() && storeIpad.mode() !== "admin-login") {
+    storeIpad.signOutPerson("");
+    return;
+  }
   const previewing = !!state.viewingAs;
   clearViewAs(sessionStorage);
   state.viewingAs = null;
@@ -4536,6 +4555,11 @@ async function init() {
   document.getElementById("refreshPastDue").addEventListener("click", loadPastDue);
   bindPastDueExport();
   bindBuilderControls();
+  if (storeIpad && storeIpad.isDevice() && scriptConfigured()) {
+    state.ready = true;
+    await storeIpad.boot();
+    return;
+  }
   if (!scriptConfigured()) {
     state.ready = true;
     go({ name: "login" }, { replace: true });
@@ -4736,6 +4760,61 @@ async function loadSession() {
     await new Promise((resolve) => setTimeout(resolve, 700));
     return api("me");
   }
+}
+
+
+// ---------- Store iPad mode ----------
+function clearStoreIpadPersonState() {
+  clearScreenCaches();
+  myTodosRequest += 1;
+  clearMyTodosMemory();
+  resetMyShiftsMemo();
+  clearDraft(localStorage);
+  clearDestination();
+}
+
+function renderStoreIpadSchedule(root) {
+  if (!root) return;
+  root.textContent = "";
+  const title = document.createElement("h1");
+  title.textContent = "My Schedule";
+  root.appendChild(title);
+  const device = storeIpad && storeIpad.device();
+  const store = device ? String(device.store || "") : "";
+  if (store === "WZ" || store === "SPZ") {
+    const note = document.createElement("p");
+    note.className = "muted";
+    note.textContent = "Your schedule isn't connected to the app yet. Check When I Work for your shifts.";
+    root.appendChild(note);
+    return;
+  }
+  const host = document.createElement("div");
+  host.className = "my-shifts-host store-ipad-schedule";
+  root.appendChild(host);
+  resetMyShiftsMemo();
+  mountMyShifts(host, { user: state.user, stores: state.stores, api });
+}
+
+var storeIpad = typeof document !== "undefined" ? createStoreIpadController({
+  api,
+  apiWithToken,
+  state,
+  go,
+  applyMe,
+  routeFromHash,
+  openCurrentRoute: () => openCurrentRoute(),
+  clearPersonState: clearStoreIpadPersonState,
+  renderSchedule: renderStoreIpadSchedule,
+  showLogin: (message) => {
+    state.user = null;
+    go({ name: "login" }, { replace: true });
+    setStatus("loginStatus", message || "", false);
+  },
+}) : null;
+
+if (typeof window !== "undefined") {
+  window.addEventListener("b6-store-ipad-signed-out", () => { if (storeIpad) storeIpad.sessionEnded(); });
+  window.addEventListener("b6-store-ipad-revoked", () => { if (storeIpad) storeIpad.deviceRevoked(); });
 }
 
 init();

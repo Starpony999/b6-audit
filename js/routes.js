@@ -62,6 +62,8 @@ export function routeFromHash(hash) {
   if (head === "funzone") return { name: "funzone" };
   if (head === "handbook") return { name: "handbook" };
   if (head === "schedule") return { name: "schedule" };
+  if (head === "store-ipad") return { name: "store-ipad" };
+  if (head === "my-schedule") return { name: "store-ipad-schedule" };
   if (head === "login") return { name: "login" };
   if (head === "reset-password") return { name: "reset-password", query };
   if (head === "password") return { name: "password" };
@@ -227,6 +229,8 @@ export function hashForRoute(route) {
   if (name === "funzone") return "#/funzone";
   if (name === "handbook") return "#/handbook";
   if (name === "schedule") return "#/schedule";
+  if (name === "store-ipad") return "#/store-ipad";
+  if (name === "store-ipad-schedule") return "#/my-schedule";
   if (name === "password") return "#/password";
   if (name === "photo") return "#/photo";
   if (name === "settings") {

@@ -237,7 +237,7 @@ function drawToday(root, data, user, extras, store) {
     go({ name: "logs", store: next });
   });
   if (picker) tools.appendChild(picker);
-  if (hasCapability(user, "logs.report")) {
+  if (hasCapability(user, "logs.report") && !onStoreIpad()) {
     const history = el("a", "button secondary", "History");
     history.href = hashForRoute({ name: "logs-history", store });
     tools.appendChild(history);
@@ -265,7 +265,7 @@ function drawToday(root, data, user, extras, store) {
     followUps.slice(0, 3).forEach((item) => {
       flag.append(el("p", "", item.label + " · " + item.reading + "°F · " + (item.slotLabel || item.dayKey)));
     });
-    if (hasCapabilityAtStore(user, store, "logs.report")) {
+    if (hasCapabilityAtStore(user, store, "logs.report") && !onStoreIpad()) {
       const link = el("a", "", "Review follow-ups");
       link.href = hashForRoute({ name: "logs-history", store });
       flag.appendChild(link);
@@ -287,6 +287,7 @@ function drawToday(root, data, user, extras, store) {
     copy.append(el("strong", "", item.name));
     const bits = [logTypeLabel(item), item.dueLabel || item.slotLabel];
     if (item.completedByName) bits.push(item.completedByName);
+    if (item.jobSignoff) bits.push(item.jobsDone + " of " + item.jobsTotal + " done · " + item.jobsLeft + " left");
     copy.append(el("p", "muted", bits.filter(Boolean).join(" · ")));
     card.append(copy, el("span", "log-pill " + item.status, statusLabel(item.status)));
     root.appendChild(card);
@@ -304,7 +305,107 @@ async function paintFill(root, route, user, token) {
   drawFill(root, data, user, route.store);
 }
 
+function onStoreIpad() {
+  return typeof document !== "undefined" && document.documentElement.classList.contains("store-ipad-person");
+}
+
+function jobWhen(iso) {
+  if (!iso) return "";
+  const date = new Date(iso);
+  if (isNaN(date.getTime())) return "";
+  return date.toLocaleString("en-US", { timeZone: "America/Chicago", weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
+}
+
+function jobProgressBox(data) {
+  const box = el("div", "log-job-progress");
+  box.append(el("strong", "log-job-counts", data.jobsDone + " done · " + data.jobsLeft + " left"));
+  const total = Number(data.jobsTotal) || 0;
+  const bar = el("div", "log-job-bar");
+  const fill = el("span", "");
+  fill.style.width = (total ? Math.round((data.jobsDone / total) * 100) : 0) + "%";
+  bar.appendChild(fill);
+  box.appendChild(bar);
+  if (data.periodEnded) {
+    box.appendChild(el("p", "muted", data.jobsLeft ? data.jobsLeft + (data.jobsLeft === 1 ? " job was" : " jobs were") + " missed." : "Every job was done."));
+  } else {
+    box.appendChild(el("p", "muted", "Each job saves as soon as it is checked. Jobs done so far stay checked until " + (data.weekly ? "the week ends." : "the day ends.")));
+  }
+  const open = data.openJobs || [];
+  if (open.length) {
+    const details = document.createElement("details");
+    details.className = "log-job-open";
+    details.open = !!data.canManageJobs;
+    const summary = document.createElement("summary");
+    summary.textContent = (data.periodEnded ? "Missed jobs (" : "Still open (") + open.length + ")";
+    details.appendChild(summary);
+    const list = document.createElement("ul");
+    open.forEach((label) => list.appendChild(el("li", "", label)));
+    details.appendChild(list);
+    box.appendChild(details);
+  }
+  return box;
+}
+
+function drawJobFill(root, data, user, store) {
+  root.innerHTML = "";
+  root.appendChild(back(hashForRoute({ name: "logs", store: store || data.store }), "← Today's checklists"));
+  root.appendChild(el("h1", "", data.template.name || "Checklist"));
+  root.appendChild(el("p", "log-when", [data.storeLabel || data.store, data.slotLabel].filter(Boolean).join(" · ")));
+  const progress = jobProgressBox(data);
+  root.appendChild(progress);
+  const status = el("p", "muted", "");
+  status.setAttribute("role", "status");
+  const list = el("div", "log-job-list");
+  (data.items || []).forEach((item) => {
+    const line = el("div", "log-line log-job" + (item.checked ? " is-done" : "") + (item.missed ? " is-missed" : ""));
+    const card = el("label", "log-check");
+    const box = document.createElement("input");
+    box.type = "checkbox";
+    box.checked = !!item.checked;
+    box.dataset.itemId = String(item.itemId);
+    if (data.periodEnded || (item.checked && !item.canUncheck)) box.disabled = true;
+    const copy = el("span", "");
+    copy.append(el("strong", "", item.label));
+    if (item.help) copy.append(el("small", "muted", item.help));
+    if (item.checked) {
+      copy.append(el("small", "log-job-credit", "✓ " + (item.checkedByName || "Checked") + (item.checkedAt ? " · " + jobWhen(item.checkedAt) : "")));
+    } else if (item.missed) {
+      copy.append(el("small", "log-job-missed", "Missed"));
+    }
+    card.append(box, copy);
+    line.appendChild(card);
+    box.addEventListener("change", async () => {
+      const want = box.checked;
+      box.disabled = true;
+      status.textContent = "Saving…";
+      try {
+        const saved = await api("saveLogJob", {
+          templateId: data.template.templateId,
+          store: data.store,
+          dayKey: data.dayKey,
+          slotKey: data.slotKey,
+          itemId: item.itemId,
+          checked: want,
+        });
+        drawJobFill(root, saved, user, data.store);
+        const note = root.querySelector(".log-job-list ~ [role=status]");
+        if (note) note.textContent = want ? "Saved." : "Unchecked.";
+      } catch (err) {
+        box.checked = !want;
+        box.disabled = false;
+        status.textContent = err.message || "Could not save.";
+      }
+    });
+    list.appendChild(line);
+  });
+  root.append(list, status);
+}
+
 function drawFill(root, data, user, store) {
+  if (data.jobSignoff) {
+    drawJobFill(root, data, user, store);
+    return;
+  }
   root.innerHTML = "";
   const backHref = hashForRoute({ name: "logs", store: store || data.store });
   root.appendChild(back(backHref, "← Today's checklists"));
@@ -643,13 +744,19 @@ async function paintHistory(root, route, user, extras, token) {
       root.appendChild(card);
     });
   } else root.appendChild(el("p", "muted", "No out-of-range temperatures in this range."));
+  const jobRows = (data.entries || []).filter((row) => row.jobSignoff);
+  if (jobRows.length) {
+    root.appendChild(el("h2", "", "Job checklists"));
+    root.appendChild(el("p", "muted", "Checklists where each job is signed off. Open one to see who did each job and when."));
+    jobRows.forEach((row) => root.appendChild(jobHistoryCard(row)));
+  }
   root.appendChild(el("h2", "", "Completed logs"));
-  const done = (data.entries || []).filter((row) => row.status === "done" || row.status === "done_issues");
+  const done = (data.entries || []).filter((row) => !row.jobSignoff && (row.status === "done" || row.status === "done_issues"));
   if (!done.length) root.appendChild(el("p", "muted", "Nothing completed in this range."));
   done.forEach((row) => root.appendChild(logRunCard(row, user)));
   if (canDeleteRecords(user)) {
     const other = (data.entries || []).filter((row) => {
-      return row.entryId && row.status !== "done" && row.status !== "done_issues";
+      return row.entryId && !row.jobSignoff && row.status !== "done" && row.status !== "done_issues";
     });
     if (other.length) {
       root.appendChild(el("h2", "", "Other saved runs"));
@@ -657,6 +764,37 @@ async function paintHistory(root, route, user, extras, token) {
       other.forEach((row) => root.appendChild(logRunCard(row, user)));
     }
   }
+}
+
+function jobHistoryCard(row) {
+  const card = el("article", "log-card log-job-history");
+  const open = el("a", "log-card-open");
+  open.href = hashForRoute({ name: "logs-fill", templateId: row.templateId, store: row.store, dayKey: calendarDayKey(row.dayKey) || row.dayKey, slotKey: row.slotKey });
+  const copy = el("div", "");
+  copy.append(el("strong", "", row.name));
+  copy.append(el("p", "muted", [row.store, row.weekly ? row.slotLabel : (calendarDayKey(row.dayKey) || row.dayKey)].filter(Boolean).join(" · ")));
+  copy.append(el("p", "log-job-counts", row.jobsDone + " done · " + row.jobsLeft + " left" + (row.missedJobs ? " · " + row.missedJobs + " missed" : "")));
+  const jobs = row.jobs || [];
+  if (jobs.length) {
+    const details = document.createElement("details");
+    const summary = document.createElement("summary");
+    summary.textContent = "Jobs";
+    details.appendChild(summary);
+    const list = document.createElement("ul");
+    list.className = "log-job-detail-list";
+    jobs.forEach((job) => {
+      const text = job.checked
+        ? job.label + " — " + (job.checkedByName || "Checked") + (job.checkedAt ? " · " + jobWhen(job.checkedAt) : "")
+        : job.label + " — " + (job.missed ? "Missed" : "Still open");
+      list.appendChild(el("li", job.missed ? "is-missed" : "", text));
+    });
+    details.appendChild(list);
+    copy.appendChild(details);
+  }
+  open.appendChild(copy);
+  const label = row.status === "missed" ? "Missed" : statusLabel(row.status);
+  card.append(open, el("span", "log-pill " + (row.status || ""), label));
+  return card;
 }
 
 function logRunCard(row, user) {
@@ -983,8 +1121,17 @@ export function drawLogTemplateEditor(root, existing, user, extras, route) {
     storePick.appendChild(label);
   });
   const schedule = document.createElement("select");
-  schedule.append(new Option("Once a day, due by a time", "daily"), new Option("Repeating through the day", "windows"));
-  schedule.value = template.scheduleKind === "windows" ? "windows" : "daily";
+  schedule.append(new Option("Once a day, due by a time", "daily"), new Option("Repeating through the day", "windows"), new Option("Once a week, complete by a day", "weekly"));
+  schedule.value = template.scheduleKind === "windows" || template.scheduleKind === "weekly" ? template.scheduleKind : "daily";
+  const weeklyDay = document.createElement("select");
+  ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"].forEach((dayName, index) => weeklyDay.appendChild(new Option(dayName, String(index))));
+  weeklyDay.value = template.weeklyDay === "" || template.weeklyDay == null ? "4" : String(template.weeklyDay);
+  const signoff = document.createElement("input");
+  signoff.type = "checkbox";
+  signoff.checked = template.jobSignoff === undefined ? template.scheduleKind === "weekly" : !!template.jobSignoff;
+  const signoffLabel = el("label", "choice");
+  signoffLabel.append(signoff, document.createTextNode(" Sign off each job (saves who did it and when)"));
+  let signoffTouched = !!existing;
   const due = document.createElement("input");
   due.type = "time";
   due.value = timeFieldValue(template.dueTime, "10:00");
@@ -1026,7 +1173,10 @@ export function drawLogTemplateEditor(root, existing, user, extras, route) {
   status.setAttribute("role", "status");
   function sync() {
     const windows = schedule.value === "windows";
-    due.parentElement.hidden = windows;
+    const weekly = schedule.value === "weekly";
+    weeklyDay.parentElement.hidden = !weekly;
+    signoffLabel.hidden = kind.value === "temp" || kind.value === "waste";
+    due.parentElement.hidden = windows || weekly;
     every.parentElement.hidden = !windows;
     from.parentElement.hidden = !windows;
     to.parentElement.hidden = !windows;
@@ -1039,13 +1189,22 @@ export function drawLogTemplateEditor(root, existing, user, extras, route) {
       windowFrom: from.value,
       windowTo: to.value,
     });
-    preview.textContent = slots.length
+    if (weekly) {
+      const dayName = weeklyDay.options[Number(weeklyDay.value)].text;
+      const startName = weeklyDay.options[(Number(weeklyDay.value) + 1) % 7].text;
+      preview.textContent = "Each week runs " + startName + " through " + dayName + ". A new copy starts every " + startName + ", and last week's results stay in history.";
+    } else preview.textContent = slots.length
       ? slots.map((slot) => slot.label).join(", ")
       : "Enter a start, an end, and how many hours apart.";
     refreshMoves();
   }
   kind.addEventListener("change", sync);
-  schedule.addEventListener("change", sync);
+  schedule.addEventListener("change", () => {
+    if (!signoffTouched) signoff.checked = schedule.value === "weekly";
+    sync();
+  });
+  weeklyDay.addEventListener("change", sync);
+  signoff.addEventListener("change", () => { signoffTouched = true; });
   applies.addEventListener("change", sync);
   [due, every, from, to].forEach((input) => input.addEventListener("input", sync));
   const save = el("button", "", existing ? "Save checklist" : "Create checklist");
@@ -1064,7 +1223,7 @@ export function drawLogTemplateEditor(root, existing, user, extras, route) {
     help: "Scan with your phone camera to open this checklist",
   }));
   if (locked) {
-    [name, kind, applies, schedule, due, every, from, to, active, add, save, archive].forEach((node) => {
+    [name, kind, applies, schedule, weeklyDay, signoff, due, every, from, to, active, add, save, archive].forEach((node) => {
       if (node) node.disabled = true;
     });
     items.querySelectorAll("input, button").forEach((node) => { node.disabled = true; });
@@ -1075,6 +1234,8 @@ export function drawLogTemplateEditor(root, existing, user, extras, route) {
     labeled("Applies to", applies),
     storePick,
     labeled("Schedule", schedule),
+    labeled("Complete by", weeklyDay),
+    signoffLabel,
     labeled("Due by", due),
     labeled("Every how many hours?", every),
     labeled("From", from),
@@ -1114,6 +1275,8 @@ export function drawLogTemplateEditor(root, existing, user, extras, route) {
         windowEveryHours: every.value,
         windowFrom: from.value,
         windowTo: to.value,
+        weeklyDay: weeklyDay.value,
+        jobSignoff: signoff.checked,
         active: nextActive,
         items: body,
       });

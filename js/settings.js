@@ -1,3 +1,4 @@
+import { renderStoreIpadSettingsCard } from "./store-ipad.js";
 import {
   CUSTOM_LAYOUT_CAP_MESSAGE,
   DEFAULT_HOME_LAYOUT_ID,
@@ -115,7 +116,9 @@ export function renderSettings(root, ctx) {
   const closingCard = renderRecapClosingSettingsCard(user, ctx);
   if (closingCard) root.appendChild(closingCard);
   const handbookCard = renderHandbookSettingsCard(user, ctx);
+  const storeIpadCard = ctx.storeIpad ? renderStoreIpadSettingsCard(user, Object.assign({}, ctx, ctx.storeIpad)) : null;
   if (handbookCard) root.appendChild(handbookCard);
+  if (storeIpadCard) root.appendChild(storeIpadCard);
   root.appendChild(photoCard(user, ctx));
   root.appendChild(mobileCard(user, ctx));
   const companies = companyChoices(stores);
