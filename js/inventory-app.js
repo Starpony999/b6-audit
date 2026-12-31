@@ -2196,6 +2196,20 @@ function addDrag(handle, li, list) {
     li.classList.add("is-dragging");
     const move = (e) => {
       const rows = [...list.children];
+      if (list.classList && list.classList.contains("zig-unit-edit-list")) {
+        if (!rows.length) return;
+        const first = rows[0].getBoundingClientRect();
+        const last = rows[rows.length - 1];
+        if (e.clientY < first.top) { if (rows[0] !== li) list.insertBefore(li, rows[0]); return; }
+        if (e.clientY > last.getBoundingClientRect().bottom) { if (last !== li) list.append(li); return; }
+        const overRow = rows.find((row) => {
+          const box = row.getBoundingClientRect();
+          return e.clientY < box.top + box.height / 2;
+        });
+        if (!overRow) { if (last !== li) list.append(li); return; }
+        if (overRow !== li) list.insertBefore(li, overRow);
+        return;
+      }
       const over = rows.find((row) => {
         const box = row.getBoundingClientRect();
         return e.clientY >= box.top && e.clientY <= box.bottom;

@@ -193,7 +193,7 @@ export function countItems(workflow, items, milkWindow) {
     let fields = ["On hand"];
     let meta = [];
     const loc = Z.parseLocation(item.location);
-    if (loc) meta.push("#" + loc.code + " · Shelf " + loc.shelf);
+    if (loc) meta.push("#" + loc.code);
     if (workflow === "dry") meta.push((item.caseQty || "?") + "/case" + (item.uom ? " · " + item.uom : ""));
     if (workflow === "frozen") {
       area = { code: "F" + String(item.category || "Frozen"), name: item.category || "Frozen" };
@@ -401,9 +401,17 @@ function countBoxEditor(session, state, row) {
   const spot = editSpotOf(state, row);
   const key = spotKey(id, spot);
   const box = el("div", { class: "zig-box-edit", "data-boxes-for": key });
-  const split = splitForEdit(id);
   const draw = () => {
     box.textContent = "";
+    const pending = state.splitDrafts && state.splitDrafts[id];
+    let split = splitForEdit(id);
+    if (pending && splitEntryChanged(pending)) {
+      const d = pending.draft;
+      const saved = pending.saved;
+      const sheetChangeOnly = !!d.on === !!saved.on;
+      if (!sheetChangeOnly) split = d.on ? { on: true, caseLabel: cleanSplitText(d.caseLabel) || "Case", label: cleanSplitText(d.label) || "Smaller unit", perCase: Number(d.perCase) || 1 } : null;
+      else if (d.on && split) split = { on: true, caseLabel: cleanSplitText(d.caseLabel) || "Case", label: cleanSplitText(d.label) || split.label, perCase: Number(d.perCase) || split.perCase };
+    }
     const list = state.spotBoxes[key] || (state.spotBoxes[key] = []);
     const defs = state.spotDefaults[key] || (state.spotDefaults[key] = {});
     const boxIds = list.length >= 2 ? list.map((b) => b.id) : [""];
@@ -471,17 +479,18 @@ function countBoxEditor(session, state, row) {
     });
   };
   draw();
+  box.redrawDefaults = draw;
   return box;
 }
 
-async function saveSpotSettings(state) {
-  if (!spotSettingsChanged(state)) return;
+async function saveSpotSettings(state, only) {
+  if (!only && !spotSettingsChanged(state)) return;
   const start = JSON.parse(state.spotStart || "{\"b\":{},\"d\":{}}");
   const keys = new Set(Object.keys(state.spotBoxes).concat(Object.keys(start.b || {})));
   for (const key of keys) {
     const now = JSON.stringify({ b: state.spotBoxes[key] || [], d: state.spotDefaults[key] || {} });
     const was = JSON.stringify({ b: (start.b || {})[key] || [], d: (start.d || {})[key] || {} });
-    if (now === was) continue;
+    if (only ? !only.includes(key) : now === was) continue;
     const at = key.indexOf("|");
     const id = key.slice(0, at);
     const spot = key.slice(at + 1);
@@ -534,7 +543,7 @@ function withExtraLocations(out) {
       const area = Z.extraAreaCode(x);
       rows.push(Object.assign({}, item, {
         area, areaName: unitLabel(x.unit), extraLoc: x.slot, extra: x, storageOnly: true,
-        meta: ["#" + Z.extraLocationCode(x) + " · Shelf " + x.shelf].concat(item.source && item.source.uom ? [item.source.uom] : []).join(" · "),
+        meta: ["#" + Z.extraLocationCode(x)].concat(item.source && item.source.uom ? [item.source.uom] : []).join(" · "),
       }));
     });
   });
@@ -736,7 +745,7 @@ async function openSession(id) {
   let items = countItems(session.workflow, sourceItems(session.workflow));
   screenPlaces = session.workflow === "monthly" ? extraPlaces(items) : {};
   const saver = createDraftSaver({
-    session, user: B.ctx.user, localSplit: session.workflow === "monthly", counts: toScreen(reply.counts, keyMap(items)), orders: reply.orders,
+    session, user: B.ctx.user, trackReceived: session.workflow === "monthly", localSplit: session.workflow === "monthly", counts: toScreen(reply.counts, keyMap(items)), orders: reply.orders,
     restoreLegacy: session.workflow === "monthly" ? (name, entry) => {
       const id = Z.splitRowId(name.slice(name.indexOf("|") + 1)).id;
       const splits = caseSplits();
@@ -992,9 +1001,6 @@ function applyUnitNamesToScreen(session) {
 function unitNamePanel(session, state, unit) {
   const { el, button } = B;
   const panel = el("div", { class: "zig-unit-name card" });
-  const code = store();
-  const bridge = B;
-
   const draw = (focus) => {
     panel.textContent = "";
     const draft = state.unitRename;
@@ -1043,61 +1049,14 @@ function unitNamePanel(session, state, unit) {
     });
     count();
 
-    const cancel = button("Cancel", () => {
-      if (draft.saving) return;
-      delete state.unitRename;
-      panel.savedNote = "";
-      draw(true);
-    }, "secondary zig-unit-cancel", { disabled: draft.saving });
-
-    const saveName = button(draft.saving ? "Saving\u2026" : "Save name", async () => {
-      if (draft.saving || bridge.readOnly()) return;
-      const name = cleanUnitName(input.value);
-      if (Array.from(name).length > UNIT_NAME_MAX) {
-        draft.error = "A unit name can be up to " + UNIT_NAME_MAX + " characters.";
-        status.textContent = draft.error;
-        return;
-      }
-      if (name === savedUnitName(unit)) {
-        delete state.unitRename;
-        panel.savedNote = "";
-        draw(true);
-        return;
-      }
-      draft.value = input.value;
-      draft.saving = true;
-      draft.error = "";
-      input.disabled = true;
-      saveName.disabled = true;
-      cancel.disabled = true;
-      saveName.textContent = "Saving\u2026";
-      status.textContent = "";
-      try {
-        const reply = await api("saveZiggisUnitName", { store: code, unit, name });
-        if (!reply || !reply.unitNames || reply.store !== code) throw new Error("The unit name was not saved.");
-        const fresh = newestUnitNames({ store: code, unitNames: reply.unitNames, unitNamesRevision: reply.unitNamesRevision });
-        if (B && loader && data && data.store === code) {
-          const newest = fresh;
-          remember({ unitNames: newest.unitNames, unitNamesRevision: newest.unitNamesRevision });
-        }
-        delete state.unitRename;
-        panel.savedNote = name ? "Name saved" : "Name cleared. This is Unit " + unit + " again.";
-        if (data && data.store === code && B && B.route && B.route.store === code) {
-          applyUnitNamesToScreen(session);
-        }
-        if (panel.parentElement) draw(true);
-      } catch (err) {
-        draft.saving = false;
-        draft.error = err && err.code === "unknown-action"
-          ? "Unit names aren't available on the server yet. Your counts are unchanged."
-          : ((err && err.message) || "The unit name was not saved.");
-        if (panel.parentElement) draw(false);
-      }
-    }, "zig-unit-save", { disabled: draft.saving });
-
     input.addEventListener("keydown", (event) => {
-      if (event.key === "Enter" && !event.isComposing) { event.preventDefault(); saveName.click(); }
-      else if (event.key === "Escape") { event.preventDefault(); event.stopPropagation(); cancel.click(); }
+      if (event.key === "Enter" && !event.isComposing) { event.preventDefault(); input.blur(); }
+      else if (event.key === "Escape") {
+        event.preventDefault(); event.stopPropagation();
+        delete state.unitRename;
+        draw(true);
+        if (state.updateUnsaved) state.updateUnsaved();
+      }
     });
 
     panel.append(
@@ -1106,11 +1065,10 @@ function unitNamePanel(session, state, unit) {
         input,
       ]),
       el("div", { class: "zig-unit-help" }, [
-        el("small", { class: "muted", text: "Saves on its own right away. Leave blank to show \u201cUnit " + unit + "\u201d. The unit number, shelf order, and counts stay the same." }),
+        el("small", { class: "muted", text: "Saved with the Save button at the bottom. Leave blank to show \u201cUnit " + unit + "\u201d. The unit number, item order, and counts stay the same." }),
         counter,
       ]),
       status,
-      el("div", { class: "inv-row zig-unit-actions" }, [cancel, saveName]),
     );
     if (focus && input.focus) {
       input.focus();
@@ -1120,6 +1078,342 @@ function unitNamePanel(session, state, unit) {
   panel.syncUnitName = () => { if (!state.unitRename) draw(false); };
   draw(false);
   return panel;
+}
+
+
+// ---- one Save for everything in Edit --------------------------------------
+const cleanSplitText = (v) => String(v == null ? "" : v).replace(/[\u0000-\u001f\u007f]/g, " ").trim();
+
+function splitEditId(row) {
+  return String(row.extraLoc && row.item ? row.item.id : row.id);
+}
+
+function splitDraftFor(state, row) {
+  state.splitDrafts = state.splitDrafts || {};
+  const id = splitEditId(row);
+  if (!state.splitDrafts[id]) {
+    const item = row.item;
+    const originalUnit = Z.defaultSheetUnit(item);
+    const saved = Object.assign({}, caseSplits()[id] || { on: false, caseLabel: "Case", label: "", perCase: null, sheetUnit: originalUnit });
+    const draft = {
+      on: !!saved.on, caseLabel: saved.caseLabel || "Case", label: saved.label || "",
+      perCase: saved.perCase ? String(saved.perCase) : "", sheetUnit: saved.sheetUnit || originalUnit,
+      sheetUnitChosen: saved.sheetUnitChosen === true, chooseSheet: false,
+    };
+    const fillLabels = () => {
+      const fresh = !saved.on && !saved.label && !saved.perCase;
+      const fromUom = Z.splitLabelFor(item);
+      if (!fromUom) return;
+      if (originalUnit === "larger") { if (fresh) draft.caseLabel = fromUom; }
+      else if (!draft.label) { if (fresh) draft.caseLabel = "Case"; draft.label = fromUom; }
+    };
+    if (draft.on) fillLabels();
+    state.splitDrafts[id] = { id, row, item, saved, draft, fillLabels, originalUnit };
+    state.splitDrafts[id].initial = splitSignature(draft);
+  }
+  return state.splitDrafts[id];
+}
+
+function splitSignature(d) {
+  return JSON.stringify([!!d.on, cleanSplitText(d.caseLabel) || "Case", cleanSplitText(d.label), String(d.perCase || "").trim(), d.sheetUnit]);
+}
+
+function splitEntryChanged(entry) {
+  const d = entry.draft;
+  if (!d.on && JSON.parse(entry.initial)[0] === false) return false;
+  return splitSignature(d) !== entry.initial;
+}
+
+function pendingSplitEdits(state) {
+  const active = new Set((state.rows || []).map(splitEditId));
+  return Object.values(state.splitDrafts || {}).filter((e) => active.has(e.id)
+    && (splitEntryChanged(e) || !!(state.saveSteps && state.saveSteps["split:" + e.id])));
+}
+
+function splitValidation(entry) {
+  const d = entry.draft;
+  if (!d.on) return null;
+  const label = cleanSplitText(d.label);
+  const caseLabel = cleanSplitText(d.caseLabel) || "Case";
+  const per = String(d.perCase || "").trim();
+  if (!label) return { text: "Name the smaller unit, such as Sleeves.", field: ".zig-split-label" };
+  if (Array.from(caseLabel).length > Z.CASE_SPLIT_LABEL_MAX) return { text: "The larger unit name can be up to " + Z.CASE_SPLIT_LABEL_MAX + " characters.", field: ".zig-split-case-label" };
+  if (Array.from(label).length > Z.CASE_SPLIT_LABEL_MAX) return { text: "The smaller unit name can be up to " + Z.CASE_SPLIT_LABEL_MAX + " characters.", field: ".zig-split-label" };
+  if (!/^\d+$/.test(per)) return { text: "Enter how many " + label + " make one " + caseLabel + ", as a whole number.", field: ".zig-split-per" };
+  if (Number(per) < 1 || Number(per) > 100000) return { text: "How many in one " + caseLabel + " should be from 1 to 100000.", field: ".zig-split-per" };
+  return null;
+}
+
+function showEditProblem(state, status, message, target) {
+  status.textContent = message;
+  const host = B.host;
+  Array.from(host.querySelectorAll(".zig-edit-error")).forEach((n) => {
+    if (n.classList.contains("zig-edit-error-text")) n.remove();
+    else n.classList.remove("zig-edit-error");
+  });
+  let node = null;
+  if (target && target.unit) node = host.querySelector(".zig-unit-name");
+  else if (target && target.floorId !== undefined) {
+    node = Array.from(host.querySelectorAll("[data-floor-id]")).find((n) => n.getAttribute("data-floor-id") === String(target.floorId)) || null;
+  } else if (target && target.row) {
+    node = Array.from(host.querySelectorAll("[data-edit-id]")).find((n) => n.getAttribute("data-edit-id") === String(target.row.id)) || null;
+  }
+  if (!node) {
+    if (status.scrollIntoView) status.scrollIntoView({ block: "nearest" });
+    return;
+  }
+  node.classList.add("zig-edit-found", "zig-edit-error");
+  const scope = (target.scope && node.querySelector(target.scope)) || node;
+  const messageNode = B.el("p", { class: "zig-edit-error zig-edit-error-text", role: "alert", text: message });
+  scope.append(messageNode);
+  const field = target.field ? scope.querySelector(target.field) : null;
+  node.setAttribute("tabindex", "-1");
+  const scroll = field || messageNode;
+  try { scroll.scrollIntoView({ block: "center", behavior: "auto" }); }
+  catch (err) { if (node.scrollIntoView) node.scrollIntoView(); }
+  try { (field || node).focus({ preventScroll: true }); } catch (err) {}
+}
+
+function validateEditSettings(state, status) {
+  const unit = areaUnit(state.area);
+  if (state.unitRename && Array.from(cleanUnitName(state.unitRename.value)).length > UNIT_NAME_MAX) {
+    showEditProblem(state, status, "Unit " + unit + ": a unit name can be up to " + UNIT_NAME_MAX + " characters.", { unit: true, field: "#zigUnitNameInput" });
+    return false;
+  }
+  for (const entry of pendingSplitEdits(state)) {
+    const problem = splitValidation(entry);
+    if (!problem) continue;
+    const rows = state.rows.filter((r) => splitEditId(r) === entry.id);
+    let row = rows.find((r) => !r.extraLoc) || rows[0] || entry.row;
+    showEditProblem(state, status, row.name + ": " + problem.text, { row, scope: ".zig-split-edit", field: problem.field });
+    return false;
+  }
+  if (state.spotDefaults) {
+    const start = JSON.parse(state.spotStart || '{"b":{},"d":{}}');
+    for (const key of Object.keys(state.spotDefaults)) {
+      const defs = state.spotDefaults[key] || {};
+      for (const bid of Object.keys(defs)) {
+        for (const k of ["c", "sc", "sp"]) {
+          const v = defs[bid][k];
+          if (v === undefined || v === null || v === "") continue;
+          const old = (((start.d || {})[key] || {})[bid] || {})[k];
+          if (String(old) === String(v)) continue;
+          if (/^(\d+\.?\d*|\.\d+)$/.test(String(v).trim()) && Number(v) <= 1000000) continue;
+          const row = state.rows.find((r) => spotKey(editItemId(r), editSpotOf(state, r)) === key);
+          const field = ".zig-default-row[data-default-box=\"" + (bid || "one") + "\"] .zig-default-input";
+          const node = row ? Array.from(B.host.querySelectorAll("[data-boxes-for]")).find((n) => n.getAttribute("data-boxes-for") === key) : null;
+          let selector = field;
+          if (node) {
+            Array.from(node.querySelectorAll(".zig-default-input")).forEach((input) => input.removeAttribute("data-invalid-default"));
+            const inputs = Array.from(node.querySelectorAll(field));
+            const bad = inputs.find((input) => input.value.trim() === String(v).trim());
+            if (bad) { bad.setAttribute("data-invalid-default", "true"); selector = "[data-invalid-default=true]"; }
+          }
+          const message = (row ? row.name : "This item") + ": default count should be a number from 0 to 1000000.";
+          showEditProblem(state, status, message, row ? Object.assign(state.floor ? { floorId: row.id } : { row }, { scope: ".zig-box-edit", field: selector }) : null);
+          return false;
+        }
+      }
+    }
+  }
+  return true;
+}
+
+function confirmSheetUnitEdits(state) {
+  const changes = pendingSplitEdits(state).filter((e) => {
+    if (!e.draft.on) return false;
+    const already = state.saveSteps && state.saveSteps["split:" + e.id];
+    const previous = already && already.sheet ? already.sheet : (e.saved.sheetUnit || e.originalUnit);
+    return e.draft.sheetUnit !== previous;
+  });
+  if (!changes.length) return true;
+  const name = (e, which) => which === "smaller" ? (cleanSplitText(e.draft.label) || "the smaller unit") : (cleanSplitText(e.draft.caseLabel) || "Case");
+  const lines = changes.map((e) => e.row.name + ": from " + name(e, ((state.saveSteps && state.saveSteps["split:" + e.id]) || {}).sheet || e.saved.sheetUnit || e.originalUnit) + " to " + name(e, e.draft.sheetUnit));
+  return window.confirm("This changes what goes on the sheet.\n\n" + lines.join("\n") + "\n\nSave these changes?");
+}
+
+function editSaveTracker(state) {
+  state.saveSteps = state.saveSteps || {};
+  const savedNow = [];
+  const tracker = {
+    failed: "",
+    async step(key, label, signature, run) {
+      const sig = JSON.stringify(signature === undefined ? null : signature);
+      const previous = state.saveSteps[key];
+      if (previous && previous.sig === sig) return;
+      try {
+        await run();
+        state.saveSteps[key] = { sig, label };
+        savedNow.push(label);
+      } catch (err) {
+        tracker.failed = label;
+        throw err;
+      }
+    },
+    report(err, remaining) {
+      const saved = Object.keys(state.saveSteps).filter((key) => key !== "split-refresh").map((key) => state.saveSteps[key].label);
+      const why = String((err && err.message) || "The save did not finish.").trim().replace(/[.:]+$/, "");
+      if (!saved.length) {
+        return (tracker.failed ? tracker.failed + " was not saved. " : "") + why;
+      }
+      const left = remaining().filter((label) => label !== tracker.failed);
+      return "Only some changes were saved. Saved: " + saved.join(", ") + ". "
+        + (tracker.failed ? "Could not save: " + tracker.failed + " (" + why + "). " : why + " ")
+        + (left.length ? "Not saved yet: " + left.join(", ") + ". " : "")
+        + "Tap Save to try the rest again. Cancel closes Edit, but changes already saved will stay.";
+    },
+    done(key, signature) {
+      const s = state.saveSteps[key];
+      return !!s && (signature === undefined || s.sig === JSON.stringify(signature));
+    },
+  };
+  return tracker;
+}
+
+async function saveSplitEdit(entry) {
+  const d = entry.draft;
+  const saved = entry.saved;
+  const label = cleanSplitText(d.label);
+  const caseLabel = cleanSplitText(d.caseLabel) || "Case";
+  const body = { store: store(), id: entry.id, on: d.on };
+  if (d.on || (label && saved.label)) body.label = d.on ? label : cleanSplitText(saved.label || label);
+  if (d.on) {
+    body.perCase = Number(d.perCase);
+    body.caseLabel = caseLabel;
+    if (d.sheetUnitChosen && (saved.sheetUnitChosen !== true || d.sheetUnit !== saved.sheetUnit || (entry.sentSheet && d.sheetUnit !== entry.sentSheet))) {
+      body.sheetUnit = d.sheetUnit;
+      body.sheetUnitChosen = true;
+    }
+  }
+  const before = B.count();
+  if (before && before.session && before.session.workflow === "monthly" && before.saver) await before.saver.flush();
+  const reply = await api("saveZiggisCaseSplit", body);
+  remember({ caseSplits: reply.caseSplits || {}, caseSplitsRevision: reply.caseSplitsRevision });
+  entry.sentSheet = d.sheetUnit;
+}
+
+async function refreshCountsAfterSplit(session) {
+  const open = B.count();
+  if (!open || !open.session || open.session.workflow !== "monthly") return;
+  await open.saver.flush();
+  const fresh = await api("getZiggisSession", { sessionId: open.session.id });
+  if (fresh && fresh.counts) open.saver.mergeRemote(Object.assign({}, fresh, { counts: toScreen(fresh.counts, open.saver.map || keyMap(open.items)) }));
+  const items = countItems(session.workflow, sourceItems(session.workflow));
+  const before = byId(open.saver.counts);
+  open.saver.map = keyMap(items);
+  screenPlaces = session.workflow === "monthly" ? extraPlaces(items) : {};
+  open.saver.counts = toScreen(before, open.saver.map);
+}
+
+function pendingUnitName(state) {
+  if (!state.unitRename) return null;
+  const unit = areaUnit(state.area);
+  const name = cleanUnitName(state.unitRename.value);
+  return name === savedUnitName(unit) ? null : { unit, name };
+}
+
+async function saveUnitNameEdit(session, change) {
+  const code = store();
+  let reply;
+  try {
+    reply = await api("saveZiggisUnitName", { store: code, unit: change.unit, name: change.name });
+  } catch (err) {
+    if (err && err.code === "unknown-action") throw new Error("Unit names aren't available on the server yet. Your counts are unchanged.");
+    throw err;
+  }
+  if (!reply || !reply.unitNames || reply.store !== code) throw new Error("The unit name was not saved.");
+  const fresh = newestUnitNames({ store: code, unitNames: reply.unitNames, unitNamesRevision: reply.unitNamesRevision });
+  if (B && loader && data && data.store === code) remember({ unitNames: fresh.unitNames, unitNamesRevision: fresh.unitNamesRevision });
+  if (data && data.store === code && B && B.route && B.route.store === code) applyUnitNamesToScreen(session);
+}
+
+let editIndicatorTimer = null;
+let editIndicatorListener = false;
+function editUnsavedIndicator(state) {
+  const indicator = B.el("span", { class: "zig-edit-unsaved", role: "status", text: "Unsaved changes", hidden: true });
+  const update = () => {
+    let changed = false;
+    try {
+      changed = !!state.partialSave || editHasChanges(state);
+      if (state.saving) changed = false;
+    } catch (err) { changed = false; }
+    if (state.saving) changed = false;
+    indicator.hidden = !changed;
+    indicator.textContent = state.partialSave ? "Some changes are still unsaved" : "Unsaved changes";
+    Array.from(B.host.querySelectorAll(".zig-split-edit")).forEach((node) => {
+      const id = node.getAttribute("data-split-item") || node.getAttribute("data-split-id");
+      const entry = state.splitDrafts && state.splitDrafts[id];
+      const tag = node.querySelector(".zig-split-unsaved");
+      if (tag) tag.hidden = !(entry && splitEntryChanged(entry));
+    });
+  };
+  state.updateUnsaved = update;
+  if (typeof document !== "undefined" && !editIndicatorListener) {
+    editIndicatorListener = true;
+    const schedule = () => {
+      clearTimeout(editIndicatorTimer);
+      editIndicatorTimer = setTimeout(() => {
+        const open = B && B.count && B.count();
+        const current = open && open.edit;
+        if (current && current.updateUnsaved) current.updateUnsaved();
+      }, 0);
+    };
+    ["input", "change", "click", "keyup", "dragend", "pointerup"].forEach((type) => document.addEventListener(type, schedule));
+  }
+  setTimeout(update, 0);
+  return indicator;
+}
+
+function editLocationSignature(state) {
+  return JSON.stringify({
+    rows: state.rows.map((r) => {
+      const out = {};
+      Object.keys(r).forEach((k) => { if (k !== "item" && k !== "extraItem" && k !== "start") out[k] = r[k]; });
+      return out;
+    }),
+    extras: state.extras, drops: state.extraDrops, removed: state.removed,
+  });
+}
+
+function changedSpotKeys(state) {
+  if (!state.spotBoxes) return [];
+  const start = JSON.parse(state.spotStart || '{"b":{},"d":{}}');
+  const keys = new Set(Object.keys(state.spotBoxes).concat(Object.keys(start.b || {})));
+  return Array.from(keys).filter((key) => {
+    if (state.saveSteps && state.saveSteps["spot:" + key]) return true;
+    const now = JSON.stringify({ b: state.spotBoxes[key] || [], d: state.spotDefaults[key] || {} });
+    const was = JSON.stringify({ b: (start.b || {})[key] || [], d: (start.d || {})[key] || {} });
+    return now !== was;
+  });
+}
+
+function spotSaveOperation(state, key) {
+  const at = key.indexOf("|");
+  const id = key.slice(0, at);
+  const spot = key.slice(at + 1);
+  const row = state.rows.find((r) => spotKey(editItemId(r), editSpotOf(state, r)) === key);
+  const signature = { b: (state.spotBoxes[key] || []).map((b) => ({ id: b.id || "", label: b.label || "" })), d: state.spotDefaults[key] || {} };
+  return {
+    key: "spot:" + key,
+    label: "Count boxes and defaults for " + (row ? row.name : id),
+    signature: JSON.parse(JSON.stringify(signature)),
+    run: () => saveSpotSettings(state, [key]),
+  };
+}
+
+async function runEditOperations(state, operations) {
+  const tracker = editSaveTracker(state);
+  try {
+    for (const op of operations) {
+      await tracker.step(op.key, op.label, op.signature, op.run);
+      if (op.sheet !== undefined && state.saveSteps[op.key]) state.saveSteps[op.key].sheet = op.sheet;
+    }
+  } catch (err) {
+    state.partialSave = Object.keys(state.saveSteps).length > 0 || !!state.partialSave;
+    const remaining = () => operations.filter((op) => !tracker.done(op.key, op.signature)).map((op) => op.label);
+    err.editReport = tracker.report(err, remaining);
+    throw err;
+  }
 }
 
 // ---- edit locations -------------------------------------------------------
@@ -1157,6 +1451,7 @@ function editRow(src) {
 function editHasChanges(state) {
   const open = B.count();
   if (state.saving) return true;
+  if (pendingSplitEdits(state).length) return true;
   if (state.unitRename) {
     if (state.unitRename.saving) return true;
     if (cleanUnitName(state.unitRename.value) !== savedUnitName(areaUnit(state.area))) return true;
@@ -1300,7 +1595,15 @@ function startEdit(session, area) {
     if (session.workflow === "monthly") initSpotSettings(floorState);
     return floorState;
   }
-  const rows = open.items.filter((item) => item.area === area).map((item) => (item.extraLoc ? extraEditRow(item) : editRow(item.source)));
+  const rows = open.items.filter((item) => item.area === area).map((item) => {
+    if (item.extraLoc) return extraEditRow(item);
+    const row = editRow(item.source);
+    if (session.workflow === "monthly" && item.source.isLocal && row.unit === "") {
+      row.unit = "0";
+      row.start.unit = "0";
+    }
+    return row;
+  });
   const state = { area, rows, order: rows.map((r) => r.id).join(","), removed: [], added: 0 };
   if (session.workflow === "monthly") {
     state.extras = {};
@@ -1316,49 +1619,100 @@ function startEdit(session, area) {
   return state;
 }
 
-// An item moved across a shelf boundary takes the shelf of the items it now
-// sits among: the item above it, or the one below if it is at the very top.
-// Only the item that was moved changes shelf; its neighbours keep theirs.
-export function adoptMovedShelves(rows) {
-  rows.forEach((row, i) => {
-    if (!row.movedByUser) return;
-    if (row.unit !== row.start.unit || row.shelf !== row.start.shelf) return;
-    const placed = (n) => n && n.unit !== "";
-    const neighbour = placed(rows[i - 1]) ? rows[i - 1] : (i === 0 && placed(rows[1]) ? rows[1] : null);
-    if (!neighbour) return;
-    row.unit = neighbour.unit;
-    row.shelf = neighbour.shelf === "" ? "1" : neighbour.shelf;
-  });
-  return rows;
+const unitText = (v) => (v === "" || v === null || v === undefined ? "" : String(Number(v)));
+
+function editAreaUnit(area, rows) {
+  if (area !== undefined && area !== null) return /^\d+$/.test(String(area)) && String(area) !== "999" ? String(Number(area)) : "";
+  const first = rows.find((r) => !r.isNew && r.start && unitText(r.start.unit) !== "");
+  return first ? unitText(first.start.unit) : "";
+}
+
+// One ordered list per unit. original is the list as saved; visible is the
+// Edit list. Items sent to another unit go to the end of that unit.
+function orderedUnitEntries(unit, areaUnitNow, original, visible, incoming) {
+  let result = [];
+  const seen = new Set();
+  const add = (entry) => {
+    if (!seen.has(entry.key)) { seen.add(entry.key); result.push(entry); }
+  };
+  const retained = (e) => e.unit === unit && e.originalUnit === unit && !e.isNew;
+  const base = original.filter(retained);
+  if (unit === areaUnitNow) {
+    const shown = visible.filter((e) => e.unit === unit && (retained(e) || (e.isNew && e.row && e.row.isNew)));
+    const shownKeys = new Set(shown.map((e) => e.key));
+    const before = new Map();
+    let pending = [];
+    base.forEach((e) => {
+      if (shownKeys.has(e.key)) {
+        if (pending.length) before.set(e.key, pending);
+        pending = [];
+      } else if (!e.shown) pending.push(e);
+    });
+    shown.forEach((e) => {
+      (before.get(e.key) || []).forEach(add);
+      add(e);
+    });
+    pending.forEach(add);
+  } else base.forEach(add);
+  incoming.filter((e) => e.unit === unit && !retained(e)).forEach(add);
+  if (result.length > 81) {
+    const err = new Error("Unit " + Number(unit) + " would have " + result.length + " items. A unit can hold up to 81 items. Move some items to another unit.");
+    const entry = result.find((e) => e.row);
+    if (entry) err.editRow = entry.row;
+    throw err;
+  }
+  return result;
 }
 
 // Works out what an Edit save changes. Exported for tests.
-export function editChanges(rows, startOrder, others) {
-  adoptMovedShelves(rows);
+export function editChanges(rows, startOrder, others, area) {
+  const here = rows;
+  rows = rows.filter((r) => !r.extraLoc);
+  const current = editAreaUnit(area, rows);
+  const reordered = here.map((r) => r.id).join(",") !== startOrder;
   const touched = new Set();
-  const shelfKey = (u, s) => Number(u) + ":" + Number(s);
-  const reordered = rows.map((r) => r.id).join(",") !== startOrder;
+  const touch = (u) => { u = unitText(u); if (u !== "") touched.add(u); };
+  if (reordered) touch(current);
   rows.forEach((r) => {
-    const moved = r.unit !== r.start.unit || r.shelf !== r.start.shelf;
-    if (reordered || moved) {
-      if (r.start.unit !== "") touched.add(shelfKey(r.start.unit, r.start.shelf));
-      if (r.unit !== "") touched.add(shelfKey(r.unit, r.shelf));
-    }
+    const changed = unitText(r.unit) !== unitText(r.start.unit) || (r.isNew && unitText(r.unit) !== "");
+    if (changed || reordered) { touch(r.start.unit); touch(r.unit); }
   });
-  const all = [];
-  // Items already on a shelf this one moves into stay in front of it.
-  (others || []).forEach((o) => {
-    const loc = Z.parseLocation(o.location);
-    if (loc && touched.has(shelfKey(loc.unit, loc.shelf))) all.push({ id: o.id, unit: loc.unit, shelf: loc.shelf });
-  });
-  rows.forEach((r) => {
-    if (r.unit === "") { if (r.start.unit !== "") all.push({ id: r.id, unit: "" }); return; }
-    all.push({ id: r.id, unit: Number(r.unit), shelf: Number(r.shelf || 1) });
-  });
-  const locations = Z.renumberLocations(all, Array.from(touched));
   const changes = {};
   const put = (id, k, v) => { (changes[id] = changes[id] || { id })[k] = v; };
-  Object.keys(locations).forEach((id) => put(id, "location", locations[id]));
+  const original = [];
+  (others || []).slice().sort((a, b) => Z.locationSortKey(a.location) - Z.locationSortKey(b.location)).forEach((o) => {
+    const loc = Z.parseLocation(o.location);
+    if (!loc) return;
+    const u = String(loc.unit);
+    original.push({ key: String(o.id), id: o.id, unit: u, originalUnit: u, shown: false, sort: Z.locationSortKey(o.location), order: original.length });
+  });
+  const visible = rows.map((r) => {
+    // Display order is the saved order when Edit opens; use its original index for hidden-item sorting.
+    const old = r.item && Z.parseLocation(r.item.location);
+    const start = unitText(r.start.unit);
+    return {
+      key: String(r.id), id: r.id, row: r, unit: unitText(r.unit), originalUnit: r.isNew ? "" : start,
+      shown: true, isNew: !!r.isNew,
+      sort: old ? Z.locationSortKey(r.item.location) : start === "" ? 1e9 : Number(start) * 1000 + Number(r.start.shelf || 1) * 100,
+    };
+  });
+  visible.forEach((e) => { if (!e.isNew) { e.order = original.length; original.push(e); } });
+  original.sort((a, b) => (a.sort - b.sort) || (a.order - b.order));
+  const startIds = String(startOrder || "").split(",");
+  // Test rows may not carry a saved location; keep their original display order for ties.
+  original.sort((a, b) => {
+    if (a.sort !== b.sort) return a.sort - b.sort;
+    if (a.shown && b.shown) return startIds.indexOf(a.key) - startIds.indexOf(b.key);
+    return a.order - b.order;
+  });
+
+  touched.forEach((unit) => {
+    const ordered = orderedUnitEntries(unit, current, original, visible, visible);
+    ordered.forEach((e, n) => put(e.id, "location", Z.unitLocation(unit, n)));
+  });
+  rows.forEach((r) => {
+    if (unitText(r.unit) === "" && unitText(r.start.unit) !== "") put(r.id, "location", "");
+  });
   rows.forEach((r) => {
     const target = r.item.id;
     if (r.par !== r.start.par) put(target, "par", r.par === "" ? null : Number(r.par));
@@ -1370,8 +1724,8 @@ export function editChanges(rows, startOrder, others) {
 const amountOrNull = (v) => (v === "" || v === undefined ? null : Number(v));
 
 // Splits a Milk or Pepsi Edit into changes, new items, and removals.
-export function vendorEditPayload(list, state, others) {
-  const changes = editChanges(state.rows, state.order, others);
+export function vendorEditPayload(list, state, others, area) {
+  const changes = editChanges(state.rows, state.order, others, area);
   const byId = {};
   changes.forEach((c) => { byId[c.id] = c; });
   const milk = list === "milk";
@@ -1410,24 +1764,29 @@ export function vendorEditPayload(list, state, others) {
 
 // Works out the Edit save for Monthly Inventory when extra locations are
 // involved: catalog location changes, extra location changes, and the Unit 0 order.
+function editPlanError(state, id, message, prefixName) {
+  const rows = state.rows.filter((r) => String(r.item && r.item.id) === String(id));
+  const row = rows.find((r) => !r.extraLoc) || rows[0];
+  const err = new Error(prefixName && row ? row.name + ": " + message : message);
+  err.editRow = row;
+  return err;
+}
+
 function monthlyEditPlan(session, state) {
   const saved = extraLocations();
   const extras = {};
   Object.keys(saved).forEach((id) => { extras[id] = saved[id].map((x) => Object.assign({}, x)); });
-  // Extras edited on the item's own row.
   Object.keys(state.extras || {}).forEach((id) => {
     extras[id] = state.extras[id].map((x) => ({ slot: x.slot || "", unit: x.unit, shelf: x.shelf, pos: x.pos || 0, isNew: !x.slot }));
   });
-  // Extra rows in this area: their dropdowns win.
   state.rows.forEach((r) => {
     if (!r.extraLoc) return;
-    const list = extras[String(r.item.id)] || [];
-    const x = list.find((e) => e.slot === r.extraLoc);
-    if (x) { x.unit = r.unit; x.shelf = r.shelf; }
+    const x = (extras[String(r.item.id)] || []).find((e) => e.slot === r.extraLoc);
+    if (x) x.unit = r.unit;
   });
   Object.keys(extras).forEach((id) => {
     extras[id].forEach((x) => {
-      if (x.unit === "" || x.unit === null || x.unit === undefined) throw new Error("Pick a unit for each extra location.");
+      if (x.unit === "" || x.unit === null || x.unit === undefined) throw editPlanError(state, id, "Pick a unit for each extra location.", true);
       x.unit = Number(x.unit);
       x.shelf = x.shelf === "" || x.shelf === null || x.shelf === undefined ? 1 : Number(x.shelf);
     });
@@ -1436,174 +1795,129 @@ function monthlyEditPlan(session, state) {
 
   const monthly = data.catalog.monthly || [];
   const local = data.catalog.local || [];
-  const primaryOf = (id) => {
-    const m = monthly.find((i) => String(i.id) === id);
-    if (m) {
-      const loc = Z.parseLocation(m.location);
-      return loc ? { unit: loc.unit, shelf: loc.shelf, pos: loc.position } : null;
-    }
-    return local.some((i) => String(i.id) === id) ? { unit: 0, shelf: null, pos: 0 } : null;
-  };
-  // An extra location can't repeat the item's own spot or another extra.
-  Object.keys(extras).forEach((id) => {
-    const primary = primaryOf(id);
-    const name = (monthly.concat(local).find((i) => String(i.id) === id) || {}).name || "This item";
-    const spots = [];
-    extras[id].forEach((x) => {
-      if (primary && primary.unit === x.unit && (primary.unit === 0 || primary.shelf === x.shelf)) {
-        throw new Error(name + " is already kept in " + unitLabel(x.unit) + (primary.unit === 0 ? "" : " shelf " + x.shelf) + ". Pick another spot for its extra location.");
-      }
-      const key = x.unit + ":" + x.shelf;
-      if (spots.indexOf(key) !== -1) throw new Error(name + " has two extra locations in the same spot.");
-      spots.push(key);
-    });
-  });
-
-  const primaryRows = state.rows.filter((r) => !r.extraLoc);
-  const startIds = String(state.order || "").split(",").filter(Boolean);
-  const startPrimary = startIds.filter((id) => id.indexOf("~") === -1).join(",");
-  const baseChanges = editChanges(primaryRows, startPrimary, otherItems(session, state));
-  const locationOf = {};
-  monthly.forEach((i) => { locationOf[String(i.id)] = i.location || ""; });
-  baseChanges.forEach((c) => { if (c.location !== undefined) locationOf[c.id] = c.location; });
-
+  const primary = monthly.map((item) => ({ item, local: false })).concat(local.map((item) => ({ item, local: true })));
+  const primaryMap = new Map(primary.map((x) => [String(x.item.id), x]));
   const reordered = state.rows.map((r) => r.id).join(",") !== state.order;
-  const extrasChanged = JSON.stringify(state.extras || {}) !== state.extrasStart || (state.extraDrops || []).length > 0
-    || state.rows.some((r) => r.extraLoc && (r.unit !== r.start.unit || r.shelf !== r.start.shelf));
-  const primaryMoved = primaryRows.some((r) => r.unit !== r.start.unit || r.shelf !== r.start.shelf);
+  const current = editAreaUnit(state.area, state.rows);
+  const touched = new Set();
+  const touch = (u) => { u = unitText(u); if (u !== "") touched.add(u); };
+  if (reordered) touch(current);
 
-  // Numbered units: place extras on their shelves.
-  const shelfMembers = (unit, shelf) => {
-    const list = [];
-    monthly.forEach((i) => {
-      const loc = Z.parseLocation(locationOf[String(i.id)]);
-      if (loc && loc.unit === unit && loc.shelf === shelf) list.push({ kind: "p", id: String(i.id), pos: loc.position });
-    });
-    Object.keys(extras).forEach((id) => {
-      extras[id].forEach((x) => {
-        if (!x.slot || x.unit !== unit || x.shelf !== shelf) return;
-        const was = (saved[id] || []).find((s) => s.slot === x.slot);
-        list.push({ kind: "x", id, slot: x.slot, pos: was ? was.pos : 0 });
+  const entries = new Map();
+  primary.forEach(({ item, local: isLocal }) => {
+    const id = String(item.id);
+    const loc = Z.parseLocation(item.location);
+    const u = isLocal && !loc ? "0" : loc ? (isLocal ? "0" : String(loc.unit)) : "";
+    const effective = isLocal ? "0" : u;
+    entries.set(id, { key: id, id: item.id, unit: effective, originalUnit: effective, shown: false, oldLocation: item.location || "" });
+  });
+  Object.keys(extras).forEach((id) => {
+    if (!primaryMap.has(String(id))) return;
+    extras[id].forEach((x, index) => {
+      const was = x.slot ? (saved[id] || []).find((e) => e.slot === x.slot) : null;
+      const key = was ? Z.extraRowId(id, x.slot) : id + "~new:" + id + ":" + index;
+      entries.set(key, {
+        key, extra: x, id, unit: String(x.unit), originalUnit: was ? String(was.unit) : "",
+        shown: false, isNew: !was,
       });
     });
-    return list.sort((a, b) => a.pos - b.pos);
-  };
-  const keyOf = (m) => (m.kind === "x" ? Z.extraRowId(m.id, m.slot) : m.id);
-  const rowKey = (r) => (r.extraLoc ? Z.extraRowId(r.item.id, r.extraLoc) : String(r.id));
-  const areaUnitNow = state.area === "000" ? 0 : areaUnit(state.area);
-  const shelves = {};
-  const addShelf = (unit, shelf) => { if (unit >= 1) shelves[unit + ":" + shelf] = true; };
-  if (reordered || primaryMoved || extrasChanged) {
-    state.rows.forEach((r) => {
-      if (r.extraLoc) {
-        const x = (extras[String(r.item.id)] || []).find((e) => e.slot === r.extraLoc);
-        if (x) addShelf(x.unit, x.shelf);
-        addShelf(Number(r.start.unit), Number(r.start.shelf));
-      } else {
-        if (r.unit !== "") addShelf(Number(r.unit), Number(r.shelf || 1));
-        if (r.start.unit !== "") addShelf(Number(r.start.unit), Number(r.start.shelf));
-      }
-    });
-    Object.keys(state.extras || {}).forEach((id) => {
-      state.extras[id].forEach((x) => { if (x.unit !== "") addShelf(Number(x.unit), Number(x.shelf || 1)); });
-      (saved[id] || []).forEach((x) => addShelf(x.unit, x.shelf));
-    });
-  }
-  const placements = {};
-  Object.keys(shelves).forEach((key) => {
-    const [unit, shelf] = key.split(":").map(Number);
-    const members = shelfMembers(unit, shelf);
-    const here = [];
-    state.rows.forEach((r) => {
-      let unit2, shelf2;
-      if (r.extraLoc) {
-        const x = (extras[String(r.item.id)] || []).find((e) => e.slot === r.extraLoc);
-        if (!x) return;
-        unit2 = x.unit; shelf2 = x.shelf;
-      } else {
-        if (r.unit === "") return;
-        unit2 = Number(r.unit); shelf2 = Number(r.shelf || 1);
-      }
-      if (unit2 === unit && shelf2 === shelf) here.push(rowKey(r));
-    });
-    const known = new Set(members.map(keyOf));
-    const inHere = new Set(here);
-    const ordered = members.map(keyOf).filter((k) => !inHere.has(k));
-    here.forEach((k) => ordered.push(k));
-    // New extras on this shelf go at the end.
-    const fresh = [];
-    Object.keys(extras).forEach((id) => extras[id].forEach((x) => {
-      if (x.unit !== unit || x.shelf !== shelf) return;
-      if (x.isNew) { fresh.push({ id, x }); return; }
-      const k = Z.extraRowId(id, x.slot);
-      // Moved here from another shelf or unit, and not a row in this area.
-      if (!known.has(k) && !inHere.has(k)) fresh.push({ id, x });
-    }));
-    const step = ordered.length + fresh.length <= 9 ? 10 : Math.max(1, Math.floor(99 / (ordered.length + fresh.length)));
-    ordered.forEach((k, i) => { placements[k] = { unit, shelf, pos: Math.min(99, step * (i + 1)) }; });
-    fresh.forEach((f, i) => { f.x.pos = Math.min(99, step * (ordered.length + i + 1)); });
-    void known;
   });
-  // Apply placements.
-  const changes = baseChanges.map((c) => Object.assign({}, c));
-  const changeFor = (id) => { let c = changes.find((x) => x.id === id); if (!c) { c = { id }; changes.push(c); } return c; };
-  Object.keys(placements).forEach((k) => {
-    if (k.indexOf("~") !== -1) return;
-    const p = placements[k];
-    const code = Z.formatLocation(p.unit, p.shelf, p.pos);
-    if ((locationOf[k] || "") !== code) changeFor(k).location = code;
-  });
-  Object.keys(extras).forEach((id) => {
-    extras[id].forEach((x) => {
-      if (!x.slot) return;
-      const p = placements[Z.extraRowId(id, x.slot)];
-      if (p) { x.shelf = p.shelf; x.pos = p.pos; }
-      if (x.unit === 0 && !x.pos) x.pos = 10;
-    });
-  });
-  const finalChanges = changes.filter((c) => Object.keys(c).length > 1);
 
-  // Extra location changes per item.
+  const visible = [];
+  state.rows.forEach((r) => {
+    const key = r.extraLoc ? Z.extraRowId(r.item.id, r.extraLoc) : String(r.id);
+    let e = entries.get(key);
+    if (!e && !r.extraLoc) {
+      e = { key, id: r.id, unit: unitText(r.start.unit), originalUnit: unitText(r.start.unit), oldLocation: r.item.location || "" };
+      entries.set(key, e);
+    }
+    if (!e) return;
+    e.row = r;
+    e.shown = true;
+    if (!r.extraLoc) e.unit = unitText(r.unit);
+    visible.push(e);
+  });
+
+  entries.forEach((e) => {
+    if (e.isNew || e.unit !== e.originalUnit) { touch(e.originalUnit); touch(e.unit); }
+  });
+  Object.keys(saved).forEach((id) => {
+    (saved[id] || []).forEach((x) => {
+      if (!(extras[id] || []).some((e) => e.slot === x.slot)) touch(x.unit);
+    });
+  });
+  if (reordered) visible.forEach((e) => touch(e.unit));
+
+  const changes = [];
   const extraChanges = [];
+  let unit0 = null;
+  if (touched.size) {
+    const original = [];
+    const initial = countItems("monthly", sourceItems("monthly"));
+    const added = new Set();
+    initial.forEach((item) => {
+      if (item.floorOnly) return;
+      const key = rowIdOf(item);
+      const e = entries.get(key);
+      if (e && !e.isNew && !added.has(key) && e.originalUnit !== "") { original.push(e); added.add(key); }
+    });
+    entries.forEach((e, key) => {
+      if (!e.isNew && !added.has(key) && e.originalUnit !== "") { original.push(e); added.add(key); }
+    });
+    const incoming = visible.filter((e) => e.isNew || e.unit !== e.originalUnit);
+    entries.forEach((e) => {
+      if (!e.shown && (e.isNew || e.unit !== e.originalUnit)) incoming.push(e);
+    });
+    const orderByUnit = {};
+    touched.forEach((unit) => {
+      const ordered = orderedUnitEntries(unit, current, original, visible, incoming);
+      orderByUnit[unit] = ordered;
+      ordered.forEach((e, n) => {
+        const code = Z.unitLocation(unit, n);
+        const loc = Z.parseLocation(code);
+        if (e.extra) {
+          e.extra.shelf = loc.shelf;
+          e.extra.pos = loc.position;
+        } else if (String(e.oldLocation || "") !== code) {
+          changes.push({ id: e.id, location: code });
+        }
+      });
+    });
+    visible.forEach((e) => {
+      if (!e.extra && e.unit === "" && e.originalUnit !== "") changes.push({ id: e.id, location: "" });
+    });
+    if (touched.has("0") && (unit0Order().length || (orderByUnit["0"] || []).some((e) => e.extra && e.isNew && e.unit === "0"))) {
+      // Unit 0 previously kept a separate order. Keep it in step with the location numbers.
+      unit0 = (orderByUnit["0"] || []).map((e) => e.extra && e.isNew ? Z.extraRowId(e.id, "new:" + e.id) : e.key);
+    } else if (touched.has("0") && current === "0") {
+      unit0 = (orderByUnit["0"] || []).map((e) => e.extra && e.isNew ? Z.extraRowId(e.id, "new:" + e.id) : e.key);
+    }
+  }
+
   const ids = new Set(Object.keys(saved).concat(Object.keys(extras)));
   ids.forEach((id) => {
     const before = (saved[id] || []).map((x) => ({ slot: x.slot, unit: x.unit, shelf: x.shelf, pos: x.pos }));
     const after = (extras[id] || []).map((x) => ({ slot: x.slot, unit: x.unit, shelf: x.shelf, pos: x.pos || 0 }));
     if (JSON.stringify(before) !== JSON.stringify(after)) extraChanges.push({ id, extras: after });
   });
-
-  // Unit 0 order.
-  let unit0 = null;
   const zeroExtras = [];
   Object.keys(extras).forEach((id) => extras[id].forEach((x) => { if (x.unit === 0) zeroExtras.push({ id, x }); }));
-  if (state.area === "000" && (reordered || extrasChanged)) {
-    unit0 = state.rows.map((r) => (r.extraLoc ? Z.extraRowId(r.item.id, r.extraLoc) : String(r.id)));
-    zeroExtras.forEach(({ id, x }) => { if (x.isNew) unit0.push(Z.extraRowId(id, "new:" + id)); });
-  } else if (zeroExtras.some(({ x }) => x.isNew)) {
-    unit0 = unit0Order().slice();
-    const open = B.count();
-    (open ? open.items : []).forEach((item) => {
-      if (item.floorOnly || item.area !== "000") return;
-      const key = rowIdOf(item);
-      if (unit0.indexOf(key) === -1) unit0.push(key);
-    });
-    zeroExtras.forEach(({ id, x }) => { if (x.isNew) unit0.push(Z.extraRowId(id, "new:" + id)); });
-  }
-  if (unit0) {
-    // Give new Unit 0 extras their slot ids after the server assigns them; send a placeholder resolved below.
-    unit0 = unit0.filter((k) => k.indexOf("~") === -1 || zeroExtras.some(({ id, x }) => Z.extraRowId(id, x.slot) === k) || k.indexOf("~new:") !== -1);
-  }
-  return { changes: finalChanges, extraChanges, unit0, extras, zeroExtras };
+  return { changes, extraChanges, unit0, extras, zeroExtras };
 }
 
-
-async function saveExtraPlan(plan) {
-  const before = extraLocations();
+async function saveExtraPlan(plan, state) {
+  const before = state && state.pendingUnit0 && state.pendingUnit0.plan === plan ? state.pendingUnit0.before : extraLocations();
   const open = B.count();
   if (open && open.saver) await open.saver.flush();
-  let reply = await api("saveZiggisExtraLocations", { store: store(), changes: plan.extraChanges });
+  let reply;
+  if (state && state.pendingUnit0 && state.pendingUnit0.plan === plan) {
+    reply = state.pendingUnit0.reply;
+  } else {
+    reply = await api("saveZiggisExtraLocations", { store: store(), changes: plan.extraChanges });
+    remember({ extraLocations: reply.extraLocations || {}, unit0Order: reply.unit0Order || [], extraLocationsRevision: reply.extraLocationsRevision });
+    if (state && plan.unit0) state.pendingUnit0 = { plan, reply, before };
+  }
   const drops = reply.dropped || [];
-  remember({ extraLocations: reply.extraLocations || {}, unit0Order: reply.unit0Order || [], extraLocationsRevision: reply.extraLocationsRevision });
   if (plan.unit0) {
     const after = Z.normalizeExtraLocations(reply.extraLocations || {});
     const unit0 = [];
@@ -1618,6 +1932,7 @@ async function saveExtraPlan(plan) {
     reply = await api("saveZiggisExtraLocations", { store: store(), changes: [], unit0 });
     remember({ extraLocations: reply.extraLocations || {}, unit0Order: reply.unit0Order || [], extraLocationsRevision: reply.extraLocationsRevision });
   }
+  if (state) state.pendingUnit0 = null;
   // Dropped extra locations lose only their own entry.
   if (open && open.saver && drops.length) {
     const counts = Object.assign({}, open.saver.counts);
@@ -1634,24 +1949,58 @@ async function saveExtraPlan(plan) {
   }
 }
 
+function cancelEdit(session, state, status) {
+  if (state.saving) {
+    status.textContent = "Wait for this area to finish saving.";
+    return;
+  }
+  const savedKeys = Object.keys(state.saveSteps || {});
+  if (savedKeys.length) {
+    const open = B.count();
+    const items = milkItems(session);
+    if (open && open.saver) {
+      const before = byId(open.saver.counts);
+      open.saver.map = keyMap(items);
+      screenPlaces = session.workflow === "monthly" ? extraPlaces(items) : {};
+      open.saver.counts = toScreen(before, open.saver.map);
+      B.setItems(items);
+    }
+  }
+  B.leaveEdit();
+}
+
 function paintEdit(session, state) {
   if (state.floor) { paintFloorEdit(session, state); return; }
   const { el, button } = B;
-  const status = el("p", { id: "invEditStatus", class: "inv-save", role: "status" });
-  const list = el("ol", { class: "inv-edit-list" });
+  const status = el("p", { id: "invEditStatus", class: "inv-save", role: "status", text: state.saveError || "" });
+  const list = el("ol", { class: "inv-edit-list zig-unit-edit-list" });
   const hasPar = session.workflow !== "monthly" && session.workflow !== "frozen";
   const vendor = Z.isVendorList(session.workflow);
   const preview = () => {
     try {
       const others = otherItems(session, state);
-      const changes = editChanges(state.rows, state.order, others);
       const at = {};
-      changes.forEach((c) => { if (c.location !== undefined) at[c.id] = c.location; });
+      let previewError = null;
+      if (session.workflow === "monthly" && state.extras) {
+        try {
+          const plan = monthlyEditPlan(session, state);
+          plan.changes.forEach((c) => { if (c.location !== undefined) at[c.id] = c.location; });
+          const saved = extraLocations();
+          Object.keys(saved).forEach((id) => {
+            (saved[id] || []).forEach((x) => { at[Z.extraRowId(id, x.slot)] = Z.extraLocationCode(x); });
+          });
+          Object.keys(plan.extras).forEach((id) => {
+            plan.extras[id].forEach((x) => { if (x.slot) at[Z.extraRowId(id, x.slot)] = Z.extraLocationCode(x); });
+          });
+        } catch (err) { previewError = err; }
+      } else {
+        editChanges(state.rows, state.order, others, state.area).forEach((c) => { if (c.location !== undefined) at[c.id] = c.location; });
+      }
       state.rows.forEach((r, i) => {
         const tag = list.querySelector('[data-loc="' + i + '"]');
         if (tag) {
-          const location = (at[r.id] !== undefined ? at[r.id] : r.item.location) || "";
-          const base = "Location " + (location || "none");
+          const location = (at[r.id] !== undefined ? at[r.id] : (r.extraLoc ? Z.extraLocationCode(r.extraItem.extra) : r.item.location)) || "";
+        const base = "Location " + (location || "none");
           const named = session.workflow === "frozen" ? "" : namedUnitForLocation(location);
           if (session.workflow !== "frozen") {
             tag.setAttribute("data-unit-label", location);
@@ -1661,7 +2010,7 @@ function paintEdit(session, state) {
           tag.textContent = base + (named ? " · " + named : "");
         }
       });
-      status.textContent = "";
+      status.textContent = previewError ? previewError.message : (state.saveError || "");
     } catch (err) { status.textContent = err.message; }
   };
   const storeUnits = new Set();
@@ -1689,7 +2038,6 @@ function paintEdit(session, state) {
       return el("label", { class: "inv-edit-field" }, [el("span", { text }), input]);
     };
     const unitSelect = el("select", { class: "zig-edit-unit", "aria-label": "Unit for " + label });
-    const shelfSelect = el("select", { class: "zig-edit-shelf", "aria-label": "Shelf for " + label });
     const newUnit = el("input", {
       type: "text", inputmode: "numeric", maxlength: "2", value: row.enteringUnit ? row.unit : "",
       class: "zig-edit-new-unit", "aria-label": "New unit number for " + label, placeholder: "0–99",
@@ -1714,20 +2062,6 @@ function paintEdit(session, state) {
       unitSelect.value = row.enteringUnit ? "new" : row.unit === "" ? "" : /^\d{1,2}$/.test(row.unit) ? String(Number(row.unit)) : "";
       newUnitField.hidden = !row.enteringUnit;
 
-      const shelves = [1, 2, 3, 4, 5, 6, 7, 8, 9].map(String);
-      // Keep a shelf 0 that an item already had, unless the manager changes it.
-      if (row.start.shelf === "0" || row.shelf === "0") shelves.unshift("0");
-      const shelfKey = shelves.join(",");
-      if (shelfSelect.shelfKey !== shelfKey) {
-        shelfSelect.shelfKey = shelfKey;
-        shelfSelect.textContent = "";
-        shelfSelect.append(el("option", { value: "", text: "Pick a unit" }));
-        shelves.forEach((n) => shelfSelect.append(el("option", { value: n, text: n })));
-      }
-      shelfSelect.value = row.shelf !== "" ? row.shelf : row.unit !== "" ? "1" : "";
-      const blankShelf = shelfSelect.children[0];
-      blankShelf.hidden = row.unit !== "";
-      blankShelf.disabled = row.unit !== "";
     };
     const syncAllLocations = () => locationSyncs.forEach((sync) => sync());
     const changeUnit = () => {
@@ -1754,6 +2088,24 @@ function paintEdit(session, state) {
     };
     unitSelect.addEventListener("input", changeUnit);
     unitSelect.addEventListener("change", changeUnit);
+    if (row.extraLoc) {
+      const syncExtra = () => {
+        const id = String(row.item.id);
+        const list = (state.extras && state.extras[id]) || [];
+        list.forEach((x, i) => {
+          if (x.slot !== row.extraLoc) return;
+          x.unit = row.unit;
+          const boxes = Array.from(B.host.querySelectorAll("[data-extra-for]")).filter((n) => n.getAttribute("data-extra-for") === id);
+          boxes.forEach((node) => {
+            const selects = node.querySelectorAll(".zig-extra-unit");
+            if (selects[i]) selects[i].value = String(row.unit);
+          });
+        });
+      };
+      unitSelect.addEventListener("input", syncExtra);
+      unitSelect.addEventListener("change", syncExtra);
+      newUnit.addEventListener("input", syncExtra);
+    }
     newUnit.addEventListener("input", () => {
       row.unit = newUnit.value.trim();
       if (row.unit !== "" && row.shelf === "") row.shelf = "1";
@@ -1761,16 +2113,6 @@ function paintEdit(session, state) {
       preview();
       syncAllLocations();
     });
-    const changeShelf = () => {
-      const value = shelfSelect.value;
-      const shown = row.shelf !== "" ? row.shelf : row.unit !== "" ? "1" : "";
-      if (value === shown) return;
-      row.shelf = value;
-      preview();
-      syncAllLocations();
-    };
-    shelfSelect.addEventListener("input", changeShelf);
-    shelfSelect.addEventListener("change", changeShelf);
     locationSyncs.push(syncLocation);
     const li = el("li", {
       class: "inv-edit-row zig-edit-location-row" + (state.focusId === row.id ? " zig-edit-found" : ""),
@@ -1784,7 +2126,6 @@ function paintEdit(session, state) {
         vendor ? el("div", { class: "inv-edit-fields" }, [box("uom", "Unit of measure", 40, "text"), box("productId", "Vendor item #", 40, "text"), box("caseQty", "Per case", 6)]) : null,
         el("div", { class: "zig-edit-location" }, [
           el("label", { class: "inv-edit-field" }, [el("span", { text: "Unit" }), unitSelect]),
-          el("label", { class: "inv-edit-field" }, [el("span", { text: "Shelf" }), shelfSelect]),
           newUnitField,
         ]),
         hasPar ? el("div", { class: "inv-edit-fields" }, [
@@ -1793,7 +2134,7 @@ function paintEdit(session, state) {
           isMilk ? box("parFri", Z.milkWindow("fri").parLabel, 8) : null,
           hasPar ? box("usage", "Daily usage", 8) : null,
         ]) : null,
-        session.workflow === "monthly" && !row.isNew ? caseSplitEditor(session, row) : null,
+        session.workflow === "monthly" && !row.isNew ? caseSplitEditor(session, row, state) : null,
         session.workflow === "monthly" && !row.isNew && !row.extraLoc && state.extras ? extraLocationEditor(session, state, row, status) : null,
         session.workflow === "monthly" && !row.isNew && state.spotBoxes ? countBoxEditor(session, state, row) : null,
         row.extraLoc && state.extras ? button("Remove this extra location", () => {
@@ -1852,46 +2193,144 @@ function paintEdit(session, state) {
     if (input) input.focus();
   }, "secondary zig-add-item") : null;
   const save = button("Save", async () => {
-    if (state.unitRename) {
-      if (state.unitRename.saving) { status.textContent = "Wait for the unit name to finish saving."; return; }
-      const unit = areaUnit(state.area);
-      if (cleanUnitName(state.unitRename.value) !== savedUnitName(unit)) {
-        status.textContent = "Save or cancel the unit name above first.";
-        return;
-      }
-    }
+    if (state.saving) return;
     for (const r of state.rows) {
-      if (vendor && !r.name.trim()) { status.textContent = "Give each item a name."; return; }
-      if (r.enteringUnit && r.unit === "") { status.textContent = "Enter a new unit number for " + r.name + ", or pick a unit."; return; }
-      if (r.unit === "" && r.start.unit === "" && r.shelf !== "") { status.textContent = "Pick a unit for " + r.name + "."; return; }
+      const bad = (message, field) => { showEditProblem(state, status, message, { row: r, field }); };
+      if (vendor && !r.name.trim()) return bad("Give each item a name.", ".zig-edit-name");
+      if (r.enteringUnit && r.unit === "") return bad("Enter a new unit number for " + r.name + ", or pick a unit.", ".zig-edit-new-unit");
+      if (r.unit === "" && r.start.unit === "" && r.shelf !== "") return bad("Pick a unit for " + r.name + ".", ".zig-edit-unit");
       if (r.extraLoc) {
-        if (r.unit === "" || !/^\d{1,2}$/.test(r.unit) || !/^\d?$/.test(r.shelf)) { status.textContent = "Pick a unit and shelf for the extra location of " + r.name + "."; return; }
+        if (r.unit === "" || !/^\d{1,2}$/.test(r.unit)) return bad("Pick a unit for the extra location of " + r.name + ".", ".zig-edit-unit");
         continue;
       }
-      if (r.unit !== "" && (!/^\d{1,2}$/.test(r.unit) || Number(r.unit) < 0 || !/^\d?$/.test(r.shelf))) { status.textContent = "Unit for " + r.name + " should be 0–99 and shelf 0–9."; return; }
-      for (const k of ["par", "parWed", "parFri", "usage", "caseQty"]) if (r[k] !== "" && !/^(\d+\.?\d*|\.\d+)$/.test(r[k])) { status.textContent = "Check the numbers for " + r.name + "."; return; }
+      if (r.unit !== "" && (!/^\d{1,2}$/.test(r.unit) || Number(r.unit) < 0)) return bad("Unit for " + r.name + " should be 0–99.", ".zig-edit-unit");
+      for (const k of ["par", "parWed", "parFri", "usage", "caseQty"]) if (r[k] !== "" && !/^(\d+\.?\d*|\.\d+)$/.test(r[k])) return bad("Check the numbers for " + r.name + ".", ".zig-edit-" + k);
     }
+    if (!validateEditSettings(state, status)) return;
     let payload;
     let plan = null;
+    const locationSignature = editLocationSignature(state);
+    const retrying = !!(state.saveSteps && Object.keys(state.saveSteps).length);
     try {
-      const others = otherItems(session, state);
-      if (session.workflow === "monthly" && state.extras) {
-        plan = monthlyEditPlan(session, state);
-        payload = { changes: plan.changes };
-      } else payload = vendor ? vendorEditPayload(session.workflow, state, others) : { changes: editChanges(state.rows, state.order, others) };
-    } catch (err) { status.textContent = err.message; return; }
-    const extraWork = !!(plan && (plan.extraChanges.length || plan.unit0)) || spotSettingsChanged(state);
-    if (!payload.changes.length && !(payload.add || []).length && !(payload.remove || []).length && !extraWork) { B.leaveEdit(); return; }
+      if (retrying && state.savePlan && state.savePlan.locationSignature === locationSignature) {
+        payload = state.savePlan.payload;
+        plan = state.savePlan.plan;
+      } else {
+        const currentData = data;
+        try {
+          // Plan a changed retry against the settings this Edit started with.
+          if (retrying && state.savePlanData) data = Object.assign({}, data, state.savePlanData);
+          const others = otherItems(session, state);
+          if (session.workflow === "monthly" && state.extras) {
+            plan = monthlyEditPlan(session, state);
+            payload = { changes: plan.changes };
+          } else payload = vendor ? vendorEditPayload(session.workflow, state, others, state.area) : { changes: editChanges(state.rows, state.order, others, state.area) };
+        } finally { data = currentData; }
+      }
+    } catch (err) {
+      const row = err.editRow;
+      showEditProblem(state, status, err.message, row ? { row, scope: row.extraLoc ? null : ".zig-extra-edit", field: row.extraLoc ? ".zig-edit-unit" : ".zig-extra-unit" } : null);
+      return;
+    }
+    const splitEdits = pendingSplitEdits(state);
+    const unitChange = pendingUnitName(state);
+    const hasItems = !!(payload.changes.length || (payload.add || []).length || (payload.remove || []).length);
+    const hasExtras = !!(plan && (plan.extraChanges.length || plan.unit0));
+    const spots = changedSpotKeys(state);
+    if (!hasItems && !hasExtras && !spots.length && !splitEdits.length && !unitChange && !retrying) { B.leaveEdit(); return; }
+    if (!confirmSheetUnitEdits(state)) {
+      status.textContent = "Nothing was saved. Your changes are still here.";
+      if (retrying) status.textContent = "The rest was not saved. Changes saved earlier will stay.";
+      return;
+    }
     save.disabled = true;
     state.saving = true;
+    state.saveError = "";
     status.textContent = "Saving…";
+    if (state.updateUnsaved) state.updateUnsaved();
+
+    if (!state.savePlanData) state.savePlanData = { catalog: data.catalog, extraLocations: data.extraLocations, unit0Order: data.unit0Order };
+    state.savePlan = { locationSignature, payload, plan };
+    const operations = [];
     try {
-      if (payload.changes.length || (payload.add || []).length || (payload.remove || []).length || !extraWork) {
-        const reply = await api("saveZiggisItems", Object.assign({ store: store() }, payload));
-        remember({ catalog: reply.catalog });
+      // Counts typed before these settings change are sent first, under the previous settings.
+      const before = B.count();
+      if (splitEdits.length && before && before.saver) await before.saver.flush();
+    } catch (err) {
+      state.saving = false; save.disabled = false;
+      status.textContent = (err && err.message) || "Your counts could not be saved.";
+      if (state.updateUnsaved) state.updateUnsaved();
+      return;
+    }
+    splitEdits.forEach((entry) => {
+      operations.push({
+        key: "split:" + entry.id,
+        label: "Two-unit setting for " + entry.row.name,
+        signature: splitSignature(entry.draft),
+        sheet: entry.draft.sheetUnit,
+        run: () => saveSplitEdit(entry),
+      });
+    });
+    if (splitEdits.length) {
+      operations.push({
+        key: "split-refresh", label: "Refreshing counts",
+        signature: splitEdits.map((e) => [e.id, splitSignature(e.draft)]),
+        run: () => refreshCountsAfterSplit(session),
+        refresh: true,
+      });
+    }
+    if (hasItems) {
+      let itemPayload = payload;
+      let itemSignature = payload;
+      if (vendor && state.saveSteps && state.saveSteps.items) {
+        const newRows = state.rows.filter((r) => r.isNew);
+        const savedAdds = new Set(state.savedVendorAddIds || []);
+        const additions = (payload.add || []).filter((item, index) => {
+          const row = newRows[index];
+          return !row || !savedAdds.has(String(row.id));
+        });
+        itemPayload = Object.assign({}, payload, { add: additions });
+        itemSignature = { payload: itemPayload };
       }
-      if (plan && (plan.extraChanges.length || plan.unit0)) await saveExtraPlan(plan);
-      if (spotSettingsChanged(state)) await saveSpotSettings(state);
+      if (!vendor || !state.saveSteps || !state.saveSteps.items || itemPayload.changes.length || (itemPayload.add || []).length || (itemPayload.remove || []).length) {
+        const sending = itemPayload;
+        const sentRows = state.rows.filter((r) => r.isNew).map((r) => String(r.id));
+        const already = vendor && state.saveSteps && state.saveSteps.items;
+        operations.push({
+          key: "items", label: session.workflow === "monthly" ? "Locations" : "Item and location changes",
+          signature: already && JSON.stringify(payload) === state.savedItemSource ? JSON.parse(state.saveSteps.items.sig) : itemSignature,
+          run: async () => {
+            const reply = await api("saveZiggisItems", Object.assign({ store: store() }, sending));
+            remember({ catalog: reply.catalog });
+            state.savedItemSource = JSON.stringify(payload);
+            if (vendor) state.savedVendorAddIds = Array.from(new Set((state.savedVendorAddIds || []).concat(sentRows)));
+          },
+        });
+      }
+    }
+    if (hasExtras) {
+      operations.push({
+        key: "extras", label: "Extra locations",
+        signature: { extras: state.extras, drops: state.extraDrops, extraChanges: plan.extraChanges },
+        run: () => saveExtraPlan(plan, state),
+      });
+    } else if (state.saveSteps && state.saveSteps.extras) {
+      operations.push({
+        key: "extras", label: "Extra locations",
+        signature: state.saveSteps.extras.sig ? JSON.parse(state.saveSteps.extras.sig) : null,
+        run: async () => {},
+      });
+    }
+    spots.forEach((key) => operations.push(spotSaveOperation(state, key)));
+    if (unitChange) {
+      operations.push({
+        key: "unit-name", label: "Name for Unit " + unitChange.unit,
+        signature: unitChange,
+        run: () => saveUnitNameEdit(session, unitChange),
+      });
+    }
+    try {
+      await runEditOperations(state, operations);
       const open = B.count();
       const items = milkItems(session);
       const before = byId(open.saver.counts);
@@ -1916,21 +2355,27 @@ function paintEdit(session, state) {
       B.setItems(items);
       B.leaveEdit();
       B.flashSaved("Saved");
-    } catch (err) { state.saving = false; save.disabled = false; status.textContent = err.message; }
+    } catch (err) {
+      state.saving = false;
+      save.disabled = false;
+      status.textContent = err.editReport || err.message || "The changes could not be saved.";
+      state.saveError = status.textContent;
+      if (state.updateUnsaved) state.updateUnsaved();
+    }
   }, "inv-save-edit");
   B.paint([
-    el("div", { class: "inv-count-bar" }, [button("← Cancel", B.leaveEdit, "secondary inv-back"),
+    el("div", { class: "inv-count-bar" }, [button("← Cancel", () => cancelEdit(session, state, status), "secondary inv-back"),
       el("div", { class: "inv-count-head" }, [el("div", { class: "inv-count-title" }, [el("strong", { text: vendor ? "Edit " + workflowOf(session.workflow).label + " items" : "Edit locations" })])])]),
     editNavigation(session, state),
     session.workflow !== "frozen" && (areaUnit(state.area) || (session.workflow === "monthly" && state.area === "000")) ? unitNamePanel(session, state, areaUnit(state.area)) : null,
     state.area === "999" ? el("div", { class: "zig-edit-group card" }, [
       el("strong", { text: editAreaName(session, "999") }),
-      session.workflow !== "frozen" ? el("p", { class: "muted", text: "To place an item, choose its Unit and Shelf and tap Save. Shelf 1 is the top. If no shelf is picked, the item goes on shelf 1." }) : null,
+      session.workflow !== "frozen" ? el("p", { class: "muted", text: "To place an item, choose its Unit and tap Save. It goes to the end of that unit." }) : null,
     ]) : null,
-    el("p", { class: "muted inv-hint", text: session.workflow === "milk" ? "Add, rename, or remove items and set each Par for the Wednesday order (Friday delivery) and the Friday order (Tuesday delivery). \"Par from usage\" fills in " + Z.PAR_DAYS + " days of daily usage for both." : vendor ? "Add, rename, or remove items and set each Par. \"Par from usage\" fills in " + Z.PAR_DAYS + " days of daily usage." : "Locations are Unit, Shelf (1 = top), then position 10, 20, 30… Reorder or change the unit and shelf; positions renumber on Save." }),
+    el("p", { class: "muted inv-hint", text: session.workflow === "milk" ? "Add, rename, or remove items and set each Par for the Wednesday order (Friday delivery) and the Friday order (Tuesday delivery). \"Par from usage\" fills in " + Z.PAR_DAYS + " days of daily usage for both." : vendor ? "Add, rename, or remove items and set each Par. \"Par from usage\" fills in " + Z.PAR_DAYS + " days of daily usage." : "Each unit is one list. Drag ≡ or use ▲ ▼ to reorder it, or choose another Unit to move an item to the end of that unit." }),
     list,
     addItem,
-    el("div", { class: "inv-bar inv-edit-bar" }, [status, button("Cancel", B.leaveEdit, "secondary"), save]),
+    el("div", { class: "inv-bar inv-edit-bar zig-single-save-bar" }, [editUnsavedIndicator(state), status, button("Cancel", () => cancelEdit(session, state, status), "secondary"), save]),
   ]);
   attachEditSearch();
   preview();
@@ -1950,12 +2395,6 @@ function extraUnitChoices(state) {
   Object.keys(data.unitNames || {}).forEach((key) => { if (/^(0|[1-9][0-9]?)$/.test(key)) units.add(Number(key)); });
   (state.rows || []).forEach((r) => { if (/^\d{1,2}$/.test(r.unit)) units.add(Number(r.unit)); });
   return Array.from(units).sort((a, b) => a - b);
-}
-
-function extraShelfChoices(shelf) {
-  const shelves = ["1", "2", "3", "4", "5", "6", "7", "8", "9"];
-  if (String(shelf) === "0") shelves.unshift("0");
-  return shelves;
 }
 
 function extraCountEntered(session, id, slot) {
@@ -1988,16 +2427,21 @@ function extraLocationEditor(session, state, row, status) {
       unitSelect.append(el("option", { value: "", text: "Pick a unit" }));
       extraUnitChoices(state).forEach((u) => unitSelect.append(el("option", { value: String(u), text: unitLabel(u) })));
       unitSelect.value = x.unit === "" ? "" : String(Number(x.unit));
-      const shelfSelect = el("select", { class: "zig-extra-shelf", "aria-label": "Extra location shelf for " + row.name });
-      extraShelfChoices(x.shelf).forEach((n) => shelfSelect.append(el("option", { value: n, text: n })));
-      shelfSelect.value = x.shelf !== "" ? String(x.shelf) : "1";
-      const syncRow = () => {
+      unitSelect.addEventListener("change", () => {
+        x.unit = unitSelect.value;
         state.rows.forEach((r) => {
-          if (r.extraLoc && String(r.item.id) === id && r.extraLoc === x.slot) { r.unit = x.unit; r.shelf = x.shelf; }
+          if (r.extraLoc && String(r.item.id) === id && r.extraLoc === x.slot) {
+            r.unit = x.unit;
+            const at = state.rows.indexOf(r);
+            const li = B.host.querySelector('[data-edit-index="' + at + '"]');
+            const select = li && li.querySelector(".zig-edit-unit");
+            if (select) {
+              if (!Array.from(select.options).some((o) => o.value === String(x.unit))) select.append(el("option", { value: String(x.unit), text: x.unit === "" ? "Pick a unit" : unitLabel(Number(x.unit)) }));
+              select.value = String(x.unit);
+            }
+          }
         });
-      };
-      unitSelect.addEventListener("change", () => { x.unit = unitSelect.value; if (x.shelf === "") x.shelf = "1"; syncRow(); });
-      shelfSelect.addEventListener("change", () => { x.shelf = shelfSelect.value; syncRow(); });
+      });
       const remove = button("Remove", () => {
         if (x.slot && extraCountEntered(session, id, x.slot)) {
           if (!window.confirm(row.name + " already has a count at this location. Remove the location and drop only that count?")) return;
@@ -2009,7 +2453,6 @@ function extraLocationEditor(session, state, row, status) {
       }, "secondary zig-extra-remove");
       box.append(el("div", { class: "zig-extra-row", "data-extra-slot": x.slot || "new" }, [
         el("label", { class: "inv-edit-field" }, [el("span", { text: "Unit" }), unitSelect]),
-        el("label", { class: "inv-edit-field" }, [el("span", { text: "Shelf" }), shelfSelect]),
         remove,
       ]));
     });
@@ -2026,27 +2469,28 @@ function extraLocationEditor(session, state, row, status) {
 // Edit: turn on counting an item as cases plus a smaller unit, such as sleeves.
 const CASE_SPLIT_LABEL_MAX = Z.CASE_SPLIT_LABEL_MAX;
 
-function caseSplitEditor(session, row) {
+function caseSplitEditor(session, row, state) {
   const { el, button } = B;
   const originalUnit = Z.defaultSheetUnit(row.item);
   const uom = String(row.item.uom == null ? "" : row.item.uom).trim();
-  const saved = caseSplits()[row.id] || { on: false, caseLabel: "Case", label: "", perCase: null, sheetUnit: originalUnit };
-  const fresh = !saved.on && !saved.label && !saved.perCase;
-  const draft = {
-    on: !!saved.on, caseLabel: saved.caseLabel || "Case", label: saved.label || "",
-    perCase: saved.perCase ? String(saved.perCase) : "", sheetUnit: saved.sheetUnit || originalUnit,
-    sheetUnitChosen: saved.sheetUnitChosen === true, chooseSheet: false,
-  };
-  const fillLabels = () => {
-    const fromUom = Z.splitLabelFor(row.item);
-    if (!fromUom) return;
-    if (originalUnit === "larger") { if (fresh) draft.caseLabel = fromUom; }
-    else if (!draft.label) { if (fresh) draft.caseLabel = "Case"; draft.label = fromUom; }
-  };
-  if (draft.on) fillLabels();
-  const box = el("div", { class: "zig-split-edit", "data-split-id": String(row.id) });
+  const entry = splitDraftFor(state, row);
+  const draft = entry.draft;
+  const fillLabels = entry.fillLabels;
+  const box = el("div", { class: "zig-split-edit", "data-split-id": String(row.id), "data-split-item": entry.id });
   const status = el("p", { class: "zig-split-status", role: "status" });
-  const clean = (v) => String(v == null ? "" : v).replace(/[\u0000-\u001f\u007f]/g, " ").trim();
+  const clean = cleanSplitText;
+  const syncOtherControls = (redrawDefaults) => {
+    Array.from(B.host.querySelectorAll(".zig-split-edit")).forEach((other) => {
+      if (other !== box && other.getAttribute("data-split-item") === entry.id && other.redrawSplit) other.redrawSplit();
+    });
+    if (redrawDefaults) {
+      Array.from(B.host.querySelectorAll("[data-boxes-for]")).forEach((other) => {
+        const key = other.getAttribute("data-boxes-for") || "";
+        if (key.slice(0, key.indexOf("|")) === entry.id && other.redrawDefaults) other.redrawDefaults();
+      });
+    }
+    if (state.updateUnsaved) state.updateUnsaved();
+  };
 
   const draw = () => {
     box.textContent = "";
@@ -2055,8 +2499,9 @@ function caseSplitEditor(session, row) {
       disabled: B.readOnly() || null,
     });
     toggle.checked = draft.on;
-    toggle.addEventListener("change", () => { draft.on = toggle.checked; if (draft.on) fillLabels(); status.textContent = ""; draw(); });
-    box.append(el("label", { class: "zig-split-toggle" }, [toggle, el("span", { text: "Count in two units" })]));
+    toggle.addEventListener("change", () => { draft.on = toggle.checked; if (draft.on) fillLabels(); status.textContent = ""; draw(); syncOtherControls(true); });
+    const pendingTag = el("small", { class: "zig-split-unsaved", text: "Unsaved", hidden: !splitEntryChanged(entry) });
+    box.append(el("label", { class: "zig-split-toggle" }, [toggle, el("span", { text: "Count in two units" }), pendingTag]));
     if (draft.on) {
       const bigger = el("input", {
         type: "text", class: "zig-edit-text zig-split-case-label", maxlength: "40", value: draft.caseLabel,
@@ -2103,17 +2548,11 @@ function caseSplitEditor(session, row) {
       };
       bigger.addEventListener("input", () => { draft.caseLabel = bigger.value; status.textContent = ""; update(); });
       label.addEventListener("input", () => { draft.label = label.value; status.textContent = ""; update(); });
+      [bigger, label].forEach((input) => input.addEventListener("change", () => syncOtherControls(true)));
       per.addEventListener("input", () => { draft.perCase = per.value.trim(); status.textContent = ""; update(); });
       sheet.addEventListener("change", () => {
         const next = sheet.value;
         if (next !== "larger" && next !== "smaller") return;
-        if (next !== draft.sheetUnit && next !== originalUnit) {
-          const to = next === "smaller" ? (clean(draft.label) || "the smaller unit") : (clean(draft.caseLabel) || "Case");
-          if (!window.confirm("This changes what goes on the sheet from " + (uom || "the item's unit") + " to " + to + ".")) {
-            sheet.value = "";
-            return;
-          }
-        }
         if (next !== draft.sheetUnit) {
           draft.sheetUnit = next;
           draft.sheetUnitChosen = true;
@@ -2123,6 +2562,7 @@ function caseSplitEditor(session, row) {
         change.hidden = false;
         status.textContent = "";
         update();
+        syncOtherControls(false);
       });
       update();
       box.append(
@@ -2136,54 +2576,13 @@ function caseSplitEditor(session, row) {
         help,
       );
     }
-    const save = button("Save two-unit setting", async () => {
-      const label = clean(draft.label);
-      const caseLabel = clean(draft.caseLabel) || "Case";
-      if (draft.on && !label) { status.textContent = "Name the smaller unit, such as Sleeves."; return; }
-      if (draft.on && Array.from(caseLabel).length > CASE_SPLIT_LABEL_MAX) { status.textContent = "The larger unit name can be up to " + CASE_SPLIT_LABEL_MAX + " characters."; return; }
-      if (draft.on && Array.from(label).length > CASE_SPLIT_LABEL_MAX) { status.textContent = "The smaller unit name can be up to " + CASE_SPLIT_LABEL_MAX + " characters."; return; }
-      if (draft.on && !/^\d+$/.test(draft.perCase)) { status.textContent = "Enter how many " + (label || "smaller units") + " make one " + caseLabel + ", as a whole number."; return; }
-      if (draft.on && Number(draft.perCase) < 1) { status.textContent = "How many in one " + caseLabel + " should be 1 or more."; return; }
-      save.disabled = true;
-      status.textContent = "Saving…";
-      try {
-        const body = { store: store(), id: row.id, on: draft.on };
-        if (draft.on || label) body.label = label;
-        if (draft.on) {
-          body.perCase = Number(draft.perCase);
-          body.caseLabel = caseLabel;
-          if (draft.sheetUnitChosen && (saved.sheetUnitChosen !== true || draft.sheetUnit !== saved.sheetUnit)) {
-            body.sheetUnit = draft.sheetUnit;
-            body.sheetUnitChosen = true;
-          }
-        }
-        // Send counts typed before this change first, under the previous setting.
-        const openBefore = B.count();
-        if (openBefore && openBefore.session && openBefore.session.workflow === "monthly") await openBefore.saver.flush();
-        const reply = await api("saveZiggisCaseSplit", body);
-        remember({ caseSplits: reply.caseSplits || {}, caseSplitsRevision: reply.caseSplitsRevision });
-        const open = B.count();
-        if (open && open.session && open.session.workflow === "monthly") {
-          await open.saver.flush();
-          const fresh = await api("getZiggisSession", { sessionId: open.session.id });
-          if (fresh && fresh.counts) open.saver.mergeRemote(Object.assign({}, fresh, { counts: toScreen(fresh.counts, open.saver.map || keyMap(open.items)) }));
-          const items = countItems(session.workflow, sourceItems(session.workflow));
-          const before = byId(open.saver.counts);
-          open.saver.map = keyMap(items);
-          screenPlaces = session.workflow === "monthly" ? extraPlaces(items) : {};
-          open.saver.counts = toScreen(before, open.saver.map);
-          B.setItems(items);
-        }
-        status.textContent = draft.on ? "Saved. Counters see " + caseLabel + " and " + label + "." : "Saved. This item is counted in one unit.";
-      } catch (err) {
-        save.disabled = false;
-        status.textContent = err.message;
-      }
-    }, "secondary zig-split-save");
-    if (!B.readOnly()) box.append(save);
+    if (splitEntryChanged(entry) && draft.on && draft.sheetUnit !== (entry.saved.sheetUnit || originalUnit)) {
+      box.append(el("p", { class: "muted zig-split-help", text: "You'll confirm this sheet change when you tap Save at the bottom." }));
+    }
     box.append(status);
   };
   draw();
+  box.redrawSplit = draw;
   return box;
 }
 
@@ -2208,7 +2607,7 @@ function floorLocationLine(row, index) {
 // Edit for the On Floor section: its own order, and which items are on the floor list.
 function paintFloorEdit(session, state) {
   const { el, button } = B;
-  const status = el("p", { id: "invEditStatus", class: "inv-save", role: "status" });
+  const status = el("p", { id: "invEditStatus", class: "inv-save", role: "status", text: state.saveError || "" });
   const list = el("ol", { class: "inv-edit-list zig-floor-edit" });
   state.rows.forEach((row, index) => {
     const handle = el("button", { type: "button", class: "inv-drag", "aria-label": "Drag to move " + row.name, text: "≡" });
@@ -2244,34 +2643,51 @@ function paintFloorEdit(session, state) {
     }, "secondary zig-floor-add", { "aria-label": "Add " + item.name + " to the On Floor list" }),
   ])));
   const save = button("Save", async () => {
+    if (state.saving) return;
+    if (!validateEditSettings(state, status)) return;
     save.disabled = true;
+    state.saving = true;
     status.textContent = "Saving…";
+    if (state.updateUnsaved) state.updateUnsaved();
     try {
       const open = B.count();
       await open.saver.flush();
       const ids = state.rows.map((r) => r.id);
-      await saveSpotSettings(state);
-      const reply = await api("saveZiggisFloorOrder", { store: store(), ids, removed: state.removed });
-      remember({ floorOrder: reply.floorOrder || { ids, removed: state.removed } });
+      const operations = changedSpotKeys(state).map((key) => spotSaveOperation(state, key));
+      operations.push({
+        key: "floor", label: "On Floor order", signature: { ids, removed: state.removed },
+        run: async () => {
+          const reply = await api("saveZiggisFloorOrder", { store: store(), ids, removed: state.removed });
+          remember({ floorOrder: reply.floorOrder || { ids, removed: state.removed } });
+        },
+      });
+      await runEditOperations(state, operations);
       const items = milkItems(session);
       const before = byId(open.saver.counts);
       open.saver.map = keyMap(items);
       screenPlaces = session.workflow === "monthly" ? extraPlaces(items) : {};
       open.saver.counts = toScreen(before, open.saver.map);
       B.setItems(items);
+      state.saving = false;
       B.leaveEdit();
       B.flashSaved("Saved");
-    } catch (err) { save.disabled = false; status.textContent = err.message; }
+    } catch (err) {
+      state.saving = false;
+      save.disabled = false;
+      status.textContent = err.editReport || err.message || "The changes could not be saved.";
+      state.saveError = status.textContent;
+      if (state.updateUnsaved) state.updateUnsaved();
+    }
   }, "inv-save-edit");
   B.paint([
-    el("div", { class: "inv-count-bar" }, [button("← Cancel", B.leaveEdit, "secondary inv-back"),
+    el("div", { class: "inv-count-bar" }, [button("← Cancel", () => cancelEdit(session, state, status), "secondary inv-back"),
       el("div", { class: "inv-count-head" }, [el("div", { class: "inv-count-title" }, [el("strong", { text: "Edit On Floor order" })])])]),
     editNavigation(session, state),
     el("p", { class: "muted inv-hint", text: "Put the floor items in the order you walk them. Remove items that are not counted on the floor, or add them back below. Counts are not changed." }),
     state.rows.length ? list : el("p", { class: "muted", text: "No items are on the On Floor list." }),
     el("h3", { class: "zig-floor-off-title", text: "Not on the On Floor list" }),
     state.off.length ? offList : el("p", { class: "muted", text: "Every item is on the On Floor list." }),
-    el("div", { class: "inv-bar inv-edit-bar" }, [status, button("Cancel", B.leaveEdit, "secondary"), save]),
+    el("div", { class: "inv-bar inv-edit-bar zig-single-save-bar" }, [editUnsavedIndicator(state), status, button("Cancel", () => cancelEdit(session, state, status), "secondary"), save]),
   ]);
   attachEditSearch();
 }
@@ -2388,7 +2804,7 @@ function paintReview(session, blank) {
       orders._weeks = opts.targetWeeks;
       linesFor(session).forEach((l) => { orders["s:" + l.id] = l.unitsSold; });
     }
-    saved = await api("submitZiggisSession", { sessionId: session.id, counts: batch.counts, orders, splitVersion: 2, countDefaults: session.workflow === "monthly" ? 1 : undefined });
+    saved = await api("submitZiggisSession", { sessionId: session.id, counts: batch.counts, orders, ...(session.workflow === "monthly" ? { revision: batch.revision, receivedSeen: batch.receivedSeen } : {}), splitVersion: 2, countDefaults: session.workflow === "monthly" ? 1 : undefined });
     saver.forget();
     return saved;
   };

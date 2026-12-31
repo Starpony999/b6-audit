@@ -243,6 +243,12 @@ export function renumberLocations(rows, touched) {
   return out;
 }
 
+// A unit is one ordered list. The middle digit only rolls over every nine items.
+export function unitLocation(unit, n) {
+  if (n < 0 || n >= 81) throw new Error("Unit " + Number(unit) + " can hold up to 81 items.");
+  return formatLocation(unit, Math.floor(n / 9) + 1, ((n % 9) + 1) * 10);
+}
+
 export function locationArea(value, unitNames) {
   const loc = parseLocation(value);
   if (!loc) return { code: "999", name: "No location" };

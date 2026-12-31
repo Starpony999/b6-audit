@@ -36,6 +36,23 @@ export function createDraftSaver(options) {
   let activity = 0;
   let holding = 0;
   let live = null;
+  // Deliveries already included in the counts this screen holds. Each unsent
+  // change remembers this separately, including when it is restored after a restart.
+  const trackReceived = options.trackReceived === true;
+  let knownReceived = Array.isArray(options.session.receivedIds) ? options.session.receivedIds.slice() : [];
+  let dirtySeen = {};
+  const own = (o, k) => Object.prototype.hasOwnProperty.call(o, k);
+  function learnReceived(session) {
+    if (!trackReceived || !session) return;
+    knownReceived = Array.isArray(session.receivedIds) ? session.receivedIds.slice() : [];
+  }
+  function seenFor(counts) {
+    const out = {};
+    Object.keys(counts || {}).forEach((name) => {
+      if (own(dirtySeen, name) && Array.isArray(dirtySeen[name])) out[name] = dirtySeen[name].slice();
+    });
+    return out;
+  }
 
   const saver = {
     counts: Object.assign({}, options.counts),
@@ -53,7 +70,7 @@ export function createDraftSaver(options) {
 
   function writeLocal() {
     if (!options.send) return;
-    try { storage.setItem(key, JSON.stringify(Object.assign({ counts: dirty.counts, orders: dirty.orders, lastArea: saver.lastArea }, options.restoreLegacy ? { splitVersion: 2 } : {}))); } catch (err) {}
+    try { storage.setItem(key, JSON.stringify(Object.assign({ counts: dirty.counts, orders: dirty.orders, lastArea: saver.lastArea }, options.restoreLegacy ? { splitVersion: 2 } : {}, trackReceived ? { receivedSeen: seenFor(dirty.counts) } : {}))); } catch (err) {}
   }
 
   function put(target, name, value) {
@@ -113,8 +130,11 @@ export function createDraftSaver(options) {
   async function send(opts) {
     const batch = { counts: Object.assign({}, dirty.counts), orders: Object.assign({}, dirty.orders) };
     try {
-      const reply = await options.send(Object.assign({ sessionId: options.session.id, revision, lastArea: saver.lastArea }, batch), opts);
+      const payload = Object.assign({ sessionId: options.session.id, revision, lastArea: saver.lastArea }, batch);
+      if (trackReceived) payload.receivedSeen = seenFor(batch.counts);
+      const reply = await options.send(payload, opts);
       revision = reply.session.revision;
+      learnReceived(reply.session);
       clearSent("counts", batch.counts);
       clearSent("orders", batch.orders);
       if (reply.counts) {
@@ -145,6 +165,10 @@ export function createDraftSaver(options) {
 
   saver.setCount = (name, entry) => {
     put(saver.counts, name, entry);
+    if (trackReceived) {
+      // A change made on top of an unsent change is based on that same screen value.
+      if (!own(dirty.counts, name)) dirtySeen[name] = knownReceived.slice();
+    }
     dirty.counts[name] = options.localSplit && isLocalAreaKey(name) && entry
       ? Object.assign({}, entry, { localSplit: true }) : entry;
     changed();
@@ -178,6 +202,7 @@ export function createDraftSaver(options) {
     overlay();
     // Advance only when this screen now holds everything the server holds.
     if (!hasDirty() && Number.isFinite(incoming)) revision = incoming;
+    learnReceived(reply.session);
     const counts = differences(before.counts, saver.counts, dirty.counts);
     const orders = differences(before.orders, saver.orders, dirty.orders);
     if (!same(before.counts, saver.counts) || !same(before.orders, saver.orders)) {
@@ -241,7 +266,11 @@ export function createDraftSaver(options) {
     live = controller;
   };
   saver.flushSoon = () => { if (hasDirty()) schedule(300); };
-  saver.pending = () => ({ counts: Object.assign({}, dirty.counts), orders: Object.assign({}, dirty.orders) });
+  saver.pending = () => {
+    const out = { counts: Object.assign({}, dirty.counts), orders: Object.assign({}, dirty.orders) };
+    if (trackReceived) Object.assign(out, { revision, receivedSeen: seenFor(dirty.counts) });
+    return out;
+  };
   saver.resume = () => { if (hasDirty()) { setStatus("saving"); schedule(0); } };
 
   const onHide = () => { if (document.visibilityState === "hidden") saver.flush({ keepalive: true }); };
@@ -264,6 +293,14 @@ export function createDraftSaver(options) {
   if (saved) {
     dirty = { counts: saved.counts || {}, orders: saved.orders || {} };
     saver.lastArea = saved.lastArea || "";
+    if (trackReceived && saved.receivedSeen && typeof saved.receivedSeen === "object") {
+      Object.keys(saved.receivedSeen).forEach((name) => {
+        const v = saved.receivedSeen[name];
+        if (!Array.isArray(v)) return;
+        const fixed = options.localSplit && name.indexOf("998|") === 0 ? "000|" + name.slice(4) : name;
+        dirtySeen[fixed] = v.slice();
+      });
+    }
     // The earlier Location Specific Items area (998) is now Unit 0 (000).
     if (options.localSplit) {
       if (saver.lastArea === "998") saver.lastArea = "000";
