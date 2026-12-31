@@ -148,7 +148,7 @@ function ziggisBridge(stores, mine) {
       if (current && current.session.id !== spec.session.id) { current.saver.flush(); current.saver.stop(); current = null; }
       if (!current) {
         current = { session: spec.session, items: spec.items, required: spec.items, saver: spec.saver, area: "", custom: spec.custom };
-        const codes = areaProgress(spec.items, spec.saver.counts).map((area) => area.code);
+        const codes = areaProgressRows(spec.items, spec.saver.counts).map((area) => area.code);
         const first = nextUncounted(spec.items, spec.saver.counts, "");
         current.area = codes.indexOf(spec.saver.lastArea) !== -1 ? spec.saver.lastArea : (first ? first.area : codes[0]);
         spec.saver.resume();
@@ -416,7 +416,7 @@ async function openDraft(mine) {
     saver.readSession = () => api("getInventorySession", { sessionId: id }, { fresh: true, background: true });
     const required = requiredItems(data.items, data.session.mode);
     current = { session: data.session, items: data.items, required, saver, area: "" };
-    const codes = areaProgress(required, saver.counts).map((area) => area.code);
+    const codes = areaProgressRows(required, saver.counts).map((area) => area.code);
     const last = saver.lastArea || data.session.lastArea;
     const first = nextUncounted(required, saver.counts, "");
     current.area = codes.indexOf(last) !== -1 ? last : (first ? first.area : codes[0]);
@@ -553,7 +553,7 @@ function paintRemoteHints() {
     if (!node.classList) return;
     let changed = false;
     if (node.classList.contains("inv-item") || node.classList.contains("inv-focus-card")) {
-      changed = counts.has(node.getAttribute("data-key"));
+      changed = counts.has(node.getAttribute("data-key")) || counts.has(countKeyOf(node.getAttribute("data-key")));
     } else if (node.classList.contains("inv-line") && node.getAttribute("data-item") !== null) {
       const id = node.getAttribute("data-item");
       // Pizza Ranch review groups the same item across areas.
@@ -601,9 +601,9 @@ function showCountRemoteInPlace(changes) {
   Array.from(host.querySelectorAll(".inv-list .inv-item")).forEach((card) => {
     const key = card.getAttribute("data-key");
     if (!items.has(key)) return;
-    const entry = current.saver.counts[key] || {};
+    const entry = countOf(key);
     const draft = current.listDraft && current.listDraft.key === key ? current.listDraft : null;
-    card.classList.toggle("is-counted", isEntered(entry));
+    card.classList.toggle("is-counted", rowCounted(items.get(key), current.saver.counts));
     Array.from(card.querySelectorAll(".inv-qty-box")).forEach((box) => {
       const field = box.dataset.field;
       const value = draft ? draft[field] : show(entry[field]);
@@ -756,12 +756,80 @@ function saveLine() {
 // ---- count, one area at a time, in List or Focus --------------------------
 
 function splits(item) {
+  if (item && item.storageOnly) return false;
+  if (item && item.floorOnly) return true;
   if (item.fields) return item.fields.length > 1;
   return caseCount(item.packSize) > 1;
 }
 
 function layout() {
   return current.layout || "list";
+}
+
+// Monthly Inventory keeps Storage in c and On Floor in e of the same item.
+// A floor row shows only e, read and written through the item's storage key,
+// which follows the item id when its shelf or area changes.
+function countKeyOf(key) {
+  if (!current || !current.required) return key;
+  const item = current.required.find((entry) => itemKey(entry) === key);
+  if (!item || !item.floorOnly) return key;
+  const base = current.required.find((entry) => !entry.floorOnly && entry.itemNo === item.itemNo);
+  return base ? itemKey(base) : key;
+}
+
+function countOf(key) {
+  return current.saver.counts[countKeyOf(key)] || {};
+}
+
+function missingCount(v) {
+  return v === null || v === undefined || v === "";
+}
+
+// Counted means the box this row shows has a number.
+function rowCounted(item, counts) {
+  if (item.floorOnly) {
+    const base = current.required.find((entry) => !entry.floorOnly && entry.itemNo === item.itemNo);
+    const entry = (counts || {})[base ? itemKey(base) : itemKey(item)] || {};
+    return !missingCount(entry.e);
+  }
+  const entry = (counts || {})[itemKey(item)] || {};
+  if (item.storageOnly) return !missingCount(entry.c);
+  return isEntered(entry);
+}
+
+function nextUncountedRow(items, afterKey) {
+  const start = items.findIndex((item) => itemKey(item) === afterKey) + 1;
+  for (let i = 0; i < items.length; i += 1) {
+    const item = items[(start + i) % items.length];
+    if (!rowCounted(item, current.saver.counts)) return item;
+  }
+  return null;
+}
+
+function areaProgressRows(items, counts) {
+  const areas = areaProgress(items, counts);
+  if (!items.some((item) => item.floorOnly || item.storageOnly)) return areas;
+  areas.forEach((area) => { area.counted = 0; });
+  items.forEach((item) => {
+    const area = areas.find((a) => a.code === item.area);
+    if (area && rowCounted(item, counts)) area.counted += 1;
+  });
+  return areas;
+}
+
+function writeCount(key, c, e) {
+  const item = current.required.find((entry) => itemKey(entry) === key);
+  const stored = countKeyOf(key);
+  const prev = current.saver.counts[stored] || {};
+  if (item && item.floorOnly) {
+    current.saver.setCount(stored, { c: missingCount(prev.c) ? null : prev.c, e });
+    return;
+  }
+  if (item && item.storageOnly) {
+    current.saver.setCount(stored, { c, e: missingCount(prev.e) ? null : prev.e });
+    return;
+  }
+  current.saver.setCount(key, { c, e });
 }
 
 function requiredIndex(key) {
@@ -778,10 +846,10 @@ function activeItem() {
   let at = requiredIndex(current.activeKey);
   if (at === -1 || items[at].area !== current.area) {
     const inArea = areaItems(current.area);
-    const open = inArea.find((item) => !isEntered(current.saver.counts[itemKey(item)]));
+    const open = inArea.find((item) => !rowCounted(item, current.saver.counts));
     const pick = open || inArea[0];
     current.activeKey = pick ? itemKey(pick) : "";
-    current.field = "c";
+    current.field = pick && pick.floorOnly ? "e" : "c";
     at = requiredIndex(current.activeKey);
   }
   return at === -1 ? null : items[at];
@@ -790,7 +858,7 @@ function activeItem() {
 function setActive(key, field) {
   current.activeKey = key;
   const item = current.required[requiredIndex(key)];
-  current.field = field === "e" && item && splits(item) ? "e" : "c";
+  current.field = item && item.floorOnly ? "e" : (field === "e" && item && splits(item) ? "e" : "c");
   if (item) current.area = item.area;
 }
 
@@ -802,7 +870,8 @@ function setArea(code, focusKey) {
   commitFocus();
   current.area = code;
   current.activeKey = focusKey || "";
-  current.field = "c";
+  const picked = focusKey ? current.required[requiredIndex(focusKey)] : null;
+  current.field = picked && picked.floorOnly ? "e" : "c";
   current.saver.setArea(code);
   current.saver.flush();
   paintCount(!!focusKey);
@@ -838,7 +907,7 @@ function areaTitle(area) {
 }
 
 function countHeader(area) {
-  const areas = areaProgress(current.required, current.saver.counts);
+  const areas = areaProgressRows(current.required, current.saver.counts);
   const here = areas.find((item) => item.code === area.code) || { counted: 0, total: 0 };
   const select = el("select", { id: "invAreaPick", class: "inv-area-pick", "aria-label": "Storage area", onchange: () => setArea(select.value) });
   areas.forEach((item) => select.append(el("option", { value: item.code, text: areaTitle(item) + " · " + item.counted + "/" + item.total })));
@@ -972,9 +1041,9 @@ function countSearch() {
     open.countSearchOpen = false;
     input.value = "";
     unbindViewport();
-    const entry = open.saver.counts[key] || {};
+    const entry = countOf(key);
     const missing = (v) => v === null || v === undefined || v === "";
-    const field = splits(item) && !missing(entry.c) && missing(entry.e) ? "e" : "c";
+    const field = item.floorOnly ? "e" : (splits(item) && !missing(entry.c) && missing(entry.e) ? "e" : "c");
     commitFocus();
     setActive(key, field);
     open.listDraft = null;
@@ -1014,6 +1083,8 @@ function countSearch() {
     const words = query.split(/\s+/);
     const matches = [];
     open.required.forEach((item, index) => {
+      // On Floor rows repeat storage items. Search the list for the walk you are on.
+      if (open.area === "FLOOR" ? !item.floorOnly : item.floorOnly) return;
       const name = String(has(item.description) ? item.description : "").toLowerCase();
       const src = item.source || {};
       const numbers = [item.itemNo, src.productId, src.itemNumber, src.itemNo, src.sku].filter(has).map((v) => String(v).toLowerCase());
@@ -1091,7 +1162,7 @@ function paintCount(focusActive) {
   const { required, saver } = current;
   if (!current.layout) current.layout = readCountLayout(ctx.user);
   const item = activeItem();
-  const areas = areaProgress(required, saver.counts);
+  const areas = areaProgressRows(required, saver.counts);
   const area = areas.find((a) => a.code === current.area);
   if (!area || !item) {
     paint([pageTop("Count", { label: "Back", run: () => go("home") }), notice("This store's item list is empty.", "error")]);
@@ -1140,7 +1211,7 @@ let listKeysBound = false;
 
 function listView(area) {
   const items = areaItems(area.code);
-  const areas = areaProgress(current.required, current.saver.counts);
+  const areas = areaProgressRows(current.required, current.saver.counts);
   const next = areas[areas.findIndex((a) => a.code === area.code) + 1];
   return el("div", { class: "inv-list" }, [
     el("p", { class: "muted inv-hint", text: "Leave blank for 0. Next moves to the next box." }),
@@ -1212,7 +1283,7 @@ function focusStop(stop) {
 // The text in each List box while it is being typed, so "2." stays "2." on screen.
 function listDraftFor(key) {
   if (current.listDraft && current.listDraft.key === key) return current.listDraft;
-  const entry = current.saver.counts[key] || {};
+  const entry = countOf(key);
   const show = (v) => (v === null || v === undefined ? "" : String(v));
   current.listDraft = { key, c: show(entry.c), e: show(entry.e) };
   return current.listDraft;
@@ -1220,6 +1291,7 @@ function listDraftFor(key) {
 
 function activeListField() {
   const item = current.required[requiredIndex(current.activeKey)];
+  if (item && item.floorOnly) return "e";
   return current.field === "e" && item && splits(item) ? "e" : "c";
 }
 
@@ -1228,9 +1300,9 @@ function saveListDraft() {
   if (readOnly() || !draft) return;
   const item = current.required[requiredIndex(draft.key)];
   if (!item) return;
-  current.saver.setCount(draft.key, { c: keypadValue(draft.c), e: splits(item) ? keypadValue(draft.e) : null });
+  writeCount(draft.key, keypadValue(draft.c), splits(item) ? keypadValue(draft.e) : null);
   const card = host.querySelector('.inv-item[data-key="' + draft.key + '"]');
-  if (card) card.classList.toggle("is-counted", isEntered(current.saver.counts[draft.key]));
+  if (card) card.classList.toggle("is-counted", rowCounted(item, current.saver.counts));
   updateProgress();
 }
 
@@ -1296,7 +1368,9 @@ function listPrevious() {
 function barAction() {
   const items = current.required;
   const at = requiredIndex(current.activeKey);
-  const next = nextUncounted(items, current.saver.counts, at > 0 ? itemKey(items[at - 1]) : (at === 0 ? "" : ""));
+  const next = items.some((item) => item.floorOnly || item.storageOnly)
+    ? nextUncountedRow(items, at > 0 ? itemKey(items[at - 1]) : "")
+    : nextUncounted(items, current.saver.counts, at > 0 ? itemKey(items[at - 1]) : (at === 0 ? "" : ""));
   current.listReplace = true;
   if (!next) { current.saver.flush(); go("review", { sessionId: current.session.id }); return; }
   setArea(next.area, itemKey(next));
@@ -1352,7 +1426,7 @@ function unbindListKeys() {
 function updateProgress() {
   if (!current || !host) return;
   const { required, saver, session } = current;
-  const areas = areaProgress(required, saver.counts);
+  const areas = areaProgressRows(required, saver.counts);
   let left = 0;
   areas.forEach((area) => { left += area.total - area.counted; });
   const here = areas.find((area) => area.code === current.area);
@@ -1374,7 +1448,7 @@ function updateProgress() {
 
 function countCard(item) {
   const key = itemKey(item);
-  const entry = current.saver.counts[key] || {};
+  const entry = countOf(key);
   const draft = current.listDraft && current.listDraft.key === key ? current.listDraft : null;
   const card = el("article", { class: "inv-item inv-compact", "data-key": key });
   const make = (field, label) => {
@@ -1389,7 +1463,7 @@ function countCard(item) {
   };
   const cases = make("c", item.fields ? item.fields[0] : "Cases");
   const each = splits(item) ? make("e", item.fields ? item.fields[1] : "Each") : null;
-  card.classList.toggle("is-counted", isEntered(entry));
+  card.classList.toggle("is-counted", rowCounted(item, current.saver.counts));
   card.classList.toggle("is-active", key === current.activeKey);
   if (item.fields) {
     card.classList.add("zig-item");
@@ -1399,7 +1473,7 @@ function countCard(item) {
         el("p", { class: "inv-item-meta" }, [el("span", { text: item.meta || "" }), parTag(item)]),
         item.callout ? el("p", { class: "zig-callout", text: item.callout }) : null,
       ].filter(Boolean)),
-      el("div", { class: "inv-entry" }, [cases.node, each ? each.node : null]),
+      el("div", { class: "inv-entry" }, item.floorOnly ? [each.node] : [cases.node, each ? each.node : null]),
     );
     return card;
   }
@@ -1534,6 +1608,7 @@ function moveEditRow(index, step) {
   const to = index + step;
   if (to < 0 || to >= rows.length) return;
   [rows[index], rows[to]] = [rows[to], rows[index]];
+  rows[to].movedByUser = true;
   paintEdit();
   const again = host.querySelector('[data-edit-index="' + to + '"] [data-move="' + (step < 0 ? "up" : "down") + '"]');
   if (again && !again.disabled) again.focus({ preventScroll: true });
@@ -1626,6 +1701,8 @@ function addDrag(handle, li, list) {
       li.classList.remove("is-dragging");
       const order = [...list.children].map((row) => Number(row.getAttribute("data-edit-index")));
       const rows = current.edit.rows;
+      const dragged = Number(li.getAttribute("data-edit-index"));
+      if (rows[dragged] && order.indexOf(dragged) !== dragged) rows[dragged].movedByUser = true;
       current.edit.rows = order.map((i) => rows[i]);
       paintEdit();
     };
@@ -1715,10 +1792,12 @@ function addSwipe(card, onSwipe) {
 }
 
 function countText(item) {
-  const entry = current.saver.counts[itemKey(item)];
-  if (!isEntered(entry)) return "";
+  const entry = countOf(itemKey(item));
+  if (!rowCounted(item, current.saver.counts)) return "";
   const c = entry.c === null || entry.c === undefined ? 0 : entry.c;
   const e = entry.e === null || entry.e === undefined ? 0 : entry.e;
+  if (item.floorOnly) return e + " ✓";
+  if (item.storageOnly) return c + " ✓";
   if (item.fields) return c + (splits(item) ? " + " + e : "") + " ✓";
   return c + " cs" + (splits(item) ? ", " + e + " ea" : "") + " ✓";
 }
@@ -1746,7 +1825,7 @@ function focusView(item) {
   const items = current.required;
   const at = requiredIndex(current.activeKey);
   const key = current.activeKey;
-  const saved = current.saver.counts[key] || {};
+  const saved = countOf(key);
   const text = {
     c: saved.c === null || saved.c === undefined ? "" : String(saved.c),
     e: saved.e === null || saved.e === undefined ? "" : String(saved.e),
@@ -1775,7 +1854,7 @@ function focusView(item) {
     if (readOnly()) return;
     const c = keypadValue(text.c);
     const e = splits(item) ? keypadValue(text.e) : null;
-    current.saver.setCount(key, { c, e });
+    writeCount(key, c, e);
     updateProgress();
   }
   current.focusCommit = () => { if (text.c !== "" || text.e !== "") save(); current.focusCommit = null; };
@@ -1845,7 +1924,8 @@ function focusView(item) {
         : el("p", { class: "inv-item-meta" }, [el("span", { text: "Item " + item.itemNo + "  ·  Pack " + (item.packSize || "not listed") }), parTag(item)]),
       item.callout ? el("p", { class: "zig-callout", text: item.callout }) : null,
       // The Each note sits in the right column, directly above the Each box.
-      item.fields ? el("div", { class: "inv-focus-boxes" + (splits(item) ? "" : " zig-one-box") }, [box("c", item.fields[0]), splits(item) ? box("e", item.fields[1]) : null])
+      item.floorOnly ? el("div", { class: "inv-focus-boxes zig-one-box" }, [box("e", "On Floor")])
+        : item.fields ? el("div", { class: "inv-focus-boxes" + (splits(item) ? "" : " zig-one-box") }, [box("c", item.fields[0]), splits(item) ? box("e", item.fields[1]) : null])
         : el("div", { class: "inv-focus-boxes" }, [eachHint(item, true), box("c", "Cases"), box("e", "Each")]),
     ]),
     peekEdge("next", items[at + 1], () => goTo(at + 1, "next")),
@@ -1859,8 +1939,8 @@ function focusView(item) {
     pad,
   ]);
   current.focusRemote = (keysChanged) => {
-    if (!keysChanged || keysChanged.indexOf(key) !== -1) {
-      const entry = current.saver.counts[key] || {};
+    if (!keysChanged || keysChanged.indexOf(key) !== -1 || keysChanged.indexOf(countKeyOf(key)) !== -1) {
+      const entry = countOf(key);
       text.c = entry.c === null || entry.c === undefined ? "" : String(entry.c);
       text.e = entry.e === null || entry.e === undefined ? "" : String(entry.e);
       replace = true;
@@ -1919,15 +1999,18 @@ function onFocusKey(event) {
 function paintReview() {
   if (current.custom) {
     unbindListKeys();
+    const onFloor = new Set(current.required.filter((item) => item.floorOnly).map((item) => item.itemNo));
     const blank = current.required.filter((item) => {
-      const e = current.saver.counts[itemKey(item)] || {};
+      const e = countOf(itemKey(item));
+      if (item.floorOnly) return missingCount(e.e);
+      if (item.storageOnly) return missingCount(e.c) || (missingCount(e.e) && !onFloor.has(item.itemNo));
       return e.c === null || e.c === undefined || (splits(item) && (e.e === null || e.e === undefined));
     });
     current.custom.paintReview(blank.length ? blankSummary(blank) : null);
     return;
   }
   const { required, items, saver, session } = current;
-  const areas = areaProgress(required, saver.counts);
+  const areas = areaProgressRows(required, saver.counts);
   const left = areas.reduce((sum, area) => sum + area.total - area.counted, 0);
   const ordering = session.mode !== "inventory";
   const status = el("div", { "aria-live": "polite" });
@@ -1974,8 +2057,8 @@ function paintReview() {
 function blankSummary(blank) {
   const jump = (item) => {
     const key = itemKey(item);
-    const entry = current.saver.counts[key] || {};
-    const field = entry.c === null || entry.c === undefined ? "c" : "e";
+    const entry = countOf(key);
+    const field = item.floorOnly ? "e" : (entry.c === null || entry.c === undefined ? "c" : "e");
     current.area = item.area;
     setActive(key, field);
     current.listReplace = true;

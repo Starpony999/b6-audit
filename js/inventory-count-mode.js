@@ -31,6 +31,7 @@ export function listStops(items, splits) {
   const stops = [];
   items.forEach((item) => {
     const key = item.area + "|" + item.itemNo;
+    if (item.floorOnly) { stops.push({ key, field: "e", area: item.area }); return; }
     stops.push({ key, field: "c", area: item.area });
     if (splits(item)) stops.push({ key, field: "e", area: item.area });
   });
