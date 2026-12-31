@@ -6,6 +6,22 @@ export const HANDBOOK_MAX_BYTES = 20 * 1024 * 1024;
 
 const BRAND_LABEL = { ranch: "Pizza Ranch", ziggis: "Ziggi's" };
 
+let handbookPaint = 0;
+let handbookBlobUrl = "";
+
+function revokeHandbookBlob() {
+  if (!handbookBlobUrl) return;
+  try { URL.revokeObjectURL(handbookBlobUrl); } catch (err) {}
+  handbookBlobUrl = "";
+}
+
+function removeHandbookView(root) {
+  revokeHandbookBlob();
+  [".handbook-viewer", ".handbook-meta", ".handbook-open", ".handbook-pages"].forEach((sel) => {
+    Array.from(root.querySelectorAll(sel)).forEach((node) => node.remove());
+  });
+}
+
 function clear(node) {
   while (node && node.firstChild) node.removeChild(node.firstChild);
 }
@@ -234,6 +250,8 @@ export async function fetchHandbookPdf(api, brand) {
 
 export async function renderHandbookPage(root, ctx) {
   if (!root) return;
+  handbookPaint += 1;
+  revokeHandbookBlob();
   clear(root);
   const user = ctx && ctx.user;
   const stores = (ctx && ctx.stores) || [];
@@ -296,7 +314,8 @@ export async function renderHandbookPage(root, ctx) {
 }
 
 async function paintHandbookViewer(root, ctx, status, brand, brands) {
-  Array.from(root.querySelectorAll(".handbook-viewer, .handbook-meta, .handbook-open")).forEach((node) => node.remove());
+  const gen = ++handbookPaint;
+  removeHandbookView(root);
   const info = status[brand] || {};
   const meta = document.createElement("p");
   meta.className = "handbook-meta";
@@ -325,12 +344,19 @@ async function paintHandbookViewer(root, ctx, status, brand, brands) {
   root.appendChild(pages);
   try {
     const file = await fetchHandbookPdf(ctx.api, brand);
+    if (gen !== handbookPaint) return;
     const url = URL.createObjectURL(file.blob);
+    if (gen !== handbookPaint) {
+      URL.revokeObjectURL(url);
+      return;
+    }
+    handbookBlobUrl = url;
     open.href = url;
     open.target = "_blank";
     open.rel = "noopener";
-    await renderHandbookPages(pages, file.blob);
+    await renderHandbookPages(pages, file.blob, () => gen === handbookPaint);
   } catch (err) {
+    if (gen !== handbookPaint) return;
     meta.className = "error handbook-meta";
     meta.textContent = (err && err.message) || "Could not open the handbook.";
     pages.remove();
@@ -356,18 +382,24 @@ function loadPdfJs() {
   });
 }
 
-async function renderHandbookPages(root, blob) {
+async function renderHandbookPages(root, blob, stillCurrent) {
+  const current = typeof stillCurrent === "function" ? stillCurrent : () => true;
   const note = document.createElement("p");
   note.className = "muted";
   note.textContent = "Loading pages…";
   root.appendChild(note);
   try {
     const pdfjs = await loadPdfJs();
+    if (!current()) return;
     const data = new Uint8Array(await blob.arrayBuffer());
+    if (!current()) return;
     const pdf = await pdfjs.getDocument({ data }).promise;
+    if (!current()) return;
     note.remove();
     for (let number = 1; number <= pdf.numPages; number += 1) {
+      if (!current()) return;
       const page = await pdf.getPage(number);
+      if (!current()) return;
       const viewport = page.getViewport({ scale: 1.2 });
       const canvas = document.createElement("canvas");
       canvas.className = "handbook-page";
@@ -378,6 +410,7 @@ async function renderHandbookPages(root, blob) {
       await page.render({ canvasContext: canvas.getContext("2d"), viewport }).promise;
     }
   } catch (err) {
+    if (!current()) return;
     note.textContent = "Use Open full handbook to read every page.";
   }
 }
