@@ -2414,7 +2414,10 @@ button.cert-picked { outline: 3px solid var(--accent); }
 .home .sales-kpi-label,
 .home .sales-kpi-sub,
 .home .sales-delta,
-.home .sales-target-pill {
+.home .sales-target-pill,
+.home .sales-kpi-trend,
+.home .sales-trend-pill,
+.home .sales-trend-label {
   font-size: 0.82rem;
 }
 @media (min-width: 1140px) {

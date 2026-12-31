@@ -41,8 +41,12 @@ function salesPayload() {
       throughDate: "2026-12-30",
       targets: { spmh: 50, laborPct: 25 },
       daily: [
+        { date: "2026-12-02", netSales: 4900, laborDollars: 1360, laborHours: 38, otHours: 0, tCount: 116, laborPending: false, ly: null },
+        { date: "2026-12-09", netSales: 5000, laborDollars: 1380, laborHours: 39, otHours: 0, tCount: 118, laborPending: false, ly: null },
+        { date: "2026-12-16", netSales: 5200, laborDollars: 1410, laborHours: 40, otHours: 0, tCount: 122, laborPending: false, ly: null },
+        { date: "2026-12-23", netSales: 5400, laborDollars: 1450, laborHours: 41, otHours: 0, tCount: 126, laborPending: false, ly: null },
         { date: "2026-12-29", netSales: 5100, laborDollars: 1400, laborHours: 40, otHours: 0, tCount: 120, laborPending: false, ly: null },
-        { date: "2026-12-30", netSales: 5589, laborDollars: 1609, laborHours: 42, otHours: 0, tCount: 130, laborPending: false, ly: null },
+        { date: "2026-12-30", netSales: 5589, laborDollars: 1609, laborHours: 42, otHours: 0, tCount: 130, laborPending: false, ly: { netSales: 5762, laborDollars: 1680, laborHours: 43, tCount: 128 } },
       ],
       weekly: [],
       rollingYear: { granularity: "weekly", series: [] },
@@ -162,6 +166,9 @@ function measureText() {
       target: visual(document.querySelector('.home-custom-widget[data-widget="salesLabor"] .sales-target-pill')),
       kpi: visual(document.querySelector('.home-custom-widget[data-widget="salesLabor"] .sales-kpi-label')),
       sub: visual(Array.from(document.querySelectorAll('.home-custom-widget[data-widget="salesLabor"] .sales-kpi-sub')).find((node) => /OT:/.test(node.textContent))),
+      delta: visual(document.querySelector('.home-custom-widget[data-widget="salesLabor"] .sales-delta')),
+      trend: visual(document.querySelector('.home-custom-widget[data-widget="salesLabor"] .sales-trend-pill')),
+      trendLabel: visual(document.querySelector('.home-custom-widget[data-widget="salesLabor"] .sales-trend-label')),
       inside: !!(widgetBox && cardBoxes.every((box) => box.left >= widgetBox.left - 1 && box.right <= widgetBox.right + 1)),
       overlap: sameRow.some((box, index) => index > 0 && box.left < sameRow[index - 1].right - 1),
       gap: sameRow.length > 1 ? sameRow[1].left - sameRow[0].right : 0,
@@ -179,10 +186,10 @@ test("widget text stays on the gentle type scale and large scorecards fill the r
     const measured = {};
     for (const size of ["half", "one", "two"]) {
       await page.cdp("Page.navigate", { url: page.base + "/__setup.html?size=" + size });
-      await page.until("!!document.querySelector('.home-tile span') && !!document.querySelector('.score-pill') && !!document.querySelector('.home-action span') && !!document.querySelector('.sales-target-pill') && !!document.querySelector('.sales-kpi-sub')", size);
+      await page.until("!!document.querySelector('.home-tile span') && !!document.querySelector('.score-pill') && !!document.querySelector('.home-action span') && !!document.querySelector('.sales-target-pill') && !!document.querySelector('.sales-kpi-sub') && !!document.querySelector('.sales-delta') && !!document.querySelector('.sales-trend-pill') && !!document.querySelector('.sales-trend-label')", size);
       await page.nap(300);
       measured[size] = await page.ev(measureText());
-      ["due", "pill", "shortcut", "todo", "target", "kpi", "sub"].forEach((key) => {
+      ["due", "pill", "shortcut", "todo", "target", "kpi", "sub", "delta", "trend", "trendLabel"].forEach((key) => {
         assert.ok(measured[size][key] >= 11, size + " " + key + " rendered at " + measured[size][key] + "px");
       });
       assert.equal(measured[size].inside, true, size + " scorecards should stay inside the widget: " + JSON.stringify(measured[size]));
@@ -231,14 +238,24 @@ test("layout Save does not throw if the editor closes during a slow save", { ski
     await page.ev(`Array.from(document.querySelectorAll("button")).find((node) => node.textContent === "Edit").click()`);
     await page.until("!!document.querySelector('.home-layout-editor')", "editor");
     await page.ev(`window.__saveError = ""; window.addEventListener("error", (event) => { window.__saveError = String(event.message || ""); })`);
-    page.setSaveDelay(800);
+    page.setSaveDelay(1200);
+    await page.ev(`Array.from(document.querySelectorAll('.home-widget-size')).find((node) => node.textContent === "Small").click()`);
+    await page.nap(80);
     await page.ev(`Array.from(document.querySelectorAll("button")).find((node) => node.textContent === "Save").click()`);
-    await page.nap(100);
-    await page.ev(`(() => { const cancel = Array.from(document.querySelectorAll("button")).find((node) => node.textContent === "Cancel"); if (cancel) cancel.click(); const save = Array.from(document.querySelectorAll("button")).find((node) => node.textContent === "Save"); if (save) save.click(); })()`);
-    await page.nap(1200);
+    await page.nap(80);
+    const early = await page.ev(`({
+      editor: !!document.querySelector('.home-layout-editor'),
+      size: document.querySelector('.home-custom-widget[data-widget="salesLabor"]') && document.querySelector('.home-custom-widget[data-widget="salesLabor"]').dataset.size,
+    })`);
+    assert.equal(early.editor, false, "a successful Save should close the editor before the network returns");
+    assert.equal(early.size, "half", "Save should show the new Sales & Labor size before the server responds: " + JSON.stringify(early));
+    await page.ev(`(() => { const size = Array.from(document.querySelectorAll('.home-widget-size')).find((node) => node.textContent === "Medium"); if (size) size.click(); const cancel = Array.from(document.querySelectorAll("button")).find((node) => node.textContent === "Cancel"); if (cancel) cancel.click(); const save = Array.from(document.querySelectorAll("button")).find((node) => node.textContent === "Save"); if (save) save.click(); })()`);
+    await page.nap(1600);
     const error = await page.ev("window.__saveError");
     assert.equal(/Cannot set properties of null/.test(error), false, error);
     await page.until("!!document.querySelector('.score-card') && !document.querySelector('.home-layout-editor')", "home after save");
+    const savedSize = await page.ev(`document.querySelector('.home-custom-widget[data-widget="salesLabor"]') && document.querySelector('.home-custom-widget[data-widget="salesLabor"]').dataset.size`);
+    assert.equal(savedSize, "half");
   } finally {
     page.close();
   }
@@ -269,6 +286,52 @@ test("switching company reloads Home widgets and resets Sales store pills", { sk
     assert.equal(state.chips.some((chip) => chip.indexOf("WPR") === 0 || chip.indexOf("CPR") === 0 || chip.indexOf("PR") === 0), false, JSON.stringify(state.chips));
     assert.equal(state.chips.some((chip) => chip === "WPR*"), false, JSON.stringify(state.chips));
     assert.ok(state.chips.some((chip) => chip === "WZ*" || chip === "Z*" || chip === "SPZ*"), JSON.stringify(state.chips));
+  } finally {
+    page.close();
+  }
+});
+
+test("deleting one custom layout keeps the other layouts after a company switch", { skip: !chromePath && "Chrome is not installed" }, async () => {
+  const page = await startApp();
+  try {
+    await page.cdp("Emulation.setDeviceMetricsOverride", { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false });
+    await page.cdp("Page.navigate", { url: page.base + "/__setup.html?size=two" });
+    await page.until("!!document.querySelector('.home-custom-widget')", "home");
+    const createLayout = async (name) => {
+      await page.ev(`Array.from(document.querySelectorAll("button")).find((node) => node.textContent === "Home layout").click()`);
+      await page.until(`Array.from(document.querySelectorAll("button")).some((node) => node.textContent.includes("New custom layout"))`, "new layout");
+      await page.ev(`Array.from(document.querySelectorAll("button")).find((node) => node.textContent.includes("New custom layout")).click()`);
+      await page.until("!!document.querySelector('#homeLayoutName')", "editor");
+      await page.ev(`(() => { const input = document.querySelector('#homeLayoutName'); input.value = ${JSON.stringify(name)}; input.dispatchEvent(new Event('input', { bubbles: true })); })()`);
+      await page.ev(`Array.from(document.querySelectorAll("button")).find((node) => node.textContent === "Save").click()`);
+      await page.until("!document.querySelector('.home-layout-editor') && !!document.querySelector('.home')", "saved " + name);
+    };
+    const switchCompany = async (value) => {
+      await page.ev(`document.getElementById('profileBtn').click()`);
+      await page.nap(80);
+      await page.ev(`(() => { const input = Array.from(document.querySelectorAll('input[name="companyScope"]')).find((node) => node.value === ${JSON.stringify(value)}); input.click(); input.dispatchEvent(new Event('change', { bubbles: true })); })()`);
+      await page.until("!!document.querySelector('.home') && !document.querySelector('.home-lower-skeleton')", "company " + value);
+    };
+    await createLayout("All companies layout");
+    await switchCompany("ranch");
+    await createLayout("Pizza Ranch layout");
+    await page.ev(`Array.from(document.querySelectorAll("button")).find((node) => node.textContent === "Home layout").click()`);
+    await page.until(`Array.from(document.querySelectorAll('.home-layout-custom strong')).some((node) => node.textContent === "Pizza Ranch layout")`, "both layouts");
+    const before = await page.ev(`Array.from(document.querySelectorAll('.home-layout-custom strong')).map((node) => node.textContent)`);
+    assert.ok(before.includes("All companies layout"), JSON.stringify(before));
+    assert.ok(before.includes("Pizza Ranch layout"), JSON.stringify(before));
+    await page.ev(`(() => { const row = Array.from(document.querySelectorAll('.home-layout-custom')).find((node) => node.textContent.includes("Pizza Ranch layout")); const del = row && Array.from(row.querySelectorAll("button")).find((button) => button.textContent === "Delete"); if (del) del.click(); })()`);
+    await page.until(`!Array.from(document.querySelectorAll('.home-layout-custom strong')).some((node) => node.textContent === "Pizza Ranch layout") || !document.querySelector('.home-layout-panel') || document.querySelector('.home-layout-panel').hidden`, "deleted pizza layout");
+    await switchCompany("all");
+    await page.ev(`Array.from(document.querySelectorAll("button")).find((node) => node.textContent === "Home layout").click()`);
+    await page.until(`Array.from(document.querySelectorAll('.home-layout-custom strong')).length > 0`, "layouts after switch");
+    const after = await page.ev(`Array.from(document.querySelectorAll('.home-layout-custom strong')).map((node) => node.textContent)`);
+    assert.ok(after.includes("All companies layout"), "deleting the Pizza Ranch layout should keep the All companies layout: " + JSON.stringify(after));
+    assert.equal(after.includes("Pizza Ranch layout"), false, JSON.stringify(after));
+    const stored = await page.ev(`JSON.parse(localStorage.getItem('b6audit.homeLayoutConfig.cassidy@example.com') || '{}')`);
+    const names = (stored.layouts || []).map((layout) => layout.name);
+    assert.ok(names.includes("All companies layout"), JSON.stringify(names));
+    assert.equal(names.includes("Pizza Ranch layout"), false, JSON.stringify(names));
   } finally {
     page.close();
   }
