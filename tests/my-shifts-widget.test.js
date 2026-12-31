@@ -132,6 +132,98 @@ test("mounting fetches getMyShifts once and redraws with the answer", async () =
   resetMyShiftsMemo();
 });
 
+function teamCtx(api) {
+  return {
+    user: { email: "evan.lorne@example.com", role: "team", storeRoles: { WPR: "team" } },
+    stores: [{ code: "WPR" }],
+    api,
+  };
+}
+
+async function mountHomeThenPage(api) {
+  resetMyShiftsMemo();
+  const homeView = document.createElement("div");
+  homeView.id = "view-home";
+  const homeHost = document.createElement("div");
+  homeHost.className = "my-shifts-host";
+  homeView.appendChild(homeHost);
+  const pageRoot = document.createElement("div");
+  pageRoot.id = "scheduleRoot";
+  document.body.append(homeView, pageRoot);
+  await mountMyShifts(homeHost, teamCtx(api));
+  renderMyShiftsPage(pageRoot, teamCtx(api));
+  const pageHost = pageRoot.querySelector(".my-shifts-host");
+  await pageHost._myShiftsReady;
+  return { homeHost, pageRoot };
+}
+
+test("a team member My Schedule page updates even when the Home widget is still in the DOM", async () => {
+  const cases = [
+    { data: { state: "not-linked" }, expect: /isn't linked to this email/ },
+    { data: { state: "ok", shifts }, expect: /4–9 PM · WPR · Server/ },
+    { data: { state: "ok", shifts: [] }, expect: /No shifts in the next 2 weeks/ },
+    { error: true, expect: /couldn't be loaded right now/ },
+  ];
+  for (const item of cases) {
+    const api = async (action) => {
+      assert.equal(action, "getMyShifts");
+      if (item.error) throw new Error("offline");
+      return item.data;
+    };
+    const { homeHost, pageRoot } = await mountHomeThenPage(api);
+    const pageHost = pageRoot.querySelector(".my-shifts-host");
+    assert.ok(pageHost, "page host");
+    assert.match(text(pageHost), item.expect);
+    assert.doesNotMatch(text(pageHost), /Loading your shifts/);
+    assert.match(text(homeHost), item.expect);
+    homeHost.parentElement.remove();
+    pageRoot.remove();
+  }
+  resetMyShiftsMemo();
+});
+
+test("two hosts mounted before the result arrives both leave Loading", async () => {
+  resetMyShiftsMemo();
+  let finish;
+  const api = () => new Promise((resolve) => { finish = resolve; });
+  const homeHost = document.createElement("div");
+  homeHost.className = "my-shifts-host";
+  const pageHost = document.createElement("div");
+  pageHost.className = "my-shifts-host";
+  document.body.append(homeHost, pageHost);
+  const first = mountMyShifts(homeHost, teamCtx(api));
+  const second = mountMyShifts(pageHost, teamCtx(api));
+  await Promise.resolve();
+  finish({ state: "not-linked" });
+  await first;
+  await second;
+  assert.match(text(homeHost), /isn't linked to this email/);
+  assert.match(text(pageHost), /isn't linked to this email/);
+  assert.doesNotMatch(text(pageHost), /Loading your shifts/);
+  homeHost.remove();
+  pageHost.remove();
+  resetMyShiftsMemo();
+});
+
+test("a store iPad schedule host also leaves Loading when Home is still mounted", async () => {
+  resetMyShiftsMemo();
+  const homeHost = document.createElement("div");
+  homeHost.className = "my-shifts-host";
+  const ipadHost = document.createElement("div");
+  ipadHost.className = "my-shifts-host store-ipad-schedule";
+  document.body.append(homeHost, ipadHost);
+  const api = async () => ({ state: "not-linked" });
+  const pending = mountMyShifts(homeHost, teamCtx(api));
+  resetMyShiftsMemo();
+  await mountMyShifts(ipadHost, teamCtx(api));
+  await pending;
+  assert.match(text(ipadHost), /isn't linked to this email/);
+  assert.doesNotMatch(text(ipadHost), /Loading your shifts/);
+  homeHost.remove();
+  ipadHost.remove();
+  resetMyShiftsMemo();
+});
+
 const storeShifts = [
   { date: "2026-12-30", start: "14:00", end: "20:00", startLabel: "2:00 PM", endLabel: "8:00 PM", name: "Gail Example", role: "Cook", group: "Kitchen", open: false, note: "" },
   { date: "2026-12-30", start: "15:00", end: "21:00", startLabel: "3:00 PM", endLabel: "9:00 PM", name: "Sam Example", role: "Server", group: "Front of House", open: false, note: "" },

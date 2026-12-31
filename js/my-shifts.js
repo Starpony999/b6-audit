@@ -163,12 +163,35 @@ export function renderMyShiftsWidget(host, state, options) {
 }
 
 // Keeps one fetch per Home visit per person, so layout redraws don't refetch.
-const memo = { key: "", promise: null, state: null };
+const memo = { key: "", promise: null, state: null, epoch: 0 };
+const mountedHosts = [];
+
+function hostIsLive(host) {
+  return !!(host && (host.isConnected === undefined || host.isConnected));
+}
+
+function rememberHost(host, opts) {
+  host._myShiftsOpts = opts;
+  if (mountedHosts.indexOf(host) === -1) mountedHosts.push(host);
+}
+
+function redrawMountedHosts() {
+  for (let i = mountedHosts.length - 1; i >= 0; i -= 1) {
+    const host = mountedHosts[i];
+    if (!hostIsLive(host)) {
+      mountedHosts.splice(i, 1);
+      continue;
+    }
+    renderMyShiftsWidget(host, memo.state, host._myShiftsOpts || {});
+  }
+}
 
 export function resetMyShiftsMemo() {
   memo.key = "";
   memo.promise = null;
   memo.state = null;
+  memo.epoch += 1;
+  mountedHosts.length = 0;
 }
 
 export function mountMyShifts(host, ctx) {
@@ -178,32 +201,34 @@ export function mountMyShifts(host, ctx) {
     memo.key = key;
     memo.promise = null;
     memo.state = { status: "loading" };
+    memo.epoch += 1;
+    mountedHosts.length = 0;
   }
   const opts = {
     now: ctx && ctx.now,
     showStoreSchedule: canSeeStoreSchedule(user, ctx && ctx.stores),
   };
-  const draw = () => {
-    if (!host.isConnected && host.isConnected !== undefined) return;
-    renderMyShiftsWidget(host, memo.state, opts);
-  };
+  rememberHost(host, opts);
   renderMyShiftsWidget(host, memo.state, opts);
   if (!memo.promise && ctx && typeof ctx.api === "function") {
+    const epoch = memo.epoch;
     memo.promise = Promise.resolve()
       .then(() => ctx.api("getMyShifts"))
       .then((data) => {
+        if (epoch !== memo.epoch) return;
         memo.state = { status: "ready", data: data || {}, expanded: false };
       })
       .catch((err) => {
+        if (epoch !== memo.epoch) return;
         memo.state = { status: "error", error: err };
       })
       .then(() => {
-        // Redraw whichever copy of the widget is on the page now.
-        const live = typeof document !== "undefined" && document.querySelector ? document.querySelector(".my-shifts-host") : null;
-        renderMyShiftsWidget(live || host, memo.state, opts);
+        if (epoch !== memo.epoch) return;
+        redrawMountedHosts();
       });
   }
   host.classList.add("my-shifts-host");
+  host._myShiftsReady = memo.promise;
   return memo.promise;
 }
 
