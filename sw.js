@@ -9,7 +9,7 @@
 // different site, and those are left alone.
 // Do not reload the page when this worker takes over. Someone may be mid-audit.
 
-var CACHE_NAME = "b6-static-v8";
+var CACHE_NAME = "b6-static-v9";
 // Pages whose change means a new publish. Compared by ETag / Last-Modified.
 var SHELL_PATHS = ["/", "/index.html", "/bills/", "/bills/index.html", "/ziggis-quiz/", "/ziggis-quiz/index.html", "/faq.html"];
 
