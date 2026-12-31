@@ -814,13 +814,25 @@ export function round4(value) {
   return Math.round(value * 10000) / 10000;
 }
 
-export function isSingleUnit(uom) {
-  const u = String(uom == null ? "" : uom).trim().toLowerCase().replace(/\.$/, "").trim();
-  return /^(each|ea|eaches|unit|units|un|single|singles|piece|pieces|pc|pcs|can|cans|bottle|bottles|btl|individual|item|items|count|ct)$/.test(u);
+export function isCaseUnit(uom) {
+  const u = String(uom == null ? "" : uom).trim().toLowerCase().replace(/[.]$/, "").trim();
+  return /^(case|cs|cases|box|bx|carton|ctn)$/.test(u);
 }
 
 export function defaultSheetUnit(item) {
-  return item && isSingleUnit(item.uom) ? "smaller" : "larger";
+  return item && isCaseUnit(item.uom) ? "larger" : "smaller";
+}
+
+// The label for the side that matches the item's current UOM.
+export function splitLabelFor(item) {
+  const u = String(item && item.uom != null ? item.uom : "").trim();
+  const plural = {
+    sleeve: "Sleeves", bag: "Bags", pack: "Packs", bottle: "Bottles", can: "Cans",
+    unit: "Units", piece: "Pieces", gallon: "Gallons", quart: "Quarts", pint: "Pints",
+    roll: "Rolls", tub: "Tubs", jar: "Jars", pouch: "Pouches", bucket: "Buckets",
+  };
+  const key = u.toLowerCase();
+  return Object.prototype.hasOwnProperty.call(plural, key) ? plural[key] : Array.from(u).slice(0, CASE_SPLIT_LABEL_MAX).join("");
 }
 
 // Settings as saved: { id: { on, caseLabel, label, perCase, sheetUnit } }.
@@ -838,8 +850,11 @@ export function normalizeCaseSplits(saved, catalog) {
     const whole = Number.isInteger(perCase) && perCase > 0;
     const legacy = s.legacy === true || (s.sheetUnit !== "larger" && s.sheetUnit !== "smaller");
     const item = items.find((i) => String(i.id) === id);
-    const sheetUnit = s.sheetUnit === "larger" || s.sheetUnit === "smaller" ? s.sheetUnit : defaultSheetUnit(item);
+    const valid = s.sheetUnit === "larger" || s.sheetUnit === "smaller";
+    const chosen = s.sheetUnitChosen === true && valid;
+    const sheetUnit = !chosen && item ? defaultSheetUnit(item) : valid ? s.sheetUnit : defaultSheetUnit(item);
     out[id] = { on: s.on === true && !!label && whole, caseLabel, label, perCase: whole ? perCase : null, sheetUnit };
+    if (chosen) out[id].sheetUnitChosen = true;
     if (legacy && (s.legacy === true || catalog)) out[id].legacy = true;
   });
   return out;

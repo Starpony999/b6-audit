@@ -343,7 +343,7 @@ async function openSession(id) {
       const item = (data.catalog.monthly || []).concat(data.catalog.local || []).find((i) => String(i.id) === id);
       const out = Object.assign({}, entry);
       delete out.legacySplitEntry;
-      if (setting.sheetUnit === "smaller" && item && Z.isSingleUnit(item.uom)) {
+      if (setting.sheetUnit === "smaller" && item && !Z.isCaseUnit(item.uom)) {
         const server = (reply.counts || {})[id] || {};
         [["storage", "sc", "sp", "sv"], ["floor", "fc", "fp", "fv"]].forEach(([side, a, b, marker]) => {
           const raw = Z.rawSide(entry, side);
@@ -1256,11 +1256,22 @@ const CASE_SPLIT_LABEL_MAX = Z.CASE_SPLIT_LABEL_MAX;
 
 function caseSplitEditor(session, row) {
   const { el, button } = B;
-  const saved = caseSplits()[row.id] || { on: false, caseLabel: "Case", label: "", perCase: null, sheetUnit: Z.defaultSheetUnit(row.item) };
+  const originalUnit = Z.defaultSheetUnit(row.item);
+  const uom = String(row.item.uom == null ? "" : row.item.uom).trim();
+  const saved = caseSplits()[row.id] || { on: false, caseLabel: "Case", label: "", perCase: null, sheetUnit: originalUnit };
+  const fresh = !saved.on && !saved.label && !saved.perCase;
   const draft = {
     on: !!saved.on, caseLabel: saved.caseLabel || "Case", label: saved.label || "",
-    perCase: saved.perCase ? String(saved.perCase) : "", sheetUnit: saved.sheetUnit || Z.defaultSheetUnit(row.item),
+    perCase: saved.perCase ? String(saved.perCase) : "", sheetUnit: saved.sheetUnit || originalUnit,
+    sheetUnitChosen: saved.sheetUnitChosen === true, chooseSheet: false,
   };
+  const fillLabels = () => {
+    const fromUom = Z.splitLabelFor(row.item);
+    if (!fromUom) return;
+    if (originalUnit === "larger") { if (fresh) draft.caseLabel = fromUom; }
+    else if (!draft.label) { if (fresh) draft.caseLabel = "Case"; draft.label = fromUom; }
+  };
+  if (draft.on) fillLabels();
   const box = el("div", { class: "zig-split-edit", "data-split-id": String(row.id) });
   const status = el("p", { class: "zig-split-status", role: "status" });
   const clean = (v) => String(v == null ? "" : v).replace(/[\u0000-\u001f\u007f]/g, " ").trim();
@@ -1272,7 +1283,7 @@ function caseSplitEditor(session, row) {
       disabled: B.readOnly() || null,
     });
     toggle.checked = draft.on;
-    toggle.addEventListener("change", () => { draft.on = toggle.checked; status.textContent = ""; draw(); });
+    toggle.addEventListener("change", () => { draft.on = toggle.checked; if (draft.on) fillLabels(); status.textContent = ""; draw(); });
     box.append(el("label", { class: "zig-split-toggle" }, [toggle, el("span", { text: "Count in two units" })]));
     if (draft.on) {
       const bigger = el("input", {
@@ -1294,7 +1305,17 @@ function caseSplitEditor(session, row) {
       const largerOption = el("option", { value: "larger" });
       const smallerOption = el("option", { value: "smaller" });
       const sheet = el("select", { class: "zig-split-sheet", "aria-label": "Sheet counts in for " + row.name, disabled: B.readOnly() || null },
-        [largerOption, smallerOption]);
+        [el("option", { value: "", text: "Choose the unit for the sheet" }), largerOption, smallerOption]);
+      const summary = el("p", { class: "zig-split-sheet-summary", role: "status" });
+      const choice = el("label", { class: "inv-edit-field zig-split-sheet-choice" }, [el("span", { text: "Choose which unit goes on the sheet" }), sheet]);
+      choice.hidden = !draft.chooseSheet;
+      const change = button("Change sheet unit", () => {
+        draft.chooseSheet = true;
+        choice.hidden = false;
+        change.hidden = true;
+        sheet.focus();
+      }, "secondary zig-split-sheet-change");
+      change.hidden = !!draft.chooseSheet;
       const help = el("p", { class: "muted zig-split-help" });
       const update = () => {
         const big = clean(draft.caseLabel) || "Case";
@@ -1302,25 +1323,44 @@ function caseSplitEditor(session, row) {
         perText.textContent = "How many in one " + big;
         largerOption.textContent = big;
         smallerOption.textContent = clean(draft.label) || "Smaller unit";
-        sheet.value = draft.sheetUnit;
+        sheet.value = "";
         const n = Number(draft.perCase);
-        const example = Number.isInteger(n) && n > 0
-          ? " 1 " + big + " = " + n + " " + small + "."
-          : "";
-        help.textContent = "The app writes " + (draft.sheetUnit === "smaller" ? small : big) + " to the sheet." + example;
+        summary.textContent = "Sheet counts in: " + (draft.sheetUnit === "smaller" ? small : big) + (draft.sheetUnit === originalUnit
+          ? " (same as today)" : " (changed from " + (uom || "the item's unit") + ")");
+        help.textContent = Number.isInteger(n) && n > 0 ? "1 " + big + " = " + n + " " + small + "." : "";
       };
       bigger.addEventListener("input", () => { draft.caseLabel = bigger.value; status.textContent = ""; update(); });
       label.addEventListener("input", () => { draft.label = label.value; status.textContent = ""; update(); });
       per.addEventListener("input", () => { draft.perCase = per.value.trim(); status.textContent = ""; update(); });
-      sheet.addEventListener("change", () => { draft.sheetUnit = sheet.value; status.textContent = ""; update(); });
+      sheet.addEventListener("change", () => {
+        const next = sheet.value;
+        if (next !== "larger" && next !== "smaller") return;
+        if (next !== draft.sheetUnit && next !== originalUnit) {
+          const to = next === "smaller" ? (clean(draft.label) || "the smaller unit") : (clean(draft.caseLabel) || "Case");
+          if (!window.confirm("This changes what goes on the sheet from " + (uom || "the item's unit") + " to " + to + ".")) {
+            sheet.value = "";
+            return;
+          }
+        }
+        if (next !== draft.sheetUnit) {
+          draft.sheetUnit = next;
+          draft.sheetUnitChosen = true;
+        }
+        draft.chooseSheet = false;
+        choice.hidden = true;
+        change.hidden = false;
+        status.textContent = "";
+        update();
+      });
       update();
       box.append(
         el("div", { class: "inv-edit-fields zig-split-fields" }, [
           el("label", { class: "inv-edit-field" }, [el("span", { text: "Larger unit name" }), bigger]),
           el("label", { class: "inv-edit-field" }, [el("span", { text: "Smaller unit name" }), label]),
           el("label", { class: "inv-edit-field" }, [perText, per]),
-          el("label", { class: "inv-edit-field" }, [el("span", { text: "Sheet counts in" }), sheet]),
         ]),
+        summary,
+        ...(B.readOnly() ? [] : [change, choice]),
         help,
       );
     }
@@ -1340,7 +1380,10 @@ function caseSplitEditor(session, row) {
         if (draft.on) {
           body.perCase = Number(draft.perCase);
           body.caseLabel = caseLabel;
-          body.sheetUnit = draft.sheetUnit;
+          if (draft.sheetUnitChosen && (saved.sheetUnitChosen !== true || draft.sheetUnit !== saved.sheetUnit)) {
+            body.sheetUnit = draft.sheetUnit;
+            body.sheetUnitChosen = true;
+          }
         }
         // Send counts typed before this change first, under the previous setting.
         const openBefore = B.count();
