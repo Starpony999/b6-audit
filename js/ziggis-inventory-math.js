@@ -184,10 +184,13 @@ export function applyHolidayCups(items, stage) {
 export function parseLocation(value) {
   const text = String(value == null ? "" : value).trim().replace(/\.0+$/, "");
   if (!text || text === "99999") return null;
+  // Unit 0 uses 0 + shelf + position (0110). Sheets may drop the leading
+  // zero, so a 3-digit number is Unit 0 too (110 = Unit 0, shelf 1, position 10).
+  const short = /^(\d)(\d{2})$/.exec(text);
+  if (short) return { unit: 0, shelf: Number(short[1]), position: Number(short[2]), code: text };
   const m = /^(\d{1,2})(\d)(\d{2})$/.exec(text);
   if (!m) return null;
   const unit = Number(m[1]);
-  if (unit < 1) return null;
   return { unit, shelf: Number(m[2]), position: Number(m[3]), code: text };
 }
 
@@ -195,7 +198,7 @@ export function formatLocation(unit, shelf, position) {
   const u = Number(unit);
   const s = Number(shelf);
   const p = Number(position);
-  if (!Number.isInteger(u) || u < 1 || u > 99) throw new Error("Unit should be 1 to 99.");
+  if (!Number.isInteger(u) || u < 0 || u > 99) throw new Error("Unit should be 0 to 99.");
   if (!Number.isInteger(s) || s < 0 || s > 9) throw new Error("Shelf should be 0 to 9.");
   if (!Number.isInteger(p) || p < 0 || p > 99) throw new Error("Position should be 0 to 99.");
   const code = String(u) + String(s) + String(p).padStart(2, "0");
@@ -668,9 +671,11 @@ export function monthlySnapshot(catalog, counts, period, prices, caseSplits) {
     const cat = MONTHLY_CATEGORIES.find((c) => c.type === type);
     if (cat) totals[cat.key] += value;
   };
+  const splitsAll = splits;
+  const storageOf = (item, e) => (e && e.x ? storageTotal(e, caseSplitFor(splitsAll, item.id)).total : n0(e.c));
   const rows = sortByLocation((catalog && catalog.monthly) || []).map((item) => {
     const e = (counts || {})[item.id] || {};
-    const storage = n0(e.c);
+    const storage = storageOf(item, e);
     const floor = n0(e.e);
     const price = n0(item.price);
     const qty = (caseSplitFor(splits, item.id) ? round4 : round6)(storage + floor);
@@ -680,7 +685,7 @@ export function monthlySnapshot(catalog, counts, period, prices, caseSplits) {
   });
   const local = ((catalog && catalog.local) || []).map((item) => {
     const e = (counts || {})[item.id] || {};
-    const storage = n0(e.c), floor = n0(e.e);
+    const storage = storageOf(item, e), floor = n0(e.e);
     const qty = (caseSplitFor(splits, item.id) ? round4 : round6)(storage + floor);
     const priced = localPrice(item, p.feed, (p.overrides || {})[item.id]);
     const price = n0(priced.price);
@@ -936,7 +941,19 @@ export function effectiveCounts(counts, splits) {
     const entry = counts[id];
     const split = caseSplitFor(splits, id);
     if (!split || !entry || typeof entry !== "object") { out[id] = entry; return; }
-    out[id] = Object.assign({}, entry, { c: sideCases(entry, "storage", split), e: sideCases(entry, "floor", split) });
+    const next = Object.assign({}, entry, { c: sideCases(entry, "storage", split), e: sideCases(entry, "floor", split) });
+    if (entry.b && typeof entry.b === "object") next.c = boxesSum(entry.b, split);
+    if (entry.fb && typeof entry.fb === "object") next.e = boxesSum(entry.fb, split);
+    if (entry.x && typeof entry.x === "object") {
+      next.x = {};
+      Object.keys(entry.x).forEach((slot) => {
+        const part = entry.x[slot];
+        next.x[slot] = part && typeof part === "object" && part.b && typeof part.b === "object"
+          ? Object.assign({}, part, { c: boxesSum(part.b, split) })
+          : part;
+      });
+    }
+    out[id] = next;
   });
   return out;
 }
@@ -946,4 +963,202 @@ export function showCases(value) {
   const n = num(value);
   if (n === null) return "";
   return String(Math.round(n * 100) / 100);
+}
+
+// ---- extra storage locations ----------------------------------------------
+
+// Extra locations are counted on their own rows. Their screen keys end in
+// ~slot (for example "000|i2~x1"); the item's own row keeps its usual key.
+export const EXTRA_KEY = /^([A-Za-z0-9_-]{1,40})~(x[0-9]{1,4})$/;
+
+export function extraRowId(id, slot) {
+  return String(id) + "~" + String(slot);
+}
+
+export function splitRowId(rowId) {
+  const m = EXTRA_KEY.exec(String(rowId));
+  return m ? { id: m[1], slot: m[2] } : { id: String(rowId), slot: "" };
+}
+
+// Saved extras: { id: [{ slot, unit, shelf, pos }] }.
+export function normalizeExtraLocations(saved) {
+  const out = {};
+  const source = saved && typeof saved === "object" ? saved : {};
+  Object.keys(source).forEach((id) => {
+    if (!/^[A-Za-z0-9_-]{1,40}$/.test(id) || !Array.isArray(source[id])) return;
+    const seen = new Set();
+    const list = [];
+    source[id].forEach((x) => {
+      if (!x || typeof x !== "object") return;
+      const slot = String(x.slot || "");
+      const unit = Number(x.unit), shelf = Number(x.shelf), pos = Number(x.pos);
+      if (!/^x[0-9]{1,4}$/.test(slot) || seen.has(slot)) return;
+      if (!Number.isInteger(unit) || unit < 0 || unit > 99) return;
+      if (!Number.isInteger(shelf) || shelf < 0 || shelf > 9) return;
+      seen.add(slot);
+      list.push({ slot, unit, shelf, pos: Number.isInteger(pos) && pos >= 0 && pos <= 99 ? pos : 0 });
+    });
+    if (list.length) out[id] = list;
+  });
+  return out;
+}
+
+export function extrasFor(extras, id) {
+  return extras && Object.prototype.hasOwnProperty.call(extras, id) ? extras[id] : [];
+}
+
+// Location code of an extra location. Unit 0 codes start with 0 (shelf, position).
+export function extraLocationCode(x) {
+  return String(Number(x.unit)) + String(Number(x.shelf)) + String(Number(x.pos) || 0).padStart(2, "0");
+}
+
+export function extraAreaCode(x) {
+  return String(Number(x.unit)).padStart(3, "0");
+}
+
+// Sort position of an extra location among a numbered unit's items.
+export function extraSortKey(x) {
+  return Number(x.unit) * 1000 + Number(x.shelf) * 100 + (Number(x.pos) || 0);
+}
+
+// One extra location's Storage entry, as a storage-side entry.
+export function extraEntry(entry, slot) {
+  const x = entry && entry.x && typeof entry.x === "object" ? entry.x[slot] : null;
+  return x && typeof x === "object" ? x : {};
+}
+
+// Storage total: the primary location plus every extra location, each
+// converted on its own when the item is counted in two units.
+export function storageTotal(entry, split) {
+  const e = entry || {};
+  let total = n0(split ? sideCases(e, "storage", split) : e.c);
+  let any = !blank(split ? sideCases(e, "storage", split) : e.c);
+  if (e.x && typeof e.x === "object") {
+    Object.keys(e.x).forEach((slot) => {
+      const part = e.x[slot];
+      if (!part || typeof part !== "object") return;
+      const v = split ? sideCases(part, "storage", split) : part.c;
+      if (!blank(v)) any = true;
+      total += n0(v);
+    });
+  }
+  return { total: (split ? round4 : round6)(total), any };
+}
+
+// The item's combined count: all storage locations plus On Floor.
+export function combinedTotal(entry, split) {
+  const e = entry || {};
+  const storage = storageTotal(e, split).total;
+  const floor = n0(split ? sideCases(e, "floor", split) : e.e);
+  return (split ? round4 : round6)(storage + floor);
+}
+
+// Server counts (by item id, extras under x) -> screen counts (by screen key).
+// places: { "id~slot": area } for extra rows that are shown.
+export function countsToScreen(counts, map, places) {
+  const out = {};
+  Object.keys(counts || {}).forEach((id) => {
+    const entry = counts[id];
+    if (map[id]) {
+      if (entry && typeof entry === "object" && entry.x !== undefined) {
+        const rest = Object.assign({}, entry);
+        delete rest.x;
+        out[map[id]] = rest;
+      } else out[map[id]] = entry;
+    }
+    if (entry && typeof entry === "object" && entry.x && typeof entry.x === "object") {
+      Object.keys(entry.x).forEach((slot) => {
+        const area = places ? places[extraRowId(id, slot)] : undefined;
+        if (area === undefined) return;
+        out[area + "|" + extraRowId(id, slot)] = Object.assign({}, entry.x[slot]);
+      });
+    }
+  });
+  return out;
+}
+
+// Screen counts -> server counts, folding extra rows back under their item.
+export function countsFromScreen(counts) {
+  const out = {};
+  const extras = [];
+  Object.keys(counts || {}).forEach((key) => {
+    const suffix = key.slice(key.indexOf("|") + 1);
+    const parsed = splitRowId(suffix);
+    if (parsed.slot) { extras.push([parsed.id, parsed.slot, counts[key]]); return; }
+    const entry = counts[key];
+    if (entry && typeof entry === "object") {
+      const rest = Object.assign({}, entry);
+      delete rest.x;
+      delete rest.localSplit;
+      out[parsed.id] = rest;
+    } else out[parsed.id] = entry;
+  });
+  extras.forEach(([id, slot, entry]) => {
+    if (!entry || typeof entry !== "object") return;
+    const part = {};
+    ["c", "sc", "sp", "sv"].forEach((k) => { if (entry[k] !== undefined) part[k] = entry[k]; });
+    if (entry.b && typeof entry.b === "object") part.b = entry.b;
+    if (!part.b && blank(part.c) && blank(part.sc) && blank(part.sp)) return;
+    const base = out[id] && typeof out[id] === "object" ? out[id] : { c: null, e: null };
+    base.x = Object.assign({}, base.x || {});
+    base.x[slot] = part;
+    out[id] = base;
+  });
+  return out;
+}
+
+// Count boxes: one item at one spot can have 2 or more entry boxes that add
+// together as one location. Settings: { itemId: { spot: [{ id, label }] } }.
+// spot is "FLOOR", the area code, or area~slot for an extra location.
+export function normalizeCountBoxes(saved) {
+  const out = {};
+  const source = saved && typeof saved === "object" ? saved : {};
+  Object.keys(source).forEach((id) => {
+    if (!/^[A-Za-z0-9_-]{1,40}$/.test(id) || !source[id] || typeof source[id] !== "object") return;
+    const spots = {};
+    Object.keys(source[id]).forEach((spot) => {
+      const list = source[id][spot];
+      if (!/^(FLOOR|[0-9]{3}(~x[0-9]{1,4})?)$/.test(spot) || !Array.isArray(list)) return;
+      const seen = new Set();
+      const clean = [];
+      list.forEach((b) => {
+        if (!b || typeof b !== "object") return;
+        const bid = String(b.id || "");
+        if (!/^b[0-9]{1,3}$/.test(bid) || seen.has(bid)) return;
+        seen.add(bid);
+        clean.push({ id: bid, label: typeof b.label === "string" ? b.label.trim().slice(0, 15) : "" });
+      });
+      if (clean.length >= 2) spots[spot] = clean;
+    });
+    if (Object.keys(spots).length) out[id] = spots;
+  });
+  return out;
+}
+
+export function boxLabel(box, index) {
+  const label = box && typeof box.label === "string" ? box.label.trim() : "";
+  return label || "Box " + (index + 1);
+}
+
+// Sum of the box entries on one side, converted first when counted in two units.
+export function boxesSum(map, split) {
+  let total = 0;
+  let any = false;
+  Object.keys(map || {}).forEach((bid) => {
+    const b = map[bid];
+    if (!b || typeof b !== "object") return;
+    const v = split ? sideCases(b, "storage", split) : b.c;
+    if (blank(v)) return;
+    any = true;
+    total += n0(v);
+  });
+  if (!any) return null;
+  return (split ? round4 : round6)(total);
+}
+
+export function boxesAny(map) {
+  return Object.keys(map || {}).some((bid) => {
+    const b = map[bid];
+    return b && typeof b === "object" && (!blank(b.c) || !blank(b.sc) || !blank(b.sp));
+  });
 }

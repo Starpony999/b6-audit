@@ -30,7 +30,15 @@ export function writeCountLayout(user, layout, storage) {
 export function listStops(items, splits) {
   const stops = [];
   items.forEach((item) => {
-    const key = item.area + "|" + item.itemNo;
+    const key = item.area + "|" + (item.extraLoc ? item.itemNo + "~" + item.extraLoc : item.itemNo);
+    if (item.countBoxes && item.countBoxes.length >= 2) {
+      const two = !!(item.caseSplit && (item.floorOnly || item.storageOnly));
+      item.countBoxes.forEach((box) => {
+        stops.push({ key, field: "bx~" + box.id, area: item.area });
+        if (two) stops.push({ key, field: "bx~" + box.id + "~p", area: item.area });
+      });
+      return;
+    }
     if (item.floorOnly) {
       stops.push({ key, field: "e", area: item.area });
       if (item.caseSplit) stops.push({ key, field: "fp", area: item.area });

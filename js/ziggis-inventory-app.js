@@ -220,7 +220,368 @@ export function countItems(workflow, items, milkWindow) {
       callout: item.callout || (item.coldFoam ? Z.COLD_FOAM_REMINDER : ""), source: item,
     };
   });
-  if (workflow === "monthly") return withFloorSection(out, data && data.floorOrder);
+  if (workflow === "monthly") return withCountBoxes(orderUnitZero(withExtraLocations(withFloorSection(out, data && data.floorOrder))));
+  return out;
+}
+
+
+// Review totals include default counts for entries still blank, matching submit.
+function countsWithDefaults(counts) {
+  const defaults = countDefaults();
+  if (!Object.keys(defaults).length) return counts;
+  const boxes = countBoxes();
+  const extras = extraLocations();
+  const out = Object.assign({}, counts);
+  const blank = (v) => v === null || v === undefined || v === "";
+  const sideBlank = (e, floor) => floor
+    ? blank(e.e) && blank(e.fc) && blank(e.fp)
+    : blank(e.c) && blank(e.sc) && blank(e.sp);
+  const fill = (holder, mapKey, sumKey, defs, list, split) => {
+    if (!defs) return holder;
+    const copy = Object.assign({}, holder);
+    if (list && list.length >= 2) {
+      const map = Object.assign({}, copy[mapKey] || {});
+      let changed = false;
+      list.forEach((b) => {
+        const cur = map[b.id];
+        if (cur && typeof cur === "object" && (!blank(cur.c) || !blank(cur.sc) || !blank(cur.sp))) return;
+        const d = defs[b.id];
+        if (!d) return;
+        map[b.id] = Object.assign({}, d);
+        changed = true;
+      });
+      if (changed) {
+        copy[mapKey] = map;
+        copy[sumKey] = Z.boxesSum(map, split);
+      }
+      return copy;
+    }
+    if (!sideBlank(copy, sumKey === "e")) return copy;
+    const d = defs[""];
+    if (!d) return copy;
+    if (d.c !== undefined) copy[sumKey] = d.c;
+    if (d.sc !== undefined) copy[sumKey === "e" ? "fc" : "sc"] = d.sc;
+    if (d.sp !== undefined) copy[sumKey === "e" ? "fp" : "sp"] = d.sp;
+    if (copy[sumKey] === undefined && (d.sc !== undefined || d.sp !== undefined) && split) copy[sumKey] = Z.splitQuantity(d.sc ?? null, d.sp ?? null, split);
+    return copy;
+  };
+  const splits = caseSplits();
+  Object.keys(defaults).forEach((id) => {
+    const defs = defaults[id];
+    const splitSetting = splits[id];
+    const split = splitSetting && splitSetting.on && splitSetting.label && splitSetting.perCase > 0 ? splitSetting : null;
+    let entry = out[id] && typeof out[id] === "object" ? Object.assign({}, out[id]) : { c: null, e: null };
+    const item = (data.catalog.monthly || []).find((i) => String(i.id) === id);
+    const local = (data.catalog.local || []).some((i) => String(i.id) === id);
+    let spot = "999";
+    if (local) spot = "000";
+    else if (item) {
+      const loc = Z.parseLocation(item.location);
+      spot = loc ? String(loc.unit).padStart(3, "0") : "999";
+    }
+    entry = fill(entry, "b", "c", defs[spot], boxes[id] && boxes[id][spot], split);
+    entry = fill(entry, "fb", "e", defs.FLOOR, boxes[id] && boxes[id].FLOOR, split);
+    (extras[id] || []).forEach((x) => {
+      const espot = Z.extraAreaCode(x) + "~" + x.slot;
+      if (!defs[espot]) return;
+      const xmap = Object.assign({}, entry.x || {});
+      xmap[x.slot] = fill(xmap[x.slot] && typeof xmap[x.slot] === "object" ? xmap[x.slot] : { c: null }, "b", "c", defs[espot], boxes[id] && boxes[id][espot], split);
+      entry.x = xmap;
+    });
+    out[id] = entry;
+  });
+  return out;
+}
+
+function countBoxes() {
+  return Z.normalizeCountBoxes(data && data.countBoxes);
+}
+
+function boxSpotOf(item) {
+  if (item.floorOnly) return "FLOOR";
+  if (item.extraLoc) return item.area + "~" + item.extraLoc;
+  return item.area;
+}
+
+function countDefaults() {
+  const saved = data && data.countDefaults;
+  return saved && typeof saved === "object" ? saved : {};
+}
+
+function withCountBoxes(out) {
+  const boxes = countBoxes();
+  const defaults = countDefaults();
+  if (!Object.keys(boxes).length && !Object.keys(defaults).length) return out;
+  return out.map((item) => {
+    const id = String(item.itemNo);
+    const spot = boxSpotOf(item);
+    const list = boxes[id] && boxes[id][spot];
+    const defs = defaults[id] && defaults[id][spot];
+    let next = item;
+    if (list && list.length >= 2) next = Object.assign({}, next, { countBoxes: list, boxSpot: spot });
+    if (defs && typeof defs === "object" && Object.keys(defs).length) next = Object.assign({}, next, { countDefaults: defs, boxSpot: spot });
+    return next;
+  });
+}
+
+
+// ---- count boxes and default counts ---------------------------------------
+// Per item and spot, stored with the extra-locations settings.
+
+function editSpotOf(state, row) {
+  if (state.floor) return "FLOOR";
+  if (row.extraLoc) return state.area + "~" + row.extraLoc;
+  return state.area;
+}
+
+function editItemId(row) {
+  return String(row.item && row.item.id ? row.item.id : row.id);
+}
+
+function spotKey(id, spot) {
+  return id + "|" + spot;
+}
+
+function initSpotSettings(state) {
+  state.spotBoxes = {};
+  state.spotDefaults = {};
+  const boxes = countBoxes();
+  const defaults = countDefaults();
+  const spots = state.floor ? ["FLOOR"] : null;
+  state.rows.forEach((row) => {
+    const id = editItemId(row);
+    const spot = editSpotOf(state, row);
+    const key = spotKey(id, spot);
+    const list = boxes[id] && boxes[id][spot];
+    state.spotBoxes[key] = list ? list.map((b) => ({ id: b.id, label: b.label || "" })) : [];
+    const defs = defaults[id] && defaults[id][spot];
+    state.spotDefaults[key] = defs ? JSON.parse(JSON.stringify(defs)) : {};
+  });
+  state.spotStart = JSON.stringify({ b: state.spotBoxes, d: state.spotDefaults });
+  void spots;
+}
+
+function spotSettingsChanged(state) {
+  if (!state.spotBoxes) return false;
+  return JSON.stringify({ b: state.spotBoxes, d: state.spotDefaults }) !== state.spotStart;
+}
+
+function boxEntryFilled(entry, floor, boxId) {
+  if (!entry || typeof entry !== "object") return false;
+  const map = floor ? entry.fb : entry.b;
+  if (boxId && map && typeof map === "object") {
+    const part = map[boxId];
+    return !!(part && typeof part === "object" && ["c", "sc", "sp"].some((k) => part[k] !== null && part[k] !== undefined && part[k] !== ""));
+  }
+  if (floor) return ["e", "fc", "fp"].some((k) => entry[k] !== null && entry[k] !== undefined && entry[k] !== "");
+  return ["c", "sc", "sp"].some((k) => entry[k] !== null && entry[k] !== undefined && entry[k] !== "");
+}
+
+function spotCountEntry(state, row) {
+  const open = B.count();
+  if (!open || !open.saver) return {};
+  const id = editItemId(row);
+  if (state.floor) {
+    const base = open.items.find((i) => !i.floorOnly && String(i.itemNo) === id);
+    return open.saver.counts[base ? base.area + "|" + id : ""] || {};
+  }
+  if (row.extraLoc) return open.saver.counts[state.area + "|" + Z.extraRowId(id, row.extraLoc)] || {};
+  const base = open.items.find((i) => !i.floorOnly && !i.extraLoc && String(i.itemNo) === id);
+  return open.saver.counts[base ? base.area + "|" + id : state.area + "|" + id] || {};
+}
+
+function splitForEdit(id) {
+  const setting = caseSplits()[id];
+  return setting && setting.on && setting.label && setting.perCase > 0 ? setting : null;
+}
+
+function countBoxEditor(session, state, row) {
+  const { el, button } = B;
+  const id = editItemId(row);
+  const spot = editSpotOf(state, row);
+  const key = spotKey(id, spot);
+  const box = el("div", { class: "zig-box-edit", "data-boxes-for": key });
+  const split = splitForEdit(id);
+  const draw = () => {
+    box.textContent = "";
+    const list = state.spotBoxes[key] || (state.spotBoxes[key] = []);
+    const defs = state.spotDefaults[key] || (state.spotDefaults[key] = {});
+    const boxIds = list.length >= 2 ? list.map((b) => b.id) : [""];
+    if (list.length >= 2) box.append(el("p", { class: "zig-extra-title", text: "Count boxes" }));
+    list.forEach((b, index) => {
+      const label = el("input", {
+        type: "text", class: "zig-box-label", maxlength: "15", value: b.label || "",
+        placeholder: "Box " + (index + 1), "aria-label": "Label for count box " + (index + 1) + " of " + row.name,
+      });
+      label.addEventListener("input", () => { b.label = label.value.slice(0, 15); });
+      const remove = button("Remove", () => {
+        const entry = spotCountEntry(state, row);
+        if (boxEntryFilled(entry, !!state.floor, b.id) || (list.length === 2 && boxEntryFilled(entry, !!state.floor, list[1 - index].id) && false)) {
+          if (!window.confirm(row.name + " already has a count in this box. Remove the box and drop only that count?")) return;
+        }
+        list.splice(index, 1);
+        if (defs[b.id]) delete defs[b.id];
+        if (list.length < 2) {
+          const kept = list[0];
+          if (kept && defs[kept.id]) { defs[""] = defs[kept.id]; delete defs[kept.id]; }
+          state.spotBoxes[key] = kept ? [kept] : [];
+          state.spotCollapse = state.spotCollapse || {};
+          state.spotCollapse[key] = kept ? kept.id : "";
+        }
+        draw();
+      }, "secondary zig-box-remove");
+      box.append(el("div", { class: "zig-box-row", "data-box-id": b.id || "new" }, [label, remove]));
+    });
+    box.append(button("Add another count box", () => {
+      const nextId = () => {
+        let n = 1;
+        const used = new Set(list.map((b) => b.id));
+        while (used.has("b" + n)) n += 1;
+        return "b" + n;
+      };
+      if (list.length < 2) {
+        list.push({ id: "b1", label: "" }, { id: "b2", label: "" });
+        if (defs[""]) { defs.b1 = defs[""]; delete defs[""]; }
+      } else list.push({ id: nextId(), label: "" });
+      draw();
+    }, "secondary zig-box-add"));
+    box.append(el("p", { class: "zig-extra-title", text: "Default count" }));
+    boxIds.forEach((bid, index) => {
+      const d = defs[bid] || {};
+      const name = bid ? Z.boxLabel(list[index], index) : "";
+      const fields = [];
+      const num = (field, labelText, value) => {
+        const input = el("input", { type: "text", inputmode: "decimal", class: "zig-default-input", value: value === undefined || value === null ? "" : String(value), "aria-label": labelText + " default for " + row.name + (name ? " " + name : "") });
+        input.addEventListener("input", () => {
+          const cur = Object.assign({}, defs[bid] || {});
+          const v = input.value.trim();
+          if (v === "") delete cur[field]; else cur[field] = v;
+          if (Object.keys(cur).length) defs[bid] = cur; else delete defs[bid];
+        });
+        fields.push(el("label", { class: "inv-edit-field" }, [el("span", { text: labelText }), input]));
+      };
+      if (split) {
+        num("sc", split.caseLabel || "Case", d.sc);
+        num("sp", split.label, d.sp);
+      } else num("c", state.floor ? "On Floor" : "Storage", d.c);
+      box.append(el("div", { class: "zig-default-row", "data-default-box": bid || "one" }, [
+        name ? el("span", { class: "zig-count-box-label", text: name }) : null,
+        ...fields,
+      ].filter(Boolean)));
+    });
+  };
+  draw();
+  return box;
+}
+
+async function saveSpotSettings(state) {
+  if (!spotSettingsChanged(state)) return;
+  const start = JSON.parse(state.spotStart || "{\"b\":{},\"d\":{}}");
+  const keys = new Set(Object.keys(state.spotBoxes).concat(Object.keys(start.b || {})));
+  for (const key of keys) {
+    const now = JSON.stringify({ b: state.spotBoxes[key] || [], d: state.spotDefaults[key] || {} });
+    const was = JSON.stringify({ b: (start.b || {})[key] || [], d: (start.d || {})[key] || {} });
+    if (now === was) continue;
+    const at = key.indexOf("|");
+    const id = key.slice(0, at);
+    const spot = key.slice(at + 1);
+    const boxes = (state.spotBoxes[key] || []).map((b) => ({ id: b.id || "", label: b.label || "" }));
+    const defaults = {};
+    Object.keys(state.spotDefaults[key] || {}).forEach((bid) => {
+      const d = state.spotDefaults[key][bid] || {};
+      const one = {};
+      ["c", "sc", "sp"].forEach((k) => { if (d[k] !== undefined && d[k] !== "") one[k] = Number(d[k]); });
+      defaults[bid] = one;
+    });
+    const reply = await api("saveZiggisCountBoxes", { store: store(), id, spot, boxes, defaults });
+    remember({ extraLocations: reply.extraLocations || {}, unit0Order: reply.unit0Order || [], countBoxes: reply.countBoxes || {}, countDefaults: reply.countDefaults || {}, extraLocationsRevision: reply.extraLocationsRevision });
+  }
+}
+
+// ---- extra storage locations ----------------------------------------------
+// An item can have extra storage locations. Each extra is its own row in the
+// walk of the area it is in, with its own Storage entry (screen key
+// area|id~slot). The item's own row keeps the primary location and its entry.
+
+function extraLocations() {
+  return Z.normalizeExtraLocations(data && data.extraLocations);
+}
+
+function unit0Order() {
+  return data && Array.isArray(data.unit0Order) ? data.unit0Order.map(String) : [];
+}
+
+function rowIdOf(item) {
+  return item.extraLoc ? Z.extraRowId(item.itemNo, item.extraLoc) : String(item.itemNo);
+}
+
+function extraPlaces(items) {
+  const places = {};
+  items.forEach((item) => { if (item.extraLoc && !item.floorOnly) places[rowIdOf(item)] = item.area; });
+  return places;
+}
+
+function withExtraLocations(out) {
+  const extras = extraLocations();
+  if (!Object.keys(extras).length) return out;
+  const base = new Map();
+  out.forEach((item) => { if (!item.floorOnly && !base.has(String(item.itemNo))) base.set(String(item.itemNo), item); });
+  const rows = [];
+  Object.keys(extras).forEach((id) => {
+    const item = base.get(id);
+    if (!item) return;
+    extras[id].forEach((x) => {
+      const area = Z.extraAreaCode(x);
+      rows.push(Object.assign({}, item, {
+        area, areaName: unitLabel(x.unit), extraLoc: x.slot, extra: x, storageOnly: true,
+        meta: ["#" + Z.extraLocationCode(x) + " · Shelf " + x.shelf].concat(item.source && item.source.uom ? [item.source.uom] : []).join(" · "),
+      }));
+    });
+  });
+  if (!rows.length) return out;
+  // Numbered units: each extra sits at its own location number.
+  const numbered = rows.filter((r) => r.area !== "000").sort((a, b) => Z.extraSortKey(a.extra) - Z.extraSortKey(b.extra));
+  numbered.forEach((row) => {
+    let at = -1;
+    for (let i = 0; i < out.length; i += 1) {
+      const item = out[i];
+      if (item.floorOnly || item.extraLoc || item.area !== row.area) continue;
+      if (Z.locationSortKey(item.source && item.source.location) > Z.extraSortKey(row.extra)) { at = i; break; }
+    }
+    if (at === -1) {
+      for (let i = out.length - 1; i >= 0; i -= 1) {
+        if (!out[i].floorOnly && out[i].area === row.area) { at = i + 1; break; }
+      }
+    }
+    if (at === -1) {
+      // A unit that has no items of its own yet: keep units in number order.
+      at = out.length;
+      const unit = Number(row.area);
+      for (let i = 0; i < out.length; i += 1) {
+        const item = out[i];
+        if (item.floorOnly) { if (unit < 99) { at = i; break; } continue; }
+        const a = Number(item.area);
+        if (item.area === "999" || item.area === FLOOR_AREA || a > unit || (a === 99 && unit !== 99)) { at = i; break; }
+      }
+    }
+    // Keep extras already placed at the same spot in order.
+    while (at < out.length && out[at].extraLoc && out[at].area === row.area && Z.extraSortKey(out[at].extra) <= Z.extraSortKey(row.extra)) at += 1;
+    out = out.slice(0, at).concat([row], out.slice(at));
+  });
+  // Unit 0: the saved Unit 0 order, otherwise after the Unit 0 items.
+  const zero = rows.filter((r) => r.area === "000");
+  if (zero.length) {
+    const inZero = out.filter((item) => !item.floorOnly && item.area === "000" && !item.extraLoc);
+    const byKey = new Map();
+    inZero.forEach((item) => byKey.set(String(item.itemNo), item));
+    zero.forEach((row) => byKey.set(rowIdOf(row), row));
+    const ordered = [];
+    unit0Order().forEach((key) => { if (byKey.has(key) && !ordered.includes(byKey.get(key))) ordered.push(byKey.get(key)); });
+    inZero.forEach((item) => { if (!ordered.includes(item)) ordered.push(item); });
+    zero.sort((a, b) => Z.extraSortKey(a.extra) - Z.extraSortKey(b.extra)).forEach((row) => { if (!ordered.includes(row)) ordered.push(row); });
+    const rest = out.filter((item) => !(!item.floorOnly && item.area === "000"));
+    out = ordered.concat(rest);
+  }
   return out;
 }
 
@@ -231,7 +592,7 @@ export function countItems(workflow, items, milkWindow) {
 export const FLOOR_AREA = "FLOOR";
 
 export function floorEligible(items) {
-  return items.filter((item) => !item.floorOnly && item.fields && item.fields.length === 2 && item.fields[1] === "On Floor");
+  return items.filter((item) => !item.floorOnly && !item.extraLoc && item.fields && item.fields.length === 2 && item.fields[1] === "On Floor");
 }
 
 export function floorListIds(items, floorOrder) {
@@ -258,6 +619,31 @@ function withFloorSection(out, floorOrder) {
   if (at === -1) at = out.findIndex((item) => item.area === "999");
   if (at === -1) at = out.length;
   return out.slice(0, at).concat(floor, out.slice(at));
+}
+
+
+// Unit 0 mixes the P-U items with regular items and extra locations placed in
+// Unit 0. P-U items without a location number keep their sheet order first;
+// everything with a Unit 0 location number follows by shelf and position.
+// A saved Unit 0 order (from reordering in Edit) wins where it lists rows.
+function orderUnitZero(out) {
+  const zero = out.filter((item) => !item.floorOnly && item.area === "000");
+  if (zero.length < 2) return out;
+  const located = (item) => (item.extraLoc ? true : !!Z.parseLocation(item.source && item.source.location));
+  const sortKey = (item) => (item.extraLoc ? Z.extraSortKey(item.extra) : Z.locationSortKey(item.source && item.source.location));
+  const unlocated = zero.filter((item) => !located(item));
+  const placed = zero.map((item, i) => ({ item, i })).filter((x) => located(x.item))
+    .sort((a, b) => (sortKey(a.item) - sortKey(b.item)) || (a.i - b.i)).map((x) => x.item);
+  let ordered = unlocated.concat(placed);
+  const saved = unit0Order();
+  if (saved.length) {
+    const byKey = new Map(ordered.map((item) => [rowIdOf(item), item]));
+    const fromSaved = [];
+    saved.forEach((key) => { const item = byKey.get(key); if (item && !fromSaved.includes(item)) fromSaved.push(item); });
+    ordered = fromSaved.concat(ordered.filter((item) => !fromSaved.includes(item)));
+  }
+  let at = 0;
+  return out.map((item) => (!item.floorOnly && item.area === "000" ? ordered[at++] : item));
 }
 
 // Milk shows the Par for the order window picked on that Milk Order.
@@ -308,20 +694,35 @@ function pickMilkWindow(session, id) {
 
 function keyMap(items) {
   const map = {};
-  items.forEach((item) => { if (!item.floorOnly) map[item.itemNo] = item.area + "|" + item.itemNo; });
+  items.forEach((item) => { if (!item.floorOnly && !item.extraLoc) map[item.itemNo] = item.area + "|" + item.itemNo; });
   return map;
 }
 
+// places: extra row -> area, for the monthly count. Other lists have none.
+let screenPlaces = {};
+
 function toScreen(counts, map) {
-  const out = {};
-  Object.keys(counts || {}).forEach((id) => { if (map[id]) out[map[id]] = counts[id]; });
-  return out;
+  return Z.countsToScreen(counts, map, screenPlaces);
 }
 
 function byId(counts) {
-  const out = {};
-  Object.keys(counts || {}).forEach((key) => { out[key.slice(key.indexOf("|") + 1)] = counts[key]; });
-  return out;
+  return Z.countsFromScreen(counts);
+}
+
+// Moves screen counts to the keys their rows use now (after a location change).
+function remapScreenCounts(counts, map, items) {
+  const places = extraPlaces(items);
+  const fixed = {};
+  Object.keys(counts || {}).forEach((key) => {
+    const rowId = key.slice(key.indexOf("|") + 1);
+    const parsed = Z.splitRowId(rowId);
+    if (parsed.slot) {
+      if (places[rowId] !== undefined) fixed[places[rowId] + "|" + rowId] = counts[key];
+      return;
+    }
+    if (map[rowId]) fixed[map[rowId]] = counts[key];
+  });
+  return fixed;
 }
 
 async function openSession(id) {
@@ -333,10 +734,11 @@ async function openSession(id) {
   if (reply.session.status !== "draft") { B.go("home", null, { replace: true }); return; }
   const session = Object.assign({}, reply.session, { mode: reply.session.workflow === "monthly" ? "inventory" : "order" });
   let items = countItems(session.workflow, sourceItems(session.workflow));
+  screenPlaces = session.workflow === "monthly" ? extraPlaces(items) : {};
   const saver = createDraftSaver({
     session, user: B.ctx.user, localSplit: session.workflow === "monthly", counts: toScreen(reply.counts, keyMap(items)), orders: reply.orders,
     restoreLegacy: session.workflow === "monthly" ? (name, entry) => {
-      const id = name.slice(name.indexOf("|") + 1);
+      const id = Z.splitRowId(name.slice(name.indexOf("|") + 1)).id;
       const splits = caseSplits();
       const setting = Object.prototype.hasOwnProperty.call(splits, id) ? splits[id] : null;
       if (!setting || !(setting.perCase > 0) || !entry || !["sc", "sp", "fc", "fp"].some((k) => entry[k] !== undefined)) return entry;
@@ -372,13 +774,9 @@ async function openSession(id) {
   };
   if (session.workflow === "milk") items = countItems("milk", sourceItems("milk"), Z.milkWindowFromOrders(saver.orders, new Date()));
   saver.map = keyMap(items);
+  screenPlaces = session.workflow === "monthly" ? extraPlaces(items) : {};
   // Unsent numbers saved on this device may carry an old unit.
-  const fixed = {};
-  Object.keys(saver.counts).forEach((key) => {
-    const itemId = key.slice(key.indexOf("|") + 1);
-    if (saver.map[itemId]) fixed[saver.map[itemId]] = saver.counts[key];
-  });
-  saver.counts = fixed;
+  saver.counts = remapScreenCounts(saver.counts, saver.map, items);
   B.openCount({ session, items, saver, custom: customFor(session) });
 }
 
@@ -402,7 +800,7 @@ function customFor(session) {
     editFound: (key) => {
       const open = B && B.count();
       if (!open || B.readOnly()) return false;
-      const found = open.items.find((i) => i.area + "|" + i.itemNo === key);
+      const found = open.items.find((i) => i.area + "|" + rowIdOf(i) === key);
       if (!found) return false;
       // On Floor repeats the storage items. Location edits open the item's storage area
       // when it has no location; otherwise the On Floor editor stays on that item.
@@ -421,10 +819,10 @@ function customFor(session) {
     jumpEdit: (key) => {
       const open = B && B.count();
       if (!open || !open.edit || B.readOnly()) return "Edit is not open.";
-      const item = open.items.find((i) => !i.floorOnly && i.area + "|" + i.itemNo === key);
+      const item = open.items.find((i) => !i.floorOnly && i.area + "|" + rowIdOf(i) === key);
       if (!item) return "That item is no longer here.";
       const state = open.edit;
-      const id = item.source.replaces || item.source.id;
+      const id = editIdOf(item);
       if (state.area === item.area && (state.removed || []).indexOf(id) !== -1) return "This item is marked for removal here. Save or cancel those changes first.";
       if (showInEdit(session, item, state)) {
         open.searchedKey = key;
@@ -729,6 +1127,18 @@ function unitNamePanel(session, state, unit) {
 const VENDOR_FIELDS = ["name", "uom", "productId", "caseQty"];
 const amountText = (v) => (Z.num(v) === null ? "" : String(Math.round(v * 100) / 100));
 
+// An extra location shown in the Edit list of the area it is in.
+function extraEditRow(item) {
+  const x = item.extra;
+  const row = {
+    id: rowIdOf(item), item: item.source, name: item.source.name, extraLoc: x.slot, extraItem: item,
+    unit: String(x.unit), shelf: String(x.shelf), pos: x.pos,
+    par: "", usage: "", uom: "", productId: "", caseQty: "", parWed: "", parFri: "",
+  };
+  row.start = { unit: row.unit, shelf: row.shelf, par: "", parWed: "", parFri: "", usage: "", name: row.name, uom: "", productId: "", caseQty: "" };
+  return row;
+}
+
 function editRow(src) {
   const loc = Z.parseLocation(src.location);
   const row = {
@@ -756,9 +1166,12 @@ function editHasChanges(state) {
     const savedRemoved = data.floorOrder && Array.isArray(data.floorOrder.removed) ? data.floorOrder.removed.map(String) : [];
     const present = new Set(initial ? initial.split(",") : []);
     const removed = savedRemoved.filter((id) => present.has(id));
-    return state.rows.map((r) => r.id).join(",") !== initial || state.removed.join(",") !== removed.join(",");
+    return state.rows.map((r) => r.id).join(",") !== initial || state.removed.join(",") !== removed.join(",") || spotSettingsChanged(state);
   }
   if ((state.removed || []).length) return true;
+  if (state.extras && (JSON.stringify(state.extras) !== state.extrasStart || (state.extraDrops || []).length)) return true;
+  if (spotSettingsChanged(state)) return true;
+  if (state.rows.some((r) => r.extraLoc && (r.unit !== r.start.unit || r.shelf !== r.start.shelf))) return true;
   if (state.rows.some((r) => r.isNew)) return true;
   if (state.rows.map((r) => r.id).join(",") !== state.order) return true;
   return state.rows.some((r) => (r.enteringUnit && r.unit === "") || Object.keys(r.start).some((k) => r[k] !== r.start[k]));
@@ -777,12 +1190,17 @@ function editAreaName(session, code) {
   return item ? item.areaName : String(code);
 }
 
+function editIdOf(item) {
+  if (item.extraLoc) return rowIdOf(item);
+  return item.source.replaces || item.source.id;
+}
+
 // Jump to one item in Edit, opening the area that holds it. Only the screen changes.
 function showInEdit(session, item, fromState) {
   const open = B.count();
   if (!open || !item || B.readOnly()) return false;
   if (fromState && fromState.area === item.area && !fromState.floor) {
-    fromState.focusId = (item.source.replaces || item.source.id);
+    fromState.focusId = editIdOf(item);
   } else {
     if (fromState && editHasChanges(fromState)) return false;
     open.area = item.area;
@@ -792,7 +1210,7 @@ function showInEdit(session, item, fromState) {
   }
   const host = B.host;
   Array.from(host.querySelectorAll(".zig-edit-found")).forEach((node) => node.classList.remove("zig-edit-found"));
-  const row = Array.from(host.querySelectorAll("[data-edit-id]")).find((node) => node.getAttribute("data-edit-id") === String(item.source.replaces || item.source.id));
+  const row = Array.from(host.querySelectorAll("[data-edit-id]")).find((node) => node.getAttribute("data-edit-id") === String(editIdOf(item)));
   if (row) {
     row.classList.add("zig-edit-found");
     row.setAttribute("tabindex", "-1");
@@ -878,10 +1296,24 @@ function startEdit(session, area) {
     const rows = open.items.filter((item) => item.floorOnly).map((item) => ({ id: item.itemNo, name: item.description, item }));
     const off = floorEligible(open.items).filter((item) => !rows.some((r) => r.id === item.itemNo)).map((item) => ({ id: item.itemNo, name: item.description }));
     const savedRemoved = data.floorOrder && Array.isArray(data.floorOrder.removed) ? data.floorOrder.removed.map(String) : [];
-    return { area, floor: true, rows, off, removed: savedRemoved.filter((id) => off.some((item) => item.id === id)) };
+    const floorState = { area, floor: true, rows, off, removed: savedRemoved.filter((id) => off.some((item) => item.id === id)) };
+    if (session.workflow === "monthly") initSpotSettings(floorState);
+    return floorState;
   }
-  const rows = open.items.filter((item) => item.area === area).map((item) => editRow(item.source));
-  return { area, rows, order: rows.map((r) => r.id).join(","), removed: [], added: 0 };
+  const rows = open.items.filter((item) => item.area === area).map((item) => (item.extraLoc ? extraEditRow(item) : editRow(item.source)));
+  const state = { area, rows, order: rows.map((r) => r.id).join(","), removed: [], added: 0 };
+  if (session.workflow === "monthly") {
+    state.extras = {};
+    state.extraDrops = [];
+    const saved = extraLocations();
+    rows.forEach((r) => {
+      const id = String(r.item.id);
+      state.extras[id] = (saved[id] || []).map((x) => ({ slot: x.slot, unit: String(x.unit), shelf: String(x.shelf), pos: x.pos }));
+    });
+    state.extrasStart = JSON.stringify(state.extras);
+    initSpotSettings(state);
+  }
+  return state;
 }
 
 // An item moved across a shelf boundary takes the shelf of the items it now
@@ -975,6 +1407,233 @@ export function vendorEditPayload(list, state, others) {
   return { changes: Object.values(byId), add, remove: (state.removed || []).slice() };
 }
 
+
+// Works out the Edit save for Monthly Inventory when extra locations are
+// involved: catalog location changes, extra location changes, and the Unit 0 order.
+function monthlyEditPlan(session, state) {
+  const saved = extraLocations();
+  const extras = {};
+  Object.keys(saved).forEach((id) => { extras[id] = saved[id].map((x) => Object.assign({}, x)); });
+  // Extras edited on the item's own row.
+  Object.keys(state.extras || {}).forEach((id) => {
+    extras[id] = state.extras[id].map((x) => ({ slot: x.slot || "", unit: x.unit, shelf: x.shelf, pos: x.pos || 0, isNew: !x.slot }));
+  });
+  // Extra rows in this area: their dropdowns win.
+  state.rows.forEach((r) => {
+    if (!r.extraLoc) return;
+    const list = extras[String(r.item.id)] || [];
+    const x = list.find((e) => e.slot === r.extraLoc);
+    if (x) { x.unit = r.unit; x.shelf = r.shelf; }
+  });
+  Object.keys(extras).forEach((id) => {
+    extras[id].forEach((x) => {
+      if (x.unit === "" || x.unit === null || x.unit === undefined) throw new Error("Pick a unit for each extra location.");
+      x.unit = Number(x.unit);
+      x.shelf = x.shelf === "" || x.shelf === null || x.shelf === undefined ? 1 : Number(x.shelf);
+    });
+    if (!extras[id].length) delete extras[id];
+  });
+
+  const monthly = data.catalog.monthly || [];
+  const local = data.catalog.local || [];
+  const primaryOf = (id) => {
+    const m = monthly.find((i) => String(i.id) === id);
+    if (m) {
+      const loc = Z.parseLocation(m.location);
+      return loc ? { unit: loc.unit, shelf: loc.shelf, pos: loc.position } : null;
+    }
+    return local.some((i) => String(i.id) === id) ? { unit: 0, shelf: null, pos: 0 } : null;
+  };
+  // An extra location can't repeat the item's own spot or another extra.
+  Object.keys(extras).forEach((id) => {
+    const primary = primaryOf(id);
+    const name = (monthly.concat(local).find((i) => String(i.id) === id) || {}).name || "This item";
+    const spots = [];
+    extras[id].forEach((x) => {
+      if (primary && primary.unit === x.unit && (primary.unit === 0 || primary.shelf === x.shelf)) {
+        throw new Error(name + " is already kept in " + unitLabel(x.unit) + (primary.unit === 0 ? "" : " shelf " + x.shelf) + ". Pick another spot for its extra location.");
+      }
+      const key = x.unit + ":" + x.shelf;
+      if (spots.indexOf(key) !== -1) throw new Error(name + " has two extra locations in the same spot.");
+      spots.push(key);
+    });
+  });
+
+  const primaryRows = state.rows.filter((r) => !r.extraLoc);
+  const startIds = String(state.order || "").split(",").filter(Boolean);
+  const startPrimary = startIds.filter((id) => id.indexOf("~") === -1).join(",");
+  const baseChanges = editChanges(primaryRows, startPrimary, otherItems(session, state));
+  const locationOf = {};
+  monthly.forEach((i) => { locationOf[String(i.id)] = i.location || ""; });
+  baseChanges.forEach((c) => { if (c.location !== undefined) locationOf[c.id] = c.location; });
+
+  const reordered = state.rows.map((r) => r.id).join(",") !== state.order;
+  const extrasChanged = JSON.stringify(state.extras || {}) !== state.extrasStart || (state.extraDrops || []).length > 0
+    || state.rows.some((r) => r.extraLoc && (r.unit !== r.start.unit || r.shelf !== r.start.shelf));
+  const primaryMoved = primaryRows.some((r) => r.unit !== r.start.unit || r.shelf !== r.start.shelf);
+
+  // Numbered units: place extras on their shelves.
+  const shelfMembers = (unit, shelf) => {
+    const list = [];
+    monthly.forEach((i) => {
+      const loc = Z.parseLocation(locationOf[String(i.id)]);
+      if (loc && loc.unit === unit && loc.shelf === shelf) list.push({ kind: "p", id: String(i.id), pos: loc.position });
+    });
+    Object.keys(extras).forEach((id) => {
+      extras[id].forEach((x) => {
+        if (!x.slot || x.unit !== unit || x.shelf !== shelf) return;
+        const was = (saved[id] || []).find((s) => s.slot === x.slot);
+        list.push({ kind: "x", id, slot: x.slot, pos: was ? was.pos : 0 });
+      });
+    });
+    return list.sort((a, b) => a.pos - b.pos);
+  };
+  const keyOf = (m) => (m.kind === "x" ? Z.extraRowId(m.id, m.slot) : m.id);
+  const rowKey = (r) => (r.extraLoc ? Z.extraRowId(r.item.id, r.extraLoc) : String(r.id));
+  const areaUnitNow = state.area === "000" ? 0 : areaUnit(state.area);
+  const shelves = {};
+  const addShelf = (unit, shelf) => { if (unit >= 1) shelves[unit + ":" + shelf] = true; };
+  if (reordered || primaryMoved || extrasChanged) {
+    state.rows.forEach((r) => {
+      if (r.extraLoc) {
+        const x = (extras[String(r.item.id)] || []).find((e) => e.slot === r.extraLoc);
+        if (x) addShelf(x.unit, x.shelf);
+        addShelf(Number(r.start.unit), Number(r.start.shelf));
+      } else {
+        if (r.unit !== "") addShelf(Number(r.unit), Number(r.shelf || 1));
+        if (r.start.unit !== "") addShelf(Number(r.start.unit), Number(r.start.shelf));
+      }
+    });
+    Object.keys(state.extras || {}).forEach((id) => {
+      state.extras[id].forEach((x) => { if (x.unit !== "") addShelf(Number(x.unit), Number(x.shelf || 1)); });
+      (saved[id] || []).forEach((x) => addShelf(x.unit, x.shelf));
+    });
+  }
+  const placements = {};
+  Object.keys(shelves).forEach((key) => {
+    const [unit, shelf] = key.split(":").map(Number);
+    const members = shelfMembers(unit, shelf);
+    const here = [];
+    state.rows.forEach((r) => {
+      let unit2, shelf2;
+      if (r.extraLoc) {
+        const x = (extras[String(r.item.id)] || []).find((e) => e.slot === r.extraLoc);
+        if (!x) return;
+        unit2 = x.unit; shelf2 = x.shelf;
+      } else {
+        if (r.unit === "") return;
+        unit2 = Number(r.unit); shelf2 = Number(r.shelf || 1);
+      }
+      if (unit2 === unit && shelf2 === shelf) here.push(rowKey(r));
+    });
+    const known = new Set(members.map(keyOf));
+    const inHere = new Set(here);
+    const ordered = members.map(keyOf).filter((k) => !inHere.has(k));
+    here.forEach((k) => ordered.push(k));
+    // New extras on this shelf go at the end.
+    const fresh = [];
+    Object.keys(extras).forEach((id) => extras[id].forEach((x) => {
+      if (x.unit !== unit || x.shelf !== shelf) return;
+      if (x.isNew) { fresh.push({ id, x }); return; }
+      const k = Z.extraRowId(id, x.slot);
+      // Moved here from another shelf or unit, and not a row in this area.
+      if (!known.has(k) && !inHere.has(k)) fresh.push({ id, x });
+    }));
+    const step = ordered.length + fresh.length <= 9 ? 10 : Math.max(1, Math.floor(99 / (ordered.length + fresh.length)));
+    ordered.forEach((k, i) => { placements[k] = { unit, shelf, pos: Math.min(99, step * (i + 1)) }; });
+    fresh.forEach((f, i) => { f.x.pos = Math.min(99, step * (ordered.length + i + 1)); });
+    void known;
+  });
+  // Apply placements.
+  const changes = baseChanges.map((c) => Object.assign({}, c));
+  const changeFor = (id) => { let c = changes.find((x) => x.id === id); if (!c) { c = { id }; changes.push(c); } return c; };
+  Object.keys(placements).forEach((k) => {
+    if (k.indexOf("~") !== -1) return;
+    const p = placements[k];
+    const code = Z.formatLocation(p.unit, p.shelf, p.pos);
+    if ((locationOf[k] || "") !== code) changeFor(k).location = code;
+  });
+  Object.keys(extras).forEach((id) => {
+    extras[id].forEach((x) => {
+      if (!x.slot) return;
+      const p = placements[Z.extraRowId(id, x.slot)];
+      if (p) { x.shelf = p.shelf; x.pos = p.pos; }
+      if (x.unit === 0 && !x.pos) x.pos = 10;
+    });
+  });
+  const finalChanges = changes.filter((c) => Object.keys(c).length > 1);
+
+  // Extra location changes per item.
+  const extraChanges = [];
+  const ids = new Set(Object.keys(saved).concat(Object.keys(extras)));
+  ids.forEach((id) => {
+    const before = (saved[id] || []).map((x) => ({ slot: x.slot, unit: x.unit, shelf: x.shelf, pos: x.pos }));
+    const after = (extras[id] || []).map((x) => ({ slot: x.slot, unit: x.unit, shelf: x.shelf, pos: x.pos || 0 }));
+    if (JSON.stringify(before) !== JSON.stringify(after)) extraChanges.push({ id, extras: after });
+  });
+
+  // Unit 0 order.
+  let unit0 = null;
+  const zeroExtras = [];
+  Object.keys(extras).forEach((id) => extras[id].forEach((x) => { if (x.unit === 0) zeroExtras.push({ id, x }); }));
+  if (state.area === "000" && (reordered || extrasChanged)) {
+    unit0 = state.rows.map((r) => (r.extraLoc ? Z.extraRowId(r.item.id, r.extraLoc) : String(r.id)));
+    zeroExtras.forEach(({ id, x }) => { if (x.isNew) unit0.push(Z.extraRowId(id, "new:" + id)); });
+  } else if (zeroExtras.some(({ x }) => x.isNew)) {
+    unit0 = unit0Order().slice();
+    const open = B.count();
+    (open ? open.items : []).forEach((item) => {
+      if (item.floorOnly || item.area !== "000") return;
+      const key = rowIdOf(item);
+      if (unit0.indexOf(key) === -1) unit0.push(key);
+    });
+    zeroExtras.forEach(({ id, x }) => { if (x.isNew) unit0.push(Z.extraRowId(id, "new:" + id)); });
+  }
+  if (unit0) {
+    // Give new Unit 0 extras their slot ids after the server assigns them; send a placeholder resolved below.
+    unit0 = unit0.filter((k) => k.indexOf("~") === -1 || zeroExtras.some(({ id, x }) => Z.extraRowId(id, x.slot) === k) || k.indexOf("~new:") !== -1);
+  }
+  return { changes: finalChanges, extraChanges, unit0, extras, zeroExtras };
+}
+
+
+async function saveExtraPlan(plan) {
+  const before = extraLocations();
+  const open = B.count();
+  if (open && open.saver) await open.saver.flush();
+  let reply = await api("saveZiggisExtraLocations", { store: store(), changes: plan.extraChanges });
+  const drops = reply.dropped || [];
+  remember({ extraLocations: reply.extraLocations || {}, unit0Order: reply.unit0Order || [], extraLocationsRevision: reply.extraLocationsRevision });
+  if (plan.unit0) {
+    const after = Z.normalizeExtraLocations(reply.extraLocations || {});
+    const unit0 = [];
+    plan.unit0.forEach((key) => {
+      const at = key.indexOf("~new:");
+      if (at === -1) { unit0.push(key); return; }
+      const id = key.slice(0, at);
+      const old = new Set((before[id] || []).map((x) => x.slot));
+      const fresh = (after[id] || []).filter((x) => !old.has(x.slot) && x.unit === 0);
+      fresh.forEach((x) => unit0.push(Z.extraRowId(id, x.slot)));
+    });
+    reply = await api("saveZiggisExtraLocations", { store: store(), changes: [], unit0 });
+    remember({ extraLocations: reply.extraLocations || {}, unit0Order: reply.unit0Order || [], extraLocationsRevision: reply.extraLocationsRevision });
+  }
+  // Dropped extra locations lose only their own entry.
+  if (open && open.saver && drops.length) {
+    const counts = Object.assign({}, open.saver.counts);
+    drops.forEach((d) => {
+      Object.keys(counts).forEach((key) => { if (key.slice(key.indexOf("|") + 1) === Z.extraRowId(d.id, d.slot)) delete counts[key]; });
+    });
+    open.saver.counts = counts;
+  }
+  if (open && open.saver && drops.length) {
+    try {
+      const fresh = await api("getZiggisSession", { sessionId: open.session.id });
+      if (fresh && fresh.counts) open.saver.mergeRemote(Object.assign({}, fresh, { counts: toScreen(fresh.counts, open.saver.map) }));
+    } catch (err) {}
+  }
+}
+
 function paintEdit(session, state) {
   if (state.floor) { paintFloorEdit(session, state); return; }
   const { el, button } = B;
@@ -1016,7 +1675,7 @@ function paintEdit(session, state) {
   Object.keys(data.unitNames || {}).forEach((key) => {
     if (/^(0|[1-9][0-9]?)$/.test(key) && savedUnitName(Number(key))) storeUnits.add(Number(key));
   });
-  if ((data.catalog.local || []).length) storeUnits.add(0);
+  if (session.workflow !== "frozen") storeUnits.add(0);
 
   const locationSyncs = [];
   state.rows.forEach((row, index) => {
@@ -1120,6 +1779,7 @@ function paintEdit(session, state) {
       handle,
       el("div", { class: "inv-edit-info" }, [
         vendor ? box("name", "Item name", 120, "text") : el("strong", { text: row.name }),
+        row.extraLoc ? el("p", { class: "zig-extra-badge", text: "Extra location" }) : null,
         el("p", { class: "inv-item-meta", "data-loc": String(index), text: "Location " + (row.item.location || "none") }),
         vendor ? el("div", { class: "inv-edit-fields" }, [box("uom", "Unit of measure", 40, "text"), box("productId", "Vendor item #", 40, "text"), box("caseQty", "Per case", 6)]) : null,
         el("div", { class: "zig-edit-location" }, [
@@ -1134,6 +1794,18 @@ function paintEdit(session, state) {
           hasPar ? box("usage", "Daily usage", 8) : null,
         ]) : null,
         session.workflow === "monthly" && !row.isNew ? caseSplitEditor(session, row) : null,
+        session.workflow === "monthly" && !row.isNew && !row.extraLoc && state.extras ? extraLocationEditor(session, state, row, status) : null,
+        session.workflow === "monthly" && !row.isNew && state.spotBoxes ? countBoxEditor(session, state, row) : null,
+        row.extraLoc && state.extras ? button("Remove this extra location", () => {
+          const id = String(row.item.id);
+          if (extraCountEntered(session, id, row.extraLoc)) {
+            if (!window.confirm(row.name + " already has a count at this location. Remove the location and drop only that count?")) return;
+          }
+          state.extras[id] = (state.extras[id] || []).filter((x) => x.slot !== row.extraLoc);
+          state.extraDrops.push({ id, slot: row.extraLoc });
+          state.rows = state.rows.filter((r) => r !== row);
+          paintEdit(session, state);
+        }, "secondary zig-extra-remove") : null,
         vendor ? el("div", { class: "inv-row zig-edit-tools" }, [
           button("Par from usage", () => {
             const par = Z.suggestedPar(row.usage);
@@ -1192,27 +1864,40 @@ function paintEdit(session, state) {
       if (vendor && !r.name.trim()) { status.textContent = "Give each item a name."; return; }
       if (r.enteringUnit && r.unit === "") { status.textContent = "Enter a new unit number for " + r.name + ", or pick a unit."; return; }
       if (r.unit === "" && r.start.unit === "" && r.shelf !== "") { status.textContent = "Pick a unit for " + r.name + "."; return; }
-      if (/^0{1,2}$/.test(r.unit)) { status.textContent = "Unit 0 holds the items read from the monthly sheet. Pick a unit from 1 to 99 for " + r.name + "."; return; }
-      if (r.unit !== "" && (!/^\d{1,2}$/.test(r.unit) || Number(r.unit) < 1 || !/^\d?$/.test(r.shelf))) { status.textContent = "Unit for " + r.name + " should be 1–99 and shelf 0–9."; return; }
+      if (r.extraLoc) {
+        if (r.unit === "" || !/^\d{1,2}$/.test(r.unit) || !/^\d?$/.test(r.shelf)) { status.textContent = "Pick a unit and shelf for the extra location of " + r.name + "."; return; }
+        continue;
+      }
+      if (r.unit !== "" && (!/^\d{1,2}$/.test(r.unit) || Number(r.unit) < 0 || !/^\d?$/.test(r.shelf))) { status.textContent = "Unit for " + r.name + " should be 0–99 and shelf 0–9."; return; }
       for (const k of ["par", "parWed", "parFri", "usage", "caseQty"]) if (r[k] !== "" && !/^(\d+\.?\d*|\.\d+)$/.test(r[k])) { status.textContent = "Check the numbers for " + r.name + "."; return; }
     }
     let payload;
+    let plan = null;
     try {
       const others = otherItems(session, state);
-      payload = vendor ? vendorEditPayload(session.workflow, state, others) : { changes: editChanges(state.rows, state.order, others) };
+      if (session.workflow === "monthly" && state.extras) {
+        plan = monthlyEditPlan(session, state);
+        payload = { changes: plan.changes };
+      } else payload = vendor ? vendorEditPayload(session.workflow, state, others) : { changes: editChanges(state.rows, state.order, others) };
     } catch (err) { status.textContent = err.message; return; }
-    if (!payload.changes.length && !(payload.add || []).length && !(payload.remove || []).length) { B.leaveEdit(); return; }
+    const extraWork = !!(plan && (plan.extraChanges.length || plan.unit0)) || spotSettingsChanged(state);
+    if (!payload.changes.length && !(payload.add || []).length && !(payload.remove || []).length && !extraWork) { B.leaveEdit(); return; }
     save.disabled = true;
     state.saving = true;
     status.textContent = "Saving…";
     try {
-      const reply = await api("saveZiggisItems", Object.assign({ store: store() }, payload));
-      remember({ catalog: reply.catalog });
+      if (payload.changes.length || (payload.add || []).length || (payload.remove || []).length || !extraWork) {
+        const reply = await api("saveZiggisItems", Object.assign({ store: store() }, payload));
+        remember({ catalog: reply.catalog });
+      }
+      if (plan && (plan.extraChanges.length || plan.unit0)) await saveExtraPlan(plan);
+      if (spotSettingsChanged(state)) await saveSpotSettings(state);
       const open = B.count();
       const items = milkItems(session);
       const before = byId(open.saver.counts);
       await open.saver.flush();
       open.saver.map = keyMap(items);
+      screenPlaces = session.workflow === "monthly" ? extraPlaces(items) : {};
       open.saver.counts = toScreen(before, open.saver.map);
       const activeId = String(open.activeKey || "").split("|")[1];
       open.activeKey = open.saver.map[activeId] || "";
@@ -1249,6 +1934,93 @@ function paintEdit(session, state) {
   ]);
   attachEditSearch();
   preview();
+}
+
+
+// Edit: extra storage locations for one Monthly Inventory item.
+function extraUnitChoices(state) {
+  const units = new Set([0]);
+  Object.keys(data.catalog || {}).forEach((name) => {
+    const entries = data.catalog[name];
+    if (Array.isArray(entries)) entries.forEach((item) => {
+      const loc = item && typeof item === "object" ? Z.parseLocation(item.location) : null;
+      if (loc) units.add(loc.unit);
+    });
+  });
+  Object.keys(data.unitNames || {}).forEach((key) => { if (/^(0|[1-9][0-9]?)$/.test(key)) units.add(Number(key)); });
+  (state.rows || []).forEach((r) => { if (/^\d{1,2}$/.test(r.unit)) units.add(Number(r.unit)); });
+  return Array.from(units).sort((a, b) => a - b);
+}
+
+function extraShelfChoices(shelf) {
+  const shelves = ["1", "2", "3", "4", "5", "6", "7", "8", "9"];
+  if (String(shelf) === "0") shelves.unshift("0");
+  return shelves;
+}
+
+function extraCountEntered(session, id, slot) {
+  const open = B.count();
+  if (!open || !open.saver) return false;
+  const places = extraPlaces(open.items);
+  const rowId = Z.extraRowId(id, slot);
+  const area = places[rowId];
+  if (area === undefined) return false;
+  const entry = open.saver.counts[area + "|" + rowId] || {};
+  return ["c", "sc", "sp"].some((k) => entry[k] !== null && entry[k] !== undefined && entry[k] !== "");
+}
+
+function extraLocationEditor(session, state, row, status) {
+  const { el, button } = B;
+  const id = String(row.item.id);
+  const box = el("div", { class: "zig-extra-edit", "data-extra-for": id });
+  const list = () => state.extras[id] || (state.extras[id] = []);
+  const primarySpot = () => {
+    const loc = Z.parseLocation(row.item.location);
+    if (loc) return { unit: loc.unit, shelf: loc.shelf };
+    return row.item.isLocal || (data.catalog.local || []).some((i) => String(i.id) === id) ? { unit: 0, shelf: null } : null;
+  };
+  const draw = () => {
+    box.textContent = "";
+    const extras = list();
+    if (extras.length) box.append(el("p", { class: "zig-extra-title", text: "Also counted in" }));
+    extras.forEach((x, index) => {
+      const unitSelect = el("select", { class: "zig-extra-unit", "aria-label": "Extra location unit for " + row.name });
+      unitSelect.append(el("option", { value: "", text: "Pick a unit" }));
+      extraUnitChoices(state).forEach((u) => unitSelect.append(el("option", { value: String(u), text: unitLabel(u) })));
+      unitSelect.value = x.unit === "" ? "" : String(Number(x.unit));
+      const shelfSelect = el("select", { class: "zig-extra-shelf", "aria-label": "Extra location shelf for " + row.name });
+      extraShelfChoices(x.shelf).forEach((n) => shelfSelect.append(el("option", { value: n, text: n })));
+      shelfSelect.value = x.shelf !== "" ? String(x.shelf) : "1";
+      const syncRow = () => {
+        state.rows.forEach((r) => {
+          if (r.extraLoc && String(r.item.id) === id && r.extraLoc === x.slot) { r.unit = x.unit; r.shelf = x.shelf; }
+        });
+      };
+      unitSelect.addEventListener("change", () => { x.unit = unitSelect.value; if (x.shelf === "") x.shelf = "1"; syncRow(); });
+      shelfSelect.addEventListener("change", () => { x.shelf = shelfSelect.value; syncRow(); });
+      const remove = button("Remove", () => {
+        if (x.slot && extraCountEntered(session, id, x.slot)) {
+          if (!window.confirm(row.name + " already has a count at this location. Remove the location and drop only that count?")) return;
+        }
+        if (x.slot) state.extraDrops.push({ id, slot: x.slot });
+        extras.splice(index, 1);
+        state.rows = state.rows.filter((r) => !(r.extraLoc && String(r.item.id) === id && r.extraLoc === x.slot));
+        paintEdit(session, state);
+      }, "secondary zig-extra-remove");
+      box.append(el("div", { class: "zig-extra-row", "data-extra-slot": x.slot || "new" }, [
+        el("label", { class: "inv-edit-field" }, [el("span", { text: "Unit" }), unitSelect]),
+        el("label", { class: "inv-edit-field" }, [el("span", { text: "Shelf" }), shelfSelect]),
+        remove,
+      ]));
+    });
+    box.append(button("Add another location", () => {
+      extras.push({ slot: "", unit: "", shelf: "1", pos: 0, isNew: true });
+      draw();
+    }, "secondary zig-extra-add"));
+    box.primarySpot = primarySpot;
+  };
+  draw();
+  return box;
 }
 
 // Edit: turn on counting an item as cases plus a smaller unit, such as sleeves.
@@ -1398,6 +2170,7 @@ function caseSplitEditor(session, row) {
           const items = countItems(session.workflow, sourceItems(session.workflow));
           const before = byId(open.saver.counts);
           open.saver.map = keyMap(items);
+          screenPlaces = session.workflow === "monthly" ? extraPlaces(items) : {};
           open.saver.counts = toScreen(before, open.saver.map);
           B.setItems(items);
         }
@@ -1444,6 +2217,7 @@ function paintFloorEdit(session, state) {
       el("div", { class: "inv-edit-info" }, [
         el("strong", { text: row.name }),
         floorLocationLine(row, index),
+        state.spotBoxes ? countBoxEditor(session, state, row) : null,
       ]),
       el("div", { class: "inv-edit-moves" }, [
         el("button", { type: "button", class: "secondary inv-move", "data-move": "up", "aria-label": "Move " + row.name + " up", text: "▲", disabled: index === 0, onclick: () => B.moveEditRow(index, -1) }),
@@ -1476,11 +2250,13 @@ function paintFloorEdit(session, state) {
       const open = B.count();
       await open.saver.flush();
       const ids = state.rows.map((r) => r.id);
+      await saveSpotSettings(state);
       const reply = await api("saveZiggisFloorOrder", { store: store(), ids, removed: state.removed });
       remember({ floorOrder: reply.floorOrder || { ids, removed: state.removed } });
       const items = milkItems(session);
       const before = byId(open.saver.counts);
       open.saver.map = keyMap(items);
+      screenPlaces = session.workflow === "monthly" ? extraPlaces(items) : {};
       open.saver.counts = toScreen(before, open.saver.map);
       B.setItems(items);
       B.leaveEdit();
@@ -1612,7 +2388,7 @@ function paintReview(session, blank) {
       orders._weeks = opts.targetWeeks;
       linesFor(session).forEach((l) => { orders["s:" + l.id] = l.unitsSold; });
     }
-    saved = await api("submitZiggisSession", { sessionId: session.id, counts: batch.counts, orders, splitVersion: 2 });
+    saved = await api("submitZiggisSession", { sessionId: session.id, counts: batch.counts, orders, splitVersion: 2, countDefaults: session.workflow === "monthly" ? 1 : undefined });
     saver.forget();
     return saved;
   };
@@ -1801,7 +2577,7 @@ function monthlyReview(session, saver) {
   const snap = () => {
     const overrides = {};
     data.catalog.local.forEach((i) => { const v = Z.num(saver.orders["p:" + i.id]); if (v !== null) overrides[i.id] = v; });
-    return Z.monthlySnapshot(data.catalog, byId(saver.counts), session.period, { feed, overrides }, caseSplits());
+    return Z.monthlySnapshot(data.catalog, countsWithDefaults(byId(saver.counts)), session.period, { feed, overrides }, caseSplits());
   };
   const refresh = () => { totalsBox.textContent = ""; totalsBox.append(totalsTable(snap().totals, last)); };
   const local = el("div", { class: "card" }, [

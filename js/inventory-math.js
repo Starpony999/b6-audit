@@ -63,7 +63,8 @@ export function martinItem(itemNo) {
 }
 
 export function itemKey(item) {
-  return item.area + "|" + item.itemNo;
+  // Ziggi's extra storage locations are separate rows of the same item.
+  return item.area + "|" + (item.extraLoc ? item.itemNo + "~" + item.extraLoc : item.itemNo);
 }
 
 function isOrderable(item) {
