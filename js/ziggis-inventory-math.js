@@ -240,10 +240,13 @@ export function renumberLocations(rows, touched) {
   return out;
 }
 
-export function locationArea(value) {
+export function locationArea(value, unitNames) {
   const loc = parseLocation(value);
   if (!loc) return { code: "999", name: "No location" };
-  return { code: String(loc.unit).padStart(3, "0"), name: "Unit " + loc.unit };
+  const key = String(loc.unit);
+  const given = unitNames && typeof unitNames === "object" && Object.prototype.hasOwnProperty.call(unitNames, key) ? unitNames[key] : "";
+  const name = typeof given === "string" ? given.trim() : "";
+  return { code: String(loc.unit).padStart(3, "0"), name: "Unit " + loc.unit + (name ? " · " + name : "") };
 }
 
 // ---- dry order ------------------------------------------------------------

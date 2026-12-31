@@ -85,6 +85,8 @@ function pageTop(title, back) {
 }
 
 function paint(nodes) {
+  const previousSearch = host.querySelector && host.querySelector(".inv-count-search");
+  if (previousSearch && previousSearch.dispose) previousSearch.dispose();
   host.textContent = "";
   host.append(el("div", { class: "inv" }, nodes));
 }
@@ -173,6 +175,17 @@ function ziggisBridge(stores, mine) {
       if (!items.some((item) => item.area === current.area)) current.area = items[0] ? items[0].area : "";
     },
     saveLine, paintSaveStatus, showRemote, blankSummary, addDrag, moveEditRow, leaveEdit, paintCount, flashSaved,
+    addEditSearch() {
+      if (!current || !current.edit || !host) return;
+      const root = host.querySelector(".inv");
+      const bar = root && root.querySelector(".inv-edit-bar");
+      if (!bar) return;
+      const searchBox = countSearch(true);
+      root.append(searchBox);
+      bar.classList.add("has-count-search");
+      bar.append(searchBox.toggle);
+      searchBox.syncSearching();
+    },
   };
 }
 
@@ -868,6 +881,7 @@ function commitFocus() {
 
 function setArea(code, focusKey) {
   commitFocus();
+  current.searchedKey = "";
   current.area = code;
   current.activeKey = focusKey || "";
   const picked = focusKey ? current.required[requiredIndex(focusKey)] : null;
@@ -920,7 +934,7 @@ function countHeader(area) {
     : here.counted + "/" + here.total;
   return el("div", { class: "inv-count-head" }, [
     el("div", { class: "inv-count-title" }, [
-      el("strong", { id: "invAreaTitle", text: areaTitle(area) }),
+      el("strong", { id: "invAreaTitle", class: current.custom && /^Unit \d+ · /.test(area.name || "") ? "zig-named-unit" : null, text: areaTitle(area) }),
       el("span", { id: "invAreaProgress", text: " · " + progress }),
     ]),
     el("div", { class: "inv-area-switch" }, [el("span", { class: "inv-area-switch-label", "aria-hidden": "true", text: "Areas ▾" }), select]),
@@ -932,7 +946,7 @@ function countHeader(area) {
 
 // ---- search the whole count -----------------------------------------------
 
-function countSearch() {
+function countSearch(editing) {
   const open = current;
   const input = el("input", {
     id: "invCountFind", type: "search", placeholder: "Find an item in any area", "aria-label": "Find an item",
@@ -1035,6 +1049,26 @@ function countSearch() {
 
   function jump(key) {
     if (current !== open) return;
+    if (editing) {
+      if (!open.edit || !open.custom || typeof open.custom.jumpEdit !== "function") return;
+      const previousQuery = open.countSearch;
+      const previousOpen = open.countSearchOpen;
+      open.countSearch = "";
+      open.countSearchOpen = false;
+      const problem = open.custom.jumpEdit(key);
+      if (problem) {
+        open.countSearch = previousQuery;
+        open.countSearchOpen = previousOpen;
+        status.textContent = problem;
+        return;
+      }
+      unbindViewport();
+      // Jumping within the same area keeps this search panel on the page.
+      if (input.blur) input.blur();
+      input.value = "";
+      if (host && host.contains(wrap)) fill();
+      return;
+    }
     const item = open.required.find((entry) => itemKey(entry) === key);
     if (!item) { fill(); return; }
     open.countSearch = "";
@@ -1046,6 +1080,7 @@ function countSearch() {
     const field = item.floorOnly ? "e" : (splits(item) && !missing(entry.c) && missing(entry.e) ? "e" : "c");
     commitFocus();
     setActive(key, field);
+    open.searchedKey = key;
     open.listDraft = null;
     open.listReplace = true;
     open.saver.setArea(open.area);
@@ -1082,13 +1117,14 @@ function countSearch() {
     const has = (v) => v !== null && v !== undefined && String(v).trim() !== "";
     const words = query.split(/\s+/);
     const matches = [];
-    open.required.forEach((item, index) => {
+    (editing ? open.items : open.required).forEach((item, index) => {
       // On Floor rows repeat storage items. Search the list for the walk you are on.
-      if (open.area === "FLOOR" ? !item.floorOnly : item.floorOnly) return;
+      if (editing ? item.floorOnly : open.area === "FLOOR" ? !item.floorOnly : item.floorOnly) return;
       const name = String(has(item.description) ? item.description : "").toLowerCase();
       const src = item.source || {};
       const numbers = [item.itemNo, src.productId, src.itemNumber, src.itemNo, src.sku].filter(has).map((v) => String(v).toLowerCase());
       const texts = [name].concat(numbers);
+      if (open.custom && /^Unit \d+ · /.test(item.areaName || "")) texts.push(String(item.areaName).toLowerCase());
       if (!words.every((word) => texts.some((text) => text.indexOf(word) !== -1))) return;
       let rank = 3;
       if (numbers.indexOf(query) !== -1 || name === query) rank = 0;
@@ -1102,7 +1138,8 @@ function countSearch() {
       const key = itemKey(item);
       const src = item.source || {};
       const number = has(src.productId) ? String(src.productId) : (has(item.itemNo) && words.some((w) => String(item.itemNo).toLowerCase().indexOf(w) !== -1 && String(item.description || "").toLowerCase().indexOf(w) === -1) ? String(item.itemNo) : "");
-      const area = areaTitle({ code: item.area, name: item.areaName || "" });
+      const assign = !editing && !readOnly() && open.custom && typeof open.custom.editFound === "function" && !item.floorOnly && item.area === "999" && item.areaName === "No location";
+      const area = assign ? "No location, tap Edit to assign" : areaTitle({ code: item.area, name: item.areaName || "" });
       list.append(el("li", {}, [
         el("button", { type: "button", class: "inv-count-search-result", "data-search-key": key,
           onmousedown: (event) => event.preventDefault(),
@@ -1581,6 +1618,15 @@ function startEdit() {
   commitFocus();
   current.saver.flush();
   if (current.custom) {
+    const found = current.searchedKey ? current.items.find((item) => itemKey(item) === current.searchedKey) : null;
+    current.countSearch = "";
+    current.countSearchOpen = false;
+    if (found && found.area === current.area && typeof current.custom.editFound === "function") {
+      const previousSearch = host && host.querySelector(".inv-count-search");
+      if (previousSearch && previousSearch.dispose) previousSearch.dispose();
+      window.scrollTo(0, 0);
+      if (current.custom.editFound(current.searchedKey)) return;
+    }
     current.edit = current.custom.startEdit(current.area);
     paintEdit();
     window.scrollTo(0, 0);
@@ -1600,6 +1646,8 @@ function startEdit() {
 
 function leaveEdit() {
   current.edit = null;
+  current.countSearch = "";
+  current.countSearchOpen = false;
   paintCount();
 }
 
@@ -1805,7 +1853,7 @@ function countText(item) {
 function strip(label, item, onclick, next) {
   if (!item) return el("div", { class: "inv-strip inv-strip-empty", "aria-hidden": "true" });
   const name = el("span", { class: "inv-strip-name", text: item.description });
-  const count = el("span", { class: "inv-strip-count", text: countText(item) || (item.area !== current.area ? item.area + " " + item.areaName : "") });
+  const count = el("span", { class: "inv-strip-count", text: countText(item) || (item.area !== current.area ? (current.custom && /^Unit \d+ · /.test(item.areaName || "") ? item.areaName : item.area + " " + item.areaName) : "") });
   const word = el("span", { class: "inv-strip-label", text: label });
   // The Next strip mirrors the Previous strip: name first, "Next ›" on the far right.
   return el("button", { type: "button", class: "inv-strip" + (next ? " inv-strip-next" : ""), "data-strip": itemKey(item), onclick },
@@ -1949,7 +1997,7 @@ function focusView(item) {
     [[view.children[0], items[at - 1]], [view.children[2], items[at + 1]]].forEach(([node, neighbor]) => {
       if (!node || !neighbor) return;
       const shown = node.querySelector(".inv-strip-count");
-      if (shown) shown.textContent = countText(neighbor) || (neighbor.area !== current.area ? neighbor.area + " " + neighbor.areaName : "");
+      if (shown) shown.textContent = countText(neighbor) || (neighbor.area !== current.area ? (current.custom && /^Unit \d+ · /.test(neighbor.areaName || "") ? neighbor.areaName : neighbor.area + " " + neighbor.areaName) : "");
     });
   };
   current.focusKeys = { press(k) { clearCountSearch(); press(k); }, advance, previous };

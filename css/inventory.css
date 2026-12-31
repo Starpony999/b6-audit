@@ -410,3 +410,35 @@ button.inv-load-now.inv-refresh-link:disabled { text-decoration: none; cursor: d
 .inv-count-search-result span { font-size: 0.85rem; font-weight: 400; color: #4a4036; }
 .inv.inv-searching #invListPad, .inv.inv-searching #invFocusPad { display: none !important; }
 .inv .inv-item.is-active.inv-search-found { box-shadow: inset 0 0 0 2px var(--maroon); }
+
+/* Ziggi's storage unit names */
+.inv-count-title:has(.zig-named-unit) { white-space: normal; overflow-wrap: anywhere; }
+.zig-unit-name { margin: 8px 0; padding: 10px 12px; }
+.zig-unit-toggle { width: 100%; min-height: 44px; display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 4px 0; border: 0; background: transparent; color: var(--brand-text); text-align: left; cursor: pointer; box-shadow: none; }
+.zig-unit-toggle strong, .zig-unit-title { font-family: var(--font-display); font-size: 1.1rem; overflow-wrap: anywhere; min-width: 0; }
+.zig-unit-toggle-hint { flex: 0 0 auto; font-size: 0.85rem; font-weight: 600; text-decoration: underline; }
+.zig-unit-name .zig-field { margin: 0; }
+.zig-unit-input { width: 100%; box-sizing: border-box; min-height: 44px; font-size: 16px; }
+.zig-unit-help { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; margin-top: 6px; }
+.zig-unit-count { flex: 0 0 auto; white-space: nowrap; }
+.zig-unit-count.zig-unit-over { color: #a12622; font-weight: 700; }
+.zig-unit-status { margin: 6px 0 0; font-size: 0.9rem; }
+.zig-unit-status:empty { display: none; }
+.zig-unit-actions { justify-content: flex-end; margin-top: 10px; }
+.zig-order-unit[hidden] { display: none; }
+
+/* Ziggi's Edit mode: search and switch between areas */
+.zig-edit-nav { margin: 8px 0 10px; }
+.zig-edit-nav-row { display: flex; align-items: center; gap: 8px; margin-top: 8px; }
+.zig-edit-area-label { flex: 1 1 auto; min-width: 0; display: flex; align-items: center; gap: 8px; font-size: 0.85rem; font-weight: 700; }
+.zig-edit-area { flex: 1 1 auto; min-width: 0; width: 100%; min-height: 40px; font-size: 16px; }
+.zig-edit-unlocated { flex: 0 0 auto; min-height: 40px; }
+.zig-edit-nav-message { margin: 6px 0 0; color: #8f1020; font-size: 0.9rem; font-weight: 600; }
+.zig-edit-nav-message:empty { display: none; }
+.zig-edit-group { margin: 8px 0; padding: 10px 12px; }
+.zig-edit-group strong { font-family: var(--font-display); font-size: 1.1rem; color: var(--brand-text); }
+.zig-edit-group p { margin: 4px 0 0; font-size: 0.9rem; }
+.inv-edit-row.zig-edit-found { border-color: var(--maroon); box-shadow: 0 0 0 2px var(--maroon); scroll-margin: 120px 0 100px; }
+
+.inv .inv-edit-bar .inv-count-search-toggle { margin-left: auto; }
+.inv.inv-editing .inv-count-search { bottom: calc(84px + env(safe-area-inset-bottom)); }

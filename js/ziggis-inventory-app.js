@@ -8,7 +8,7 @@ import { skeletonHtml } from "./screen-cache.js";
 import { createDraftSaver } from "./inventory-draft.js";
 import { money, shortQty } from "./inventory-math.js";
 import { inventoryStoreConfig, inventoryWorkflows, ZIGGIS_WORKFLOWS } from "./inventory-stores.js";
-import { createInventoryLoader } from "./inventory-load.js";
+import { createInventoryLoader, writeLoaded } from "./inventory-load.js";
 import * as Z from "./ziggis-inventory-math.js";
 import { buildXlsx, monthlySheetRows, monthlyXlsxName, bytesToBase64 } from "./ziggis-inventory-xlsx.js";
 
@@ -20,7 +20,7 @@ let autoSend = "";
 const workflowOf = (id) => ZIGGIS_WORKFLOWS.find((w) => w.id === id) || { id, label: id, vendor: "" };
 
 export function resetZiggisInventory() {
-  B = null; loader = null; data = null; autoSend = ""; parDraft = null;
+  B = null; loader = null; data = null; autoSend = ""; parDraft = null; knownUnitNames = {};
 }
 
 export async function renderZiggisInventory(bridge) {
@@ -41,8 +41,13 @@ export async function renderZiggisInventory(bridge) {
     refreshData: (code) => api("refreshInventory", { store: code }),
     onData: (next) => {
       if (!bridge.alive()) return;
-      data = next;
+      data = newestUnitNames(next);
+      if (data !== next && loader) {
+        loader.state.data = data;
+        if (!bridge.readOnly()) writeLoaded(user, store, data);
+      }
       if (view === "home") { paintHub(); painted = true; }
+      else applyUnitNamesToScreen();
     },
   });
   data = loader.state.data;
@@ -182,7 +187,9 @@ function sourceItems(workflow) {
 
 export function countItems(workflow, items, milkWindow) {
   const out = items.map((item) => {
-    let area = Z.locationArea(item.location);
+    let area = Z.locationArea(item.location, data && data.unitNames);
+    const shownUnit = Z.parseLocation(item.location);
+    if (shownUnit && savedUnitName(shownUnit.unit)) area = Object.assign({}, area, { name: unitLabel(shownUnit.unit) });
     let fields = ["On hand"];
     let meta = [];
     const loc = Z.parseLocation(item.location);
@@ -365,6 +372,39 @@ function customFor(session) {
       return B.el("div", { class: "zig-count-banner" }, nodes);
     },
     startEdit: (area) => startEdit(session, area),
+    editFound: (key) => {
+      const open = B && B.count();
+      if (!open || B.readOnly()) return false;
+      const found = open.items.find((i) => i.area + "|" + i.itemNo === key);
+      if (!found) return false;
+      // On Floor repeats the storage items. Location edits open the item's storage area
+      // when it has no location; otherwise the On Floor editor stays on that item.
+      if (found.floorOnly && Z.parseLocation(found.source && found.source.location)) {
+        open.area = FLOOR_AREA;
+        open.edit = startEdit(session, FLOOR_AREA);
+        open.edit.focusId = found.itemNo;
+        paintEdit(session, open.edit);
+        const row = Array.from(B.host.querySelectorAll("[data-floor-id]")).find((n) => n.getAttribute("data-floor-id") === String(found.itemNo));
+        if (row) revealEditRow(row);
+        return true;
+      }
+      const item = open.items.find((i) => !i.floorOnly && i.itemNo === found.itemNo);
+      return item ? showInEdit(session, item, null) : false;
+    },
+    jumpEdit: (key) => {
+      const open = B && B.count();
+      if (!open || !open.edit || B.readOnly()) return "Edit is not open.";
+      const item = open.items.find((i) => !i.floorOnly && i.area + "|" + i.itemNo === key);
+      if (!item) return "That item is no longer here.";
+      const state = open.edit;
+      const id = item.source.replaces || item.source.id;
+      if (state.area === item.area && (state.removed || []).indexOf(id) !== -1) return "This item is marked for removal here. Save or cancel those changes first.";
+      if (showInEdit(session, item, state)) {
+        open.searchedKey = key;
+        return "";
+      }
+      return state.saving ? "Wait for this area to finish saving." : "You have unsaved changes in this area. Save or cancel them before opening another area.";
+    },
     paintEdit: (state) => paintEdit(session, state),
     paintReview: (blank) => paintReview(session, blank),
     remoteChanged: (changes) => {
@@ -393,6 +433,263 @@ function customFor(session) {
   };
 }
 
+// ---- storage unit names ----------------------------------------------------
+// Labels only. Nothing here changes a unit number, a location, or a count.
+const UNIT_NAME_MAX = 30;
+let knownUnitNames = {};
+
+function cleanUnitName(value) {
+  return String(value == null ? "" : value).replace(/[\u0000-\u001f\u007f]/g, " ").trim();
+}
+
+function savedUnitName(unit) {
+  const names = data && data.unitNames;
+  const key = String(unit);
+  if (!names || typeof names !== "object" || !Object.prototype.hasOwnProperty.call(names, key)) return "";
+  return typeof names[key] === "string" ? names[key].trim() : "";
+}
+
+function areaUnit(area) {
+  const text = String(area == null ? "" : area);
+  if (!/^0\d\d$/.test(text)) return 0;
+  return Number(text);
+}
+
+function unitLabel(unit) {
+  const name = savedUnitName(unit);
+  return "Unit " + Number(unit) + (name ? " \u00b7 " + name : "");
+}
+
+function namedUnitForLocation(location) {
+  const loc = Z.parseLocation(location);
+  return loc && savedUnitName(loc.unit) ? unitLabel(loc.unit) : "";
+}
+
+// An older answer that arrives after a newer save must not bring back the old name.
+function newestUnitNames(next) {
+  if (!next || !next.store || !next.unitNames || typeof next.unitNames !== "object") return next;
+  const revision = Number(next.unitNamesRevision) || 0;
+  const known = knownUnitNames[next.store];
+  if (known && revision < known.revision) {
+    return Object.assign({}, next, { unitNames: known.names, unitNamesRevision: known.revision });
+  }
+  knownUnitNames[next.store] = { names: next.unitNames, revision };
+  return next;
+}
+
+// Change only the labels on the open screen. The count, its saver, and the
+// inputs a counter is using are left exactly as they are.
+function applyUnitNamesToScreen(session) {
+  if (!B || !data) return;
+  const host = B.host;
+  const open = B.count();
+  const changes = [];
+  if (open && open.custom && open.session.store === data.store && (!session || open.session.id === session.id)) {
+    const seen = {};
+    (open.items || []).concat(open.required || []).forEach((item) => {
+      const unit = areaUnit(item.area);
+      if (!unit || item.floorOnly) return;
+      const before = item.areaName || "";
+      const after = unitLabel(unit);
+      if (before !== after) {
+        if (!seen[item.area]) { changes.push({ code: item.area, before, after }); seen[item.area] = true; }
+        item.areaName = after;
+      }
+    });
+  }
+  if (!host) return;
+  const swap = (node, rules) => {
+    if (!node) return;
+    const text = node.textContent || "";
+    for (const rule of rules) {
+      if (text.indexOf(rule[0]) === 0 && (rule[2] ? text.length === rule[0].length || text.slice(rule[0].length).indexOf(rule[2]) === 0 : true)) {
+        node.textContent = rule[1] + text.slice(rule[0].length);
+        return;
+      }
+    }
+  };
+  if (open && changes.length) {
+    const current = changes.find((c) => c.code === open.area);
+    if (current) {
+      const title = host.querySelector("#invAreaTitle");
+      if (title) { title.textContent = current.after; title.classList.toggle("zig-named-unit", !!savedUnitName(areaUnit(current.code))); }
+    }
+    const pick = host.querySelector("#invAreaPick");
+    if (pick) Array.from(pick.children || []).forEach((option) => {
+      const c = changes.find((x) => x.code === option.getAttribute("value"));
+      if (c) swap(option, [[c.before, c.after, " \u00b7 "]]);
+    });
+    const areas = [];
+    (open.required || open.items || []).forEach((item) => { if (areas.indexOf(item.area) === -1) areas.push(item.area); });
+    const nextCode = areas[areas.indexOf(open.area) + 1];
+    const next = changes.find((c) => c.code === nextCode);
+    const nextButton = host.querySelector(".inv-next-area");
+    if (next && nextButton) nextButton.textContent = "Next area: " + next.after + " \u2192";
+
+    Array.from(host.querySelectorAll(".inv-count-search-result")).forEach((result) => {
+      const key = result.getAttribute("data-search-key") || "";
+      const c = changes.find((x) => x.code === key.split("|")[0]);
+      const span = result.querySelector("span");
+      if (c && span) swap(span, [[c.before, c.after]]);
+    });
+    Array.from(host.querySelectorAll("[data-strip]")).forEach((strip) => {
+      const key = strip.getAttribute("data-strip") || "";
+      const c = changes.find((x) => x.code === key.split("|")[0]);
+      const span = strip.querySelector(".inv-strip-count");
+      if (c && span && (span.textContent === c.before || span.textContent === c.code + " " + c.before)) {
+        span.textContent = span.textContent === c.before ? c.after : c.code + " " + c.after;
+      }
+    });
+  }
+  Array.from(host.querySelectorAll("[data-unit-label]")).forEach((node) => {
+    const base = node.getAttribute("data-unit-base") || "";
+    const location = node.getAttribute("data-unit-label") || "";
+    const kind = node.getAttribute("data-unit-kind") || "";
+    const name = namedUnitForLocation(location);
+    if (kind === "order") {
+      node.textContent = name;
+      node.hidden = !name;
+    } else {
+      node.textContent = base + (name ? " \u00b7 " + name : "");
+    }
+  });
+  const editPanel = host.querySelector(".zig-unit-name");
+  if (editPanel && editPanel.syncUnitName) editPanel.syncUnitName();
+}
+
+function unitNamePanel(session, state, unit) {
+  const { el, button } = B;
+  const panel = el("div", { class: "zig-unit-name card" });
+  const code = store();
+  const bridge = B;
+
+  const draw = (focus) => {
+    panel.textContent = "";
+    const draft = state.unitRename;
+    if (!draft || B.readOnly()) {
+      if (B.readOnly()) {
+        panel.append(el("strong", { class: "zig-unit-title", text: unitLabel(unit) }));
+        return;
+      }
+      const name = savedUnitName(unit);
+      const toggle = el("button", {
+        type: "button", class: "zig-unit-toggle", "aria-expanded": "false",
+        "aria-label": unitLabel(unit) + ". Tap to rename",
+        onclick: () => {
+          state.unitRename = { value: savedUnitName(unit), saving: false, error: "" };
+          draw(true);
+        },
+      }, [
+        el("strong", { text: unitLabel(unit) }),
+        el("span", { class: "zig-unit-toggle-hint", text: name ? "Tap to rename" : "Tap to add a name" }),
+      ]);
+      panel.append(toggle);
+      if (draft === undefined && panel.savedNote) panel.append(el("p", { class: "zig-unit-status", role: "status", text: panel.savedNote }));
+      if (focus && toggle.focus) toggle.focus();
+      return;
+    }
+
+    const status = el("p", { class: "zig-unit-status", role: "status", text: draft.error || "" });
+    const counter = el("small", { class: "muted zig-unit-count" });
+    const input = el("input", {
+      type: "text", id: "zigUnitNameInput", class: "zig-unit-input", autocomplete: "off",
+      autocapitalize: "words", enterkeyhint: "done", maxlength: "60",
+      placeholder: "For example, Back Wall Rack", value: draft.value, disabled: draft.saving,
+    });
+    input.value = draft.value;
+    const count = () => {
+      const n = Array.from(cleanUnitName(input.value)).length;
+      counter.textContent = n + "/" + UNIT_NAME_MAX + " characters";
+      counter.classList.toggle("zig-unit-over", n > UNIT_NAME_MAX);
+      input.setAttribute("aria-invalid", String(n > UNIT_NAME_MAX));
+    };
+    input.addEventListener("input", () => {
+      draft.value = input.value;
+      draft.error = "";
+      status.textContent = "";
+      count();
+    });
+    count();
+
+    const cancel = button("Cancel", () => {
+      if (draft.saving) return;
+      delete state.unitRename;
+      panel.savedNote = "";
+      draw(true);
+    }, "secondary zig-unit-cancel", { disabled: draft.saving });
+
+    const saveName = button(draft.saving ? "Saving\u2026" : "Save name", async () => {
+      if (draft.saving || bridge.readOnly()) return;
+      const name = cleanUnitName(input.value);
+      if (Array.from(name).length > UNIT_NAME_MAX) {
+        draft.error = "A unit name can be up to " + UNIT_NAME_MAX + " characters.";
+        status.textContent = draft.error;
+        return;
+      }
+      if (name === savedUnitName(unit)) {
+        delete state.unitRename;
+        panel.savedNote = "";
+        draw(true);
+        return;
+      }
+      draft.value = input.value;
+      draft.saving = true;
+      draft.error = "";
+      input.disabled = true;
+      saveName.disabled = true;
+      cancel.disabled = true;
+      saveName.textContent = "Saving\u2026";
+      status.textContent = "";
+      try {
+        const reply = await api("saveZiggisUnitName", { store: code, unit, name });
+        if (!reply || !reply.unitNames || reply.store !== code) throw new Error("The unit name was not saved.");
+        const fresh = newestUnitNames({ store: code, unitNames: reply.unitNames, unitNamesRevision: reply.unitNamesRevision });
+        if (B && loader && data && data.store === code) {
+          const newest = fresh;
+          remember({ unitNames: newest.unitNames, unitNamesRevision: newest.unitNamesRevision });
+        }
+        delete state.unitRename;
+        panel.savedNote = name ? "Name saved" : "Name cleared. This is Unit " + unit + " again.";
+        if (data && data.store === code && B && B.route && B.route.store === code) {
+          applyUnitNamesToScreen(session);
+        }
+        if (panel.parentElement) draw(true);
+      } catch (err) {
+        draft.saving = false;
+        draft.error = err && err.code === "unknown-action"
+          ? "Unit names aren't available on the server yet. Your counts are unchanged."
+          : ((err && err.message) || "The unit name was not saved.");
+        if (panel.parentElement) draw(false);
+      }
+    }, "zig-unit-save", { disabled: draft.saving });
+
+    input.addEventListener("keydown", (event) => {
+      if (event.key === "Enter" && !event.isComposing) { event.preventDefault(); saveName.click(); }
+      else if (event.key === "Escape") { event.preventDefault(); event.stopPropagation(); cancel.click(); }
+    });
+
+    panel.append(
+      el("label", { class: "zig-field", for: "zigUnitNameInput" }, [
+        el("span", { text: "Name for Unit " + unit }),
+        input,
+      ]),
+      el("div", { class: "zig-unit-help" }, [
+        el("small", { class: "muted", text: "Saves on its own right away. Leave blank to show \u201cUnit " + unit + "\u201d. The unit number, shelf order, and counts stay the same." }),
+        counter,
+      ]),
+      status,
+      el("div", { class: "inv-row zig-unit-actions" }, [cancel, saveName]),
+    );
+    if (focus && input.focus) {
+      input.focus();
+      if (input.select) input.select();
+    }
+  };
+  panel.syncUnitName = () => { if (!state.unitRename) draw(false); };
+  draw(false);
+  return panel;
+}
+
 // ---- edit locations -------------------------------------------------------
 
 const VENDOR_FIELDS = ["name", "uom", "productId", "caseQty"];
@@ -411,6 +708,133 @@ function editRow(src) {
   row.parFri = amountText(milk.fri);
   row.start = { unit: row.unit, shelf: row.shelf, par: row.par, parWed: row.parWed, parFri: row.parFri, usage: row.usage, name: row.name, uom: row.uom, productId: row.productId, caseQty: row.caseQty };
   return row;
+}
+
+function editHasChanges(state) {
+  const open = B.count();
+  if (state.saving) return true;
+  if (state.unitRename) {
+    if (state.unitRename.saving) return true;
+    if (cleanUnitName(state.unitRename.value) !== savedUnitName(areaUnit(state.area))) return true;
+  }
+  if (state.floor) {
+    const initial = open.items.filter((item) => item.floorOnly).map((item) => item.itemNo).join(",");
+    const savedRemoved = data.floorOrder && Array.isArray(data.floorOrder.removed) ? data.floorOrder.removed.map(String) : [];
+    const present = new Set(initial ? initial.split(",") : []);
+    const removed = savedRemoved.filter((id) => present.has(id));
+    return state.rows.map((r) => r.id).join(",") !== initial || state.removed.join(",") !== removed.join(",");
+  }
+  if ((state.removed || []).length) return true;
+  if (state.rows.some((r) => r.isNew)) return true;
+  if (state.rows.map((r) => r.id).join(",") !== state.order) return true;
+  return state.rows.some((r) => Object.keys(r.start).some((k) => r[k] !== r.start[k]));
+}
+
+function editAreaName(session, code) {
+  const open = B.count();
+  if (code === FLOOR_AREA) return "On Floor";
+  if (code === "999") {
+    const item = open.items.find((i) => i.area === code && !i.floorOnly);
+    return item ? item.areaName : "No location";
+  }
+  if (session.workflow !== "frozen" && areaUnit(code)) return unitLabel(areaUnit(code));
+  const item = open.items.find((i) => i.area === code);
+  return item ? item.areaName : String(code);
+}
+
+// Jump to one item in Edit, opening the area that holds it. Only the screen changes.
+function showInEdit(session, item, fromState) {
+  const open = B.count();
+  if (!open || !item || B.readOnly()) return false;
+  if (fromState && fromState.area === item.area && !fromState.floor) {
+    fromState.focusId = (item.source.replaces || item.source.id);
+  } else {
+    if (fromState && editHasChanges(fromState)) return false;
+    open.area = item.area;
+    open.edit = startEdit(session, item.area);
+    open.edit.focusId = item.source.replaces || item.source.id;
+    paintEdit(session, open.edit);
+  }
+  const host = B.host;
+  Array.from(host.querySelectorAll(".zig-edit-found")).forEach((node) => node.classList.remove("zig-edit-found"));
+  const row = Array.from(host.querySelectorAll("[data-edit-id]")).find((node) => node.getAttribute("data-edit-id") === String(item.source.replaces || item.source.id));
+  if (row) {
+    row.classList.add("zig-edit-found");
+    row.setAttribute("tabindex", "-1");
+    if (row.scrollIntoView) {
+      try { row.scrollIntoView({ block: "center", behavior: "auto" }); } catch (err) { row.scrollIntoView(); }
+    }
+    if (row.focus) row.focus({ preventScroll: true });
+  }
+  return true;
+}
+
+function revealEditRow(row) {
+  row.classList.add("zig-edit-found");
+  row.setAttribute("tabindex", "-1");
+  if (row.scrollIntoView) {
+    try { row.scrollIntoView({ block: "center", behavior: "auto" }); } catch (err) { row.scrollIntoView(); }
+  }
+  if (row.focus) row.focus({ preventScroll: true });
+}
+
+function attachEditSearch() {
+  B.host.querySelector(".inv").classList.add("inv-counting", "inv-editing");
+  if (typeof B.addEditSearch === "function" && !B.readOnly()) B.addEditSearch();
+}
+
+function switchEditArea(session, state, code) {
+  const open = B.count();
+  if (!open || B.readOnly()) return false;
+  if (state.area === code) return true;
+  if (editHasChanges(state)) return false;
+  open.searchedKey = "";
+  open.countSearch = "";
+  open.countSearchOpen = false;
+  open.area = code;
+  open.edit = startEdit(session, code);
+  paintEdit(session, open.edit);
+  window.scrollTo(0, 0);
+  return true;
+}
+
+function editNavigation(session, state) {
+  const { el, button } = B;
+  const open = B.count();
+  const areas = [];
+  open.items.forEach((item) => { if (!item.floorOnly && areas.indexOf(item.area) === -1) areas.push(item.area); });
+  const message = el("p", { class: "zig-edit-nav-message", role: "status" });
+  const blocked = () => {
+    message.textContent = state.saving ? "Wait for this area to finish saving." : "You have unsaved changes in this area. Save or cancel them before opening another area.";
+  };
+
+  const select = el("select", { id: "zigEditArea", class: "zig-edit-area", "aria-label": "Area to edit" });
+  areas.forEach((code) => {
+    const count = open.items.filter((item) => !item.floorOnly && item.area === code).length;
+    select.append(el("option", { value: code, text: editAreaName(session, code) + " (" + count + ")" }));
+  });
+  if (open.items.some((item) => item.floorOnly)) select.append(el("option", { value: FLOOR_AREA, text: "On Floor order" }));
+  if (areas.indexOf(state.area) === -1 && state.area !== FLOOR_AREA) select.append(el("option", { value: state.area, text: editAreaName(session, state.area) }));
+  select.value = state.area;
+  select.addEventListener("change", () => {
+    message.textContent = "";
+    if (!switchEditArea(session, state, select.value)) {
+      select.value = state.area;
+      blocked();
+    }
+  });
+
+  const unlocated = open.items.filter((item) => !item.floorOnly && item.area === "999").length;
+  return el("div", { class: "zig-edit-nav" }, [
+    el("div", { class: "zig-edit-nav-row" }, [
+      el("label", { class: "zig-edit-area-label", for: "zigEditArea" }, [el("span", { text: "Area" }), select]),
+      unlocated && state.area !== "999" ? button("No location (" + unlocated + ")", () => {
+        message.textContent = "";
+        if (!switchEditArea(session, state, "999")) blocked();
+      }, "secondary zig-edit-unlocated") : null,
+    ]),
+    message,
+  ]);
 }
 
 function startEdit(session, area) {
@@ -531,7 +955,17 @@ function paintEdit(session, state) {
       changes.forEach((c) => { if (c.location !== undefined) at[c.id] = c.location; });
       state.rows.forEach((r, i) => {
         const tag = list.querySelector('[data-loc="' + i + '"]');
-        if (tag) tag.textContent = "Location " + ((at[r.id] !== undefined ? at[r.id] : r.item.location) || "none");
+        if (tag) {
+          const location = (at[r.id] !== undefined ? at[r.id] : r.item.location) || "";
+          const base = "Location " + (location || "none");
+          const named = session.workflow === "frozen" ? "" : namedUnitForLocation(location);
+          if (session.workflow !== "frozen") {
+            tag.setAttribute("data-unit-label", location);
+            tag.setAttribute("data-unit-base", base);
+            tag.setAttribute("data-unit-kind", "edit");
+          }
+          tag.textContent = base + (named ? " · " + named : "");
+        }
       });
       status.textContent = "";
     } catch (err) { status.textContent = err.message; }
@@ -542,11 +976,15 @@ function paintEdit(session, state) {
     const isMilk = session.workflow === "milk";
     const box = (key, text, max, mode) => {
       const input = el("input", { type: "text", inputmode: mode || (key === "unit" || key === "shelf" ? "numeric" : "decimal"), maxlength: String(max), value: row[key],
-        class: (mode === "text" ? "zig-edit-text" : "inv-edit-par") + " zig-edit-" + key, "aria-label": text + " for " + label,
+        class: (mode === "text" ? "zig-edit-text" : "inv-edit-par") + " zig-edit-" + key,         "aria-label": text + " for " + label,
+        placeholder: key === "unit" && row.start.unit === "" ? "1–99" : key === "shelf" && row.start.unit === "" ? "1" : null,
         oninput: () => { row[key] = mode === "text" ? input.value : input.value.trim(); preview(); } });
       return el("label", { class: "inv-edit-field" }, [el("span", { text }), input]);
     };
-    const li = el("li", { class: "inv-edit-row", "data-edit-index": String(index) }, [
+    const li = el("li", {
+      class: "inv-edit-row" + (state.focusId === row.id ? " zig-edit-found" : ""),
+      "data-edit-index": String(index), "data-edit-id": String(row.id),
+    }, [
       handle,
       el("div", { class: "inv-edit-info" }, [
         vendor ? box("name", "Item name", 120, "text") : el("strong", { text: row.name }),
@@ -603,8 +1041,17 @@ function paintEdit(session, state) {
     if (input) input.focus();
   }, "secondary zig-add-item") : null;
   const save = button("Save", async () => {
+    if (state.unitRename) {
+      if (state.unitRename.saving) { status.textContent = "Wait for the unit name to finish saving."; return; }
+      const unit = areaUnit(state.area);
+      if (cleanUnitName(state.unitRename.value) !== savedUnitName(unit)) {
+        status.textContent = "Save or cancel the unit name above first.";
+        return;
+      }
+    }
     for (const r of state.rows) {
       if (vendor && !r.name.trim()) { status.textContent = "Give each item a name."; return; }
+      if (r.unit === "" && r.start.unit === "" && r.shelf !== "") { status.textContent = "Pick a unit for " + r.name + "."; return; }
       if (r.unit !== "" && (!/^\d{1,2}$/.test(r.unit) || Number(r.unit) < 1 || !/^\d?$/.test(r.shelf))) { status.textContent = "Unit for " + r.name + " should be 1–99 and shelf 0–9."; return; }
       for (const k of ["par", "parWed", "parFri", "usage", "caseQty"]) if (r[k] !== "" && !/^(\d+\.?\d*|\.\d+)$/.test(r[k])) { status.textContent = "Check the numbers for " + r.name + "."; return; }
     }
@@ -615,6 +1062,7 @@ function paintEdit(session, state) {
     } catch (err) { status.textContent = err.message; return; }
     if (!payload.changes.length && !(payload.add || []).length && !(payload.remove || []).length) { B.leaveEdit(); return; }
     save.disabled = true;
+    state.saving = true;
     status.textContent = "Saving…";
     try {
       const reply = await api("saveZiggisItems", Object.assign({ store: store() }, payload));
@@ -627,20 +1075,38 @@ function paintEdit(session, state) {
       open.saver.counts = toScreen(before, open.saver.map);
       const activeId = String(open.activeKey || "").split("|")[1];
       open.activeKey = open.saver.map[activeId] || "";
+      // After giving an item a place, show the unit it moved to. Counts stay as they are.
+      const assigned = state.rows.filter((r) => !r.isNew && r.start.unit === "" && r.unit !== "");
+      const moved = assigned.find((r) => r.id === state.focusId) || (state.area === "999" ? assigned[0] : null);
+      if (moved && session.workflow !== "frozen") {
+        const target = items.find((i) => !i.floorOnly && i.itemNo === moved.item.id);
+        if (target) {
+          open.area = target.area;
+          open.activeKey = target.area + "|" + target.itemNo;
+          open.field = "c";
+        }
+      }
+      state.saving = false;
       B.setItems(items);
       B.leaveEdit();
       B.flashSaved("Saved");
-    } catch (err) { save.disabled = false; status.textContent = err.message; }
+    } catch (err) { state.saving = false; save.disabled = false; status.textContent = err.message; }
   }, "inv-save-edit");
   B.paint([
     el("div", { class: "inv-count-bar" }, [button("← Cancel", B.leaveEdit, "secondary inv-back"),
       el("div", { class: "inv-count-head" }, [el("div", { class: "inv-count-title" }, [el("strong", { text: vendor ? "Edit " + workflowOf(session.workflow).label + " items" : "Edit locations" })])])]),
+    editNavigation(session, state),
+    session.workflow !== "frozen" && areaUnit(state.area) ? unitNamePanel(session, state, areaUnit(state.area)) : null,
+    state.area === "999" ? el("div", { class: "zig-edit-group card" }, [
+      el("strong", { text: editAreaName(session, "999") }),
+      session.workflow !== "frozen" ? el("p", { class: "muted", text: "To place an item, enter its Unit and Shelf and tap Save. Shelf 1 is the top. Leave Shelf blank for shelf 1." }) : null,
+    ]) : null,
     el("p", { class: "muted inv-hint", text: session.workflow === "milk" ? "Add, rename, or remove items and set each Par for the Wednesday order (Friday delivery) and the Friday order (Tuesday delivery). \"Par from usage\" fills in " + Z.PAR_DAYS + " days of daily usage for both." : vendor ? "Add, rename, or remove items and set each Par. \"Par from usage\" fills in " + Z.PAR_DAYS + " days of daily usage." : "Locations are Unit, Shelf (1 = top), then position 10, 20, 30… Reorder or change the unit and shelf; positions renumber on Save." }),
     list,
     addItem,
     el("div", { class: "inv-bar inv-edit-bar" }, [status, button("Cancel", B.leaveEdit, "secondary"), save]),
   ]);
-  B.host.querySelector(".inv").classList.add("inv-counting", "inv-editing");
+  attachEditSearch();
   preview();
 }
 
@@ -651,6 +1117,16 @@ function otherItems(session, state) {
   return Z.sortByLocation(list.filter((item) => !here.has(item.id) && !names.has(item.name.toLowerCase())));
 }
 
+function floorLocationLine(row, index) {
+  const base = (index + 1) + " · " + (row.item.meta || row.item.areaName || "");
+  const location = row.item.source ? row.item.source.location || "" : "";
+  const named = namedUnitForLocation(location);
+  return B.el("p", {
+    class: "inv-item-meta", text: base + (named ? " · " + named : ""),
+    "data-unit-label": named ? location : location || null, "data-unit-base": base, "data-unit-kind": "floor",
+  });
+}
+
 // Edit for the On Floor section: its own order, and which items are on the floor list.
 function paintFloorEdit(session, state) {
   const { el, button } = B;
@@ -658,11 +1134,11 @@ function paintFloorEdit(session, state) {
   const list = el("ol", { class: "inv-edit-list zig-floor-edit" });
   state.rows.forEach((row, index) => {
     const handle = el("button", { type: "button", class: "inv-drag", "aria-label": "Drag to move " + row.name, text: "≡" });
-    const li = el("li", { class: "inv-edit-row", "data-edit-index": String(index) }, [
+    const li = el("li", { class: "inv-edit-row" + (state.focusId === row.id ? " zig-edit-found" : ""), "data-edit-index": String(index), "data-floor-id": String(row.id) }, [
       handle,
       el("div", { class: "inv-edit-info" }, [
         el("strong", { text: row.name }),
-        el("p", { class: "inv-item-meta", text: (index + 1) + " · " + (row.item.meta || row.item.areaName || "") }),
+        floorLocationLine(row, index),
       ]),
       el("div", { class: "inv-edit-moves" }, [
         el("button", { type: "button", class: "secondary inv-move", "data-move": "up", "aria-label": "Move " + row.name + " up", text: "▲", disabled: index === 0, onclick: () => B.moveEditRow(index, -1) }),
@@ -709,13 +1185,14 @@ function paintFloorEdit(session, state) {
   B.paint([
     el("div", { class: "inv-count-bar" }, [button("← Cancel", B.leaveEdit, "secondary inv-back"),
       el("div", { class: "inv-count-head" }, [el("div", { class: "inv-count-title" }, [el("strong", { text: "Edit On Floor order" })])])]),
+    editNavigation(session, state),
     el("p", { class: "muted inv-hint", text: "Put the floor items in the order you walk them. Remove items that are not counted on the floor, or add them back below. Counts are not changed." }),
     state.rows.length ? list : el("p", { class: "muted", text: "No items are on the On Floor list." }),
     el("h3", { class: "zig-floor-off-title", text: "Not on the On Floor list" }),
     state.off.length ? offList : el("p", { class: "muted", text: "Every item is on the On Floor list." }),
     el("div", { class: "inv-bar inv-edit-bar" }, [status, button("Cancel", B.leaveEdit, "secondary"), save]),
   ]);
-  B.host.querySelector(".inv").classList.add("inv-counting", "inv-editing");
+  attachEditSearch();
 }
 
 // ---- review ---------------------------------------------------------------
@@ -888,11 +1365,16 @@ function simpleReview(session, saver) {
     filters.children[1].setAttribute("aria-pressed", String(showAll));
     const q = search.value.trim().toLowerCase();
     list.textContent = "";
-    const shown = lines.filter((l) => (showAll || l.orderQty > 0 || l.callout) && (!q || l.name.toLowerCase().includes(q)));
+    const locationOf = {};
+    (B.count() ? B.count().items : []).forEach((item) => { if (item.source && item.source.location) locationOf[item.itemNo] = item.source.location; });
+    const orderUnit = (l) => namedUnitForLocation(locationOf[l.id]);
+    const shown = lines.filter((l) => (showAll || l.orderQty > 0 || l.callout) && (!q || l.name.toLowerCase().includes(q) || orderUnit(l).toLowerCase().includes(q)));
     shown.forEach((l) => {
       const ctl = orderControl(l, saver, refresh);
+      const unit = orderUnit(l);
       list.append(el("article", { class: "inv-line", "data-item": l.id }, [
         el("div", { class: "inv-item-head" }, [el("h3", { text: l.name }), ctl.badge]),
+        locationOf[l.id] ? el("p", { class: "inv-item-meta zig-order-unit", "data-unit-label": locationOf[l.id], "data-unit-kind": "order", hidden: !unit, text: unit }) : null,
         l.callout ? el("p", { class: "zig-callout", text: l.callout + " (buffer " + l.bufferPct + "%)" }) : null,
         el("div", { class: "inv-facts" }, [fact("On hand", shortQty(l.onHand)), fact("Par", shortQty(l.par)), fact("Suggested", String(l.suggested))]),
         el("p", { class: "inv-item-meta", text: "Daily usage " + shortQty(l.dailyUsage) + (l.caseQty ? " · " + l.caseQty + " per case" : "") + (l.uom ? " · " + l.uom : "") + (invoice && fed[l.id] ? " · " + money(fed[l.id].price) + " each" : "") }),
