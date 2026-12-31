@@ -309,11 +309,12 @@ test("Edit has the same bottom search icon, and a result jumps to the item", { s
     assert.equal(await visible(p, "#invCountSearch"), false);
 
     // Same area: highlight without losing unsaved changes.
-    await setInput(p, '[data-edit-id="straw"] .zig-edit-unit', "12");
+    await setInput(p, '[data-edit-id="straw"] .zig-edit-unit', "new");
+    await setInput(p, '[data-edit-id="straw"] .zig-edit-new-unit', "12");
     await search(p, "Sample Mug");
     await p.click('#invCountFindResults [data-search-key="999|i3"]');
     assert.equal(await p.ev("document.querySelector('.zig-edit-found').dataset.editId"), "i3");
-    assert.equal(await p.ev("document.querySelector('[data-edit-id=straw] .zig-edit-unit').value"), "12");
+    assert.equal(await p.ev("document.querySelector('[data-edit-id=straw] .zig-edit-new-unit').value"), "12");
 
     // Another area is blocked while there are unsaved changes.
     await search(p, "back wall");
@@ -323,10 +324,10 @@ test("Edit has the same bottom search icon, and a result jumps to the item", { s
 
     await setInput(p, "#invCountFind", "");
     await p.click(".inv-count-search-clear");
-    await setInput(p, '[data-edit-id="straw"] .zig-edit-shelf', "0");
+    await setInput(p, '[data-edit-id="straw"] .zig-edit-shelf', "1");
     await p.click(".inv-save-edit");
     await p.until("!!document.querySelector('.inv-list')", "saved");
-    assert.equal(inventory(p).catalog.monthly.find((i) => i.id === "straw").location, "12010");
+    assert.equal(inventory(p).catalog.monthly.find((i) => i.id === "straw").location, "12110");
 
     // Dry Order review shows a named unit.
     await p.tapText("← Back");

@@ -81,7 +81,7 @@ test("a manager turns two-unit counting on per item and per store, with the same
   const s = setup();
   assert.deepEqual(ok(s.call("getZiggisInventory", { store: "SPZ" })).caseSplits, {});
   const saved = ok(s.call("saveZiggisCaseSplit", { store: "SPZ", id: "i1", on: true, label: "  Sleeves ", perCase: "20" }, s.manager));
-  assert.deepEqual(saved.caseSplits, { i1: { on: true, label: "Sleeves", perCase: 20 } });
+  assert.deepEqual(saved.caseSplits, { i1: { on: true, caseLabel: "Case", label: "Sleeves", perCase: 20, sheetUnit: "larger" } });
   assert.deepEqual(ok(s.call("getZiggisInventory", { store: "WZ" })).caseSplits, {});
   ok(s.call("saveZiggisCaseSplit", { store: "SPZ", id: "l1", on: true, label: "Packs", perCase: 10 }, s.manager));
   assert.deepEqual(Object.keys(ok(s.call("getZiggisInventory", { store: "SPZ" }, s.manager)).caseSplits).sort(), ["i1", "l1"]);
@@ -109,7 +109,7 @@ test("a manager turns two-unit counting on per item and per store, with the same
 
   // Turning off keeps the label and per-case for next time.
   const off = ok(s.call("saveZiggisCaseSplit", { store: "SPZ", id: "i1", on: false }, s.manager));
-  assert.deepEqual(off.caseSplits.i1, { on: false, label: "Sleeves", perCase: 20 });
+  assert.deepEqual(off.caseSplits.i1, { on: false, caseLabel: "Case", label: "Sleeves", perCase: 20, sheetUnit: "larger" });
 });
 
 test("reads never write, and other edits leave the settings alone", () => {
@@ -146,7 +146,7 @@ test("draft round-trip keeps raw entries, and older screens keep working", () =>
   // Counted before the switch was on: a single number of cases.
   ok(s.call("saveZiggisDraft", { sessionId: session.id, revision: 1, counts: { "001|i1": { c: 4, e: 1 }, "001|i2": { c: 7, e: null } } }, s.manager));
   ok(s.call("saveZiggisCaseSplit", { store: "SPZ", id: "i1", on: true, label: "Sleeves", perCase: 20 }, s.manager));
-  assert.deepEqual(s.counts(session.id).i1, { c: 4, e: 1 });
+  assert.deepEqual(s.counts(session.id).i1, { c: 4, e: 1, sc: 4, sp: null, fc: 1, fp: null });
 
   // New screen: 2 cases + 5 sleeves in Storage, 10 sleeves on the floor.
   ok(s.call("saveZiggisDraft", { sessionId: session.id, revision: 1, counts: {

@@ -355,7 +355,7 @@ test("changing an item shelf does not clear its Storage or On Floor count", asyn
   pick(s, "001");
   s.host.querySelector(".inv-edit-open").click();
   const shelf = Array.from(s.host.querySelectorAll(".inv-edit-row")).find((r) => r.querySelector("strong").textContent === "Sample C");
-  const inputs = Array.from(shelf.querySelectorAll("input"));
+  const inputs = Array.from(shelf.querySelectorAll("select"));
   const shelfInput = inputs.find((n) => (n.getAttribute("aria-label") || "").toLowerCase().includes("shelf"));
   assert.ok(shelfInput, inputs.map((n) => n.getAttribute("aria-label")).join(","));
   shelfInput.value = "2";

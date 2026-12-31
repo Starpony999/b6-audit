@@ -228,16 +228,16 @@ async function typeInto(s, box, keys) {
 
 
 for (const store of ["SPZ", "WZ"]) {
-  test(store + ": Location Specific Items come first and local items have a separate On Floor count", async (t) => {
+  test(store + ": Unit 0 comes first and local items have a separate On Floor count", async (t) => {
     const s = await open(t, "ziggis", { workflow: "monthly", store, counts: { l1: { c: 3, e: null } } });
-    assert.deepEqual(options(s).map((o) => o.split(":")[0]), ["998", "001", "003", "FLOOR", "099", "999"]);
-    assert.equal(s.host.querySelector("#invAreaTitle").textContent, "Location Specific Items");
-    assert.deepEqual(cards(s).map((c) => c.getAttribute("data-key")), ["998|l1", "998|l2"]);
+    assert.deepEqual(options(s).map((o) => o.split(":")[0]), ["000", "001", "003", "FLOOR", "099", "999"]);
+    assert.equal(s.host.querySelector("#invAreaTitle").textContent, "Unit 0");
+    assert.deepEqual(cards(s).map((c) => c.getAttribute("data-key")), ["000|l1", "000|l2"]);
     for (const card of cards(s)) assert.deepEqual(labels(card), ["Storage"]);
     assert.equal(cards(s)[0].querySelector(".inv-qty-value").textContent, "3");
 
     s.host.querySelector("#invJump").click();
-    assert.equal(cards(s).find((c) => c.classList.contains("is-active")).getAttribute("data-key"), "998|l2");
+    assert.equal(cards(s).find((c) => c.classList.contains("is-active")).getAttribute("data-key"), "000|l2");
 
     pick(s, "FLOOR");
     assert.deepEqual(cards(s).map((c) => c.getAttribute("data-key")), ["FLOOR|l1", "FLOOR|l2", "FLOOR|i1", "FLOOR|i4", "FLOOR|i2", "FLOOR|i9", "FLOOR|i3"]);
@@ -255,7 +255,7 @@ for (const store of ["SPZ", "WZ"]) {
     assert.deepEqual(s.floorSaved, { ids: ["l1", "i1", "i4", "i2", "i9", "i3"], removed: ["l2"] });
     assert.deepEqual(s.counts.l1, { c: 3, e: 0.5 });
 
-    pick(s, "998");
+    pick(s, "000");
     await typeInto(s, cards(s)[0].querySelector('[data-field="c"]'), ["4"]);
     assert.deepEqual(s.counts.l1, { c: 4, e: 0.5 });
     await typeInto(s, cards(s)[1].querySelector('[data-field="c"]'), ["1"]);
@@ -268,11 +268,11 @@ for (const store of ["SPZ", "WZ"]) {
     const cat = sampleCatalog(store);
     const items = cat.monthly.concat(cat.local.map((i) => Object.assign({}, i, { isLocal: true })));
     const out = countItems("monthly", items);
-    assert.equal(out[0].area, "998");
+    assert.equal(out[0].area, "000");
     const areas = out.map((i) => i.area).filter((a, i, all) => all.indexOf(a) === i);
-    assert.deepEqual(areas, ["998", "001", "003", "FLOOR", "999"]);
+    assert.deepEqual(areas, ["000", "001", "003", "FLOOR", "999"]);
     const stops = listStops(out, () => false);
-    assert.deepEqual(stops.slice(0, 3).map((x) => x.key), ["998|l1", "998|l2", "001|i1"]);
+    assert.deepEqual(stops.slice(0, 3).map((x) => x.key), ["000|l1", "000|l2", "001|i1"]);
     assert.deepEqual(floorListIds(out, { ids: ["i2", "i1"], removed: ["l2", "i3"] }), ["i2", "i1", "l1", "i4"]);
   });
 }

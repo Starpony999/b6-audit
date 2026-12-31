@@ -183,7 +183,7 @@ test("Edit turns on two-unit counting, and the count screen takes cases plus the
     await shot(p, "01-edit-two-units-sleeves.png");
     await p.click('[data-split-id="i1"] .zig-split-save');
     await p.until("/Saved/.test((document.querySelector('[data-split-id=i1] .zig-split-status')||{}).textContent||'')", "saved setting");
-    assert.deepEqual(inventory(p).caseSplits.i1, { on: true, label: "Sleeves", perCase: 20 });
+    assert.deepEqual(inventory(p).caseSplits.i1, { on: true, caseLabel: "Case", label: "Sleeves", perCase: 20, sheetUnit: "larger" });
 
     await p.click(".inv-count-bar .inv-back");
     await p.until("!!document.querySelector('.inv-list')", "count");

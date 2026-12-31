@@ -170,9 +170,9 @@ test("an unsent local quantity from an older screen keeps the saved On Floor cou
   const old = createDraftSaver({ storage, session, user, counts: {}, orders: {}, send });
   old.setCount("998|l1", { c: 7, e: null });
   old.stop();
-  const current = createDraftSaver({ storage, session, user, counts: { "998|l1": { c: 3, e: 0.5 } }, orders: {}, send, localSplit: true });
-  assert.deepEqual(current.counts["998|l1"], { c: 7, e: 0.5 });
+  const current = createDraftSaver({ storage, session, user, counts: { "000|l1": { c: 3, e: 0.5 } }, orders: {}, send, localSplit: true });
+  assert.deepEqual(current.counts["000|l1"], { c: 7, e: 0.5 });
   await current.flush();
-  assert.deepEqual(sent[0].counts["998|l1"], { c: 7, e: 0.5, localSplit: true });
+  assert.deepEqual(sent[0].counts["000|l1"], { c: 7, e: 0.5, localSplit: true });
   current.stop();
 });

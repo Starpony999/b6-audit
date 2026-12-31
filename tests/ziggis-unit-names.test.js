@@ -68,7 +68,7 @@ test("the same permissions as other Edit actions apply, and bad names are refuse
   }
   assert.equal(s.call("saveZiggisUnitName", { store: "SPZ", unit: 1, name: "Back Wall Rack" }, "").ok, false);
   for (const body of [
-    { store: "SPZ", unit: 0, name: "A" },
+    { store: "SPZ", unit: -1, name: "A" },
     { store: "SPZ", unit: 100, name: "A" },
     { store: "SPZ", unit: "FLOOR", name: "A" },
     { store: "SPZ", unit: "__proto__", name: "A" },
