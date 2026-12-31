@@ -142,8 +142,10 @@ test("widget boxes scale from each default, type stays clamped, and the editor m
         });
         if (!view.mobile) {
           assert.equal(home.scorePerRow, 4, JSON.stringify(home));
-          assert.ok(home.cardHeight < 300, "wide scorecard should be shorter than a stretched Small card: " + home.cardWidth + "x" + home.cardHeight);
+          assert.ok(home.cardHeight < 260, "wide scorecard should be shorter than a stretched Small card: " + home.cardWidth + "x" + home.cardHeight);
           assert.ok(home.cardWidth > 160, "wide scorecard should use a wider arrangement: " + home.cardWidth + "x" + home.cardHeight);
+          const wrapped = await page.ev(`Array.from(document.querySelectorAll('.home-custom-widget[data-widget="scorecards"] .score-card > p, .home-custom-widget[data-widget="scorecards"] .score-stats p')).some((node) => node.scrollWidth > node.clientWidth + 1 || node.getBoundingClientRect().height > (parseFloat(getComputedStyle(node).lineHeight) || parseFloat(getComputedStyle(node).fontSize) * 1.4) * 1.35)`);
+          assert.equal(wrapped, false, "Large scorecard name and certification lines should stay on one line at " + view.width);
           const week = home.widgets.find((item) => item.id === "weekTodos");
           const certs = home.widgets.find((item) => item.id === "certifications");
           assert.ok(week.boxScale < 0.7, "Small week todos scale down from Medium default: " + week.boxScale);

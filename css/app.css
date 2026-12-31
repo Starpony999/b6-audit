@@ -2254,6 +2254,14 @@ button.cert-picked { outline: 3px solid var(--accent); }
   background: var(--maroon);
   color: var(--on-brand);
 }
+.home-custom-widget.is-half .home-widget-sizes {
+  flex-wrap: nowrap;
+}
+.home-custom-widget.is-half .home-widget-size {
+  padding: 4px 6px;
+  min-height: 32px;
+  font-size: 0.78rem;
+}
 .home-widget-remove { margin: 0; }
 .home-widget-pinned { font-size: 0.85rem; }
 .home-sales-shell {
@@ -2379,28 +2387,31 @@ button.cert-picked { outline: 3px solid var(--accent); }
     zoom: var(--home-widget-type-comp, 1);
   }
   .home-custom-widget[data-widget="scorecards"] .score-card {
-    display: grid;
-    grid-template-columns: 72px minmax(0, 1fr);
-    column-gap: 10px;
-    row-gap: 4px;
-    align-items: center;
+    padding: 10px 12px;
   }
-  .home-custom-widget[data-widget="scorecards"] .score-stats { display: contents; }
-  .home-custom-widget[data-widget="scorecards"] .score-ring {
-    grid-column: 1;
-    grid-row: 1 / span 3;
-  }
-  .home-custom-widget[data-widget="scorecards"] .score-card > strong,
   .home-custom-widget[data-widget="scorecards"] .score-card > p,
   .home-custom-widget[data-widget="scorecards"] .score-stats p {
-    grid-column: 2;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    margin: 2px 0;
+  }
+  .home-custom-widget[data-widget="scorecards"] .score-ring {
+    width: 2.75rem;
+    height: 2.75rem;
+    min-width: 2.75rem;
+  }
+  .home-custom-widget[data-widget="scorecards"] .score-ring span {
+    width: 1.9rem;
+    height: 1.9rem;
+  }
+  .home-custom-widget[data-widget="scorecards"] .score-stats {
+    gap: 8px;
+    margin-top: 4px;
   }
   .home-custom-widget[data-widget="scorecards"] .score-pill {
-    grid-column: 1 / -1;
-    justify-self: start;
-    margin-top: 2px;
+    margin-top: 6px;
     padding: 2px 8px;
-    white-space: nowrap;
   }
 }
 @media (min-width: 1140px) {
@@ -3517,8 +3528,11 @@ a.home-quick-app {
 }
 .home-quick-app-name {
   min-width: 0;
-  overflow-wrap: break-word;
+  overflow-wrap: normal;
   word-break: normal;
+}
+.home-custom-widget[data-widget="links"]:not(.is-half) .home-quick-app-grid {
+  grid-template-columns: repeat(auto-fill, minmax(148px, 1fr));
 }
 .home-custom-widget.is-half .home-quick-app-grid {
   grid-template-columns: repeat(auto-fill, minmax(44px, 1fr));

@@ -1236,7 +1236,7 @@ function bindHomeWidgetScale(page) {
       const defaultWidth = desktop ? homeWidgetColumnWidth(defaultSize, canvas) : actual;
       const boxRatio = homeWidgetBoxScale(actual, defaultWidth || actual);
       const typeScale = desktop ? homeWidgetTypeScale(boxRatio) : 1;
-      const ownLayout = homeWidgetUsesOwnLayout(holder.dataset.widget, holder.dataset.size);
+      const ownLayout = homeWidgetUsesOwnLayout(holder.dataset.widget);
       const boxScale = !desktop || ownLayout || !actual ? 1 : boxRatio;
       holder.dataset.boxScale = String(Math.round(boxScale * 1000) / 1000);
       holder.dataset.typeScale = String(Math.round(typeScale * 1000) / 1000);

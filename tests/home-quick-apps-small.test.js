@@ -139,6 +139,8 @@ test("Small Quick apps pack icon-only links, and Medium keeps names", { skip: !c
     const cases = [
       { as: "admin", size: "half", theme: "b6", width: 1360, mobile: false, iconsOnly: true },
       { as: "admin", size: "one", theme: "b6", width: 1360, mobile: false, iconsOnly: false },
+      { as: "admin", size: "one", theme: "b6", width: 1440, mobile: false, iconsOnly: false },
+      { as: "admin", size: "one", theme: "b6", width: 1024, mobile: false, iconsOnly: false },
       { as: "admin", size: "two", theme: "b6", width: 1360, mobile: false, iconsOnly: false },
       { as: "admin", size: "half", theme: "pizza-ranch", width: 1360, mobile: false, iconsOnly: true },
       { as: "admin", size: "half", theme: "ziggis", width: 1360, mobile: false, iconsOnly: true },
@@ -166,6 +168,14 @@ test("Small Quick apps pack icon-only links, and Medium keeps names", { skip: !c
       assert.ok(m.icon >= 30 && m.icon <= 44, "icon size " + m.icon);
       const zoom = Number(m.zoom);
       assert.ok(!Number.isFinite(zoom) || Math.abs(zoom - 1) < 0.05, "zoom " + m.zoom);
+      if (!c.iconsOnly && !c.mobile && c.size === "one") {
+        const nameLines = await page.ev(`Array.from(document.querySelectorAll('.home-custom-widget[data-widget="links"] .home-quick-app-name')).map((node) => ({ text: node.textContent, h: node.getBoundingClientRect().height, line: parseFloat(getComputedStyle(node).lineHeight) || parseFloat(getComputedStyle(node).fontSize) * 1.3, overflow: node.scrollWidth > node.clientWidth + 1 }))`);
+        nameLines.forEach((line) => {
+          assert.equal(line.overflow, false, "Medium Quick apps name overflow: " + JSON.stringify(line));
+          assert.ok(line.h <= line.line * 1.45, "Medium Quick apps name should stay on one line: " + JSON.stringify(line));
+        });
+        assert.ok(m.perRow <= 3, "Medium Quick apps should not keep the Large column count: " + JSON.stringify(m));
+      }
       if (c.iconsOnly) {
         assert.equal(m.namesHidden, true, JSON.stringify(m));
         if (!c.mobile) assert.ok(m.perRow >= 3, "small desktop packs at least 3 icons: " + JSON.stringify(m));

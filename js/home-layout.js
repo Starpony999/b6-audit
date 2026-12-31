@@ -286,8 +286,9 @@ export function homeWidgetScaleForSize(size, widgetId) {
   return chosenTracks / designedTracks;
 }
 
-export function homeWidgetUsesOwnLayout(widgetId, size) {
-  return widgetId === "links" && cleanColumn(size) === "half";
+export function homeWidgetUsesOwnLayout(widgetId) {
+  // Quick apps choose columns from the rendered width so names stay readable.
+  return widgetId === "links";
 }
 
 export function cleanStyle(value) {
