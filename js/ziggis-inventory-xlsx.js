@@ -29,8 +29,8 @@ export function monthlySheetRows(snapshot, last, storeLabel) {
   rows.push([], ["Location #", "Product Type", "Category", "Display Name", "Storage", "On Floor", "Quantity", "UOM", "Cost", "Total"]);
   snapshot.rows.forEach((r) => rows.push([r.location, r.type, r.category, r.name, r.storage, r.floor, r.qty, r.uom, r.price, r.value]));
   if (snapshot.local && snapshot.local.length) {
-    rows.push([], ["Location Specific Items"], ["B/F/R", "Product Description", "Qty", "UOM", "Cost", "Total"]);
-    snapshot.local.forEach((r) => rows.push([r.type, r.name, r.qty, r.uom, r.price, r.value]));
+    rows.push([], ["Location Specific Items"], ["B/F/R", "Product Description", "Qty", "UOM", "Cost", "Total", "Storage", "On Floor"]);
+    snapshot.local.forEach((r) => rows.push([r.type, r.name, r.qty, r.uom, r.price, r.value, r.storage !== undefined ? r.storage : r.qty, r.storage !== undefined ? r.floor : 0]));
   }
   return rows;
 }

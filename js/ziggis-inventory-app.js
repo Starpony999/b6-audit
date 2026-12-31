@@ -176,7 +176,7 @@ function sourceItems(workflow) {
   const cat = data.catalog;
   if (workflow === "dry") return Z.dryItems(cat, s, new Date());
   if (workflow === "frozen") return Z.frozenItems(cat, store());
-  if (workflow === "monthly") return Z.sortByLocation(cat.monthly).concat(cat.local.map((item) => Object.assign({}, item, { isLocal: true })));
+  if (workflow === "monthly") return cat.local.map((item) => Object.assign({}, item, { isLocal: true })).concat(Z.sortByLocation(cat.monthly));
   return Z.sortByLocation(cat[workflow] || []);
 }
 
@@ -198,7 +198,7 @@ export function countItems(workflow, items, milkWindow) {
       if (item.uom) meta.push(item.uom);
     }
     if (workflow === "monthly") {
-      fields = item.isLocal ? ["Qty"] : ["Storage", "On Floor"];
+      fields = ["Storage", "On Floor"];
       if (item.isLocal) area = { code: "998", name: "Location Specific Items" };
       if (item.uom) meta.push(item.uom);
     }
@@ -233,6 +233,8 @@ export function floorListIds(items, floorOrder) {
 }
 
 function withFloorSection(out, floorOrder) {
+  // Location Specific Items start the monthly walk at every store.
+  out = out.filter((item) => item.area === "998").concat(out.filter((item) => item.area !== "998"));
   out.forEach((item) => { if (item.fields.length === 2) item.storageOnly = true; });
   const byId = new Map(floorEligible(out).map((item) => [item.itemNo, item]));
   const floor = floorListIds(out, floorOrder).map((id) => {
@@ -241,7 +243,7 @@ function withFloorSection(out, floorOrder) {
   });
   if (!floor.length) return out;
   let at = out.findIndex((item) => item.area === "099");
-  if (at === -1) at = out.findIndex((item) => item.area === "998" || item.area === "999");
+  if (at === -1) at = out.findIndex((item) => item.area === "999");
   if (at === -1) at = out.length;
   return out.slice(0, at).concat(floor, out.slice(at));
 }
@@ -320,7 +322,7 @@ async function openSession(id) {
   const session = Object.assign({}, reply.session, { mode: reply.session.workflow === "monthly" ? "inventory" : "order" });
   let items = countItems(session.workflow, sourceItems(session.workflow));
   const saver = createDraftSaver({
-    session, user: B.ctx.user, counts: toScreen(reply.counts, keyMap(items)), orders: reply.orders,
+    session, user: B.ctx.user, localSplit: session.workflow === "monthly", counts: toScreen(reply.counts, keyMap(items)), orders: reply.orders,
     send: B.readOnly() ? null : async (payload, opts) => {
       const r = await api("saveZiggisDraft", payload, opts);
       if (r.counts) r.counts = toScreen(r.counts, saver.map);

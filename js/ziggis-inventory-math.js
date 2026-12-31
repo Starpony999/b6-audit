@@ -675,12 +675,13 @@ export function monthlySnapshot(catalog, counts, period, prices) {
   });
   const local = ((catalog && catalog.local) || []).map((item) => {
     const e = (counts || {})[item.id] || {};
-    const qty = round6(n0(e.c) + n0(e.e));
+    const storage = n0(e.c), floor = n0(e.e);
+    const qty = round6(storage + floor);
     const priced = localPrice(item, p.feed, (p.overrides || {})[item.id]);
     const price = n0(priced.price);
     const value = qty * price;
     add(item.type, value);
-    return { id: item.id, type: item.type || "", name: item.name, qty, uom: item.uom || "", price, source: priced.source, value: cents(value) };
+    return { id: item.id, type: item.type || "", name: item.name, storage, floor, qty, uom: item.uom || "", price, source: priced.source, value: cents(value) };
   });
   Object.keys(totals).forEach((k) => { totals[k] = cents(totals[k]); });
   totals.total = cents(totals.beverage + totals.food + totals.retail);

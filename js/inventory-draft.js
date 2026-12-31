@@ -59,7 +59,10 @@ export function createDraftSaver(options) {
   }
 
   function overlay() {
-    Object.keys(dirty.counts).forEach((name) => put(saver.counts, name, dirty.counts[name]));
+    Object.keys(dirty.counts).forEach((name) => {
+      const entry = dirty.counts[name];
+      put(saver.counts, name, entry && entry.localSplit ? { c: entry.c, e: entry.e } : entry);
+    });
     Object.keys(dirty.orders).forEach((name) => put(saver.orders, name, dirty.orders[name]));
   }
 
@@ -134,7 +137,8 @@ export function createDraftSaver(options) {
 
   saver.setCount = (name, entry) => {
     put(saver.counts, name, entry);
-    dirty.counts[name] = entry;
+    dirty.counts[name] = options.localSplit && name.indexOf("998|") === 0 && entry
+      ? Object.assign({}, entry, { localSplit: true }) : entry;
     changed();
   };
   saver.setOrder = (name, qty) => {
@@ -252,6 +256,17 @@ export function createDraftSaver(options) {
   if (saved) {
     dirty = { counts: saved.counts || {}, orders: saved.orders || {} };
     saver.lastArea = saved.lastArea || "";
+    // Unsent quantities from the older single-box screen keep the On Floor count.
+    if (options.localSplit) Object.keys(dirty.counts).forEach((name) => {
+      const entry = dirty.counts[name];
+      if (name.indexOf("998|") !== 0 || !entry || entry.localSplit) return;
+      const before = (options.counts || {})[name] || {};
+      if (before.e !== null && before.e !== undefined && before.e !== "") {
+        dirty.counts[name] = { c: entry.c, e: before.e, localSplit: true };
+      } else {
+        dirty.counts[name] = Object.assign({}, entry, { localSplit: true });
+      }
+    });
     overlay();
   }
   if (options.send && typeof document !== "undefined" && document.addEventListener) document.addEventListener("visibilitychange", onHide);
