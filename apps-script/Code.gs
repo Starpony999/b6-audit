@@ -12570,6 +12570,116 @@ function zigId_(prefix, text) {
   return prefix + h.toString(36);
 }
 
+// Location Specific Items are entered by hand in columns P-U of the monthly tabs:
+// P type, Q name, R quantity (not imported), S unit, T cost.
+// Monthly tabs written by the app list them in A-J instead.
+function zigReadLocalRows_(sheet) {
+  var lastRow = sheet.getLastRow(), lastCol = sheet.getLastColumn();
+  if (lastRow < 1) return null;
+  if (lastCol >= 17) {
+    var width = Math.min(6, lastCol - 15);
+    var side = sheet.getRange(1, 16, lastRow, width).getValues();
+    var start = -1;
+    for (var i = 0; i < side.length; i++) {
+      if (zigNameKey_(side[i][0]) === 'location specific items') { start = i + 1; break; }
+    }
+    if (start !== -1) {
+      var rows = [];
+      for (var j = start; j < side.length; j++) {
+        var r = side[j];
+        var name = zigText_(r[1]);
+        if (!name) continue;
+        if (zigNameKey_(name) === 'product description' && zigNameKey_(r[0]) === 'b/f/r') continue;
+        rows.push({ type: zigText_(r[0], 80).toUpperCase(), name: name, uom: zigText_(r[3], 80), price: r[4] });
+      }
+      return rows;
+    }
+  }
+  if (lastCol >= 9) {
+    var main = sheet.getRange(1, 1, lastRow, 9).getValues();
+    var generated = main.some(function (r) {
+      return zigNameKey_(r[0]) === 'location #' && zigNameKey_(r[2]) === 'category' && zigNameKey_(r[3]) === 'display name';
+    });
+    if (generated) {
+      var out = [];
+      main.forEach(function (r) {
+        if (zigNameKey_(r[2]) === 'location specific' && zigText_(r[3])) {
+          out.push({ type: zigText_(r[1], 80).toUpperCase(), name: zigText_(r[3]), uom: zigText_(r[7], 80), price: r[8] });
+        }
+      });
+      if (out.length) return out;
+    }
+  }
+  return null;
+}
+
+function zigSyncLocal_(store, book, catalog) {
+  var tabs = book.getSheets().map(function (sheet) {
+    var m = /^(\d{4})[ -]?(0[1-9]|1[0-2])$/.exec(String(sheet.getName()).trim());
+    return m ? { sheet: sheet, month: m[1] + m[2] } : null;
+  }).filter(function (t) { return t; });
+  tabs.sort(function (a, b) { return a.month < b.month ? 1 : a.month > b.month ? -1 : 0; });
+  var rows = null;
+  for (var i = 0; i < tabs.length && rows === null; i++) rows = zigReadLocalRows_(tabs[i].sheet);
+  if (!rows || !rows.length) return;
+
+  var old = Object.create(null);
+  catalog.local.forEach(function (item) {
+    var key = zigNameKey_(item.name);
+    if (!old[key]) old[key] = item;
+  });
+  var used = Object.create(null);
+  ZIG_LISTS_.forEach(function (list) { catalog[list].forEach(function (item) { used[item.id] = true; }); });
+  var seen = Object.create(null);
+  var matched = [];
+  var updated = [];
+  var added = [];
+  rows.forEach(function (row) {
+    var key = zigNameKey_(row.name);
+    if (seen[key]) return;
+    seen[key] = true;
+    var prev = old[key];
+    var item;
+    if (prev) {
+      item = Object.assign({}, prev);
+      matched.push(prev);
+    } else {
+      var base = zigId_('l', row.name), id = base, n = 2;
+      while (used[id]) id = base + '_' + (n++);
+      used[id] = true;
+      item = { id: id, name: row.name };
+    }
+    item.type = row.type;
+    if (row.uom) item.uom = row.uom;
+    var price = typeof row.price === 'string' ? inventoryNumber_(row.price.replace(/[$,]/g, '').trim()) : inventoryNumber_(row.price);
+    if (price !== null && price >= 0 && price <= 1000000) item.price = price;
+    if (prev) updated.push({ prev: prev, item: item }); else added.push(item);
+  });
+
+  var missing = catalog.local.filter(function (item) { return matched.indexOf(item) === -1; });
+  var counted = Object.create(null);
+  if (missing.length) {
+    zigSessions_(store).forEach(function (entry) {
+      if (entry.status !== 'draft') return;
+      var counts = (zigData_(entry) || {}).counts || {};
+      Object.keys(counts).forEach(function (id) {
+        var c = counts[id] || {};
+        if ((c.c !== null && c.c !== undefined && c.c !== '') || (c.e !== null && c.e !== undefined && c.e !== '')) counted[id] = true;
+      });
+    });
+  }
+  var result = [];
+  catalog.local.forEach(function (item) {
+    var at = -1;
+    for (var k = 0; k < updated.length; k++) if (updated[k].prev === item) { at = k; break; }
+    if (at !== -1) result.push(updated[at].item);
+    else if (counted[item.id]) result.push(item);
+  });
+  result = result.concat(added);
+  if (result.length > INVENTORY_MAX_ITEMS_) throw fail_('Too many location-specific items on the store sheet.', 'bad-request');
+  catalog.local = result;
+}
+
 // Pulls fresh items and prices from the store's own sheet. Locations and any
 // Par or usage changed in the app are kept.
 function zigSyncSource_(store, user) {
@@ -12652,6 +12762,7 @@ function zigSyncSource_(store, user) {
     });
     if (dry.length) catalog.dry = dry;
   }
+  zigSyncLocal_(store, book, catalog);
   catalog.pepsi.forEach(function (item) {
     var hit = prices[zigNameKey_(item.name)];
     if (hit && hit.price !== undefined) item.price = hit.price;
@@ -12988,6 +13099,24 @@ function zigMergeCounts_(current, patch) {
   return current;
 }
 
+// Older counting screens show a location-specific item as one quantity (c)
+// and send e as null. Keep the On Floor count they did not show.
+function zigMergeSessionCounts_(entry, current, patch) {
+  if (entry.workflow !== 'monthly' || !patch || typeof patch !== 'object') return zigMergeCounts_(current, patch);
+  var keys = Object.keys(patch);
+  if (keys.length > INVENTORY_MAX_ITEMS_) return zigMergeCounts_(current, patch);
+  var copy = null;
+  keys.forEach(function (key) {
+    if (key.indexOf('998|') !== 0) return;
+    var incoming = patch[key] || {};
+    var before = current[key.split('|')[1]];
+    if (incoming.localSplit === true || !before || before.e === null || before.e === undefined) return;
+    copy = copy || Object.assign({}, patch);
+    copy[key] = Object.assign({}, incoming, { e: before.e });
+  });
+  return zigMergeCounts_(current, copy || patch);
+}
+
 function zigMergeOrders_(current, patch) {
   var keys = Object.keys(patch || {});
   if (keys.length > INVENTORY_MAX_ITEMS_ * 2) throw fail_('Too many items at once.', 'bad-request');
@@ -13035,7 +13164,7 @@ function saveZiggisDraft_(body, user) {
     return { ok: true, discarded: true };
   }
   var before = Number(entry.revision) || 0;
-  data.counts = zigMergeCounts_(data.counts || {}, body.counts);
+  data.counts = zigMergeSessionCounts_(entry, data.counts || {}, body.counts);
   data.orders = zigMergeOrders_(data.orders || {}, body.orders);
   fields.revision = before + 1;
   var saved = zigWrite_(entry, fields, data);
@@ -13188,13 +13317,14 @@ function zigSnapshot_(store, workflow, catalog, settings, feed, counts, orders, 
     });
     snap.local = catalog.local.map(function (item) {
       var e = counts[item.id] || {};
-      var qty = Math.round((zigN_(e.c) + zigN_(e.e)) * 1000000) / 1000000;
+      var storage = zigN_(e.c), floor = zigN_(e.e);
+      var qty = Math.round((storage + floor) * 1000000) / 1000000;
       var typed = inventoryNumber_(orders['p:' + item.id]);
       var fed = (feed.prices || {})[item.id];
       var source = typed !== null ? 'manual' : fed ? 'invoice' : 'catalog';
       var price = typed !== null ? typed : fed ? zigN_(fed.price) : zigN_(item.price);
       add(item.type, qty * price);
-      return { id: item.id, type: item.type || '', name: item.name, qty: qty, uom: item.uom || '', price: price, source: source, value: zigCents_(qty * price) };
+      return { id: item.id, type: item.type || '', name: item.name, storage: storage, floor: floor, qty: qty, uom: item.uom || '', price: price, source: source, value: zigCents_(qty * price) };
     });
     Object.keys(totals).forEach(function (k) { totals[k] = zigCents_(totals[k]); });
     totals.total = zigCents_(totals.beverage + totals.food + totals.retail);
@@ -13210,7 +13340,7 @@ function submitZiggisSession_(body, user) {
   var store = String(entry.store);
   var workflow = String(entry.workflow);
   var data = zigData_(entry);
-  var counts = zigMergeCounts_(data.counts || {}, body.counts);
+  var counts = zigMergeSessionCounts_(entry, data.counts || {}, body.counts);
   var orders = zigMergeOrders_(data.orders || {}, body.orders);
   var summary = entry.summaryObj || {};
   var snap = zigSnapshot_(store, workflow, zigCatalog_(store), zigSettings_(store), zigGet_(store, 'feed') || {}, counts, orders, summary.period);
@@ -13243,7 +13373,7 @@ function zigWriteMonthlyTab_(store, snap) {
       ['Location #', 'Product Type', 'Category', 'Display Name', 'Storage', 'On Floor', 'Quantity', 'UOM', 'Cost', 'Total']
     ];
     snap.rows.forEach(function (r) { rows.push([r.location, r.type, r.category, r.name, r.storage, r.floor, r.qty, r.uom, r.price, r.value]); });
-    snap.local.forEach(function (r) { rows.push(['', r.type, 'Location Specific', r.name, r.qty, 0, r.qty, r.uom, r.price, r.value]); });
+    snap.local.forEach(function (r) { rows.push(['', r.type, 'Location Specific', r.name, r.storage !== undefined ? r.storage : r.qty, r.storage !== undefined ? r.floor : 0, r.qty, r.uom, r.price, r.value]); });
     rows = rows.map(function (r) { while (r.length < 10) r.push(''); return r; });
     var sheet = book.insertSheet(snap.period);
     sheet.getRange(1, 1, rows.length, 10).setValues(rows);
