@@ -4,6 +4,7 @@ import { createInstallLink } from "./install.js";
 import { createLinkMark, payrollBrand } from "./links.js";
 import { groupedMenu, groupIdForView, menuItemForView } from "./menu.js";
 import { paintMenuIndicators } from "./indicators.js";
+import { reapplyTodoMenuBadge } from "./todo-alerts.js";
 
 const NAV_ICONS = {
   home: '<svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M4 11.5 12 4l8 7.5"/><path d="M7 10.5V20h10v-9.5"/></svg>',
@@ -143,6 +144,7 @@ export function paintDrawerMenu(ctx) {
   paintInstallItem();
   markPrimaryNavCurrent(currentView);
   paintMenuIndicators(document);
+  reapplyTodoMenuBadge(document);
 }
 
 function paintInstallItem() {

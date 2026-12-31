@@ -100,6 +100,7 @@ export function routeFromHash(hash) {
       tab: resolvedTab,
       todoId: String(query.todo || "").trim(),
       scheduleId,
+      status: String(query.status || "").trim(),
     };
   }
   if (head === "builder" && String(parts[1] || "").toLowerCase() === "certifications") {
@@ -261,6 +262,7 @@ export function hashForRoute(route) {
       : (scheduleId ? "recurring" : "");
     if (tab) params.push("tab=" + tab);
     if (todoId) params.push("todo=" + encodeURIComponent(todoId));
+    if (route.status) params.push("status=" + encodeURIComponent(String(route.status).trim()));
     if (scheduleId && tab === "recurring") params.push("schedule=" + encodeURIComponent(scheduleId));
     const path = tab ? "#/todos" : "#/my-todos";
     return path + (params.length ? "?" + params.join("&") : "");

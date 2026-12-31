@@ -9,7 +9,7 @@
 // different site, and those are left alone.
 // Do not reload the page when this worker takes over. Someone may be mid-audit.
 
-var CACHE_NAME = "b6-static-v6";
+var CACHE_NAME = "b6-static-v7";
 // Pages whose change means a new publish. Compared by ETag / Last-Modified.
 var SHELL_PATHS = ["/", "/index.html", "/bills/", "/bills/index.html", "/ziggis-quiz/", "/ziggis-quiz/index.html", "/faq.html"];
 
@@ -113,4 +113,67 @@ self.addEventListener("fetch", function (event) {
     return;
   }
   event.respondWith(handleAsset(event, request));
+});
+
+self.addEventListener("push", function (event) {
+  var data = {};
+  if (event && event.data) {
+    try {
+      data = event.data.json() || {};
+    } catch (err) {
+      try { data = { body: event.data.text() }; } catch (e2) { data = {}; }
+    }
+  }
+  var title = String(data.title || "B6 To-Do");
+  var body = String(data.body || "You have an open To-Do that needs attention.");
+  var targetUrl = String(data.url || "/#/my-todos");
+  var tag = String(data.tag || "b6-todo");
+  var tasks = [
+    self.registration.showNotification(title, {
+      body: body,
+      icon: "/assets/icon-192.png",
+      badge: "/assets/icon-192.png",
+      tag: tag,
+      data: { url: targetUrl, todoId: String(data.todoId || "") }
+    })
+  ];
+  if (typeof data.badge === "number" && self.navigator) {
+    try {
+      if (data.badge > 0 && typeof self.navigator.setAppBadge === "function") {
+        tasks.push(Promise.resolve(self.navigator.setAppBadge(data.badge)).catch(function () {}));
+      } else if (data.badge <= 0 && typeof self.navigator.clearAppBadge === "function") {
+        tasks.push(Promise.resolve(self.navigator.clearAppBadge()).catch(function () {}));
+      }
+    } catch (err) {}
+  }
+  event.waitUntil(Promise.all(tasks));
+});
+
+self.addEventListener("notificationclick", function (event) {
+  if (event.notification) event.notification.close();
+  var rawUrl = (event.notification && event.notification.data && event.notification.data.url) || "/#/my-todos";
+  var target = new URL(rawUrl, self.location.origin).href;
+  event.waitUntil(
+    self.clients.matchAll({ type: "window", includeUncontrolled: true }).then(function (list) {
+      for (var i = 0; i < list.length; i++) {
+        var client = list[i];
+        if (!client || !client.url) continue;
+        try {
+          if (new URL(client.url).origin !== self.location.origin) continue;
+        } catch (err) { continue; }
+        if (typeof client.navigate === "function") {
+          return client.navigate(target).then(function (c) {
+            return c && c.focus ? c.focus() : undefined;
+          }).catch(function () {
+            return client.focus ? client.focus() : undefined;
+          });
+        }
+        if (typeof client.focus === "function") return client.focus();
+      }
+      if (self.clients && typeof self.clients.openWindow === "function") {
+        return self.clients.openWindow(target);
+      }
+      return undefined;
+    })
+  );
 });

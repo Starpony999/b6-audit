@@ -225,7 +225,8 @@ var TODO_MARKER_COLUMNS = [
   'reminderDueSoonSentOn',
   'reminderDueDaySentOn',
   'due_date_locked',
-  'cantDoReason'
+  'cantDoReason',
+  'dueTime'
 ];
 var CANT_DO_MIN_CHARS_ = 50;
 var CANT_DO_MAX_CHARS_ = 2000;
@@ -304,7 +305,7 @@ function doPost(e) {
     // Any successful save changes what Home shows, so older cached Home
     // answers stop matching. Signing in or out does not change Home data.
     // Neither does a count being typed in, which saves every few seconds, or a quiz score.
-    if (action !== 'login' && action !== 'logout' && action !== 'saveInventoryDraft' && action !== 'saveZiggisDraft' && action !== 'refreshInventory' && action !== 'saveQuizAttempt' && action !== 'saveDailyRecapNotes' && action !== 'saveDailyRecapVariance' && action !== 'submitSnapshot' && (!written || written.ok !== false)) bumpHomeCacheRev_();
+    if (action !== 'login' && action !== 'logout' && action !== 'saveInventoryDraft' && action !== 'saveZiggisDraft' && action !== 'refreshInventory' && action !== 'saveQuizAttempt' && action !== 'saveDailyRecapNotes' && action !== 'saveDailyRecapVariance' && action !== 'submitSnapshot' && action !== 'savePushSubscription' && action !== 'deletePushSubscription' && (!written || written.ok !== false)) bumpHomeCacheRev_();
     return respond_(written);
   } catch (err) {
     if (err && err.code) return respond_(publicError_(err));
@@ -608,6 +609,8 @@ function dispatch_(body) {
     if (action === 'addTodoUpdate') return addTodoUpdate_(body, user);
     if (action === 'listTodoReassignChoices') return listTodoReassignChoices_(body, user);
     if (action === 'reassignTodo') return reassignTodo_(body, user);
+    if (action === 'savePushSubscription') return savePushSubscription_(body, realUser);
+    if (action === 'deletePushSubscription') return deletePushSubscription_(body, realUser);
     if (action === 'signMediaUpload') return signUpload_(body, requireCapability_(user, 'audits'));
     if (action === 'signMediaRead') return signRead_(body, user);
 
@@ -1111,12 +1114,14 @@ function defaultTodoDueDateParts_() {
   return addCalendarDaysKey_(calendarTodayParts_(), TODO_DEFAULT_DUE_DAYS);
 }
 
-function formatDueLabel_(parts) {
+function formatDueLabel_(parts, rawTime) {
   if (!parts) return '(no due date)';
   var months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
   var month = months[Number(parts.m) - 1];
   if (!month || !parts.y || !parts.d) return parts.key || '(no due date)';
-  return month + ' ' + Number(parts.d) + ', ' + parts.y;
+  var base = month + ' ' + Number(parts.d) + ', ' + parts.y;
+  if (arguments.length >= 2) return base + ', ' + formatTodoTimeCompact_(rawTime) + ' CT';
+  return base;
 }
 
 function resolveTodoDueKey_(rawDue) {
@@ -4832,6 +4837,7 @@ function publicCreatedTodo_(row) {
     assignedTo: String(row.assignedTo || ''),
     store: String(row.store || ''),
     dueDate: due ? due.key : String(row.dueDate || ''),
+    dueTime: effectiveTodoDueTime_(row.dueTime),
     due_date_locked: todoDueDateLocked_(row),
     status: canonicalTodoStatus_(row.status) || 'todo',
     kind: String(row.kind || ''),
@@ -4852,6 +4858,7 @@ function createStandaloneTodo_(body, user) {
     throw fail_('That due date was not understood.', 'bad-request');
   }
   var dueKey = resolveTodoDueKey_(body.dueDate);
+  var dueTime = resolveTodoDueTime_(body.dueTime);
   var dueDateLocked = dueDateLockedFromBody_(body);
   var assignees = parseStandaloneAssignees_(body, stores);
   var peopleMode = standalonePeopleMode_(body.peopleMode || body.assignMode, assignees.length);
@@ -4873,6 +4880,7 @@ function createStandaloneTodo_(body, user) {
       assignedBy: creator.assignedBy,
       store: item.store,
       dueDate: dueKey,
+      dueTime: dueTime,
       due_date_locked: dueDateLocked,
       status: 'todo',
       mediaUrls: '',
@@ -4894,6 +4902,7 @@ function createStandaloneTodo_(body, user) {
         assignedTo: '',
         store: item.store,
         dueDate: dueKey,
+        dueTime: dueTime,
         mediaUrls: ''
       });
       return;
@@ -4906,6 +4915,7 @@ function createStandaloneTodo_(body, user) {
         assignedTo: email,
         store: item.store,
         dueDate: dueKey,
+        dueTime: dueTime,
         mediaUrls: ''
       });
     });
@@ -5102,10 +5112,11 @@ function listMyTodos_(user) {
     return userCanSeeTodo_(t, user, people);
   }).map(function (t) {
     var due = parseDueCalendarDay_(t.dueDate);
+    var dueTime = effectiveTodoDueTime_(t.dueTime);
     var delta = due ? daysFromToCalendar_(today, due) : null;
     var dueState = 'none';
-    if (delta != null) {
-      if (delta < 0) dueState = 'past';
+    if (due) {
+      if (todoIsPastDueNow_(due, dueTime)) dueState = 'past';
       else if (delta === 0) dueState = 'today';
       else dueState = 'upcoming';
     }
@@ -5121,6 +5132,7 @@ function listMyTodos_(user) {
       assignedByName: displayPersonName_(assignedBy, ''),
       store: String(t.store || ''),
       dueDate: due ? due.key : '',
+      dueTime: dueTime,
       due_date_locked: todoDueDateLocked_(t),
       dueState: dueState,
       status: canonicalTodoStatus_(t.status) || 'todo',
@@ -5434,14 +5446,17 @@ function updateDue_(body, user) {
   if (!String(body.dueDate || '').trim()) throw fail_('Pick a due date.', 'bad-request');
   var parsed = parseDueCalendarDay_(body.dueDate);
   if (!parsed) throw fail_('That due date was not understood.', 'bad-request');
+  var hasDueTime = body.dueTime != null && String(body.dueTime).trim() !== '';
+  var nextDueTime = hasDueTime ? resolveTodoDueTime_(body.dueTime) : effectiveTodoDueTime_(todo.dueTime);
   var info = sheetIndex_(getSheet_('Todos'));
   for (var i = 1; i < info.data.length; i++) {
     if (String(info.data[i][info.map.todoId]) !== String(todo.todoId)) continue;
     writeCell_(info, i, 'dueDate', parsed.key);
+    if (hasDueTime) writeCell_(info, i, 'dueTime', nextDueTime);
     if (info.map.lastDueDateChange == null) ensureColumn_(info.sheet, 'lastDueDateChange');
     info = sheetIndex_(getSheet_('Todos'));
     writeCell_(info, i, 'lastDueDateChange', now_().toISOString());
-    return { ok: true, dueDate: parsed.key, due_date_locked: false };
+    return { ok: true, dueDate: parsed.key, dueTime: nextDueTime, due_date_locked: false };
   }
   throw fail_('To-do not found.', 'not-found');
 }
@@ -5567,6 +5582,7 @@ function createTodos_(body, user) {
   (body.todos || []).forEach(function (t) {
     if (!t || !String(t.title || '').trim()) return;
     var dueKey = resolveTodoDueKey_(t.dueDate);
+    var dueTime = resolveTodoDueTime_(t.dueTime);
     var assignedTo = assertAssigneeEligibleForStore_(t.assignedTo || '', meta.store);
     var mediaUrls = '';
     if (t.mediaUrls && parseMediaUrlList_(t.mediaUrls).length) {
@@ -5680,7 +5696,7 @@ function notifyAssignmentDigests_(createdRows, storeCode, eligibleFn) {
       var fileCount = parseMediaUrlList_(item.mediaUrls).length;
       return '• ' + (item.title || 'To-do') +
         '\n  Store: ' + (item.store || storeCode || '') +
-        '\n  Due: ' + formatDueLabel_(dueParts) +
+        '\n  Due: ' + formatDueLabel_(dueParts, item.dueTime) +
         (item.details ? ('\n  Details: ' + item.details) : '') +
         (fileCount ? ('\n  Photos/videos: ' + fileCount + ' (open the app to view)') : '');
     });
@@ -5703,6 +5719,7 @@ function notifyAssignmentDigests_(createdRows, storeCode, eligibleFn) {
       result.failed.push({ email: bundle.email, error: err && err.message ? err.message : String(err) });
     }
   });
+  pushTodoAssignedNow_(createdRows);
   return result;
 }
 
@@ -5767,7 +5784,7 @@ function sendTodoRemindersBody_() {
     var assignedNotified = parseDueCalendarDay_(t.assignmentNotifiedAt);
     if (assignedNotified && assignedNotified.key === today.key) return;
     var line = '• [' + label + '] ' + (t.title || 'To-do') +
-      ' (' + (t.store || '') + ') — due ' + formatDueLabel_(dueParts) +
+      ' (' + (t.store || '') + ') — due ' + formatDueLabel_(dueParts, t.dueTime) +
       (t.details ? ('\n  ' + String(t.details)) : '');
     emails.forEach(function (email) {
       if (!byEmail[email]) byEmail[email] = { lines: [], marks: [] };
@@ -5884,8 +5901,9 @@ function pastDue_(admin) {
       title: String(t.title || 'To-do'),
       store: String(t.store || ''),
       dueDate: dueParts ? dueParts.key : '',
+      dueTime: effectiveTodoDueTime_(t.dueTime),
       due_date_locked: todoDueDateLocked_(t),
-      dueLabel: dueParts ? formatDueLabel_(dueParts) : '',
+      dueLabel: dueParts ? formatDueLabel_(dueParts, t.dueTime) : '',
       daysFromToday: delta,
       daysOverdue: delta != null && delta < 0 ? Math.abs(delta) : 0,
       details: String(t.details || ''),
@@ -5913,7 +5931,7 @@ function pastDue_(admin) {
       canReassign: userCanTouchTodo_(t, admin)
     });
     if (isClosedTodoStatus_(status)) return;
-    if (!dueParts || delta === null || delta >= 0) return;
+    if (!dueParts || !todoIsPastDueNow_(dueParts, t.dueTime)) return;
     var key = personKey;
     if (!groupMap[key]) {
       groupMap[key] = {
@@ -8224,6 +8242,7 @@ function createScheduledTodo_(schedule, store, runParts, assignee, extraKey) {
     assignedBy: scheduledCreator.assignedBy,
     store: store,
     dueDate: due.key,
+    dueTime: resolveTodoDueTime_(schedule.due_time || schedule.dueTime),
     due_date_locked: locked,
     status: 'todo',
     mediaUrls: '',
@@ -8244,6 +8263,7 @@ function createScheduledTodo_(schedule, store, runParts, assignee, extraKey) {
     assignedTo: assignee,
     store: store,
     dueDate: due.key,
+    dueTime: resolveTodoDueTime_(schedule.due_time || schedule.dueTime),
     due_date_locked: locked,
     mediaUrls: ''
   };
@@ -8726,6 +8746,7 @@ function issueToTodo_(body, user) {
     assignee = assertAssigneeEligibleForStore_(body.assigneeEmail, row.store);
   }
   var dueKey = resolveTodoDueKey_(body.dueDate);
+  var dueTime = resolveTodoDueTime_(body.dueTime);
   if (String(body.dueDate || '').trim() && !parseDueCalendarDay_(body.dueDate)) {
     throw fail_('That due date was not understood.', 'bad-request');
   }
@@ -8743,6 +8764,7 @@ function issueToTodo_(body, user) {
     assignedBy: issueCreator.assignedBy,
     store: row.store,
     dueDate: dueKey,
+    dueTime: dueTime,
     due_date_locked: false,
     status: 'todo',
     mediaUrls: '',

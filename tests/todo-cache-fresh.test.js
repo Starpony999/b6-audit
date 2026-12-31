@@ -272,7 +272,7 @@ test("To-Dos writes the edited cache after status, due date, notes, undo, and re
   assert.match(app, /syncMyTodosCacheFromItem\(todo, saved\)/);
   assert.match(app, /syncMyTodosCacheFromItem\(Object\.assign\(\{\}, item, \{ status: next \}\)\)/);
   assert.match(app, /applyTodoListPatches/);
-  assert.match(app, /patchMyTodosAfterEdit\(todo\.todoId, \{ dueDate: todo\.dueDate, dueState: todo\.dueState \}\)/);
+  assert.match(app, /patchMyTodosAfterEdit\(todo\.todoId, \{ dueDate: todo\.dueDate, dueTime: todo\.dueTime, dueState: todo\.dueState \}\)/);
   assert.match(app, /patchMyTodosAfterEdit\(todo\.todoId, \{ updates: todo\.updates \}\)/);
   assert.match(app, /upsertMyTodoAfterEdit\(restored\)/);
   assert.match(app, /dropMyTodoAfterEdit\(todo\.todoId\)/);

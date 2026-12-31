@@ -610,6 +610,7 @@ function createRequestTodo_(parsed, messageId) {
     assignedBy: 'email',
     store: store,
     dueDate: requestDueDateFromReceived_(parsed.receivedAt),
+    dueTime: defaultTodoDueTime_(parsed.receivedAt ? new Date(parsed.receivedAt) : null),
     due_date_locked: false,
     status: 'todo',
     mediaUrls: '',

@@ -702,9 +702,12 @@
             <span><strong>Everyone must finish it</strong> — Creates a separate to-do for each person to finish.</span>
           </label>
         </fieldset>
-        <p>
-          <label for="todoCreateDue">Due date</label>
-          <input type="date" id="todoCreateDue">
+        <p class="todo-create-due-row">
+          <label for="todoCreateDue">Due date &amp; time (CT)</label>
+          <span class="todo-due-inputs">
+            <input type="date" id="todoCreateDue">
+            <input type="time" id="todoCreateDueTime" aria-label="Due time">
+          </span>
         </p>
         <p class="todo-create-lock">
           <label class="todo-create-choice" for="todoCreateDueLocked">

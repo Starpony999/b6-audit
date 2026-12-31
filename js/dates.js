@@ -121,3 +121,61 @@ export function formatTodoUpdateWhen(value) {
 export function chicagoDueInDays(days, now) {
   return addCalendarDays(chicagoDateKey(now || new Date()), days);
 }
+
+// Existing To-Dos stored with no dueTime fall back to 11:59 PM America/Chicago.
+export const FALLBACK_TODO_DUE_TIME = "23:59";
+
+export function normalizeTodoDueTime(raw) {
+  const s = String(raw == null ? "" : raw).trim();
+  if (!s) return "";
+  const m = /^(\d{1,2}):(\d{2})(?::\d{2})?$/.exec(s);
+  if (!m) return "";
+  const hh = Number(m[1]);
+  const mm = Number(m[2]);
+  if (!Number.isFinite(hh) || !Number.isFinite(mm) || hh < 0 || hh > 23 || mm < 0 || mm > 59) return "";
+  return pad(hh) + ":" + pad(mm);
+}
+
+export function effectiveTodoDueTime(raw) {
+  return normalizeTodoDueTime(raw) || FALLBACK_TODO_DUE_TIME;
+}
+
+// Current Chicago time rounded UP to the next whole hour (e.g. 4:34 PM -> 17:00, 4:00 PM -> 17:00, 11:15 PM -> 00:00).
+export function defaultTodoDueTime(now = new Date()) {
+  const d = now instanceof Date ? now : new Date(now);
+  const parts = chicagoParts(Number.isNaN(d.getTime()) ? new Date() : d);
+  const nextHour = ((Number(parts.hh) || 0) + 1) % 24;
+  return pad(nextHour) + ":00";
+}
+
+export function formatTodoTimeCompact(raw) {
+  const norm = effectiveTodoDueTime(raw);
+  const [hhStr, mmStr] = norm.split(":");
+  const hh = Number(hhStr) || 0;
+  const mm = Number(mmStr) || 0;
+  const suffix = hh >= 12 ? "PM" : "AM";
+  let h12 = hh % 12;
+  if (h12 === 0) h12 = 12;
+  return mm === 0 ? (h12 + " " + suffix) : (h12 + ":" + pad(mm) + " " + suffix);
+}
+
+export function formatTodoDueShort(dueDate, dueTime) {
+  const day = formatCalendarDay(dueDate);
+  if (!day) return "";
+  return day + ", " + formatTodoTimeCompact(dueTime);
+}
+
+export function formatTodoDueFull(dueDate, dueTime) {
+  const day = formatFriendlyDate(dueDate);
+  if (!day) return "";
+  return day + ", " + formatTodoTimeCompact(dueTime) + " CT";
+}
+
+export function chicagoNowKey(now = new Date()) {
+  const d = now instanceof Date ? now : new Date(now);
+  const parts = chicagoParts(Number.isNaN(d.getTime()) ? new Date() : d);
+  return {
+    dayKey: parts.y + "-" + pad(parts.m) + "-" + pad(parts.d),
+    timeKey: pad(parts.hh) + ":" + pad(parts.mm),
+  };
+}

@@ -1,5 +1,5 @@
 import { escapeHtml } from "./audit-ui.js";
-import { formatCalendarDay } from "./dates.js";
+import { formatCalendarDay, formatTodoDueShort } from "./dates.js";
 import {
   CUSTOM_LAYOUT_CAP_MESSAGE,
   DEFAULT_CUSTOM_STARTER,
@@ -537,7 +537,7 @@ function todoRow(item, model, ctx) {
   const row = el("div", "home-row");
   const copy = el("div", "");
   copy.append(el("strong", "", item.title));
-  const bits = [storeName(model, item.store), formatCalendarDay(item.due)].filter(Boolean).join(" · ");
+  const bits = [storeName(model, item.store), item.dueTime ? formatTodoDueShort(item.due, item.dueTime) : formatCalendarDay(item.due)].filter(Boolean).join(" · ");
   copy.append(el("p", "muted", bits));
   if (item.kind === "audit" && item.templateId && ctx && ctx.startAudit) {
     const button = el("button", "", "Start");

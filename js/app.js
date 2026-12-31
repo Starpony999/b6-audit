@@ -176,6 +176,14 @@ import { renderInventoryPage, resetInventoryPage } from "./inventory-page.js";
 import { renderZiggisQuizPage, resetZiggisQuizPage } from "./ziggis-quiz-page.js";
 import { renderDailyRecapPage, resetDailyRecapPage, refreshRecapIndicator } from "./daily-recap.js";
 import { confirmRecapLeave, maybeAutoOpenRecap, recapLeaveGuardActive, resetRecapAutoOpen } from "./daily-recap-auto-open.js";
+import { maybeShowTodoPopup, resetTodoPopup, todoPopupRoute } from "./todo-popup.js";
+import {
+  applyTodoAlerts,
+  clearTodoAlerts,
+  refreshTodoAlerts,
+  renderTodoPushCard,
+  syncExistingPushSubscription,
+} from "./todo-alerts.js";
 import { renderSnapshotsPage, resetSnapshotsPage } from "./store-snapshots.js";
 import { canSeeNewsLink, renderNewsPage, renderNewsSettingsCard } from "./news.js";
 import { createCompletedRequestStore } from "./completed-requests.js";
@@ -509,6 +517,7 @@ function activate(name, route) {
   }
   if (name === "reset-password") forgotPassword.show(resetParamsFromHash(location.hash));
   else if (viewName === "login") forgotPassword.hide();
+  todoPopupRoute(todoPopupContext(state.user));
   const keepTodoPlace = viewName === "mytodos" && route && (route.todoId || route.scheduleId);
   if (!keepTodoPlace) window.scrollTo(0, 0);
 }
@@ -592,11 +601,12 @@ function brandRedirectPending() {
 
 // Runs after a sign-in or app open lands on Home.
 function scheduleRecapAutoOpen() {
+  if (state.user && state.viewingAs) maybeShowTodoPopup(todoPopupContext(state.user), false);
   if (!state.user || state.viewingAs || brandRedirectPending()) return;
   const user = state.user;
   setTimeout(() => {
     if (state.user !== user) return;
-    maybeAutoOpenRecap({
+    const recap = maybeAutoOpenRecap({
       user: state.user,
       viewingAs: state.viewingAs,
       api,
@@ -604,7 +614,24 @@ function scheduleRecapAutoOpen() {
       doc: document,
       getHash: () => location.hash || "",
     });
+    maybeShowTodoPopup(todoPopupContext(user), recap);
   }, 0);
+}
+
+function todoPopupContext(user) {
+  return {
+    user,
+    isViewingAs: () => !!state.viewingAs,
+    isCurrent: () => state.user === user,
+    api,
+    go,
+    doc: document,
+    getHash: () => {
+      const home = document.getElementById("view-home");
+      if (home && !home.classList.contains("active")) return location.hash && location.hash !== "#/home" ? location.hash : "#/away";
+      return location.hash || "";
+    },
+  };
 }
 
 function applyRoute(route) {
@@ -1205,6 +1232,7 @@ function renderTeamMemberTuesdayPage() {
 }
 
 function paintViewAsBanner() {
+  if (state.viewingAs) todoPopupRoute(todoPopupContext(state.user));
   const banner = document.getElementById("viewAsBanner");
   const text = document.getElementById("viewAsBannerText");
   const note = document.getElementById("viewAsBannerNote");
@@ -1373,7 +1401,10 @@ function paintHome() {
   document.querySelectorAll('a[data-nav="news"]').forEach((newsLink) => {
     newsLink.hidden = !canSeeNewsLink(state.user);
   });
-  refreshRecapIndicator(state.user && !state.user.mustChangePassword && (state.viewingAs || !needsProfilePhoto(state.user)) ? state.user : null, api);
+  const alertUser = state.user && !state.user.mustChangePassword && (state.viewingAs || !needsProfilePhoto(state.user)) ? state.user : null;
+  refreshRecapIndicator(alertUser, api);
+  refreshTodoAlerts(alertUser, api, todoAlertsOpts());
+  if (alertUser && !state.viewingAs) syncExistingPushSubscription({ user: alertUser, api, isViewingAs: false });
   paintLinks();
   syncPrimaryNavVisibility();
   paintMyTodosHeader(state.user);
@@ -1385,6 +1416,7 @@ function acceptSession(data) {
   myTodosRequest += 1;
   clearMyTodosMemory();
   resetRecapAutoOpen();
+  resetTodoPopup();
   setToken(data.token);
   state.viewingAs = null;
   state.user = withNewsFlags(data.user, data);
@@ -2102,7 +2134,7 @@ async function renderTodoCards(candidates, users, storeCode) {
       '<p><input type="text" id="todo-title-' + i + '" value="' + escapeHtml(c.title || "") + '"></p>' +
       '<p><input type="text" id="todo-details-' + i + '" value="' + escapeHtml(c.details || "") + '" placeholder="Details"></p>' +
       '<p><select id="todo-assign-' + i + '">' + options + "</select></p>" +
-      '<div class="todo-due-edit"><input type="date" id="todo-due-' + i + '" value="' + defaultDueDate() + '"></div>';
+      '<div class="todo-due-edit"><input type="date" id="todo-due-' + i + '" value="' + defaultDueDate() + '"><input type="time" id="todo-due-time-' + i + '" value="' + defaultTodoDueTime() + '" aria-label="Due time"></div>';
     wrap.appendChild(card);
   });
 }
@@ -2116,6 +2148,7 @@ async function createReviewedTodos() {
     details: document.getElementById("todo-details-" + i).value.trim(),
     assignedTo: document.getElementById("todo-assign-" + i).value,
     dueDate: document.getElementById("todo-due-" + i).value,
+    dueTime: (document.getElementById("todo-due-time-" + i) || {}).value || defaultTodoDueTime(),
     mediaUrls: c.mediaUrls || "",
   }));
   const button = document.getElementById("createTodosBtn");
@@ -2163,6 +2196,25 @@ let pendingTodoFocus = "";
 let pendingScheduleFocus = "";
 let applyingTodoFocus = false;
 
+function todoAlertsOpts() {
+  return {
+    isViewingAs: !!state.viewingAs,
+    onOpenPastDue() { go({ name: "mytodos", status: "past" }); },
+  };
+}
+
+function ensureMyTodosPushHost() {
+  let host = document.getElementById("myTodosPushHost");
+  if (host) return host;
+  const statusBar = document.getElementById("myTodosStatus");
+  if (!statusBar || !statusBar.parentNode) return null;
+  host = document.createElement("div");
+  host.id = "myTodosPushHost";
+  host.hidden = true;
+  statusBar.parentNode.insertBefore(host, statusBar);
+  return host;
+}
+
 async function loadMyTodos(route) {
   const box = document.getElementById("myTodosList");
   const bar = document.getElementById("myTodosStore");
@@ -2178,6 +2230,8 @@ async function loadMyTodos(route) {
   if (current && current.tab) myTodosTab = current.tab;
   else if (pendingScheduleFocus) myTodosTab = "recurring";
   else myTodosTab = "mine";
+  if (current && current.status) myTodosStatus = resolveTodoStatusFilter(current.status);
+  renderTodoPushCard(ensureMyTodosPushHost(), { user: state.user, api, isViewingAs: !!state.viewingAs });
   paintMyTodosHeader(state.user);
   const cachedSchedules = canSeeRecurringTodos(state.user) ? readScreenCache(state.user, "schedules") : null;
   myRecurringCount = recurringBadgeCount(cachedSchedules, null, myRecurringCount);
@@ -2288,7 +2342,10 @@ function rememberMyTodos(todos) {
   myTodosCache = applyTodoListPatches(Array.isArray(todos) ? todos : [], myTodosPending);
   myTodosScope = screenScope(state.user);
   myTodosReady = !!myTodosScope;
-  if (state.user) writeScreenCache(state.user, "myTodos", { todos: myTodosCache });
+  if (state.user) {
+    writeScreenCache(state.user, "myTodos", { todos: myTodosCache });
+    applyTodoAlerts(myTodosCache, state.user, todoAlertsOpts());
+  }
 }
 
 const completedRequests = createCompletedRequestStore();
@@ -2636,7 +2693,7 @@ function buildMyTodoCard(todo, all) {
     : "";
   const createdLine = formatTodoCreatedLine(todo);
   const dueLocked = isTodoDueDateLocked(todo);
-  const dueText = formatCalendarDay(todo.dueDate) || "No due date";
+  const dueText = formatTodoDueShort(todo.dueDate, todo.dueTime) || "No due date";
 
   const top = document.createElement("div");
   top.className = "todo-card-top";
@@ -3067,31 +3124,46 @@ function todoDueDateEditor(todo) {
   input.id = "due-" + todo.todoId;
   input.value = dateInputValue(todo.dueDate);
   input.setAttribute("aria-label", "Due date");
+  const timeInput = document.createElement("input");
+  timeInput.type = "time";
+  timeInput.id = "due-time-" + todo.todoId;
+  timeInput.value = effectiveTodoDueTime(todo.dueTime);
+  timeInput.setAttribute("aria-label", "Due time");
   if (!canSaveTodoDueDate(todo, state.viewingAs)) {
     input.disabled = true;
+    timeInput.disabled = true;
   } else {
     input.addEventListener("change", () => {
       onTodoDueDatePicked(todo, input);
     });
+    timeInput.addEventListener("change", () => {
+      if (!timeInput.value) {
+        timeInput.value = effectiveTodoDueTime(todo.dueTime);
+        return;
+      }
+      saveDueDate(todo, dateInputValue(todo.dueDate), input, timeInput.value);
+    });
   }
-  wrap.appendChild(input);
+  wrap.append(input, timeInput);
   return wrap;
 }
 
 function refreshTodoDueOnCard(todo) {
   const card = document.querySelector('#myTodosList [data-todo-id="' + todo.todoId + '"]');
   if (!card) return;
-  const dueText = formatCalendarDay(todo.dueDate) || "No due date";
+  const dueText = formatTodoDueShort(todo.dueDate, todo.dueTime) || "No due date";
   const label = card.querySelector(".todo-due-label");
   if (label) label.textContent = "Due: " + dueText;
   const input = card.querySelector("#due-" + todo.todoId);
   if (input) input.value = dateInputValue(todo.dueDate);
+  const timeInput = card.querySelector("#due-time-" + todo.todoId);
+  if (timeInput) timeInput.value = effectiveTodoDueTime(todo.dueTime);
   placeTodoMarks(card, todo);
 }
 
-function applyTodoDueDateInPlace(todo, dueDate) {
-  applyTodoDueDate(todo, dueDate);
-  patchMyTodosAfterEdit(todo.todoId, { dueDate: todo.dueDate, dueState: todo.dueState });
+function applyTodoDueDateInPlace(todo, dueDate, dueTime) {
+  applyTodoDueDate(todo, dueDate, undefined, dueTime);
+  patchMyTodosAfterEdit(todo.todoId, { dueDate: todo.dueDate, dueTime: todo.dueTime, dueState: todo.dueState });
   refreshTodoDueOnCard(todo);
   const visible = refreshMyTodosChrome();
   const stillShown = visible.some((row) => String(row.todoId) === String(todo.todoId));
@@ -3165,23 +3237,27 @@ function bindTodoCreate() {
   }
 }
 
-async function saveDueDate(todo, dueDate, input) {
+async function saveDueDate(todo, dueDate, input, dueTime) {
   const todoId = todo && todo.todoId;
   const field = input || document.getElementById("due-" + todoId);
+  const timeField = document.getElementById("due-time-" + todoId);
+  const nextTime = dueTime || (timeField && timeField.value) || effectiveTodoDueTime(todo && todo.dueTime);
   if (!canSaveTodoDueDate(todo, state.viewingAs)) {
     if (field) field.value = dateInputValue(todo && todo.dueDate);
+    if (timeField) timeField.value = effectiveTodoDueTime(todo && todo.dueTime);
     if (state.viewingAs) noteViewAsBlocked();
     else setStatus("status-" + todoId, "This To-Do's due date is locked and cannot be edited.", true);
     return false;
   }
   setStatus("status-" + todoId, "Saving…");
   try {
-    const saved = await api("updateTodoDueDate", { todoId, dueDate });
-    applyTodoDueDateInPlace(todo, (saved && saved.dueDate) || dueDate);
+    const saved = await api("updateTodoDueDate", { todoId, dueDate, dueTime: nextTime });
+    applyTodoDueDateInPlace(todo, (saved && saved.dueDate) || dueDate, (saved && saved.dueTime) || nextTime);
     setStatus("status-" + todoId, "Due date updated.");
     return true;
   } catch (err) {
     if (field) field.value = dateInputValue(todo && todo.dueDate);
+    if (timeField) timeField.value = effectiveTodoDueTime(todo && todo.dueTime);
     setStatus("status-" + todoId, err.message, true);
     return false;
   }
@@ -3752,7 +3828,7 @@ function buildPastDueItemRow(item) {
   title.appendChild(name);
   const meta = document.createElement("p");
   meta.className = "muted";
-  const dueText = formatCalendarDay(item.dueDate) || item.dueLabel || "No due date";
+  const dueText = formatTodoDueShort(item.dueDate, item.dueTime) || item.dueLabel || "No due date";
   const when = item.daysFromToday < 0
     ? (item.daysOverdue + " day" + (item.daysOverdue === 1 ? "" : "s") + " overdue")
     : dueText;
@@ -4232,11 +4308,13 @@ async function logout() {
   clearScreenCaches();
   myTodosRequest += 1;
   clearMyTodosMemory();
+  clearTodoAlerts();
   resetBillsPage();
   resetInventoryPage();
   resetZiggisQuizPage();
   resetDailyRecapPage();
   resetRecapAutoOpen();
+  resetTodoPopup();
   resetSnapshotsPage();
   clearDraft(localStorage);
   clearDestination();

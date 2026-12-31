@@ -15,7 +15,7 @@ import {
   normalizeTodoStatus,
   statusLabel,
 } from "./past-due-filters.js";
-import { dateInputValue, formatChicagoCreatedWhen, formatFriendlyDate } from "./dates.js";
+import { chicagoNowKey, dateInputValue, effectiveTodoDueTime, formatChicagoCreatedWhen, formatFriendlyDate, formatTodoDueFull } from "./dates.js";
 import { chicagoDateKey } from "./home-layout.js";
 
 export const TODO_TABS = [
@@ -246,20 +246,30 @@ export function todoDueDateConfirmCopy(previous, next) {
   };
 }
 
-export function todoDueStateForDate(dueDate, todayKey) {
+export function todoDueStateForDate(dueDate, todayKey, dueTime, now) {
   const key = todoDueDateKey(dueDate);
-  const today = String(todayKey || chicagoDateKey()).trim();
+  const nowParts = chicagoNowKey(now);
+  const today = String(todayKey || nowParts.dayKey || chicagoDateKey()).trim();
   if (!key) return "none";
   if (key < today) return "past";
-  if (key === today) return "today";
+  if (key === today) {
+    if (dueTime !== undefined && dueTime !== null && String(dueTime).trim() !== "") {
+      const eff = effectiveTodoDueTime(dueTime);
+      if (nowParts.dayKey === today && nowParts.timeKey > eff) return "past";
+    }
+    return "today";
+  }
   return "upcoming";
 }
 
-export function applyTodoDueDate(todo, dueDate, todayKey) {
+export function applyTodoDueDate(todo, dueDate, todayKey, dueTime) {
   if (!todo) return "";
   const key = todoDueDateKey(dueDate);
   todo.dueDate = key;
-  todo.dueState = todoDueStateForDate(key, todayKey);
+  if (dueTime !== undefined && dueTime !== null && String(dueTime).trim() !== "") {
+    todo.dueTime = effectiveTodoDueTime(dueTime);
+  }
+  todo.dueState = todoDueStateForDate(key, todayKey, todo.dueTime);
   return key;
 }
 
