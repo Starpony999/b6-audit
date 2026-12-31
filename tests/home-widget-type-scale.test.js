@@ -204,6 +204,22 @@ test("widget text stays on the gentle type scale and large scorecards fill the r
   }
 });
 
+test("Sales text stays compensated after the dashboard repaints", { skip: !chromePath && "Chrome is not installed" }, async () => {
+  const page = await startApp();
+  try {
+    await page.cdp("Emulation.setDeviceMetricsOverride", { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false });
+    await page.cdp("Page.navigate", { url: page.base + "/__setup.html?size=half" });
+    await page.until("!!document.querySelector('.sales-target-pill')", "sales");
+    await page.nap(250);
+    await page.ev(`(() => { const chip = Array.from(document.querySelectorAll('.sales-store-chip')).find((node) => node.textContent === 'CPR'); if (chip) chip.click(); })()`);
+    await page.until("!!document.querySelector('.sales-target-pill.home-widget-type')", "repainted sales pill");
+    const size = await page.ev(`(() => { const node = document.querySelector('.sales-target-pill'); let zoom = 1; for (let current = node; current; current = current.parentElement) { const value = Number(getComputedStyle(current).zoom); if (Number.isFinite(value) && value > 0) zoom *= value; } return Math.round(parseFloat(getComputedStyle(node).fontSize) * zoom * 10) / 10; })()`);
+    assert.ok(size >= 11, "repainted sales target pill rendered at " + size + "px");
+  } finally {
+    page.close();
+  }
+});
+
 test("layout Save does not throw if the editor closes during a slow save", { skip: !chromePath && "Chrome is not installed" }, async () => {
   const page = await startApp();
   try {

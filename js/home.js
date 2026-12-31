@@ -63,6 +63,7 @@ let layoutNotice = null;
 let renameLayoutId = "";
 let draggingWidgetId = "";
 let homeWidgetScaleObserver = null;
+let homeWidgetScaleMutations = null;
 let homeWidgetScaleResize = null;
 let editorFocusRestore = null;
 
@@ -1088,6 +1089,10 @@ function clearHomeWidgetScaleWatch() {
     homeWidgetScaleObserver.disconnect();
     homeWidgetScaleObserver = null;
   }
+  if (homeWidgetScaleMutations) {
+    homeWidgetScaleMutations.disconnect();
+    homeWidgetScaleMutations = null;
+  }
   if (homeWidgetScaleResize && typeof window !== "undefined" && window.removeEventListener) {
     window.removeEventListener("resize", homeWidgetScaleResize);
     homeWidgetScaleResize = null;
@@ -1291,7 +1296,14 @@ function bindHomeWidgetScale(page) {
     homeWidgetScaleObserver = new ResizeObserver(apply);
     homeWidgetScaleObserver.observe(page);
     Array.from(page.querySelectorAll(".home-custom-widget-body")).forEach((body) => homeWidgetScaleObserver.observe(body));
-  } else if (typeof window !== "undefined" && window.addEventListener) {
+  }
+  if (typeof MutationObserver === "function") {
+    homeWidgetScaleMutations = new MutationObserver(() => {
+      Array.from(page.querySelectorAll(".home-custom-widget-scale")).forEach((scaleEl) => markHomeWidgetType(scaleEl));
+    });
+    homeWidgetScaleMutations.observe(page, { childList: true, subtree: true });
+  }
+  if (typeof ResizeObserver !== "function" && typeof window !== "undefined" && window.addEventListener) {
     homeWidgetScaleResize = apply;
     window.addEventListener("resize", homeWidgetScaleResize);
   }
