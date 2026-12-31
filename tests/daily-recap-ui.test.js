@@ -80,8 +80,8 @@ test("multi-store users pick a store", async () => {
 test("nudges pre-fill and notes save to row 17", async () => {
   const t = setup();
   await refreshRecapIndicator(t.mgr.user, t.mgr.api);
-  assert.equal(t.nav.getAttribute("data-recap-review"), "1");
-  assert.equal(t.toggle.getAttribute("data-recap-review"), "1");
+  assert.equal(t.nav.getAttribute("data-menu-indicator"), "1");
+  assert.equal(t.toggle.getAttribute("data-menu-indicator"), "1");
   await renderDailyRecapPage(t.root, {}, t.mgr);
   const nudges = t.root.querySelectorAll(".dr-nudge");
   assert.ok(nudges.length >= 2 && nudges.length <= 3);
@@ -98,7 +98,7 @@ test("nudges pre-fill and notes save to row 17", async () => {
   assert.equal(t.rows[16][colIndex(2)], "Sales down 20% vs. 4-week average: rain all morning");
   assert.equal(t.$("drNotesOk").hidden, false);
   assert.match(t.$("drNotesOk").textContent, /Notes saved/);
-  assert.equal(t.nav.getAttribute("data-recap-review"), null);
+  assert.equal(t.nav.getAttribute("data-menu-indicator"), null);
   await renderDailyRecapPage(t.root, {}, t.mgr);
   assert.equal(t.$("drNotes").value, "Sales down 20% vs. 4-week average: rain all morning");
   assert.match(t.$("drNotesState").textContent, /Saved on the sheet/);

@@ -71,6 +71,9 @@ export const VIEW_AS_READ_ACTIONS = [
   "listNews",
   "getNewsSettings",
   "getRequestAssignmentSettings",
+  "getHandbookStatus",
+  "getHandbookSettings",
+  "getHandbookFile",
   "batch",
 ];
 

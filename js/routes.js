@@ -58,6 +58,9 @@ export function routeFromHash(hash) {
   const head = (parts[0] || "home").toLowerCase();
   if (head === "home") return { name: "home" };
   if (head === "links") return { name: "links" };
+  if (head === "social") return { name: "social" };
+  if (head === "funzone") return { name: "funzone" };
+  if (head === "handbook") return { name: "handbook" };
   if (head === "schedule") return { name: "schedule" };
   if (head === "login") return { name: "login" };
   if (head === "reset-password") return { name: "reset-password", query };
@@ -220,6 +223,9 @@ export function hashForRoute(route) {
   if (name === "login") return "#/login";
   if (name === "reset-password") return "#/reset-password";
   if (name === "links") return "#/links";
+  if (name === "social") return "#/social";
+  if (name === "funzone") return "#/funzone";
+  if (name === "handbook") return "#/handbook";
   if (name === "schedule") return "#/schedule";
   if (name === "password") return "#/password";
   if (name === "photo") return "#/photo";
@@ -358,8 +364,8 @@ export function canonicalIssuesHash(hash) {
   return raw;
 }
 
-// Signed-out people can open Links. Everyone else needs a password change
-// first, then a profile photo, before any other screen.
+// Signed-out people go to sign-in, except the reset-password link.
+// Old #/links bookmarks are rewritten to Home before this runs.
 export function forcedSessionRoute(user, route, viewing) {
   const name = (route && route.name) || "home";
   if (viewing) {
@@ -367,7 +373,7 @@ export function forcedSessionRoute(user, route, viewing) {
     return null;
   }
   if (!user) {
-    if (name === "login" || name === "links" || name === "reset-password") return null;
+    if (name === "login" || name === "reset-password") return null;
     return { name: "login", remember: true };
   }
   if (name === "reset-password") return null;

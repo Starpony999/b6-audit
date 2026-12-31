@@ -7,12 +7,14 @@
 import { WEBPUSH_VAPID_PUBLIC_KEY } from "./config.js";
 import { todoAssignedToMe, todoEmailKey } from "./todos.js";
 import { isClosedStatus } from "./past-due-filters.js";
+import { setMenuIndicator } from "./indicators.js";
 
 const OVERDUE_DISMISS_PREFIX = "b6audit.todoOverdueDismissed:";
 const REFRESH_TTL_MS = 2 * 60 * 1000;
 
 let refreshState = { owner: "", at: 0, inflight: null, gen: 0 };
 let syncedPushKey = "";
+let lastTodoBadge = { openCount: 0, overdueCount: 0 };
 
 export function summarizeMyTodoAlerts(todos, user) {
   const email = todoEmailKey(user && user.email);
@@ -81,11 +83,23 @@ export function detectPushSupport(win, nav) {
   return { supported: true, permission, reason: "" };
 }
 
+export function reapplyTodoMenuBadge(doc) {
+  paintTodoMenuBadge(doc, lastTodoBadge);
+}
+
 export function paintTodoMenuBadge(doc, summary) {
   if (!doc) return;
   const openCount = Number(summary && summary.openCount) || 0;
   const overdueCount = Number(summary && summary.overdueCount) || 0;
+  lastTodoBadge = { openCount, overdueCount };
   const badgeText = openCount > 99 ? "99+" : String(openCount);
+  const mark = overdueCount > 0
+    ? (openCount + " open, " + overdueCount + " past due")
+    : (openCount + " open");
+  // The count stays on the To-Dos row. The hamburger dot goes through the
+  // shared menu indicator so Daily Recap and To-Dos share one mark.
+  setMenuIndicator(doc, "mytodos", openCount > 0, mark);
+  if (typeof doc.querySelectorAll !== "function") return;
   doc.querySelectorAll('a[data-nav="mytodos"]').forEach((link) => {
     if (openCount > 0) {
       link.setAttribute("data-todo-count", badgeText);
@@ -101,16 +115,10 @@ export function paintTodoMenuBadge(doc, summary) {
       link.setAttribute("aria-label", "To-Dos");
     }
   });
-  const toggle = doc.getElementById("navToggle");
+  const toggle = doc.getElementById ? doc.getElementById("navToggle") : null;
   if (toggle) {
-    if (openCount > 0) {
-      toggle.setAttribute("data-todo-alert", "1");
-      if (overdueCount > 0) toggle.setAttribute("data-todo-overdue", "1");
-      else toggle.removeAttribute("data-todo-overdue");
-    } else {
-      toggle.removeAttribute("data-todo-alert");
-      toggle.removeAttribute("data-todo-overdue");
-    }
+    toggle.removeAttribute("data-todo-alert");
+    toggle.removeAttribute("data-todo-overdue");
   }
 }
 

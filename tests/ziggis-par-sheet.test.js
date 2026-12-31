@@ -188,7 +188,7 @@ async function startApp(parSheet) {
   }
   const cdp = chrome.cdp;
   const nap = (ms) => new Promise((r) => setTimeout(r, ms));
-  const ev = async (expression) => (await cdp("Runtime.evaluate", { expression, returnByValue: true, awaitPromise: true })).result?.value;
+  const ev = async (expression) => { const r = await cdp("Runtime.evaluate", { expression, returnByValue: true, awaitPromise: true }); return r && r.result ? r.result.value : undefined; };
   const until = async (expression, label) => {
     for (let i = 0; i < 80; i++) { if (await ev(expression)) return; await nap(150); }
     throw new Error("timed out waiting for " + label);

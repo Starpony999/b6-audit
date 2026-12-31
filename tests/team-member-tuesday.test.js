@@ -91,16 +91,13 @@ test("Team Member Tuesday has its own signed-in address", () => {
   const html = read("index.html");
   assert.match(html, /id="view-team-member-tuesday"/);
   assert.match(html, /id="teamMemberTuesdayRoot"/);
+  assert.match(html, /href="#\/home" data-nav="home">← Home</);
   assert.match(html, /css\/team-member-tuesday\.css/);
   assert.match(read("js/app.js"), /renderTeamMemberTuesday\(root/);
 });
 
 test("Links and the main menu open the in-app Team Member Tuesday form for Pizza Ranch and admins", () => {
-  const item = USEFUL_LINKS.find((link) => link.label === "Team Member Tuesday Form");
-  assert.equal(item.href, "#/team-member-tuesday");
-  assert.equal(item.stores, "RANCH");
-  // It lives in the top main menu now, not in the bottom Apps section.
-  assert.equal(item.homeQuickLink, undefined);
+  assert.equal(USEFUL_LINKS.some((link) => link.label === "Team Member Tuesday Form"), false);
   assert.equal(read("js/links.js").includes("docs.google.com/forms"), false);
   const ranch = { role: "team", store: "WPR", storeRoles: { WPR: "team" } };
   assert.equal(homeQuickLinks(ranch, [{ code: "WPR" }]).some((link) => link.label === "Team Member Tuesday Form"), false);

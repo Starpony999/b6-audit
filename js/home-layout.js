@@ -58,7 +58,7 @@ export const HOME_WIDGETS = [
   { id: "certifications", title: "Certifications" },
   { id: "alertFeed", title: "Alert feed" },
   { id: "shortcuts", title: "Shortcuts" },
-  { id: "links", title: "Links" },
+  { id: "links", title: "Quick apps" },
   { id: "myShifts", title: "My Shifts" },
 ];
 

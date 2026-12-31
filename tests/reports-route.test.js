@@ -42,7 +42,7 @@ test("Reports links across the app point at #/reports", () => {
   const html = read("index.html");
   const home = read("js/home.js");
   const routes = read("js/routes.js");
-  assert.match(html, /<a class="menu-item" href="#\/reports" data-nav="pastdue" data-admin-item="reports" hidden>Reports<\/a>/);
+  assert.match(read("js/menu.js"), /href: "#\/reports", label: "Reports"/);
   assert.match(html, /id="myTodosPastDue"[^>]*href="#\/reports"/);
   assert.doesNotMatch(html, /href="#\/past-due"/);
   assert.match(home, /seeAll\("#\/reports", "pastdue"/);

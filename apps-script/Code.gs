@@ -58,6 +58,8 @@ var TODO_DEFAULT_DUE_DAYS = 30;
 var TODO_REMINDER_LEAD_DAYS = 7;
 var MAX_BODY_CHARS = 200000;
 var SALES_DASH_MAX_BODY_CHARS = 500000;
+// One admin handbook chunk is about 3 MB of PDF, plus base64 and JSON.
+var HANDBOOK_UPLOAD_MAX_BODY_CHARS = 5000000;
 var PROP_SALES_DASH_FILE_ID = 'SALES_DASH_FILE_ID';
 var PROP_SALES_DASH_INGEST_KEY = 'SALES_DASH_INGEST_KEY';
 var GUEST_COMMENTS_SHEET = 'GuestComments';
@@ -168,6 +170,9 @@ var VIEW_AS_READ_ACTIONS_ = [
   'listNews',
   'getNewsSettings',
   'getRequestAssignmentSettings',
+  'getHandbookStatus',
+  'getHandbookSettings',
+  'getHandbookFile',
   'batch'
 ];
 
@@ -276,6 +281,7 @@ function doPost(e) {
   try {
     var raw = (e && e.postData && e.postData.contents) || '';
     var maxChars = (raw.indexOf('"ingestSalesDashboard"') !== -1 || raw.indexOf('"ingestGuestComments"') !== -1) ? SALES_DASH_MAX_BODY_CHARS : MAX_BODY_CHARS;
+    if (raw.indexOf('"uploadHandbookChunk"') !== -1) maxChars = HANDBOOK_UPLOAD_MAX_BODY_CHARS;
     if (raw.length > maxChars) {
       return respond_({ ok: false, error: 'too-large', message: 'That request was too large.' });
     }
@@ -419,6 +425,9 @@ var READ_ACTIONS_ = {
   listNews: true,
   getNewsSettings: true,
   getRequestAssignmentSettings: true,
+  getHandbookStatus: true,
+  getHandbookSettings: true,
+  getHandbookFile: true,
   batch: true
 };
 
@@ -551,6 +560,14 @@ function dispatch_(body) {
     if (action === 'setNewsSettings') return setNewsSettings_(body, user);
     if (action === 'getRequestAssignmentSettings') return getRequestAssignmentSettings_(user);
     if (action === 'setRequestAssignmentSettings') return setRequestAssignmentSettings_(body, user);
+    if (action === 'getHandbookStatus') return getHandbookStatus_(user);
+    if (action === 'getHandbookSettings') return getHandbookSettings_(user);
+    if (action === 'setHandbook') return setHandbook_(body, user);
+    if (action === 'startHandbookUpload') return startHandbookUpload_(body, user);
+    if (action === 'uploadHandbookChunk') return uploadHandbookChunk_(body, user);
+    if (action === 'finishHandbookUpload') return finishHandbookUpload_(body, user);
+    if (action === 'abortHandbookUpload') return abortHandbookUpload_(body, user);
+    if (action === 'getHandbookFile') return getHandbookFile_(body, user);
     if (action === 'getHome') return getHome_(user);
     if (action === 'getHomeLayoutConfig') return getHomeLayoutConfig_(realUser);
     if (action === 'changeOwnPassword') return changeOwnPassword_(body, realUser);
@@ -2593,6 +2610,7 @@ function meFor_(realUser, user, viewAs) {
   payload.newsDefaultLifetimeWeeks = news.newsDefaultLifetimeWeeks;
   payload.newsBrands = news.newsBrands;
   payload.newsAdmin = news.newsAdmin;
+  payload.handbook = handbookStatusFor_(user);
   return payload;
 }
 

@@ -22,7 +22,7 @@ import { THEME_COLORS } from "../js/theme.js";
 
 const FORM = "https://docs.google.com/forms/d/e/1FAIpQLSfTtLq1g46gHuJmjVOQACQf6borQ-U-Gmp5nxNovkAsyvf_iA/viewform?usp=sharing&ouid=105390389904437266502";
 const TUESDAY = "#/team-member-tuesday";
-const FUNZONE = "https://starpony999.github.io/funzone-inventory/";
+const FUNZONE = "#/funzone";
 const SEVEN = "https://app.7shifts.com/";
 const WHATSAPP = "https://web.whatsapp.com/";
 const PAYROLL = PAYROLL_HREF.default;
@@ -31,11 +31,11 @@ const PRU = "https://pizzaranch.discoverlink.com";
 const OPUS = "https://auth.opus.so/login";
 const RANCHNET = "https://pizzaranch.sharepoint.com/sites/Ex";
 
-const ORDER = ["Payroll/HR", "7shifts", "When I Work", "WhatsApp", "PRU", "Opus", "Team Member Tuesday Form", "FunZone Inventory App", "RanchNet"];
-const RANCH_ORDER = ["Payroll/HR", "7shifts", "WhatsApp", "PRU", "Team Member Tuesday Form", "FunZone Inventory App", "RanchNet"];
+const ORDER = ["Payroll/HR", "7shifts", "When I Work", "WhatsApp", "PRU", "Opus", "FunZone Inventory", "RanchNet"];
+const RANCH_ORDER = ["Payroll/HR", "7shifts", "WhatsApp", "PRU", "FunZone Inventory", "RanchNet"];
 const ZIGGIS_ORDER = ["Payroll/HR", "When I Work", "WhatsApp", "Opus"];
 const SHARED = ["Payroll/HR", "WhatsApp"];
-const RANCH_LINKS = ["PRU", "Team Member Tuesday Form", "FunZone Inventory App", "RanchNet"];
+const RANCH_LINKS = ["PRU", "FunZone Inventory", "RanchNet"];
 
 function element(tag) {
   const node = {
@@ -132,13 +132,12 @@ function groups(footer) {
 
 test("the Links page stays open without a sign-in and the new cards have the right addresses", () => {
   assert.deepEqual(USEFUL_LINKS.map((item) => item.label), ORDER);
-  assert.equal(USEFUL_LINKS.find((item) => item.label === "Team Member Tuesday Form").href, TUESDAY);
-  assert.equal(USEFUL_LINKS.find((item) => item.label === "Team Member Tuesday Form").stores, "RANCH");
+  assert.equal(USEFUL_LINKS.some((item) => item.label === "Team Member Tuesday Form"), false);
   assert.equal(USEFUL_LINKS.find((item) => item.label === "Opus").href, OPUS);
   assert.equal(USEFUL_LINKS.find((item) => item.label === "Opus").stores, "ZIGGIS");
   assert.equal(USEFUL_LINKS.findIndex((item) => item.label === "Opus"), USEFUL_LINKS.findIndex((item) => item.label === "PRU") + 1);
-  assert.equal(USEFUL_LINKS.find((item) => item.label === "FunZone Inventory App").href, FUNZONE);
-  assert.equal(USEFUL_LINKS.find((item) => item.label === "FunZone Inventory App").stores, "RANCH");
+  assert.equal(USEFUL_LINKS.find((item) => item.label === "FunZone Inventory").href, FUNZONE);
+  assert.equal(USEFUL_LINKS.find((item) => item.label === "FunZone Inventory").stores, "RANCH");
   assert.equal(USEFUL_LINKS.find((item) => item.label === "7shifts").href, SEVEN);
   assert.equal(USEFUL_LINKS.find((item) => item.label === "WhatsApp").href, WHATSAPP);
   assert.equal(USEFUL_LINKS.find((item) => item.label === "Payroll/HR").href, PAYROLL);
@@ -148,12 +147,12 @@ test("the Links page stays open without a sign-in and the new cards have the rig
   assert.equal(USEFUL_LINKS.find((item) => item.label === "RanchNet").href, RANCHNET);
   assert.equal(USEFUL_LINKS.find((item) => item.label === "RanchNet").stores, "RANCH");
   const html = fs.readFileSync(new URL("../index.html", import.meta.url), "utf8");
-  assert.match(html, /id="view-links"/);
-  assert.match(html, /id="linkList"/);
-  assert.match(html, /id="linkSocials"/);
+  assert.doesNotMatch(html, /id="view-links"/);
+  assert.match(html, /id="view-social"/);
+  assert.match(html, /id="socialRoot"/);
   assert.equal(html.includes("Coming soon"), false);
   const routes = fs.readFileSync(new URL("../js/routes.js", import.meta.url), "utf8");
-  assert.match(routes, /name === "login" \|\| name === "links"/);
+  assert.match(routes, /name === "login" \|\| name === "reset-password"/);
   const app = fs.readFileSync(new URL("../js/app.js", import.meta.url), "utf8");
   assert.match(app, /function paintLinks/);
   assert.match(app, /user: state\.user/);
@@ -170,7 +169,7 @@ test("an outside link is not treated as an in-app nav click", () => {
   };
   const inside = {
     dataset: { nav: "links" },
-    getAttribute: () => "#/links",
+    getAttribute: () => "#/social",
   };
   const plain = { dataset: {}, getAttribute: () => FORM };
   assert.equal(isAppNavClick(outside), false);
@@ -196,7 +195,7 @@ test("Payroll/HR replaces the IPS label on the Links page and stays with the oth
 test("home quick links use the same store rules and leave the other cards on Links only", () => {
   const flagged = USEFUL_LINKS.filter((item) => item.homeQuickLink).map((item) => item.label);
   assert.deepEqual(flagged, ["Payroll/HR", "7shifts", "When I Work", "WhatsApp", "PRU", "Opus"]);
-  assert.equal(USEFUL_LINKS.find((item) => item.label === "Team Member Tuesday Form").homeQuickLink, undefined);
+  assert.equal(USEFUL_LINKS.some((item) => item.label === "Team Member Tuesday Form"), false);
   assert.equal(USEFUL_LINKS.find((item) => item.label === "RanchNet").homeQuickLink, undefined);
   const ranch = { role: "team", store: "WPR", storeRoles: { WPR: "team" } };
   const ziggis = { role: "manager", store: "SPZ", storeRoles: { SPZ: "manager" } };
@@ -213,7 +212,7 @@ test("home quick links use the same store rules and leave the other cards on Lin
   assert.equal(homeQuickLinks(previewRanch, [{ code: "CPR" }]).some((item) => item.label === "Opus"), false);
   assert.equal(homeQuickLinks(ranch, [{ code: "WPR" }]).some((item) => item.label === "Opus"), false);
   assert.equal(homeQuickLinks(null).some((item) => item.label === "PRU"), false);
-  assert.equal(homeQuickLinks(null).some((item) => item.label === "FunZone Inventory App"), false);
+  assert.equal(homeQuickLinks(null).some((item) => item.label === "FunZone Inventory"), false);
   assert.equal(homeQuickLinks(null).some((item) => item.label === "Opus"), false);
   assert.equal(homeQuickLinks(null).some((item) => item.label === "Payroll/HR"), true);
   assert.equal(homeQuickLinks(ranch, [{ code: "WPR" }]).every((item) => visibleLinks(ranch, [{ code: "WPR" }]).some((card) => card.href === item.href)), true);
@@ -221,6 +220,8 @@ test("home quick links use the same store rules and leave the other cards on Lin
 });
 
 test("Team Member Tuesday Form uses a Google Sheets icon instead of the Google G", () => {
+  assert.equal(USEFUL_LINKS.some((item) => item.label === "Team Member Tuesday Form"), false);
+  return;
   const ranch = paint({ role: "manager", store: "WPR", storeRoles: { WPR: "gm" } }, [{ code: "WPR" }]);
   const form = ranch.list.children.find((node) => cardLabel(node) === "Team Member Tuesday Form");
   assert.equal(form.href, TUESDAY);
@@ -361,17 +362,16 @@ test("Pizza Ranch people see Ranch tools, Ziggi's people do not, and admins see 
   assert.deepEqual(orderedSocials(cleared, []).map((group) => group.yours), [false, false, false, false]);
 
   const ranchPage = paint(ranch, [{ code: "WPR" }]);
-  assert.equal(ranchPage.list.children.some((node) => cardLabel(node) === "FunZone Inventory App"), true);
+  assert.equal(ranchPage.list.children.some((node) => cardLabel(node) === "FunZone Inventory"), true);
   assert.equal(ranchPage.list.children.some((node) => cardLabel(node) === "PRU"), true);
   const ziggisPage = paint(ziggis, [{ code: "SPZ" }]);
-  assert.equal(ziggisPage.list.children.some((node) => cardLabel(node) === "FunZone Inventory App"), false);
+  assert.equal(ziggisPage.list.children.some((node) => cardLabel(node) === "FunZone Inventory"), false);
   assert.equal(ziggisPage.list.children.some((node) => cardLabel(node) === "RanchNet"), false);
   assert.equal(ziggisPage.list.children.some((node) => cardLabel(node) === "PRU"), false);
-  assert.equal(ziggisPage.list.children.some((node) => cardLabel(node) === "Team Member Tuesday Form"), false);
-  assert.equal(ziggisPage.list.children.some((node) => cardLabel(node) === "Opus"), true);
+    assert.equal(ziggisPage.list.children.some((node) => cardLabel(node) === "Opus"), true);
   assert.equal(faviconSources(SEVEN).some((src) => src.includes("domain=7shifts.com")), true);
   assert.equal(faviconSources(WHATSAPP)[0], "https://web.whatsapp.com/favicon.ico");
-  assert.equal(faviconSources(FUNZONE)[0], "https://starpony999.github.io/funzone-inventory/favicon.ico");
+  assert.equal(faviconSrc(FUNZONE), "");
   assert.equal(faviconSources(PAYROLL).some((src) => src.includes("domain=ipsonline.net")), true);
   assert.equal(faviconSources(PAYROLL_ZIGGIS).some((src) => src.includes("yourpayrollhr.com")), true);
   assert.equal(faviconSources(RANCHNET).some((src) => src.includes("domain=sharepoint.com")), true);

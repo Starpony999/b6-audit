@@ -3389,6 +3389,156 @@ button.nav-drawer-close {
   background: #C5E0E8;
   color: #441F20;
 }
+.nav-drawer-group {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+button.nav-drawer-group-toggle {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  margin: 0;
+  padding: 10px 14px;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--ink);
+  font: inherit;
+  font-weight: 700;
+  min-height: 44px;
+  text-align: left;
+  box-shadow: none;
+}
+button.nav-drawer-group-toggle:hover,
+button.nav-drawer-group-toggle:focus-visible {
+  background: var(--cream);
+  color: var(--ink);
+}
+.nav-drawer-group-toggle .nav-icon,
+.nav-drawer-group-toggle .nav-chevron {
+  flex: 0 0 24px;
+  width: 24px;
+  height: 24px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+.nav-drawer-group-toggle .nav-icon svg,
+.nav-drawer-group-toggle .nav-chevron svg,
+.nav-drawer-nav a .nav-external svg {
+  width: 22px;
+  height: 22px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.nav-drawer-group-toggle .nav-word {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.nav-drawer-group.is-open .nav-chevron {
+  transform: rotate(180deg);
+}
+.nav-drawer-group-items {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 0 0 4px 12px;
+}
+.nav-drawer-nav a .nav-external {
+  margin-left: auto;
+  width: 16px;
+  height: 16px;
+  display: inline-flex;
+  opacity: 0.72;
+}
+.nav-drawer-nav a[data-menu-indicator]::after,
+.nav-drawer-group-toggle[data-menu-indicator]::after {
+  content: "";
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #e0a020;
+  margin-left: 6px;
+  flex: 0 0 8px;
+}
+.nav-drawer-install {
+  margin-top: 12px;
+}
+button.nav-drawer-install-btn {
+  width: 100%;
+}
+.home-quick-app-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(140px, 1fr));
+  gap: 10px;
+}
+a.home-quick-app {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 48px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: var(--card);
+  color: var(--ink);
+  text-decoration: none;
+  font-weight: 700;
+  border: 1px solid var(--line);
+}
+.view-funzone.active {
+  display: flex;
+  flex-direction: column;
+  min-height: calc(100dvh - 120px);
+}
+.funzone-root {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-height: 0;
+}
+.funzone-fallback { margin: 0 0 8px; }
+.funzone-frame {
+  flex: 1 1 auto;
+  width: 100%;
+  min-height: calc(100dvh - 180px);
+  border: 0;
+  background: var(--card);
+}
+.handbook-pages {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin-top: 12px;
+}
+.handbook-page {
+  width: 100%;
+  height: auto;
+  border: 1px solid var(--line);
+  background: #fff;
+}
+.handbook-settings-brand {
+  margin-top: 16px;
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+}
+.handbook-settings-brand label { display: block; margin-top: 8px; }
+.handbook-brand-pick { display: flex; gap: 8px; flex-wrap: wrap; }
+#navToggle[data-menu-indicator] { position: relative; }
+#navToggle[data-menu-indicator]::after {
+  content: "";
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #e0a020;
+}
 .nav-drawer-apps {
   margin-top: 8px;
 }
@@ -3470,24 +3620,26 @@ a[data-nav="mytodos"][data-todo-overdue="1"]::after {
   background: #b00020;
   box-shadow: 0 0 0 2px rgba(176, 0, 32, 0.22);
 }
-button#navToggle[data-todo-alert] {
-  position: relative;
-}
-button#navToggle[data-todo-alert]::after {
-  content: "";
-  position: absolute;
-  top: 4px;
-  right: 4px;
-  width: 8px;
-  height: 8px;
-  border-radius: 50%;
+.nav-drawer-nav a[data-nav="mytodos"][data-todo-count]::after {
+  content: attr(data-todo-count);
+  width: auto;
+  height: auto;
+  margin-left: auto;
+  padding: 1px 7px;
+  border-radius: 999px;
   background: #d93025;
+  color: #ffffff;
+  font-size: 0.72rem;
+  font-weight: 700;
+  line-height: 1.35;
+  min-width: 1.35em;
+  text-align: center;
+  white-space: nowrap;
+  flex: 0 0 auto;
 }
-button#navToggle[data-todo-alert][data-todo-overdue="1"]::after {
+.nav-drawer-nav a[data-nav="mytodos"][data-todo-count][data-todo-overdue="1"]::after {
   background: #b00020;
-  width: 9px;
-  height: 9px;
-  box-shadow: 0 0 0 2px rgba(255, 255, 255, 0.85);
+  box-shadow: 0 0 0 2px rgba(176, 0, 32, 0.22);
 }
 .todo-overdue-banner {
   position: sticky;

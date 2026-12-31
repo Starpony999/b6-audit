@@ -39,7 +39,7 @@ test("the photo step is the only screen until a picture is saved", () => {
   assert.equal(forcedSessionRoute(ready, { name: "users" }), null);
   assert.deepEqual(forcedSessionRoute(ready, { name: "photo" }), { name: "home", remember: false });
 
-  assert.equal(forcedSessionRoute(null, { name: "links" }), null);
+  assert.deepEqual(forcedSessionRoute(null, { name: "links" }), { name: "login", remember: true });
   assert.deepEqual(forcedSessionRoute(null, { name: "users" }), { name: "login", remember: true });
   assert.equal(hashForRoute({ name: "photo" }), "#/photo");
   assert.equal(routeFromHash("#/photo").name, "photo");

@@ -14,6 +14,9 @@ import {
   clearTodoAlerts,
 } from '../js/todo-alerts.js';
 import { paintRecapIndicator } from '../js/daily-recap.js';
+import { installDom } from './dom-harness.js';
+import { paintDrawerMenu } from '../js/header-chrome.js';
+import { clearMenuIndicators } from '../js/indicators.js';
 import {
   defaultTodoDueTime,
   effectiveTodoDueTime,
@@ -133,34 +136,49 @@ test('summarizeMyTodoAlerts counts only open To-Dos assigned directly to the use
   assert.equal(s.oldestOverdue.todoId, '2');
 });
 
-test('menu badge and hamburger red dot light up and share #navToggle cleanly with Daily Recap', () => {
-  const { doc, navToggle, siteLink, drawerLink } = makeDoc();
+test('menu badge and hamburger dot light up through the shared menu indicator', () => {
+  const doc = installDom();
+  clearMenuIndicators(doc);
+  const navToggle = doc.createElement('button');
+  navToggle.id = 'navToggle';
+  const drawer = doc.createElement('aside');
+  drawer.id = 'navDrawer';
+  const nav = doc.createElement('nav');
+  nav.id = 'navDrawerNav';
+  drawer.appendChild(nav);
+  doc.body.append(navToggle, drawer);
+  const user = { role: 'manager', email: 'mgr@example.com', store: 'WZ', storeRoles: { WZ: 'manager' } };
+  paintDrawerMenu({ user, stores: [{ code: 'WZ' }] });
+  const drawerLink = doc.querySelector('#navDrawerNav a[data-nav="mytodos"]');
+  assert.ok(drawerLink);
 
-  // Daily Recap sets its indicator on #navToggle
   paintRecapIndicator(doc, true);
-  assert.equal(navToggle.getAttribute('data-recap-review'), '1');
+  assert.equal(navToggle.getAttribute('data-menu-indicator'), '1');
 
-  // Open To-Dos (not overdue) sets count on both nav links AND red dot on #navToggle
   paintTodoMenuBadge(doc, { openCount: 3, overdueCount: 0 });
-  assert.equal(siteLink.getAttribute('data-todo-count'), '3');
   assert.equal(drawerLink.getAttribute('data-todo-count'), '3');
-  assert.equal(siteLink.getAttribute('data-todo-overdue'), null);
-  assert.equal(navToggle.getAttribute('data-todo-alert'), '1');
-  assert.equal(navToggle.getAttribute('data-todo-overdue'), null);
-  // Daily Recap attribute stays intact
-  assert.equal(navToggle.getAttribute('data-recap-review'), '1');
-
-  // Overdue To-Dos escalates both menu count and hamburger dot
-  paintTodoMenuBadge(doc, { openCount: 120, overdueCount: 2 });
-  assert.equal(siteLink.getAttribute('data-todo-count'), '99+');
-  assert.equal(siteLink.getAttribute('data-todo-overdue'), '1');
-  assert.equal(navToggle.getAttribute('data-todo-overdue'), '1');
-
-  // Clearing To-Dos clears only To-Do attributes and preserves Daily Recap dot
-  paintTodoMenuBadge(doc, { openCount: 0, overdueCount: 0 });
-  assert.equal(siteLink.getAttribute('data-todo-count'), null);
+  assert.equal(drawerLink.getAttribute('data-menu-indicator'), '1');
+  assert.equal(drawerLink.getAttribute('data-todo-overdue'), null);
+  assert.equal(navToggle.getAttribute('data-menu-indicator'), '1');
   assert.equal(navToggle.getAttribute('data-todo-alert'), null);
-  assert.equal(navToggle.getAttribute('data-recap-review'), '1');
+
+  paintTodoMenuBadge(doc, { openCount: 120, overdueCount: 2 });
+  assert.equal(drawerLink.getAttribute('data-todo-count'), '99+');
+  assert.equal(drawerLink.getAttribute('data-todo-overdue'), '1');
+  assert.equal(navToggle.getAttribute('data-menu-indicator'), '1');
+
+  // Rebuilding the grouped drawer keeps the To-Dos count and the shared dot.
+  paintDrawerMenu({ user, stores: [{ code: 'WZ' }] });
+  const rebuilt = doc.querySelector('#navDrawerNav a[data-nav="mytodos"]');
+  assert.equal(rebuilt.getAttribute('data-todo-count'), '99+');
+  assert.equal(navToggle.getAttribute('data-menu-indicator'), '1');
+
+  paintTodoMenuBadge(doc, { openCount: 0, overdueCount: 0 });
+  assert.equal(doc.querySelector('#navDrawerNav a[data-nav="mytodos"]').getAttribute('data-todo-count'), null);
+  // Daily Recap still holds the shared hamburger mark.
+  assert.equal(navToggle.getAttribute('data-menu-indicator'), '1');
+  paintRecapIndicator(doc, false);
+  assert.equal(navToggle.getAttribute('data-menu-indicator'), null);
 });
 
 test('overdue banner shows across screens, opens Past Due, and dismisses for the session only', () => {

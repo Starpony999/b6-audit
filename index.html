@@ -50,7 +50,7 @@
       try {
         var token = localStorage.getItem("b6audit.token") || "";
         var hash = location.hash || "";
-        if (!token && !/^#\/links(?:[/?]|$)/i.test(hash)) {
+        if (!token) {
           document.documentElement.classList.add("is-guest");
         }
       } catch (err) {}
@@ -140,9 +140,8 @@
       </script>
       <nav id="siteNav" class="site-nav" hidden aria-hidden="true">
         <a href="#/home" data-nav="home">Home</a>
-        <a href="#/links" data-nav="links">Links</a>
         <a href="#/team-member-tuesday" data-nav="team-member-tuesday" hidden>Team Member Tuesday</a>
-        <a href="#/audits" data-nav="templates" data-cap="audits">Audit</a>
+        <a href="#/audits" data-nav="templates" data-cap="audits">Audits</a>
         <a href="#/logs" data-nav="logs" data-cap="logs" hidden>Checklists</a>
         <a href="#/certifications" data-nav="certs" data-cap="certs" hidden>Certifications</a>
         <a href="#/ziggis-quiz" data-nav="ziggis-quiz" hidden>Drink Quiz</a>
@@ -152,7 +151,9 @@
         <a href="#/daily-recap" data-nav="daily-recap" hidden>Daily Recap</a>
         <a href="#/snapshots" data-nav="snapshots" hidden>Store Snapshot</a>
         <a href="#/inventory" data-nav="inventory" data-cap="inventory" hidden>Inventory / Order</a>
-        <a href="https://starpony999.github.io/funzone-inventory/" data-nav="funzone" target="_blank" rel="noopener noreferrer" hidden>FunZone Inventory</a>
+        <a href="#/funzone" data-nav="funzone" hidden>FunZone Inventory</a>
+        <a href="#/social" data-nav="social" hidden>Our Social Pages</a>
+        <a href="#/handbook" data-nav="handbook" hidden>Employee Handbook</a>
         <a href="faq.html" data-nav="faq">FAQ</a>
       </nav>
       <span id="whoami" class="visually-hidden"></span>
@@ -176,13 +177,6 @@
             <a class="menu-item" href="#/settings" data-nav="settings">Settings</a>
             <a class="menu-item" href="#/feedback" data-nav="feedback">Feedback</a>
             <a class="menu-item" href="#/settings?section=view-as" data-nav="settings" data-section="view-as" id="viewAsMenu" hidden>View as</a>
-            <div class="profile-admin" id="profileAdmin" hidden>
-              <div class="profile-drop-rule" role="separator"></div>
-              <p class="profile-admin-label">Admin</p>
-              <a class="menu-item" href="#/users" data-nav="users" data-admin-item="users" hidden>Users</a>
-              <a class="menu-item" href="#/builder" data-nav="builder" data-admin-item="builder" hidden>Builder</a>
-              <a class="menu-item" href="#/reports" data-nav="pastdue" data-admin-item="reports" hidden>Reports</a>
-            </div>
             <div class="profile-drop-rule" role="separator"></div>
             <button type="button" class="menu-item profile-logout" id="profileLogoutBtn">Log out</button>
           </div>
@@ -203,11 +197,7 @@
     </div>
     <div class="nav-drawer-body">
       <nav id="navDrawerNav" class="nav-drawer-nav" aria-label="Main menu"></nav>
-      <div id="navDrawerApps" class="nav-drawer-apps" hidden>
-        <div class="nav-drawer-rule" aria-hidden="true"></div>
-        <p class="nav-drawer-apps-label">Apps</p>
-        <nav id="navDrawerAppsList" class="nav-drawer-apps-list" aria-label="Apps"></nav>
-      </div>
+      <div id="navDrawerInstall" class="nav-drawer-install" hidden></div>
     </div>
   </aside>
   <div id="viewAsBanner" class="view-as-banner no-print" hidden role="region" aria-label="Viewing as someone else">
@@ -318,7 +308,7 @@
             <article class="gh-feat"><div class="gh-feat-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="4" width="14" height="17" rx="2"/><path d="M9 4h6v3H9z"/><path d="M8.5 14l2.5 2.5 4.5-5"/></svg></div><h3>Audits</h3><p>Store checklists, done right on your phone.</p></article>
             <article class="gh-feat"><div class="gh-feat-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="4" width="16" height="16" rx="3"/><path d="M8 12l3 3 5-6"/></svg></div><h3>My to-dos</h3><p>Your tasks in one simple list, including repeating work.</p></article>
             <article class="gh-feat"><div class="gh-feat-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="9" r="5.5"/><path d="M8.5 13.5L7 21l5-2.5 5 2.5-1.5-7.5"/></svg></div><h3>Certifications</h3><p>See what you're certified in and what's next.</p></article>
-            <article class="gh-feat"><div class="gh-feat-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10 14a4 4 0 005.7 0l3-3a4 4 0 00-5.7-5.7l-1 1"/><path d="M14 10a4 4 0 00-5.7 0l-3 3a4 4 0 005.7 5.7l1-1"/></svg></div><h3>Links</h3><p>Team forms and links, like the Team Member Tuesday Form.</p></article>
+            <article class="gh-feat"><div class="gh-feat-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10 14a4 4 0 005.7 0l3-3a4 4 0 00-5.7-5.7l-1 1"/><path d="M14 10a4 4 0 00-5.7 0l-3 3a4 4 0 005.7 5.7l1-1"/></svg></div><h3>Quick apps</h3><p>Payroll, schedules, WhatsApp, and training in the menu and on Home.</p></article>
           </div>
         </div>
       </section>
@@ -369,10 +359,18 @@
       </form>
     </section>
 
-    <section id="view-links" class="view">
-      <h1>Links</h1>
-      <div id="linkList" class="link-list"></div>
-      <footer id="linkSocials" class="link-socials"></footer>
+    <section id="view-social" class="view">
+      <p><a class="button" href="#/home" data-nav="home">← Home</a></p>
+      <div id="socialRoot"></div>
+    </section>
+
+    <section id="view-funzone" class="view view-funzone">
+      <div id="funzoneRoot" class="funzone-root"></div>
+    </section>
+
+    <section id="view-handbook" class="view">
+      <p><a class="button" href="#/home" data-nav="home">← Home</a></p>
+      <div id="handbookRoot"></div>
     </section>
 
     <section id="view-logs" class="view">
@@ -466,7 +464,7 @@
       <div id="scheduleRoot"></div>
     </section>
     <section id="view-team-member-tuesday" class="view">
-      <p><a class="button" href="#/links" data-nav="links">← Links</a></p>
+      <p><a class="button" href="#/home" data-nav="home">← Home</a></p>
       <div id="teamMemberTuesdayRoot"></div>
     </section>
     <section id="view-pastdue" class="view">

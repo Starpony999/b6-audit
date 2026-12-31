@@ -372,7 +372,7 @@ test("the quiz page saves only after the last redo, and never calls a first-try 
 
 test("FunZone Inventory is in the main menu for Pizza Ranch people and Admins, not in the APPS list", () => {
   const html = file("index.html");
-  assert.match(html, /<a href="https:\/\/starpony999\.github\.io\/funzone-inventory\/" data-nav="funzone" target="_blank" rel="noopener noreferrer" hidden>FunZone Inventory<\/a>/);
-  assert.match(file("js/app.js"), /paintFunZoneMenu\(state\.user/);
+  assert.match(html, /<a href="#\/funzone" data-nav="funzone" hidden>FunZone Inventory<\/a>/);
+  assert.match(file("js/app.js"), /canSeeFunZone\(state\.user/);
   assert.match(file("js/header-chrome.js"), /funzone: '<svg/);
 });
