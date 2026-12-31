@@ -148,20 +148,26 @@ function measureText() {
       }
       return Math.round(parseFloat(getComputedStyle(node).fontSize) * zoom * 10) / 10;
     };
-    const cards = Array.from(document.querySelectorAll('.home-custom-widget[data-widget="scorecards"] .score-card'));
-    const grid = document.querySelector('.home-custom-widget[data-widget="scorecards"] .score-cards');
-    const gridBox = grid && grid.getBoundingClientRect();
-    const cardBoxes = cards.map((card) => card.getBoundingClientRect());
-    const span = cardBoxes.length ? Math.max(...cardBoxes.map((box) => box.right)) - Math.min(...cardBoxes.map((box) => box.left)) : 0;
+    const widget = document.querySelector('.home-custom-widget[data-widget="scorecards"]');
+    const widgetBox = widget && widget.getBoundingClientRect();
+    const cardBoxes = Array.from(document.querySelectorAll('.home-custom-widget[data-widget="scorecards"] .score-card')).map((card) => card.getBoundingClientRect());
+    const ordered = cardBoxes.slice().sort((a, b) => a.left - b.left || a.top - b.top);
+    const sameRow = ordered.filter((box) => ordered[0] && Math.abs(box.top - ordered[0].top) < 8);
+    const span = sameRow.length ? sameRow[sameRow.length - 1].right - sameRow[0].left : 0;
     return {
       due: visual(document.querySelector('.home-custom-widget[data-widget="summaryTiles"] .home-tile span')),
       pill: visual(document.querySelector('.home-custom-widget[data-widget="scorecards"] .score-pill')),
       shortcut: visual(document.querySelector('.home-custom-widget[data-widget="shortcuts"] .home-action span')),
       todo: visual(document.querySelector('.home-custom-widget[data-widget="weekTodos"] p')),
-      delta: visual(document.querySelector('.home-custom-widget[data-widget="salesLabor"] .sales-delta, .home-custom-widget[data-widget="salesLabor"] .sales-store-chip')),
-      scoreFill: gridBox ? span / gridBox.width : 0,
+      target: visual(document.querySelector('.home-custom-widget[data-widget="salesLabor"] .sales-target-pill')),
+      kpi: visual(document.querySelector('.home-custom-widget[data-widget="salesLabor"] .sales-kpi-label')),
+      sub: visual(Array.from(document.querySelectorAll('.home-custom-widget[data-widget="salesLabor"] .sales-kpi-sub')).find((node) => /OT:/.test(node.textContent))),
+      inside: !!(widgetBox && cardBoxes.every((box) => box.left >= widgetBox.left - 1 && box.right <= widgetBox.right + 1)),
+      overlap: sameRow.some((box, index) => index > 0 && box.left < sameRow[index - 1].right - 1),
+      gap: sameRow.length > 1 ? sameRow[1].left - sameRow[0].right : 0,
+      scoreFill: widgetBox ? span / widgetBox.width : 0,
       cardWidth: cardBoxes[0] ? cardBoxes[0].width : 0,
-      gridWidth: gridBox ? gridBox.width : 0,
+      widgetWidth: widgetBox ? widgetBox.width : 0,
     };
   })()`;
 }
@@ -173,14 +179,16 @@ test("widget text stays on the gentle type scale and large scorecards fill the r
     const measured = {};
     for (const size of ["half", "one", "two"]) {
       await page.cdp("Page.navigate", { url: page.base + "/__setup.html?size=" + size });
-      await page.until("!!document.querySelector('.home-tile span') && !!document.querySelector('.score-pill') && !!document.querySelector('.home-action span')", size);
+      await page.until("!!document.querySelector('.home-tile span') && !!document.querySelector('.score-pill') && !!document.querySelector('.home-action span') && !!document.querySelector('.sales-target-pill') && !!document.querySelector('.sales-kpi-sub')", size);
       await page.nap(300);
       measured[size] = await page.ev(measureText());
-      ["due", "pill", "shortcut", "todo"].forEach((key) => {
+      ["due", "pill", "shortcut", "todo", "target", "kpi", "sub"].forEach((key) => {
         assert.ok(measured[size][key] >= 11, size + " " + key + " rendered at " + measured[size][key] + "px");
       });
-      if (measured[size].delta != null) assert.ok(measured[size].delta >= 11, size + " sales text rendered at " + measured[size].delta + "px");
+      assert.equal(measured[size].inside, true, size + " scorecards should stay inside the widget: " + JSON.stringify(measured[size]));
+      assert.equal(measured[size].overlap, false, size + " scorecards should not overlap: " + JSON.stringify(measured[size]));
     }
+    assert.ok(measured.two.gap >= 8, "large scorecards should keep a visible gap: " + JSON.stringify(measured.two));
     assert.ok(measured.two.scoreFill > 0.96, "large scorecards should fill the row: " + JSON.stringify(measured.two));
     assert.ok(measured.two.cardWidth > 220, "large scorecards should be wider than the old 206px cards: " + measured.two.cardWidth);
     const body = [measured.half.todo, measured.one.todo, measured.two.todo];

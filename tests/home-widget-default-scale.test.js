@@ -144,8 +144,11 @@ test("widget boxes scale from each default, type stays clamped, and the editor m
           assert.equal(home.scorePerRow, 4, JSON.stringify(home));
           assert.ok(home.cardHeight < 260, "wide scorecard should be shorter than a stretched Small card: " + home.cardWidth + "x" + home.cardHeight);
           assert.ok(home.cardWidth > 160, "wide scorecard should use a wider arrangement: " + home.cardWidth + "x" + home.cardHeight);
-          const fill = await page.ev(`(() => { const cards = Array.from(document.querySelectorAll('.home-custom-widget[data-widget="scorecards"] .score-card')); const grid = document.querySelector('.home-custom-widget[data-widget="scorecards"] .score-cards'); if (!cards.length || !grid) return 0; const boxes = cards.map((card) => card.getBoundingClientRect()); return (Math.max(...boxes.map((box) => box.right)) - Math.min(...boxes.map((box) => box.left))) / grid.getBoundingClientRect().width; })()`);
-          assert.ok(fill > 0.96, "large scorecards should fill the row at " + view.width + ": " + fill);
+          const cards = await page.ev(`(() => { const widget = document.querySelector('.home-custom-widget[data-widget="scorecards"]').getBoundingClientRect(); const boxes = Array.from(document.querySelectorAll('.home-custom-widget[data-widget="scorecards"] .score-card')).map((card) => card.getBoundingClientRect()); const ordered = boxes.slice().sort((a, b) => a.left - b.left); return { inside: boxes.every((box) => box.left >= widget.left - 1 && box.right <= widget.right + 1), overlap: ordered.some((box, index) => index > 0 && box.left < ordered[index - 1].right - 1), gap: ordered.length > 1 ? ordered[1].left - ordered[0].right : 0, span: ordered.length ? ordered[ordered.length - 1].right - ordered[0].left : 0, widget: widget.width }; })()`);
+          assert.equal(cards.inside, true, "scorecards should stay inside the widget at " + view.width + ": " + JSON.stringify(cards));
+          assert.equal(cards.overlap, false, "scorecards should not overlap at " + view.width + ": " + JSON.stringify(cards));
+          assert.ok(cards.gap >= 8, "scorecards should keep a visible gap at " + view.width + ": " + JSON.stringify(cards));
+          assert.ok(cards.span / cards.widget > 0.96, "large scorecards should fill the row at " + view.width + ": " + JSON.stringify(cards));
           const wrapped = await page.ev(`Array.from(document.querySelectorAll('.home-custom-widget[data-widget="scorecards"] .score-card > p, .home-custom-widget[data-widget="scorecards"] .score-stats p')).some((node) => node.scrollWidth > node.clientWidth + 1 || node.getBoundingClientRect().height > (parseFloat(getComputedStyle(node).lineHeight) || parseFloat(getComputedStyle(node).fontSize) * 1.4) * 1.35)`);
           assert.equal(wrapped, false, "Large scorecard name and certification lines should stay on one line at " + view.width);
           const week = home.widgets.find((item) => item.id === "weekTodos");
@@ -167,7 +170,7 @@ test("widget boxes scale from each default, type stays clamped, and the editor m
           assert.equal(widget.overflow, false, "editor overflow " + widget.id + " at " + view.width);
           const homeWidget = home.widgets.find((item) => item.id === widget.id);
           if (homeWidget && !view.mobile) {
-            assert.ok(Math.abs(widget.width - homeWidget.width) < 24, widget.id + " editor width " + widget.width + " vs home " + homeWidget.width);
+            assert.ok(Math.abs(widget.width - homeWidget.width) < 3, widget.id + " editor width " + widget.width + " vs home " + homeWidget.width);
           }
         });
         const broken = await page.ev(`Array.from(document.querySelectorAll(".home-custom.is-editing h2")).some((node) => /Certificatio\\s*ns|Template\\s*s|passwor\\s*d/.test(node.textContent) && node.scrollWidth > node.clientWidth + 1)`);
