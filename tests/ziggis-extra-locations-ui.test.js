@@ -197,7 +197,7 @@ test("extra locations: add in Edit, count each spot, search shows every location
     await p.nap(2200);
     const card = await p.ev("document.querySelector('.inv-item[data-key=\"000|i2~x1\"]').innerText");
     assert.match(card, /Also in Unit 5 · Freezer/);
-    assert.match(card, /Combined total 7/);
+    assert.match(card, /Total 7 Each/);
     await p.ev("document.querySelector('.inv-item[data-key=\"000|i2~x1\"]').scrollIntoView({block:'center'})");
     await shot(p, "02-count-unit-0-burrito-extra.png");
 
