@@ -206,7 +206,9 @@ export function countItems(workflow, items, milkWindow) {
     }
     if (workflow === "monthly") {
       fields = ["Storage", "On Floor"];
-      if (item.isLocal) area = { code: "000", name: unitLabel(0) };
+      // Location Specific items start in Unit 0, but a move saved in Edit gives
+      // them a location number in another unit, and that move sticks.
+      if (item.isLocal && !(loc && loc.unit !== 0)) area = { code: "000", name: unitLabel(0) };
       if (item.uom) meta.push(item.uom);
     }
     const savedSplits = workflow === "monthly" ? caseSplits() : {};
@@ -215,15 +217,30 @@ export function countItems(workflow, items, milkWindow) {
     return {
       area: area.code, areaName: area.name, itemNo: item.id, description: item.name, fields, meta: meta.join(" · "),
       splitSheetUnit: savedSplit ? savedSplit.sheetUnit : null,
+      unitLabel: workflow === "monthly" ? singleUnitLabel(item, savedSplit) : "",
       caseSplit: split ? Object.assign({ label: split.label, perCase: split.perCase, caseLabel: split.caseLabel || "Case", sheetUnit: split.sheetUnit }, split.legacy ? { legacy: true } : {}) : null,
       par: workflow !== "monthly" && workflow !== "frozen" && Z.num(shownPar(workflow, item, milkWindow)) !== null ? shortQty(shownPar(workflow, item, milkWindow)) : "",
       callout: item.callout || (item.coldFoam ? Z.COLD_FOAM_REMINDER : ""), source: item,
     };
   });
-  if (workflow === "monthly") return withCountBoxes(orderUnitZero(withExtraLocations(withFloorSection(out, data && data.floorOrder))));
+  if (workflow === "monthly") return withCountBoxes(orderUnitZero(placeMovedLocalItems(withExtraLocations(withFloorSection(out, data && data.floorOrder)))));
   return out;
 }
 
+
+// Single-unit Monthly Inventory boxes are labeled with the item's own unit:
+// the custom unit name if one was saved, otherwise its UOM, capitalized.
+function singleUnitLabel(item, savedSplit) {
+  let name = "";
+  if (savedSplit && !savedSplit.on) {
+    const sheet = savedSplit.sheetUnit || Z.defaultSheetUnit(item);
+    name = String((sheet === "smaller" ? savedSplit.label : savedSplit.caseLabel) || "").trim();
+    if (name === "Case" && sheet !== "smaller") name = "";
+  }
+  if (!name) name = String(item.uom == null ? "" : item.uom).trim();
+  if (!name) return "";
+  return name.charAt(0).toUpperCase() + name.slice(1);
+}
 
 // Review totals include default counts for entries still blank, matching submit.
 function countsWithDefaults(counts) {
@@ -300,6 +317,9 @@ function countBoxes() {
 function boxSpotOf(item) {
   if (item.floorOnly) return "FLOOR";
   if (item.extraLoc) return item.area + "~" + item.extraLoc;
+  // A Location Specific item keeps its count boxes and defaults under Unit 0
+  // (where the backend reads them) even after it moves to another unit.
+  if (item.source && item.source.isLocal) return "000";
   return item.area;
 }
 
@@ -331,6 +351,7 @@ function withCountBoxes(out) {
 function editSpotOf(state, row) {
   if (state.floor) return "FLOOR";
   if (row.extraLoc) return state.area + "~" + row.extraLoc;
+  if (row.item && row.item.isLocal) return "000";
   return state.area;
 }
 
@@ -471,7 +492,7 @@ function countBoxEditor(session, state, row) {
       if (split) {
         num("sc", split.caseLabel || "Case", d.sc);
         num("sp", split.label, d.sp);
-      } else num("c", state.floor ? "On Floor" : "Storage", d.c);
+      } else num("c", state.floor ? "On Floor" : (singleUnitLabel(row.item, caseSplits()[String(row.item.id)]) || "Storage"), d.c);
       box.append(el("div", { class: "zig-default-row", "data-default-box": bid || "one" }, [
         name ? el("span", { class: "zig-count-box-label", text: name }) : null,
         ...fields,
@@ -630,6 +651,42 @@ function withFloorSection(out, floorOrder) {
   return out.slice(0, at).concat(floor, out.slice(at));
 }
 
+
+// Location Specific items are listed before the monthly items. One moved out of
+// Unit 0 goes into its unit at its location number, like an extra location.
+function placeMovedLocalItems(out) {
+  const moved = out.filter((item) => !item.floorOnly && !item.extraLoc && item.source && item.source.isLocal && item.area !== "000");
+  if (!moved.length) return out;
+  out = out.filter((item) => !moved.includes(item));
+  const sortKey = (item) => Z.locationSortKey(item.source && item.source.location);
+  moved.sort((a, b) => sortKey(a) - sortKey(b)).forEach((row) => {
+    const key = sortKey(row);
+    const keyOf = (item) => (item.extraLoc ? Z.extraSortKey(item.extra) : Z.locationSortKey(item.source && item.source.location));
+    let at = -1;
+    for (let i = 0; i < out.length; i += 1) {
+      const item = out[i];
+      if (item.floorOnly || item.area !== row.area) continue;
+      if (keyOf(item) > key) { at = i; break; }
+    }
+    if (at === -1) {
+      for (let i = out.length - 1; i >= 0; i -= 1) {
+        if (!out[i].floorOnly && out[i].area === row.area) { at = i + 1; break; }
+      }
+    }
+    if (at === -1) {
+      at = out.length;
+      const unit = Number(row.area);
+      for (let i = 0; i < out.length; i += 1) {
+        const item = out[i];
+        if (item.floorOnly) { if (unit < 99) { at = i; break; } continue; }
+        const a = Number(item.area);
+        if (item.area === "999" || item.area === FLOOR_AREA || a > unit || (a === 99 && unit !== 99)) { at = i; break; }
+      }
+    }
+    out = out.slice(0, at).concat([row], out.slice(at));
+  });
+  return out;
+}
 
 // Unit 0 mixes the P-U items with regular items and extra locations placed in
 // Unit 0. P-U items without a location number keep their sheet order first;
@@ -1812,8 +1869,9 @@ function monthlyEditPlan(session, state) {
   primary.forEach(({ item, local: isLocal }) => {
     const id = String(item.id);
     const loc = Z.parseLocation(item.location);
-    const u = isLocal && !loc ? "0" : loc ? (isLocal ? "0" : String(loc.unit)) : "";
-    const effective = isLocal ? "0" : u;
+    // A Location Specific item moved out of Unit 0 keeps its saved unit.
+    const u = isLocal && !loc ? "0" : loc ? (isLocal && loc.unit === 0 ? "0" : String(loc.unit)) : "";
+    const effective = isLocal && (!loc || loc.unit === 0) ? "0" : u;
     entries.set(id, { key: id, id: item.id, unit: effective, originalUnit: effective, shown: false, oldLocation: item.location || "" });
   });
   Object.keys(extras).forEach((id) => {
@@ -1918,12 +1976,16 @@ async function saveExtraPlan(plan, state) {
   if (state && state.pendingUnit0 && state.pendingUnit0.plan === plan) {
     reply = state.pendingUnit0.reply;
   } else {
-    reply = await api("saveZiggisExtraLocations", { store: store(), changes: plan.extraChanges });
+    // Only the Unit 0 order changed (for example a Location Specific item moved
+    // out of Unit 0): send it in one save, since an empty change list is refused.
+    const orderOnly = !plan.extraChanges.length && Array.isArray(plan.unit0);
+    reply = await api("saveZiggisExtraLocations", orderOnly ? { store: store(), changes: [], unit0: plan.unit0 } : { store: store(), changes: plan.extraChanges });
     remember({ extraLocations: reply.extraLocations || {}, unit0Order: reply.unit0Order || [], extraLocationsRevision: reply.extraLocationsRevision });
-    if (state && plan.unit0) state.pendingUnit0 = { plan, reply, before };
+    if (state && plan.unit0 && !orderOnly) state.pendingUnit0 = { plan, reply, before };
+    if (orderOnly && state) state.orderOnlySaved = plan;
   }
   const drops = reply.dropped || [];
-  if (plan.unit0) {
+  if (plan.unit0 && !(state && state.orderOnlySaved === plan)) {
     const after = Z.normalizeExtraLocations(reply.extraLocations || {});
     const unit0 = [];
     plan.unit0.forEach((key) => {
@@ -2602,10 +2664,12 @@ function floorLocationLine(row, index) {
   const base = (index + 1) + " · " + (row.item.meta || row.item.areaName || "");
   const location = row.item.source ? row.item.source.location || "" : "";
   const local = !!(row.item.source && row.item.source.isLocal);
-  const named = local ? (savedUnitName(0) ? unitLabel(0) : "Unit 0") : namedUnitForLocation(location);
+  const localLoc = local ? Z.parseLocation(location) : null;
+  const localMoved = !!(localLoc && localLoc.unit !== 0);
+  const named = local && !localMoved ? (savedUnitName(0) ? unitLabel(0) : "Unit 0") : namedUnitForLocation(location);
   return B.el("p", {
     class: "inv-item-meta", text: base + (named ? " · " + named : ""),
-    "data-unit-label": named ? location : location || null, "data-unit-base": base, "data-unit-kind": local ? "floor-local" : "floor",
+    "data-unit-label": named ? location : location || null, "data-unit-base": base, "data-unit-kind": local && !localMoved ? "floor-local" : "floor",
   });
 }
 

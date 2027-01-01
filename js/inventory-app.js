@@ -983,7 +983,9 @@ function boxCaption(item, field) {
   const name = ZS.boxLabel(item.countBoxes[index], index < 0 ? 0 : index);
   if (String(field).endsWith("~p")) return item.caseSplit.label || "";
   if (splitSideOf(item)) return item.caseSplit.caseLabel || "Case";
-  return item.floorOnly ? "On Floor" : (item.fields ? item.fields[0] : "Storage");
+  if (item.floorOnly) return "On Floor";
+  if (item.unitLabel && !splitSideOf(item)) return item.unitLabel;
+  return item.fields ? item.fields[0] : "Storage";
 }
 
 function boxesTotalText(item, key) {
@@ -1042,6 +1044,7 @@ function fieldLabel(item, field) {
   if (field === "sp" || field === "fp") return item.caseSplit.label;
   if (splitSideOf(item)) return item.caseSplit.caseLabel || "Case";
   if (field === "e") return item.fields ? item.fields[1] : "Each";
+  if (field === "c" && item.unitLabel && item.storageOnly) return item.unitLabel;
   return item.fields ? item.fields[0] : "Cases";
 }
 
@@ -2031,7 +2034,7 @@ function countCard(item) {
     }, [el("span", { class: "inv-qty-value", text: draft ? draft[field] : saved })]);
     return { box, node: el("div", { class: "inv-qty" }, [el("span", { class: "inv-qty-label", text: label }), box]) };
   };
-  const cases = make("c", item.fields ? item.fields[0] : "Cases");
+  const cases = make("c", item.fields ? fieldLabel(item, "c") : "Cases");
   const each = splits(item) ? make("e", item.fields ? item.fields[1] : "Each") : null;
   card.classList.toggle("is-counted", rowCounted(item, current.saver.counts));
   card.classList.toggle("is-active", key === current.activeKey);
@@ -2586,7 +2589,7 @@ function focusView(item) {
       countBoxFields(item) ? el("div", { class: "inv-focus-boxes zig-count-box-focus" }, countBoxNodes(item, (field, label) => ({ node: box(field, label) })))
         : splitSide ? el("div", { class: "inv-focus-boxes zig-split-boxes" }, rowFields(item).map((field) => box(field, fieldLabel(item, field))))
         : item.floorOnly ? el("div", { class: "inv-focus-boxes zig-one-box" }, [box("e", "On Floor")])
-        : item.fields ? el("div", { class: "inv-focus-boxes" + (splits(item) ? "" : " zig-one-box") }, [box("c", item.fields[0]), splits(item) ? box("e", item.fields[1]) : null])
+        : item.fields ? el("div", { class: "inv-focus-boxes" + (splits(item) ? "" : " zig-one-box") }, [box("c", fieldLabel(item, "c")), splits(item) ? box("e", item.fields[1]) : null])
         : el("div", { class: "inv-focus-boxes" }, [eachHint(item, true), box("c", "Cases"), box("e", "Each")]),
       countBoxFields(item) ? el("p", { class: "zig-box-total", "data-box-total": key, text: boxesTotalText(item, key), hidden: !boxesTotalText(item, key) })
         : splitSide ? el("p", { class: "zig-split-total", text: splitTotalText(item, key), hidden: !splitTotalText(item, key) }) : null,
