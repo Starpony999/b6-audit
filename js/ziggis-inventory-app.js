@@ -382,7 +382,7 @@ function spotCountEntry(state, row) {
   if (!open || !open.saver) return {};
   const id = editItemId(row);
   if (state.floor) {
-    const base = open.items.find((i) => !i.floorOnly && String(i.itemNo) === id);
+    const base = open.items.find((i) => !i.floorOnly && !i.extraLoc && String(i.itemNo) === id);
     return open.saver.counts[base ? base.area + "|" + id : ""] || {};
   }
   if (row.extraLoc) return open.saver.counts[state.area + "|" + Z.extraRowId(id, row.extraLoc)] || {};
@@ -794,6 +794,11 @@ function customFor(session) {
   return {
     title: w.label,
     search: true,
+    // The same quantities Review and Submit use, including defaults and two-unit conversion.
+    monthlyItemTotals: session.workflow === "monthly" ? (counts) => {
+      const snap = Z.monthlySnapshot(data.catalog, countsWithDefaults(byId(counts)), session.period, {}, caseSplits());
+      return new Map(snap.rows.concat(snap.local).map((row) => [String(row.id), row]));
+    } : null,
     banner: () => {
       const nodes = [B.el("p", { class: "zig-count-title", text: w.label + (session.period ? " · " + session.period : "") })];
       if (session.workflow === "frozen") {

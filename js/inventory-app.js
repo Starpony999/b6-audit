@@ -604,6 +604,7 @@ function showCountRemoteInPlace(changes) {
   const show = (v) => (v === null || v === undefined ? "" : String(v));
   if (layout() === "focus" && host.querySelector(".inv-focus")) {
     if (current.focusRemote) current.focusRemote(counts);
+    refreshLocationNotes();
     updateProgress();
     return;
   }
@@ -737,6 +738,7 @@ function showSavedRemote() {
       const card = host.querySelector('.inv-item[data-key="' + itemKey(item) + '"]');
       if (card) card.replaceWith(countCard(item));
     });
+    fitAllAlsoIn();
     markActiveRow();
     updateProgress();
     return;
@@ -794,7 +796,7 @@ function countKeyOf(key) {
   if (!current || !current.required) return key;
   const item = current.required.find((entry) => itemKey(entry) === key);
   if (!item || !item.floorOnly) return key;
-  const base = current.required.find((entry) => !entry.floorOnly && entry.itemNo === item.itemNo);
+  const base = current.required.find((entry) => !entry.floorOnly && !entry.extraLoc && entry.itemNo === item.itemNo);
   return base ? itemKey(base) : key;
 }
 
@@ -1080,55 +1082,139 @@ function missingCount(v) {
 
 // Ziggi's items kept in more than one storage location: each location row has
 // its own entry, and the item's total adds them all, plus On Floor.
-function multiLocation(item) {
-  if (!item || !current || !current.required || item.floorOnly || !item.storageOnly) return false;
-  return current.required.some((row) => !row.floorOnly && row !== item && String(row.itemNo) === String(item.itemNo));
+function alsoInSpots(item) {
+  if (!item || !current || !current.required || !current.custom || typeof current.custom.monthlyItemTotals !== "function") return [];
+  if (!item.floorOnly && !item.storageOnly) return [];
+  const id = String(item.itemNo);
+  const rows = current.required.filter((row) => (row.floorOnly || row.storageOnly) && String(row.itemNo) === id);
+  const rank = (row) => (row.floorOnly ? 2 : row.extraLoc ? 1 : 0);
+  return rows.sort((x, y) => rank(x) - rank(y));
 }
 
-function locationNoteText(item) {
-  const rows = current.required.filter((row) => !row.floorOnly && String(row.itemNo) === String(item.itemNo) && itemKey(row) !== itemKey(item));
-  const names = [];
-  rows.forEach((row) => { if (names.indexOf(row.areaName) === -1) names.push(row.areaName); });
-  return names.length ? "Also in " + names.join(", ") : "";
+function alsoTotalText(item, totals) {
+  const row = totals.get(String(item.itemNo));
+  const total = row ? row.qty : 0;
+  const sheet = row && row.uom ? String(row.uom).trim() : "";
+  const unit = sheet || (item.caseSplit ? ZS.sheetUnitLabel(item.caseSplit) : "");
+  return " · Total " + ZS.showCases(total) + (unit ? " " + unit : "");
 }
 
-function combinedEntry(item) {
-  const rows = current.required.filter((row) => !row.floorOnly && String(row.itemNo) === String(item.itemNo));
-  const primary = rows.find((row) => !row.extraLoc);
-  const entry = Object.assign({}, primary ? current.saver.counts[itemKey(primary)] || {} : {});
-  delete entry.x;
-  const x = {};
-  rows.filter((row) => row.extraLoc).forEach((row) => {
-    const part = current.saver.counts[itemKey(row)];
-    if (part) x[row.extraLoc] = part;
+// Rendering several rows uses one calculation, the same one Review uses.
+// The calculation is shared only within a single render.
+let alsoBatch = null;
+function alsoTotals() {
+  if (!alsoBatch) return current.custom.monthlyItemTotals(current.saver.counts);
+  if (!alsoBatch.map) alsoBatch.map = current.custom.monthlyItemTotals(current.saver.counts);
+  return alsoBatch.map;
+}
+function withAlsoBatch(run) {
+  const previous = alsoBatch;
+  alsoBatch = { map: null };
+  try { return run(); } finally { alsoBatch = previous; }
+}
+
+function jumpToAlso(key) {
+  if (!current || !host) return;
+  const target = current.required.find((row) => itemKey(row) === key);
+  if (!target) return;
+  commitFocus();
+  clearCountSearch();
+  current.listDraft = null;
+  current.listReplace = true;
+  setArea(target.area, key);
+  const card = Array.from(host.querySelectorAll(".inv-item")).concat(Array.from(host.querySelectorAll(".inv-focus-card")))
+    .find((node) => node.getAttribute("data-key") === key);
+  if (!card) return;
+  card.classList.add("inv-search-found");
+  if (card.scrollIntoView) card.scrollIntoView({ block: "center" });
+}
+
+let alsoResizeBound = false;
+
+function renderAlsoPlaces(node, shown) {
+  const info = node.alsoInfo;
+  if (info.shown === shown) return;
+  info.shown = shown;
+  const others = info.others;
+  info.places.textContent = "";
+  info.places.append(el("span", { text: "Also in " }));
+  const jumpButton = (row, text) => el("button", {
+    type: "button", class: "zig-also-jump", text,
+    title: "Go to " + (row.floorOnly ? "On Floor" : row.areaName),
+    onclick: (event) => { if (event && event.stopPropagation) event.stopPropagation(); jumpToAlso(itemKey(row)); },
   });
-  entry.x = x;
-  return entry;
+  others.slice(0, shown).forEach((row, index) => {
+    if (index) info.places.append(el("span", { text: ", " }));
+    info.places.append(jumpButton(row, row.floorOnly ? "On Floor" : (row.areaName || "No location")));
+  });
+  info.more.textContent = "";
+  if (shown < others.length) {
+    info.more.append(el("span", { text: " " }));
+    info.more.append(jumpButton(others[shown], "+" + (others.length - shown) + " more"));
+  }
 }
 
-function combinedText(item) {
-  const entry = combinedEntry(item);
-  const split = item.caseSplit || null;
-  const total = ZS.combinedTotal(entry, split);
-  const unit = split ? " " + ZS.sheetUnitLabel(split) : "";
-  return "Combined total " + ZS.showCases(total) + unit + " (all locations + On Floor)";
+function fitAlsoIn(node) {
+  const info = node.alsoInfo;
+  if (!info || !node.clientWidth) return;
+  const over = () => info.places.scrollWidth > info.places.clientWidth || node.scrollWidth > node.clientWidth;
+  const all = info.others.length;
+  renderAlsoPlaces(node, all);
+  if (!over()) return;
+  for (let shown = all - 1; shown >= 1; shown -= 1) {
+    renderAlsoPlaces(node, shown);
+    if (!over()) return;
+  }
+}
+
+function fitAllAlsoIn() {
+  if (!host) return;
+  host.querySelectorAll("[data-also-in]").forEach(fitAlsoIn);
+}
+
+function setAlsoTotal(node, item, totals) {
+  const info = node.alsoInfo;
+  info.total.textContent = alsoTotalText(item, totals);
+  const names = info.others.map((row) => (row.floorOnly ? "On Floor" : (row.areaName || "No location")));
+  node.setAttribute("title", "Also in " + names.join(", ") + info.total.textContent);
 }
 
 function locationNoteNodes(item) {
-  if (!multiLocation(item)) return [];
-  return [
-    el("p", { class: "zig-extra-note", "data-extra-note": itemKey(item), text: locationNoteText(item) }),
-    el("p", { class: "zig-extra-total", "data-extra-total": String(item.itemNo), text: combinedText(item) }),
-  ];
+  const rows = alsoInSpots(item);
+  if (rows.length < 2) return [];
+  const key = itemKey(item);
+  const others = rows.filter((row) => itemKey(row) !== key);
+  const places = el("span", { class: "zig-also-places" });
+  const more = el("span", { class: "zig-also-more" });
+  const total = el("span", { class: "zig-also-total" });
+  const node = el("div", { class: "zig-also-in", "data-also-in": key }, [places, more, total]);
+  node.alsoInfo = { others, places, more, total, shown: -1 };
+  renderAlsoPlaces(node, others.length);
+  setAlsoTotal(node, item, alsoTotals());
+  if (!alsoResizeBound && typeof window !== "undefined" && typeof window.addEventListener === "function") {
+    alsoResizeBound = true;
+    window.addEventListener("resize", fitAllAlsoIn);
+    if (typeof document !== "undefined" && document.fonts && document.fonts.ready && typeof document.fonts.ready.then === "function") {
+      document.fonts.ready.then(fitAllAlsoIn);
+    }
+  }
+  return [node];
 }
 
 function refreshLocationNotes() {
+  return withAlsoBatch(refreshLocationNotesNow);
+}
+function refreshLocationNotesNow() {
   if (!host || !current || !current.required) return;
+  const nodes = host.querySelectorAll("[data-also-in]");
+  if (!nodes.length) return;
   const items = new Map(current.required.map((item) => [itemKey(item), item]));
-  host.querySelectorAll("[data-extra-total]").forEach((node) => {
-    const card = node.closest("[data-key]");
-    const item = card ? items.get(card.getAttribute("data-key")) : null;
-    if (item) node.textContent = combinedText(item);
+  nodes.forEach((node) => {
+    const item = items.get(node.getAttribute("data-also-in"));
+    if (item && node.alsoInfo) {
+      setAlsoTotal(node, item, alsoTotals());
+      fitAlsoIn(node);
+    }
   });
 }
 
@@ -1142,7 +1228,7 @@ function defaultCountsRow(item) {
 
 function rowCounted(item, counts) {
   if (defaultCountsRow(item)) {
-    const base = item.floorOnly ? current.required.find((entry) => !entry.floorOnly && entry.itemNo === item.itemNo) : null;
+    const base = item.floorOnly ? current.required.find((entry) => !entry.floorOnly && !entry.extraLoc && entry.itemNo === item.itemNo) : null;
     const entry = (counts || {})[item.floorOnly ? (base ? itemKey(base) : itemKey(item)) : itemKey(item)] || {};
     if (countBoxFields(item)) {
       const map = boxMapOf(entry, item);
@@ -1157,7 +1243,7 @@ function rowCounted(item, counts) {
     if (item.floorOnly ? sideBlank(entry, "floor") : sideBlank(entry, "storage")) return true;
   }
   if (item.floorOnly) {
-    const base = current.required.find((entry) => !entry.floorOnly && entry.itemNo === item.itemNo);
+    const base = current.required.find((entry) => !entry.floorOnly && !entry.extraLoc && entry.itemNo === item.itemNo);
     const entry = (counts || {})[base ? itemKey(base) : itemKey(item)] || {};
     return !missingCount(entry.e);
   }
@@ -1571,6 +1657,9 @@ function clearCountSearch() {
 }
 
 function paintCount(focusActive) {
+  return withAlsoBatch(() => paintCountNow(focusActive));
+}
+function paintCountNow(focusActive) {
   const previousSearch = host && host.querySelector(".inv-count-search");
   if (previousSearch && previousSearch.dispose) previousSearch.dispose();
   const { required, saver } = current;
@@ -1609,6 +1698,7 @@ function paintCount(focusActive) {
   root.classList.toggle("inv-list-mode", !focus);
   root.classList.toggle("inv-list-pad-hidden", !focus && !!current.listPadHidden);
   updateProgress();
+  fitAllAlsoIn();
   if (focus) { bindListKeys(); paintDefaultMarks(); return; }
   bindListKeys();
   markActiveRow();
@@ -1971,9 +2061,9 @@ function countCard(item) {
       ].filter(Boolean)),
       el("div", { class: "inv-entry" }, boxes),
     );
+    locationNoteNodes(item).forEach((node) => card.append(node));
     if (total) card.append(total);
     if (boxTotal) card.append(boxTotal);
-    locationNoteNodes(item).forEach((node) => card.append(node));
     return card;
   }
   card.append(
@@ -2488,6 +2578,7 @@ function focusView(item) {
         el("h2", { text: item.description }),
         item.highlight ? el("span", { class: "inv-badge", text: "Highlighted" }) : null,
       ]),
+      ...locationNoteNodes(item),
       item.fields ? el("p", { class: "inv-item-meta" }, [el("span", { text: item.meta || "" }), parTag(item)])
         : el("p", { class: "inv-item-meta" }, [el("span", { text: "Item " + item.itemNo + "  ·  Pack " + (item.packSize || "not listed") }), parTag(item)]),
       item.callout ? el("p", { class: "zig-callout", text: item.callout }) : null,
@@ -2499,7 +2590,6 @@ function focusView(item) {
         : el("div", { class: "inv-focus-boxes" }, [eachHint(item, true), box("c", "Cases"), box("e", "Each")]),
       countBoxFields(item) ? el("p", { class: "zig-box-total", "data-box-total": key, text: boxesTotalText(item, key), hidden: !boxesTotalText(item, key) })
         : splitSide ? el("p", { class: "zig-split-total", text: splitTotalText(item, key), hidden: !splitTotalText(item, key) }) : null,
-      ...locationNoteNodes(item),
     ]),
     peekEdge("next", items[at + 1], () => goTo(at + 1, "next")),
     ]),
