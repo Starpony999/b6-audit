@@ -309,7 +309,7 @@ test("search pauses live refresh while typing, keeps the query, and does not sav
   assert.equal(s.calls.filter((a) => a.startsWith("save")).length, 0);
 
   results(s).find((n) => n.getAttribute("data-search-key").endsWith("|i1")).click();
-  assert.equal((s.doc.activeElement && s.doc.activeElement.getAttribute("aria-label")), "Storage for Sample Syrup");
+  assert.equal((s.doc.activeElement && s.doc.activeElement.getAttribute("aria-label")), "Each for Sample Syrup");
   assert.equal(s.value("i1"), "5");
   await s.advance(2000);
   assert.equal(s.calls.filter((a) => a.startsWith("save")).length, 0);

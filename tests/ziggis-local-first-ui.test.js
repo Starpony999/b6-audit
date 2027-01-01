@@ -233,7 +233,7 @@ for (const store of ["SPZ", "WZ"]) {
     assert.deepEqual(options(s).map((o) => o.split(":")[0]), ["000", "001", "003", "FLOOR", "099", "999"]);
     assert.equal(s.host.querySelector("#invAreaTitle").textContent, "Unit 0");
     assert.deepEqual(cards(s).map((c) => c.getAttribute("data-key")), ["000|l1", "000|l2"]);
-    for (const card of cards(s)) assert.deepEqual(labels(card), ["Storage"]);
+    for (const card of cards(s)) assert.deepEqual(labels(card), [card.getAttribute("data-key") === "000|l2" ? "Quart" : "Gallon"]);
     assert.equal(cards(s)[0].querySelector(".inv-qty-value").textContent, "3");
 
     s.host.querySelector("#invJump").click();

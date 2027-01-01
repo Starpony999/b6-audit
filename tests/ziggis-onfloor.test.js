@@ -234,7 +234,7 @@ for (const focus of [false, true]) {
     assert.ok(floorAt > 0, opts.join(" | "));
     assert.ok(unit99 > floorAt, opts.join(" | "));
     assert.match(opts[floorAt], /^FLOOR:On Floor/);
-    for (const card of cards(s)) assert.deepEqual(labels(card), ["Storage"], card.textContent);
+    for (const card of cards(s)) assert.deepEqual(labels(card), ["Each"], card.textContent);
 
     await typeInto(s, cards(s)[0].querySelector('[data-field="c"]'), ["3"]);
     pick(s, "FLOOR");
@@ -265,7 +265,7 @@ for (const focus of [false, true]) {
       await s.advance(2500);
       return;
     }
-    assert.deepEqual(labels(storage), ["Storage"], storage.textContent);
+    assert.deepEqual(labels(storage), ["Each"], storage.textContent);
     await typeInto(s, storage.querySelector('[data-field="c"]'), ["6"]);
     assert.deepEqual(s.counts.i1, { c: 6, e: 0.5 });
   });

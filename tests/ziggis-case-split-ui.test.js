@@ -167,7 +167,7 @@ test("Edit turns on two-unit counting, and the count screen takes cases plus the
   const p = await openCount();
   try {
     await pickArea(p, "001");
-    assert.deepEqual(await labels(p, "001|i1"), ["Storage"]);
+    assert.deepEqual(await labels(p, "001|i1"), ["Case"]);
     await p.click(".inv-edit-open");
     await p.until("!!document.querySelector('[data-split-id=i1] .zig-split-switch')", "two-unit switch");
     assert.equal(await p.ev("document.querySelector('[data-split-id=i1] .zig-split-switch').checked"), false);
@@ -191,7 +191,7 @@ test("Edit turns on two-unit counting, and the count screen takes cases plus the
     await p.until("!!document.querySelector('.inv-list')", "count");
     await pickArea(p, "001");
     assert.deepEqual(await labels(p, "001|i1"), ["Case", "Sleeves"]);
-    assert.deepEqual(await labels(p, "001|i4"), ["Storage"]);
+    assert.deepEqual(await labels(p, "001|i4"), ["Each"]);
     // Counted before the switch was on: the old number shows as cases.
     assert.equal(await p.box("inv-c-001-i1"), "4");
     assert.equal(await p.box("inv-sp-001-i1"), "");
