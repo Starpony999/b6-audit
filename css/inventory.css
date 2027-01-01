@@ -473,9 +473,12 @@ button.inv-load-now.inv-refresh-link:disabled { text-decoration: none; cursor: d
 .zig-extra-title { margin: 4px 0; font-weight: 700; }
 .zig-extra-row { display: grid; grid-template-columns: minmax(0, 2fr) minmax(64px, 1fr) auto; align-items: end; gap: 6px 8px; margin: 4px 0 8px; }
 .zig-extra-badge { display: inline-block; margin: 2px 0; padding: 1px 6px; border-radius: 6px; font-size: 12px; font-weight: 700; background: #eef3fb; }
-.zig-extra-note { grid-column: 1 / -1; margin: 4px 0 0; font-size: 13px; }
-.zig-extra-total { grid-column: 1 / -1; margin: 2px 0 0; font-weight: 700; text-align: right; font-variant-numeric: tabular-nums; }
-.inv-focus .zig-extra-total { text-align: center; }
+.zig-also-in { grid-column: 1 / -1; display: flex; align-items: baseline; min-width: 0; max-width: 100%; margin: 1px 0 0; font-size: 13px; line-height: 20px; color: #4a4036; white-space: pre; overflow: hidden; }
+.zig-also-places { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: pre; }
+.zig-also-more { flex: 0 0 auto; white-space: pre; }
+.zig-also-total { flex: 0 0 auto; white-space: pre; font-weight: 700; color: var(--ink); font-variant-numeric: tabular-nums; }
+.inv .zig-also-in button.zig-also-jump { display: inline; min-height: 0; height: auto; max-width: none; margin: 0; padding: 0; border: 0; border-radius: 2px; background: transparent; box-shadow: none; color: #3f3429; font: inherit; font-weight: 600; line-height: inherit; letter-spacing: normal; white-space: pre; overflow-wrap: normal; text-align: left; text-decoration: underline; text-decoration-color: rgba(63, 52, 41, 0.35); text-underline-offset: 2px; vertical-align: baseline; }
+.inv-focus-card > .zig-also-in { margin: 6px 0 2px; }
 
 /* Count boxes and default counts */
 .zig-count-box { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
